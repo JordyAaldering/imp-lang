@@ -22,9 +22,19 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Phase**: one compiler pass, listed in the `Phase` enum and called in `lib.rs::compile`.
   Identified by its abbreviation (`TI`, `DR`, ...).
 - **Traversal**: a struct implementing `Traverse` that walks the AST. Most phases are one
-  traversal.
-- **Invariant**: the type parameter of the AST that fixes what is known at a point in the
-  pipeline: `ParsedAst` (names are strings, types optional), `UntypedAst` (SSA, variables
+  traversal. *(After ast-refactor: a struct implementing `Visit`, `VisitMut`, or `Fold`.)*
+- **AST**: the tree representation from parsing up to `ATP`. Operands are nested expressions,
+  and variables are names. Not generic. *(Planned by ast-refactor. Today "AST" means every
+  representation.)*
+- **IR**: the flat SSA representation from lowering to codegen. Every operand is a `VarId`, and
+  nested regions (comprehension, fold, and cond bodies) are blocks. Generic over an invariant.
+  *(Planned by ast-refactor.)*
+- **Lowering**: a translation from one representation to the next. `LOWER` translates the AST
+  to the IR, replacing `FLT` and `SSA`. *(Planned by ast-refactor.)*
+- **Side table**: per-variable data of one phase, stored as `IndexVec<VarId, T>` beside the IR
+  instead of on `VarInfo`. *(Planned by ast-refactor.)*
+- **Invariant**: the type parameter that fixes what is known at a point in the pipeline. After
+  ast-refactor only the IR has one: `Untyped` and `Typed`. Today, on the AST: `ParsedAst` (names are strings, types optional), `UntypedAst` (SSA, variables
   linked to `VarInfo`), `TypedAst` (every variable typed, every call dispatched to a `FundefId`).
 - **Flattening**: rewriting nested expressions so that every operand is an identifier (`FLT`).
 - **SSA**: every variable is assigned exactly once (`SSA` phase). The `ssa` link of a `VarInfo`
@@ -64,13 +74,13 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Type pattern**: the shape part of a type, made of comma-separated axis patterns, such as
   `i32[d>0:shp]`, `i32[o:oshp,i:ishp]`, or `usize[n]`.
 - **Axis pattern**: one component of a type pattern. There are two kinds:
-  - **Extent pattern** *(proposed; code: `FixedDim`, `VarDim`)*: exactly one axis, either a
+  - **Extent pattern** *(code: `FixedDim`, `VarDim`; renamed by ast-refactor)*: exactly one axis, either a
     fixed extent (`5`) or an extent variable (`n`).
-  - **Segment pattern** *(proposed; code: `FixedShape`, `VarShape`)*: a run of axes `d:shp`,
+  - **Segment pattern** *(code: `FixedShape`, `VarShape`; renamed by ast-refactor)*: a run of axes `d:shp`,
     where `d` is the segment's rank (fixed, such as `3:shp`, or a variable with an optional
     lower bound, such as `d>0:shp`), and `shp` is the segment's shape.
 
-  *Proposal:* the code's `Dim` names mean "one axis", but everywhere else `dim` means *rank*
+  Reason for the names: the code's `Dim` names mean "one axis", but everywhere else `dim` means *rank*
   (`@dimA`, `d`). "Extent" and "segment" avoid that clash.
 - **Pattern variable**: a name introduced by a type pattern, such as `n`, `d`, or `shp`. It
   is in scope in the function body. By kind: **extent variable** (`n` in `[n]`),
@@ -98,7 +108,7 @@ See [architecture.md](architecture.md) for how these fit together.
   of each argument. Families are decided statically. All members of a family have the same
   return base type, but their return shapes may differ. Base types are checked at compile
   time; shapes in general cannot be.
-- **Instance** *(proposed name for the unnamed layer)*: one member of a family. Instances
+- **Instance**: one member of a family. Instances
   differ only in their type patterns. Which instance a call reaches depends on the argument
   shapes, so it is decided statically only when enough shape knowledge is available.
 - **More precise**: instance A is more precise than instance B when every argument tuple A
@@ -122,6 +132,10 @@ See [architecture.md](architecture.md) for how these fit together.
   genarray with-loop. `lb` is optional, and elements below it are zero.
 - **Fold**: `fold(neutral, foldfun, { expr | ... })`, a reduction over a comprehension range.
   See [fold.md](fold.md).
+- **debug_print** *(code: `Printf`)*: a debug-only statement that prints a variable. It is not
+  part of IMP's semantics: release builds drop it, and when it runs is unspecified (it may be
+  moved, and inside a comprehension the order is unspecified). Dead code removal treats it as
+  a root.
 - **Prf**: a primitive function, written `@name` (such as `@addSxS`, `@selVxA`). The suffix
   names the argument kinds: `S` is a scalar, `V` a vector, `A` an array.
 

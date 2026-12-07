@@ -21,6 +21,13 @@ If this session already contains another stage's work, ask the user to `/clear` 
 2. Read doc/glossary.md and only the doc/*.md notes that relate to the feature. Do not read
    compiler source in this stage unless the user asks you to check what exists.
 
+**Compiler-internal features** (the Summary says so, as for `ast-refactor`): here the design
+*is* the compiler's internal API. Rust sketches of types, traits, and a few example phases
+written against the proposed API are the equivalent of `imp` examples. Read
+doc/architecture.md and the relevant source (`ast.rs`, `trav.rs`, and two or three phases of
+different kinds), and compare alternatives by writing the same small phase in each. Leave the
+step-by-step migration to refine.
+
 ## Conversation
 
 - Ask at most four questions at a time. Use AskUserQuestion when the answers are discrete
