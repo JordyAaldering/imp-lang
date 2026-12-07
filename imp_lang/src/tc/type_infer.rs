@@ -1,3 +1,27 @@
+//! # Type inference (`TI`)
+//!
+//! Infers the type (base type and type pattern) of every local variable, and checks
+//! primitive functions, conditionals, folds, and array literals.
+//!
+//! **Runs:** after `SO`, before `DR`. **Input:** `UntypedAst`.
+//! **Establishes:** every `VarInfo::ty` is `Some`, which `DR` relies on to build `TypedAst`.
+//!
+//! ## Implementation
+//!
+//! `ExprOut = Type`: each expression traversal returns its type, and `trav_assign` stores it in
+//! the variable's `RefCell`. A call's type is the return type of the instance it resolves to.
+//! Overloads are looked up through `DispatchStub`s, which are copies of each instance's
+//! signature taken before the traversal, so fundefs can be borrowed mutably. A call that may
+//! need a runtime dispatch gets an `AUD` result type.
+//!
+//! ## Limitations
+//!
+//! - In progress: `resolve_overload` does not yet check argument shapes. It takes the last
+//!   candidate of the family. Several helpers below are unused for now.
+//! - Unknown functions panic instead of returning an `InferenceError`, and only the first
+//!   error is returned.
+//! - Return types are taken from the signature; the body's type is not checked against it.
+
 use std::collections::HashMap;
 
 use crate::{Phase, ast::*};
@@ -272,10 +296,7 @@ impl TypeInfer {
                 name: func_name.to_owned(),
                 arg_bases: key.clone(),
             });
-            panic!(
-                "no compatible overload during dispatch resolution: {}",
-                func_name
-            );
+            panic!("no compatible overload during dispatch resolution: {}", func_name);
         };
 
         (matched, false)
@@ -314,26 +335,24 @@ impl<'ast> Traverse<'ast> for TypeInfer {
         let cond_ty = self.trav_id(&mut cond.cond);
 
         if !(cond_ty.is_definitely_scalar() && cond_ty.basetype == BaseType::Bool) {
-            self.errors
-                .push(InferenceError::PrimitiveArgumentKindMismatch {
-                    primitive: "cond".to_owned(),
-                    arg_index: 0,
-                    expected: "bool scalar",
-                    provided: cond_ty,
-                });
+            self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
+                primitive: "cond".to_owned(),
+                arg_index: 0,
+                expected: "bool scalar",
+                provided: cond_ty,
+            });
         }
 
         let then_ty = self.trav_body(&mut cond.then_branch);
         let else_ty = self.trav_body(&mut cond.else_branch);
 
         if !types_compatible(&then_ty, &else_ty) || !types_compatible(&else_ty, &then_ty) {
-            self.errors
-                .push(InferenceError::PrimitiveArgumentKindMismatch {
-                    primitive: "cond".to_owned(),
-                    arg_index: 2,
-                    expected: "same type as true-branch",
-                    provided: then_ty.clone(),
-                });
+            self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
+                primitive: "cond".to_owned(),
+                arg_index: 2,
+                expected: "same type as true-branch",
+                provided: then_ty.clone(),
+            });
         }
 
         then_ty
@@ -366,13 +385,12 @@ impl<'ast> Traverse<'ast> for TypeInfer {
             DimA(arr) => {
                 let arr_ty = self.trav_id(arr);
                 if arr_ty.is_definitely_scalar() {
-                    self.errors
-                        .push(InferenceError::PrimitiveArgumentKindMismatch {
-                            primitive: "dim".to_owned(),
-                            arg_index: 0,
-                            expected: "array",
-                            provided: arr_ty,
-                        });
+                    self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
+                        primitive: "dim".to_owned(),
+                        arg_index: 0,
+                        expected: "array",
+                        provided: arr_ty,
+                    });
                 }
                 Type::scalar(BaseType::Usize)
             }
@@ -428,9 +446,8 @@ impl<'ast> Traverse<'ast> for TypeInfer {
 
         let (iv_ty, leading_k) = Self::tensor_iv_and_dims(&ub_ty);
 
-        let leading_axes: Option<Vec<AxisPattern>> = ub_named_axes.or_else(|| {
-            leading_k.map(|k| (0..k).map(|_| AxisPattern::VarDim { len: None }).collect())
-        });
+        let leading_axes: Option<Vec<AxisPattern>> =
+            ub_named_axes.or_else(|| leading_k.map(|k| (0..k).map(|_| AxisPattern::VarDim { len: None }).collect()));
 
         *tensor.iv.ty.borrow_mut() = Some(iv_ty);
 
@@ -497,11 +514,7 @@ impl<'ast> Traverse<'ast> for TypeInfer {
     fn trav_id(&mut self, id: &mut Id<'ast, UntypedAst>) -> Self::ExprOut {
         match *id {
             Id::Arg(i) => self.args[i].ty.clone(),
-            Id::Var(id) => id
-                .ty
-                .borrow()
-                .clone()
-                .expect("Id::Var referenced before its assignment was processed"),
+            Id::Var(id) => id.ty.borrow().clone().expect("Id::Var referenced before its assignment was processed"),
         }
     }
 
@@ -585,15 +598,9 @@ fn shape_relation(a: &TypePattern, b: &TypePattern) -> ShapeRel {
         return ShapeRel::Incomparable;
     }
 
-    let a_ge_b = a_axes
-        .iter()
-        .zip(b_axes.iter())
-        .all(|(a, b)| axis_more_or_equal(a, b));
+    let a_ge_b = a_axes.iter().zip(b_axes.iter()).all(|(a, b)| axis_more_or_equal(a, b));
 
-    let b_ge_a = a_axes
-        .iter()
-        .zip(b_axes.iter())
-        .all(|(a, b)| axis_more_or_equal(b, a));
+    let b_ge_a = a_axes.iter().zip(b_axes.iter()).all(|(a, b)| axis_more_or_equal(b, a));
 
     match (a_ge_b, b_ge_a) {
         (true, true) => ShapeRel::Equal,
@@ -610,10 +617,7 @@ fn axis_more_or_equal(a: &AxisPattern, b: &AxisPattern) -> bool {
 }
 
 fn type_requires_runtime_dispatch(ty: &Type) -> bool {
-    ty.type_pattern()
-        .into_iter()
-        .flatten()
-        .any(axis_requires_runtime_dispatch)
+    ty.type_pattern().into_iter().flatten().any(axis_requires_runtime_dispatch)
 }
 
 fn axis_requires_runtime_dispatch(axis: &AxisPattern) -> bool {

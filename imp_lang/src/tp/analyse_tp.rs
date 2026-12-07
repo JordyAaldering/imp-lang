@@ -1,11 +1,45 @@
+//! # Analyse type patterns (`ATP`)
+//!
+//! Makes pattern variables usable in function bodies. For each pattern variable in the
+//! argument types, generates an assignment in the fundef's shape prelude that computes its value
+//! from the arguments, and declares the variable. Also records `ShapeFacts`.
+//!
+//! **Runs:** after `CTP`, before `FLT`. **Input:** `ParsedAst`.
+//! **Establishes:** every pattern variable of the arguments is declared in `decs` and assigned
+//! in `shape_prelude`.
+//!
+//! ## Example
+//!
+//! ```imp
+//! fn f(i32[n] v, i32 x) -> i32[n] { ... }
+//! // shape prelude after ATP:
+//! n = @selVxA([0], @shapeA(v));
+//! ```
+//!
+//! ## Implementation
+//!
+//! `trav_farg` collects, per argument, the variables with their defining expression
+//! (`@dimA`, `@shapeA`, or one extent of `@shapeA`). `trav_fundef` then binds them in argument
+//! order. A variable seen for the first time gets an assignment. A repeated variable becomes a
+//! `ShapeEquality` fact. Return types only produce `OutputShapeConstraint` facts.
+//!
+//! ## Limitations
+//!
+//! - Variables are defined at their *first* occurrence, not their defining occurrence (see
+//!   the glossary).
+//! - Repeated occurrences are recorded as facts, but nothing checks them yet.
+//!   `ShapeFacts` are not read by any later phase.
+//! - A segment binds to the whole argument: `d = @dimA(a)` and `shp = @shapeA(a)`, even for
+//!   `[o:oshp,i:ishp]`. This is only correct when the segment is the whole pattern.
+//! - An extent variable is read at index `axis_index`, which is wrong after a segment of
+//!   variable rank (`[d:shp,n]`).
+//! - Shape variables are declared as scalar `usize` instead of `usize[d]`.
+
 use std::collections::{HashMap, HashSet};
 
 use crate::{Phase, ast::*, phase_log};
 
-pub fn analyse_tp<'ast>(
-    program: &mut Program<'ast, ParsedAst>,
-    scope: &'ast Scope<'ast, ParsedAst>,
-) {
+pub fn analyse_tp<'ast>(program: &mut Program<'ast, ParsedAst>, scope: &'ast Scope<'ast, ParsedAst>) {
     AnalyseTp::new(scope).trav_program(program);
 }
 
@@ -51,9 +85,7 @@ impl<'ast> AnalyseTp<'ast> {
 
     fn dim_at_expr(&self, arg_index: usize, axis_index: usize) -> Expr<'ast, ParsedAst> {
         let idx = self.scope.alloc_expr(Expr::Const(Const::Usize(axis_index)));
-        let idx_vec = self
-            .scope
-            .alloc_expr(Expr::Array(Array { elems: vec![idx] }));
+        let idx_vec = self.scope.alloc_expr(Expr::Array(Array { elems: vec![idx] }));
         let shp = self.scope.alloc_expr(self.shape_of_arg_expr(arg_index));
         Expr::Prf(Prf::SelVxA(idx_vec, shp))
     }
@@ -94,13 +126,10 @@ impl<'ast> AnalyseTp<'ast> {
         for (axis_index, axis) in axes.iter().enumerate() {
             match axis {
                 AxisPattern::FixedDim { .. } => {
-                    fundef
-                        .shape_facts
-                        .output_constraints
-                        .push(OutputShapeConstraint {
-                            output: ShapeTerm::RetDim { axis_index },
-                            constrained_by: Vec::new(),
-                        });
+                    fundef.shape_facts.output_constraints.push(OutputShapeConstraint {
+                        output: ShapeTerm::RetDim { axis_index },
+                        constrained_by: Vec::new(),
+                    });
                 }
                 AxisPattern::VarDim { len } => {
                     if let Some(len) = len {
@@ -110,13 +139,10 @@ impl<'ast> AnalyseTp<'ast> {
                             Vec::new()
                         };
 
-                        fundef
-                            .shape_facts
-                            .output_constraints
-                            .push(OutputShapeConstraint {
-                                output: ShapeTerm::RetDim { axis_index },
-                                constrained_by,
-                            });
+                        fundef.shape_facts.output_constraints.push(OutputShapeConstraint {
+                            output: ShapeTerm::RetDim { axis_index },
+                            constrained_by,
+                        });
                     }
                 }
                 AxisPattern::FixedShape { .. } => {}
@@ -129,13 +155,10 @@ impl<'ast> AnalyseTp<'ast> {
                             Vec::new()
                         };
 
-                        fundef
-                            .shape_facts
-                            .output_constraints
-                            .push(OutputShapeConstraint {
-                                output: ShapeTerm::RetRank { axis_index },
-                                constrained_by,
-                            });
+                        fundef.shape_facts.output_constraints.push(OutputShapeConstraint {
+                            output: ShapeTerm::RetRank { axis_index },
+                            constrained_by,
+                        });
                     }
                 }
             }
@@ -215,12 +238,7 @@ impl<'ast> Traverse<'ast> for AnalyseTp<'ast> {
                             axis_index,
                         };
                         let dim_expr = self.dim_of_arg_expr(self.arg_index);
-                        pending.push((
-                            dim.clone(),
-                            dim_term,
-                            dim_expr,
-                            Type::scalar(BaseType::Usize),
-                        ));
+                        pending.push((dim.clone(), dim_term, dim_expr, Type::scalar(BaseType::Usize)));
                     }
 
                     if let Some(shp) = shp {

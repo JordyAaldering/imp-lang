@@ -44,9 +44,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
     }
 
     fn matches(&mut self, expected: &Token) -> Option<Span> {
-        self.lexer
-            .next_if(|(token, _)| token == expected)
-            .map(|(_, span)| span)
+        self.lexer.next_if(|(token, _)| token == expected).map(|(_, span)| span)
     }
 
     fn expect(&mut self, expected: Token) -> ParseResult<Span> {
@@ -54,11 +52,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         if token == expected {
             Ok(span)
         } else {
-            Err(ParseError::UnexpectedToken(
-                format!("{:?}", expected),
-                token,
-                span,
-            ))
+            Err(ParseError::UnexpectedToken(format!("{:?}", expected), token, span))
         }
     }
 
@@ -129,11 +123,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
                 }
                 _ => {
                     let (token, span) = self.next()?;
-                    return Err(ParseError::UnexpectedToken(
-                        "top-level item".to_owned(),
-                        token,
-                        span,
-                    ));
+                    return Err(ParseError::UnexpectedToken("top-level item".to_owned(), token, span));
                 }
             }
         }
@@ -153,10 +143,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         let span_from = self.expect(Token::Fn)?;
         let (name, _) = self.parse_id()?;
 
-        let (args, _) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_farg()
-            })?;
+        let (args, _) = self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| p.parse_farg())?;
 
         self.expect(Token::Arrow)?;
 
@@ -219,8 +206,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
             Token::Identifier(lhs) => {
                 // A bit ugly, but good enough for now
                 let (err_token, err_loc) = self.peek()?.clone();
-                self.expect(Token::Assign)
-                    .map_err(|_| ParseError::ExpectedStatement(err_token, err_loc))?;
+                self.expect(Token::Assign).map_err(|_| ParseError::ExpectedStatement(err_token, err_loc))?;
 
                 let (expr, _) = self.parse_expr(None::<Bop>)?;
                 let lhs = self.alloc_avis(lhs, None);
@@ -241,10 +227,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         Ok(stmts)
     }
 
-    fn parse_expr(
-        &mut self,
-        prev_op: Option<impl Operator>,
-    ) -> ParseResult<(&'ast ExprCell<'ast, ParsedAst>, Span)> {
+    fn parse_expr(&mut self, prev_op: Option<impl Operator>) -> ParseResult<(&'ast ExprCell<'ast, ParsedAst>, Span)> {
         if let Some((Token::If, _)) = self.lexer.peek() {
             self.parse_cond()
         } else if let Some((Token::LBrace, _)) = self.lexer.peek() {
@@ -298,22 +281,14 @@ impl<'src, 'ast> Parser<'src, 'ast> {
             }
             Token::Lt => {
                 let Expr::Id(Id::Var(iv)) = &*lb.borrow() else {
-                    return Err(ParseError::UnexpectedToken(
-                        "iteration variable".to_owned(),
-                        token,
-                        span,
-                    ));
+                    return Err(ParseError::UnexpectedToken("iteration variable".to_owned(), token, span));
                 };
                 let iv = iv.clone();
                 let (ub, _) = self.parse_expr(Some(PrecedenceFloor(2)))?;
                 (None, iv, ub)
             }
             _ => {
-                return Err(ParseError::UnexpectedToken(
-                    "expected '<' or '<='".to_owned(),
-                    token,
-                    span,
-                ));
+                return Err(ParseError::UnexpectedToken("expected '<' or '<='".to_owned(), token, span));
             }
         };
 
@@ -325,10 +300,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         Ok((tensor, span_from.to(&span_to)))
     }
 
-    fn parse_binary(
-        &mut self,
-        prev_op: Option<impl Operator>,
-    ) -> ParseResult<(&'ast ExprCell<'ast, ParsedAst>, Span)> {
+    fn parse_binary(&mut self, prev_op: Option<impl Operator>) -> ParseResult<(&'ast ExprCell<'ast, ParsedAst>, Span)> {
         let (token, span_from) = self.next()?;
 
         let mut left = match token {
@@ -356,22 +328,14 @@ impl<'src, 'ast> Parser<'src, 'ast> {
 
                 let (token, rloc) = self.next()?;
                 if token != Token::RParen {
-                    return Err(ParseError::UnexpectedToken(
-                        "expected ')'".to_owned(),
-                        token,
-                        rloc,
-                    ));
+                    return Err(ParseError::UnexpectedToken("expected ')'".to_owned(), token, rloc));
                 }
 
                 expr
             }
             token => {
                 let op = (&token).try_into().map_err(|_| {
-                    ParseError::UnexpectedToken(
-                        "expected unary expression".to_owned(),
-                        token,
-                        span_from,
-                    )
+                    ParseError::UnexpectedToken("expected unary expression".to_owned(), token, span_from)
                 })?;
                 self.parse_unary(op)?
             }
@@ -416,21 +380,13 @@ impl<'src, 'ast> Parser<'src, 'ast> {
 
     fn parse_call(&mut self, id: String) -> ParseResult<&'ast ExprCell<'ast, ParsedAst>> {
         let (args, _) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_expr(None::<Bop>)
-            })?;
+            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| p.parse_expr(None::<Bop>))?;
         Ok(self.alloc_expr(Expr::Call(Call { id, args })))
     }
 
-    fn parse_prf_call(
-        &mut self,
-        id: String,
-        span: Span,
-    ) -> ParseResult<&'ast ExprCell<'ast, ParsedAst>> {
+    fn parse_prf_call(&mut self, id: String, span: Span) -> ParseResult<&'ast ExprCell<'ast, ParsedAst>> {
         let (args, _) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_expr(None::<Bop>)
-            })?;
+            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| p.parse_expr(None::<Bop>))?;
 
         use Prf::*;
         let call = match (id.as_str(), args.as_slice()) {
@@ -462,9 +418,9 @@ impl<'src, 'ast> Parser<'src, 'ast> {
             Token::Identifier(name) => name,
             Token::Prf(_) => panic!("folding with primitive functions not yet supported"),
             token => {
-                let op: Bop = (&token).try_into().map_err(|_| {
-                    ParseError::UnexpectedToken("fold function".to_owned(), token.clone(), span)
-                })?;
+                let op: Bop = (&token)
+                    .try_into()
+                    .map_err(|_| ParseError::UnexpectedToken("fold function".to_owned(), token.clone(), span))?;
                 op.symbol().to_owned()
             }
         };
@@ -489,9 +445,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         }
 
         let (args, _) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_fold_fun_arg()
-            })?;
+            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| p.parse_fold_fun_arg())?;
 
         Ok(FoldFun::Apply { id, args })
     }
@@ -522,18 +476,13 @@ impl<'src, 'ast> Parser<'src, 'ast> {
 
     fn parse_array(&mut self) -> ParseResult<(&'ast ExprCell<'ast, ParsedAst>, Span)> {
         let (elems, span) =
-            self.parse_items_enclosed(Token::LSquare, Token::RSquare, Token::Comma, |p| {
-                p.parse_expr(None::<Bop>)
-            })?;
+            self.parse_items_enclosed(Token::LSquare, Token::RSquare, Token::Comma, |p| p.parse_expr(None::<Bop>))?;
 
         let expr = self.alloc_expr(Expr::Array(Array { elems }));
         Ok((expr, span))
     }
 
-    fn parse_sel(
-        &mut self,
-        arr: &'ast ExprCell<'ast, ParsedAst>,
-    ) -> ParseResult<&'ast ExprCell<'ast, ParsedAst>> {
+    fn parse_sel(&mut self, arr: &'ast ExprCell<'ast, ParsedAst>) -> ParseResult<&'ast ExprCell<'ast, ParsedAst>> {
         self.expect(Token::LSquare)?;
         let (idx, _) = self.parse_expr(None::<Bop>)?;
         self.expect(Token::RSquare)?;
@@ -544,10 +493,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         })))
     }
 
-    fn parse_binary_operator(
-        &mut self,
-        previous: Option<impl Operator>,
-    ) -> ParseResult<Option<(Bop, Span)>> {
+    fn parse_binary_operator(&mut self, previous: Option<impl Operator>) -> ParseResult<Option<(Bop, Span)>> {
         if let Some((token, _)) = self.lexer.peek()
             && let Ok(op) = token.try_into()
         {
@@ -590,11 +536,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
             Token::F64Type => BaseType::F64,
             Token::Identifier(udf) => BaseType::Udf(udf),
             _ => {
-                return Err(ParseError::UnexpectedToken(
-                    "base type".to_owned(),
-                    token,
-                    span,
-                ));
+                return Err(ParseError::UnexpectedToken("base type".to_owned(), token, span));
             }
         };
 
@@ -618,11 +560,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
                     let min_dim = match self.next()? {
                         (Token::NatValue(gt), _) => gt,
                         (token, span) => {
-                            return Err(ParseError::UnexpectedToken(
-                                "natural number bound".to_owned(),
-                                token,
-                                span,
-                            ));
+                            return Err(ParseError::UnexpectedToken("natural number bound".to_owned(), token, span));
                         }
                     };
 
@@ -635,22 +573,14 @@ impl<'src, 'ast> Parser<'src, 'ast> {
                     let (shp, _) = self.parse_id()?;
                     let dim = if id == "_" { None } else { Some(id) };
                     let shp = if shp == "_" { None } else { Some(shp) };
-                    AxisPattern::VarShape {
-                        dim,
-                        min_dim: 0,
-                        shp,
-                    }
+                    AxisPattern::VarShape { dim, min_dim: 0, shp }
                 } else {
                     let len = if id == "_" { None } else { Some(id) };
                     AxisPattern::VarDim { len }
                 }
             }
             _ => {
-                return Err(ParseError::UnexpectedToken(
-                    "axis pattern".to_owned(),
-                    token,
-                    span,
-                ));
+                return Err(ParseError::UnexpectedToken("axis pattern".to_owned(), token, span));
             }
         };
         Ok((pattern, span))
@@ -660,11 +590,7 @@ impl<'src, 'ast> Parser<'src, 'ast> {
         let (token, span) = self.next()?;
         match token {
             Token::Identifier(id) => Ok((id, span)),
-            _ => Err(ParseError::UnexpectedToken(
-                "identifier".to_owned(),
-                token,
-                span,
-            )),
+            _ => Err(ParseError::UnexpectedToken("identifier".to_owned(), token, span)),
         }
     }
 }

@@ -1,3 +1,23 @@
+//! # Validate overloads (`VO`)
+//!
+//! Checks that all instances in a family (same name and base signature) have the same return
+//! base type. Their return shapes may differ.
+//!
+//! **Runs:** after `SSA`, before `SO`. **Input:** `UntypedAst`.
+//! **Establishes:** a family has one return base type, so `TI` can type a call from its family
+//! alone.
+//!
+//! ## Example
+//!
+//! ```imp
+//! fn f(i32 x) -> i32 { ... }
+//! fn f(i32[n] x) -> bool { ... }   // rejected: same family, different return base type
+//! ```
+//!
+//! ## Limitations
+//!
+//! - Does not check that the instances of a family are disjoint (see doc/overloading.md).
+
 use crate::{Phase, ast::*};
 
 pub fn validate_overloads<'ast>(program: &mut Program<'ast, UntypedAst>) -> Result<(), String> {

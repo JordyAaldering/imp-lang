@@ -233,10 +233,7 @@ impl<'source> Iterator for Lexer<'source> {
                 '=' => Assign,
                 // Primitive function call
                 '@' => {
-                    while self
-                        .peek_char()
-                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
+                    while self.peek_char().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
                         self.current += 1;
                         self.col += 1;
                     }
@@ -306,10 +303,7 @@ impl<'source> Iterator for Lexer<'source> {
                     }
                 }
                 c if c.is_ascii_alphabetic() || c == '_' => {
-                    while self
-                        .peek_char()
-                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
+                    while self.peek_char().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
                         self.current += 1;
                         self.col += 1;
                     }

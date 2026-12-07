@@ -1,3 +1,5 @@
+//! # Sort overloads (`SO`)
+//!
 //! Overloads are sorted by how `precisely' they are defined. For example, int[5] is more
 //! precise than int[.], which is more precise than int[*].
 //!
@@ -57,11 +59,7 @@ impl<'ast> Traverse<'ast> for SortOverloads {
                 continue;
             }
 
-            phase_log!(
-                "Sorting overloads for `{}` with signature {}",
-                name,
-                signature
-            );
+            phase_log!("Sorting overloads for `{}` with signature {}", name, signature);
             ids.sort_by(|a, b| compare(a, b, fundefs));
 
             phase_log!(
@@ -69,14 +67,7 @@ impl<'ast> Traverse<'ast> for SortOverloads {
                 name,
                 signature,
                 ids.iter()
-                    .map(|id| {
-                        fundefs[*id]
-                            .args
-                            .iter()
-                            .map(|arg| arg.ty.to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
+                    .map(|id| { fundefs[*id].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", ") })
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -106,19 +97,9 @@ fn compare<'ast>(
     ord.expect(&format!(
         "No clear ordering between `{}({})` and `{}({})`",
         fundefs[*a].name,
-        fundefs[*a]
-            .args
-            .iter()
-            .map(|arg| arg.ty.to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
+        fundefs[*a].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", "),
         fundefs[*b].name,
-        fundefs[*b]
-            .args
-            .iter()
-            .map(|arg| arg.ty.to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
+        fundefs[*b].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", "),
     ))
 }
 

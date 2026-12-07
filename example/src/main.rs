@@ -42,8 +42,7 @@ fn main() {
     let res: ImpArray<usize> = my_add_after_iota(arr1, arr2);
     println!("iota + iota = {:?}", res.data());
 
-    let overldemo_arr =
-        overload_demo_usize_usize(ImpArray::scalar(4usize), ImpArray::scalar(5usize));
+    let overldemo_arr = overload_demo_usize_usize(ImpArray::scalar(4usize), ImpArray::scalar(5usize));
     let overldemo = overldemo_arr.unwrap_scalar();
     println!("overload_demo scalar = {:?}", overldemo);
 

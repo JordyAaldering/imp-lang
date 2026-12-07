@@ -1,3 +1,24 @@
+//! # Rust FFI generation (`CGRS`)
+//!
+//! Emits the Rust side of the host interface: `extern "C"` declarations of every instance, and
+//! one safe Rust function per family. That function converts between `imp_core::ImpArray<T>`
+//! and `ImpArrayRaw`, and dispatches on the argument shapes when the family has more than one
+//! instance.
+//!
+//! **Runs:** last. **Input:** `TypedAst` with unique names (`RNF`).
+//! **Output:** a `.rs` file that the host `include!`s (see `example/src/main.rs`).
+//!
+//! ## Edge cases
+//!
+//! - A position that is scalar in every instance is exposed as `T`. Otherwise it is
+//!   `ImpArray<T>`, and a scalar instance receives `data[0]`.
+//!
+//! ## Limitations
+//!
+//! - Dispatch conditions (`build_variant_condition`) and shape checks
+//!   (`generate_shape_checks`) are stubbed out (the old implementation is commented out).
+//! - Iterates the families `HashMap`, so the output order is not deterministic.
+
 use crate::{Phase, ast::*};
 
 pub fn emit_ffi(ast: &mut Program<'_, TypedAst>) -> String {
@@ -47,8 +68,7 @@ impl<'ast> Traverse<'ast> for CompileFfi {
         for (name, overloads) in &program.overloads.families {
             for (sig, fundef_ids) in overloads {
                 self.push("\n");
-                let fundefs: Vec<&Fundef<TypedAst>> =
-                    fundef_ids.iter().map(|&id| program.fundef(id)).collect();
+                let fundefs: Vec<&Fundef<TypedAst>> = fundef_ids.iter().map(|&id| program.fundef(id)).collect();
                 if overloads.len() > 1 || fundefs.len() > 1 {
                     self.emit_family_wrapper(&name, sig, &fundefs);
                 } else {
@@ -82,23 +102,13 @@ impl CompileFfi {
         self.push("}\n");
     }
 
-    fn emit_family_wrapper(
-        &mut self,
-        base_name: &str,
-        sig: &BaseSignature,
-        fundefs: &Vec<&Fundef<'_, TypedAst>>,
-    ) {
-        let sig_str = sig
-            .base_types
-            .iter()
-            .map(BaseType::rs_str)
-            .collect::<Vec<_>>();
+    fn emit_family_wrapper(&mut self, base_name: &str, sig: &BaseSignature, fundefs: &Vec<&Fundef<'_, TypedAst>>) {
+        let sig_str = sig.base_types.iter().map(BaseType::rs_str).collect::<Vec<_>>();
 
         // Per-position: is this arg scalar for ALL variants?
         let n_args = sig.base_types.len();
-        let all_scalar_args: Vec<bool> = (0..n_args)
-            .map(|i| fundefs.iter().all(|f| f.args[i].ty.is_definitely_scalar()))
-            .collect();
+        let all_scalar_args: Vec<bool> =
+            (0..n_args).map(|i| fundefs.iter().all(|f| f.args[i].ty.is_definitely_scalar())).collect();
         let all_scalar_ret = fundefs.iter().all(|f| f.ret_type.is_definitely_scalar());
 
         let fargs = sig
@@ -122,12 +132,7 @@ impl CompileFfi {
             format!("ImpArray<{}>", first.ret_type.basetype.rs_str())
         };
 
-        self.push(&format!(
-            "fn {}_{}({}) -> {ret_ty_str} {{\n",
-            base_name,
-            sig_str.join("_"),
-            fargs
-        ));
+        self.push(&format!("fn {}_{}({}) -> {ret_ty_str} {{\n", base_name, sig_str.join("_"), fargs));
 
         for (idx, fundef) in fundefs.iter().enumerate() {
             let condition = build_variant_condition(&fundef.args, &all_scalar_args);
@@ -138,15 +143,9 @@ impl CompileFfi {
             }
 
             let branch_arg_names: Vec<String> = (0..n_args).map(|i| format!("arg{i}")).collect();
-            let marshaled = emit_marshaled_branch_args(
-                &mut self.output,
-                &fundef.args,
-                &branch_arg_names,
-                &all_scalar_args,
-                2,
-            );
-            let ret =
-                emit_family_return_expr(&fundef.name, &fundef.ret_type, &marshaled, all_scalar_ret);
+            let marshaled =
+                emit_marshaled_branch_args(&mut self.output, &fundef.args, &branch_arg_names, &all_scalar_args, 2);
+            let ret = emit_family_return_expr(&fundef.name, &fundef.ret_type, &marshaled, all_scalar_ret);
             for line in ret.lines() {
                 self.push("        ");
                 self.push(line);
@@ -155,10 +154,7 @@ impl CompileFfi {
         }
 
         self.push("    } else {\n");
-        self.push(&format!(
-            "        panic!(\"runtime overload dispatch failed: {}\");\n",
-            base_name
-        ));
+        self.push(&format!("        panic!(\"runtime overload dispatch failed: {}\");\n", base_name));
         self.push("    }\n");
         self.push("}\n");
     }
@@ -169,10 +165,7 @@ impl CompileFfi {
 // ---------------------------------------------------------------------------
 
 fn join_args(args: &[Farg], map_ty: fn(&Type) -> String) -> String {
-    args.iter()
-        .map(|arg| format!("{}: {}", arg.id, map_ty(&arg.ty)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    args.iter().map(|arg| format!("{}: {}", arg.id, map_ty(&arg.ty))).collect::<Vec<_>>().join(", ")
 }
 
 /// Rust type used in wrapper signatures: arrays -> `ImpArray<T>`, scalars -> `T`.
@@ -190,10 +183,7 @@ fn emit_marshaled_call_args(out: &mut String, args: &[Farg]) -> Vec<String> {
     let mut call_args = Vec::with_capacity(args.len());
     for arg in args {
         if arg.ty.is_maybe_array() {
-            out.push_str(&format!(
-                "    let {}_raw = {}.into_raw();\n",
-                arg.id, arg.id
-            ));
+            out.push_str(&format!("    let {}_raw = {}.into_raw();\n", arg.id, arg.id));
             call_args.push(format!("{}_raw", arg.id));
         } else {
             call_args.push(arg.id.clone());
@@ -217,24 +207,16 @@ fn emit_marshaled_branch_args(
 ) -> Vec<String> {
     let pad = "    ".repeat(indent);
     let mut call_args = Vec::with_capacity(args.len());
-    for ((arg, branch_name), &exposed_as_scalar) in args
-        .iter()
-        .zip(branch_names.iter())
-        .zip(all_scalar_args.iter())
-    {
+    for ((arg, branch_name), &exposed_as_scalar) in args.iter().zip(branch_names.iter()).zip(all_scalar_args.iter()) {
         if arg.ty.is_maybe_array() {
-            out.push_str(&format!(
-                "{pad}let {branch_name}_raw = {branch_name}.into_raw();\n"
-            ));
+            out.push_str(&format!("{pad}let {branch_name}_raw = {branch_name}.into_raw();\n"));
             call_args.push(format!("{branch_name}_raw"));
         } else if exposed_as_scalar {
             // wrapper takes T, variant expects scalar -> pass through
             call_args.push(branch_name.clone());
         } else {
             // wrapper takes ImpArray<T>, variant expects scalar -> extract element
-            out.push_str(&format!(
-                "{pad}let {branch_name}_val = {branch_name}.unwrap_scalar();\n"
-            ));
+            out.push_str(&format!("{pad}let {branch_name}_val = {branch_name}.unwrap_scalar();\n"));
             call_args.push(format!("{branch_name}_val"));
         }
     }
@@ -258,12 +240,7 @@ fn emit_return_expr(symbol_name: &str, ret_type: &Type, call_args: &[String]) ->
 /// Return expression for one variant inside a family wrapper.
 ///
 /// `all_scalar_ret` = the family wrapper's declared return type is `T`.
-fn emit_family_return_expr(
-    symbol_name: &str,
-    ret_type: &Type,
-    call_args: &[String],
-    all_scalar_ret: bool,
-) -> String {
+fn emit_family_return_expr(symbol_name: &str, ret_type: &Type, call_args: &[String], all_scalar_ret: bool) -> String {
     if all_scalar_ret {
         format!("unsafe {{ IMP_{}({}) }}", symbol_name, call_args.join(", "))
     } else if ret_type.is_maybe_array() {
@@ -276,9 +253,7 @@ fn emit_family_return_expr(
     } else {
         // variant returns scalar but wrapper return type is ImpArray<T>
         let args = call_args.join(", ");
-        format!(
-            "let __res_val = unsafe {{ IMP_{symbol_name}({args}) }};\nImpArray::scalar(__res_val)"
-        )
+        format!("let __res_val = unsafe {{ IMP_{symbol_name}({args}) }};\nImpArray::scalar(__res_val)")
     }
 }
 

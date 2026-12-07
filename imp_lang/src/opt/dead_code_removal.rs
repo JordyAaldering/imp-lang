@@ -1,3 +1,25 @@
+//! # Dead code removal (`DCR`)
+//!
+//! Removes assignments whose variable is never used, in function bodies, nested bodies, and the
+//! shape prelude.
+//!
+//! **Runs:** after `CF`, before `RNF`. **Input:** `TypedAst` (flat, SSA).
+//! **Establishes:** every remaining assignment is used by the return value or by a `Printf`.
+//!
+//! ## Implementation
+//!
+//! Walks each body backwards, starting from its return operand. An assignment is kept, and its
+//! operands marked used, only if its variable was already marked. `Printf` statements are always
+//! kept. The shape prelude is processed after the body, because the body uses its variables.
+//! Variables are identified by `VarInfo` address.
+//!
+//! ## Limitations
+//!
+//! - Possible bug: `trav_tensor` restores the outer `used` set after visiting the body, which
+//!   discards uses of outer variables inside the comprehension. An assignment used only inside
+//!   a comprehension may then be removed.
+//! - Unused variables stay in `Fundef::decs`.
+
 use std::{collections::HashSet, mem};
 
 use crate::{Phase, ast::*};
@@ -12,9 +34,7 @@ struct DeadCodeRemoval {
 
 impl DeadCodeRemoval {
     fn new() -> Self {
-        Self {
-            used: HashSet::new(),
-        }
+        Self { used: HashSet::new() }
     }
 
     fn ptr<'ast>(var: &VarInfo<'ast, TypedAst>) -> *const () {

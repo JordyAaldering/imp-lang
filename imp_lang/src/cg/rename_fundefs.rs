@@ -1,3 +1,12 @@
+//! # Rename fundefs (`RNF`)
+//!
+//! C has no overloading, so every instance gets a unique name by appending its mangled argument
+//! types: `foo(u32[n] x)` becomes `foo__u32_n`. See the doc on `RenameFundefs` below for the
+//! scheme.
+//!
+//! **Runs:** after `DCR`, before code generation. **Input:** `TypedAst`.
+//! **Establishes:** fundef names are unique (asserted in debug builds).
+
 use std::collections::HashSet;
 
 use crate::{Phase, ast::*};
@@ -93,11 +102,7 @@ impl<'ast> Traverse<'ast> for RenameFundefs {
         fundef.name.push_str("__");
         fundef.name.push_str(&arg_suffix);
 
-        debug_assert!(
-            self.used_names.insert(fundef.name.clone()),
-            "Name collision: {}",
-            fundef.name
-        );
+        debug_assert!(self.used_names.insert(fundef.name.clone()), "Name collision: {}", fundef.name);
     }
 
     fn trav_farg(&mut self, arg: &mut Farg) -> Self::DeclOut {
@@ -111,10 +116,7 @@ pub fn mangle_type(ty: &Type) -> String {
 
 fn mangle_shape(ty: &Type) -> String {
     if let Some(axes) = ty.type_pattern() {
-        axes.iter()
-            .map(mangle_axis)
-            .collect::<Vec<String>>()
-            .join("_")
+        axes.iter().map(mangle_axis).collect::<Vec<String>>().join("_")
     } else {
         "0".to_string()
     }

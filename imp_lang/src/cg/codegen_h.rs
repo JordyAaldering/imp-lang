@@ -1,3 +1,11 @@
+//! # C header generation (`CGH`)
+//!
+//! Emits the C header: the `ImpArrayRaw` struct and a prototype for every function.
+//! `ImpArrayRaw` is the representation shared by C and the host: element count, rank, shape
+//! pointer, and data pointer.
+//!
+//! **Runs:** after `RNF`. **Input:** `TypedAst`. **Output:** the header as a `String`.
+
 use crate::{Phase, ast::*};
 
 const HEADER: &str = r#"#pragma once
@@ -43,17 +51,9 @@ impl<'ast> Traverse<'ast> for CompileHeader {
     }
 
     fn trav_fundef(&mut self, fundef: &mut Fundef<'ast, TypedAst>) {
-        let args: Vec<String> = fundef
-            .args
-            .iter()
-            .map(|arg| format!("{} {}", &arg.ty.c_str(), arg.id))
-            .collect();
+        let args: Vec<String> = fundef.args.iter().map(|arg| format!("{} {}", &arg.ty.c_str(), arg.id)).collect();
 
-        self.output.push_str(&format!(
-            "{} IMP_{}({});\n",
-            fundef.ret_type.c_str(),
-            fundef.name,
-            args.join(", "),
-        ));
+        self.output
+            .push_str(&format!("{} IMP_{}({});\n", fundef.ret_type.c_str(), fundef.name, args.join(", "),));
     }
 }

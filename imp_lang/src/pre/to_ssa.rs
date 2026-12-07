@@ -1,3 +1,41 @@
+//! # Convert to SSA (`SSA`)
+//!
+//! Gives every assignment a fresh, unique variable (`ssa1`, `ssa2`, ...), and links each use to
+//! its definition. This also converts the program from `ParsedAst` to `UntypedAst`, so names
+//! become `&VarInfo` links and operands become `Id`s.
+//!
+//! **Runs:** after `FLT`, before `VO`. **Input:** a flattened `ParsedAst`.
+//! **Output:** `UntypedAst` in a new scope.
+//! **Establishes:** single assignment. Each `VarInfo::ssa` points to its defining expression.
+//!
+//! ## Example
+//!
+//! ```imp
+//! y = add(x, x);  y = add(y, x);  y        // before
+//! ssa1 = add(x, x);  ssa2 = add(ssa1, x);  ssa2   // after
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - Reassignment is allowed in the source. A later use refers to the most recent definition.
+//! - Nested bodies get their own environment, so definitions inside a comprehension or branch
+//!   are not visible after it.
+//! - Arguments stay `Id::Arg(i)`.
+//! - A nested (non-flat) operand panics: `FLT` must have run.
+//!
+//! ## Implementation
+//!
+//! Not a `Traverse` implementation, because it changes the invariant. It is a hand-written walk
+//! with a stack of name environments (`env_stack`). Because there are no loops, only nested
+//! regions, no phi nodes are needed. Fundefs are re-allocated in a new arena while iterating
+//! the families map.
+//!
+//! ## Limitations
+//!
+//! - Pattern-variable names (`n`, `d`) are renamed like any other variable, so they disappear
+//!   from the output.
+//! - The new arena order follows `HashMap` iteration, so it is not deterministic.
+
 use std::{cell::RefCell, collections::HashMap, mem};
 
 use crate::{PhaseId, ast::*};
@@ -67,10 +105,7 @@ impl<'ast> ToSsa<'ast> {
         self.scope.alloc_expr(expr)
     }
 
-    fn unwrap_id_operand(
-        &mut self,
-        operand: &'ast ExprCell<'ast, ParsedAst>,
-    ) -> Id<'ast, UntypedAst> {
+    fn unwrap_id_operand(&mut self, operand: &'ast ExprCell<'ast, ParsedAst>) -> Id<'ast, UntypedAst> {
         match &*operand.borrow() {
             Expr::Id(id) => self.trav_id(id.clone()),
             _ => panic!("to_ssa expected flattened Expr::Id operand"),
@@ -210,11 +245,7 @@ impl<'ast> ToSsa<'ast> {
     }
 
     fn trav_call(&mut self, call: Call<'ast, ParsedAst>) -> Call<'ast, UntypedAst> {
-        let args = call
-            .args
-            .into_iter()
-            .map(|arg| self.unwrap_id_operand(arg))
-            .collect();
+        let args = call.args.into_iter().map(|arg| self.unwrap_id_operand(arg)).collect();
         Call { id: call.id, args }
     }
 
@@ -265,9 +296,7 @@ impl<'ast> ToSsa<'ast> {
                     .into_iter()
                     .map(|arg| match arg {
                         FoldFunArg::Placeholder => FoldFunArg::Placeholder,
-                        FoldFunArg::Bound(bound) => {
-                            FoldFunArg::Bound(self.unwrap_id_operand(bound))
-                        }
+                        FoldFunArg::Bound(bound) => FoldFunArg::Bound(self.unwrap_id_operand(bound)),
                     })
                     .collect();
                 FoldFun::Apply { id, args }
@@ -284,20 +313,14 @@ impl<'ast> ToSsa<'ast> {
     }
 
     fn trav_array(&mut self, array: Array<'ast, ParsedAst>) -> Array<'ast, UntypedAst> {
-        let elems = array
-            .elems
-            .into_iter()
-            .map(|value| self.unwrap_id_operand(value))
-            .collect();
+        let elems = array.elems.into_iter().map(|value| self.unwrap_id_operand(value)).collect();
         Array { elems }
     }
 
     fn trav_id(&mut self, id: Id<'ast, ParsedAst>) -> Id<'ast, UntypedAst> {
         match id {
             Id::Arg(i) => Id::Arg(i),
-            Id::Var(v) => self
-                .lookup_env(&v)
-                .unwrap_or_else(|| panic!("could not resolve id {v}")),
+            Id::Var(v) => self.lookup_env(&v).unwrap_or_else(|| panic!("could not resolve id {v}")),
         }
     }
 }

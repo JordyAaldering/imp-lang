@@ -24,9 +24,7 @@ pub enum BaseType {
 
 impl Default for Type {
     fn default() -> Self {
-        unreachable!(
-            "Type::default() only exists as a placeholder for traversals; it should never be called"
-        )
+        unreachable!("Type::default() only exists as a placeholder for traversals; it should never be called")
     }
 }
 

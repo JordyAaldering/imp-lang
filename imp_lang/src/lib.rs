@@ -34,11 +34,7 @@ macro_rules! breakpoint_str {
     };
 }
 
-pub fn compile(
-    breakpoint: Option<Phase>,
-    infile: &PathBuf,
-    outdir: Option<&PathBuf>,
-) -> Option<PathBuf> {
+pub fn compile(breakpoint: Option<Phase>, infile: &PathBuf, outdir: Option<&PathBuf>) -> Option<PathBuf> {
     let src = fs::read_to_string(&infile).unwrap();
     breakpoint_str!(breakpoint, Phase::RD, src);
 

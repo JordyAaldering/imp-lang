@@ -128,12 +128,7 @@ impl AxisPattern {
 
 impl fmt::Display for TypePattern {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0
-            .iter()
-            .map(|axis| axis.to_string())
-            .collect::<Vec<_>>()
-            .join(",")
-            .fmt(f)
+        self.0.iter().map(|axis| axis.to_string()).collect::<Vec<_>>().join(",").fmt(f)
     }
 }
 
@@ -147,12 +142,7 @@ impl fmt::Display for AxisPattern {
             }
             Self::VarShape { dim, min_dim, shp } => {
                 if *min_dim == 0 {
-                    write!(
-                        f,
-                        "{}:{}",
-                        dim.clone().unwrap_or("_".to_string()),
-                        shp.clone().unwrap_or("_".to_string())
-                    )
+                    write!(f, "{}:{}", dim.clone().unwrap_or("_".to_string()), shp.clone().unwrap_or("_".to_string()))
                 } else {
                     write!(
                         f,

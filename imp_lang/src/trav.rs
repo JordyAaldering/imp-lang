@@ -95,10 +95,7 @@ pub trait Traverse<'ast> {
         out
     }
 
-    fn trav_expr_value(
-        &mut self,
-        expr: Expr<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_expr_value(&mut self, expr: Expr<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         match expr {
             Expr::Cond(n) => self.trav_cond_expr(n),
             Expr::Call(n) => self.trav_call_expr(n),
@@ -111,10 +108,7 @@ pub trait Traverse<'ast> {
         }
     }
 
-    fn trav_cond_expr(
-        &mut self,
-        mut cond: Cond<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_cond_expr(&mut self, mut cond: Cond<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_cond(&mut cond);
         (Expr::Cond(cond), out)
     }
@@ -128,10 +122,7 @@ pub trait Traverse<'ast> {
         Default::default()
     }
 
-    fn trav_call_expr(
-        &mut self,
-        mut call: Call<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_call_expr(&mut self, mut call: Call<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_call(&mut call);
         (Expr::Call(call), out)
     }
@@ -144,10 +135,7 @@ pub trait Traverse<'ast> {
         Default::default()
     }
 
-    fn trav_prf_expr(
-        &mut self,
-        mut prf: Prf<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_prf_expr(&mut self, mut prf: Prf<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_prf(&mut prf);
         (Expr::Prf(prf), out)
     }
@@ -160,10 +148,7 @@ pub trait Traverse<'ast> {
         Default::default()
     }
 
-    fn trav_tensor_expr(
-        &mut self,
-        mut tensor: Tensor<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_tensor_expr(&mut self, mut tensor: Tensor<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_tensor(&mut tensor);
         (Expr::Tensor(tensor), out)
     }
@@ -179,10 +164,7 @@ pub trait Traverse<'ast> {
         Default::default()
     }
 
-    fn trav_fold_expr(
-        &mut self,
-        mut fold: Fold<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_fold_expr(&mut self, mut fold: Fold<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_fold(&mut fold);
         (Expr::Fold(fold), out)
     }
@@ -206,10 +188,7 @@ pub trait Traverse<'ast> {
         Default::default()
     }
 
-    fn trav_array_expr(
-        &mut self,
-        mut array: Array<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_array_expr(&mut self, mut array: Array<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_array(&mut array);
         (Expr::Array(array), out)
     }
@@ -222,10 +201,7 @@ pub trait Traverse<'ast> {
         Default::default()
     }
 
-    fn trav_id_expr(
-        &mut self,
-        mut id: Id<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_id_expr(&mut self, mut id: Id<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         let out = self.trav_id(&mut id);
         (Expr::Id(id), out)
     }

@@ -1,3 +1,35 @@
+//! # Flatten (`FLT`)
+//!
+//! Rewrites nested expressions so that every operand is an identifier. Each nested expression
+//! is assigned to a fresh variable (`flt1`, `flt2`, ...) just before the statement that uses it.
+//!
+//! **Runs:** after `ATP`, before `SSA`. **Input:** `ParsedAst`.
+//! **Establishes:** all operands are `Expr::Id`. The type stays `ParsedAst`, so this is a
+//! convention until `SSA` turns it into a type-level guarantee.
+//!
+//! ## Example
+//!
+//! ```imp
+//! y = x + x + x;                 // before
+//! flt6 = add(x, x);              // after
+//! flt7 = add(flt6, x);
+//! y = flt7;
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - Nested bodies (comprehensions, folds, conditionals) are flattened inside their own body,
+//!   so new assignments stay in the scope where they are evaluated.
+//! - The shape prelude is flattened too.
+//! - The top-level expression of an assignment is also moved to a fresh variable, which leaves
+//!   copies such as `y = flt7`. Nothing removes them yet.
+//!
+//! ## Implementation
+//!
+//! `trav_expr_value` replaces every non-`Id` expression with an `Id` of a fresh variable, after
+//! flattening its children. The new assignments collect in `new_assigns`, and `trav_body`
+//! inserts them before the statement (or return expression) that produced them.
+
 use std::mem;
 
 use crate::{Phase, PhaseId, ast::*, phase_log};
@@ -72,30 +104,19 @@ impl<'ast> Traverse<'ast> for Flatten<'ast> {
         let mut stmts = Vec::new();
         for mut stmt in body.stmts.drain(..) {
             self.trav_stmt(&mut stmt);
-            stmts.extend(
-                mem::take(&mut self.new_assigns)
-                    .into_iter()
-                    .map(Stmt::Assign),
-            );
+            stmts.extend(mem::take(&mut self.new_assigns).into_iter().map(Stmt::Assign));
             stmts.push(stmt);
         }
 
         self.trav_expr(&mut body.ret);
-        stmts.extend(
-            mem::take(&mut self.new_assigns)
-                .into_iter()
-                .map(Stmt::Assign),
-        );
+        stmts.extend(mem::take(&mut self.new_assigns).into_iter().map(Stmt::Assign));
 
         body.stmts = stmts;
 
         self.new_assigns = old_assigns;
     }
 
-    fn trav_expr_value(
-        &mut self,
-        expr: Expr<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_expr_value(&mut self, expr: Expr<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         if let Expr::Id(_) = expr {
             (expr, ())
         } else {

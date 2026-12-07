@@ -1,3 +1,29 @@
+//! # Constant folding (`CF`)
+//!
+//! Replaces arithmetic primitive functions whose arguments are both known constants with their
+//! result.
+//!
+//! **Runs:** after `DR`, before `DCR`. **Input:** `TypedAst` (flat, SSA).
+//!
+//! ## Example
+//!
+//! ```imp
+//! a = 1u32;  b = 2u32;  c = @addSxS(a, b);   // before
+//! a = 1u32;  b = 2u32;  c = 3u32;            // after (DCR removes a and b if unused)
+//! ```
+//!
+//! ## Implementation
+//!
+//! Single forward pass. `trav_assign` records variables bound to a constant in `known`, keyed
+//! by the `VarInfo` address. `trav_prf_expr` replaces a foldable `Prf` with an `Expr::Const`.
+//!
+//! ## Limitations
+//!
+//! - Only `u32`, and only `add`, `sub`, `mul`, `div`. No other base types, comparisons,
+//!   arrays, or calls.
+//! - `add`, `sub` and `mul` can overflow (a panic in debug builds) instead of following the
+//!   target's semantics.
+
 use std::collections::HashMap;
 
 use crate::{Phase, ast::*};
@@ -12,9 +38,7 @@ pub struct ConstantFold {
 
 impl ConstantFold {
     pub fn new() -> Self {
-        Self {
-            known: HashMap::new(),
-        }
+        Self { known: HashMap::new() }
     }
 
     fn ptr<'ast>(var: &VarInfo<'ast, TypedAst>) -> *const () {
@@ -51,10 +75,7 @@ impl<'ast> Traverse<'ast> for ConstantFold {
         }
     }
 
-    fn trav_prf_expr(
-        &mut self,
-        prf: Prf<'ast, Self::Ast>,
-    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_prf_expr(&mut self, prf: Prf<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         use Prf::*;
         match &prf {
             AddSxS(l, r) => {

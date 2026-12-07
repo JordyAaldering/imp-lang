@@ -30,11 +30,7 @@ where
     ///
     /// The length of the data must match the product of the shape dimensions.
     pub fn new(shp: Vec<usize>, data: Vec<T>) -> Self {
-        debug_assert_eq!(
-            shp.iter().product::<usize>(),
-            data.len(),
-            "Shape and data length mismatch"
-        );
+        debug_assert_eq!(shp.iter().product::<usize>(), data.len(), "Shape and data length mismatch");
         Self { shp, data }
     }
 
@@ -43,10 +39,7 @@ where
     /// The length of the data must match the specified length.
     pub fn vector(len: usize, data: Vec<T>) -> Self {
         debug_assert_eq!(len, data.len(), "Length and data length mismatch");
-        Self {
-            shp: vec![len],
-            data,
-        }
+        Self { shp: vec![len], data }
     }
 
     /// Create a scalar (0-dimensional array) from the given value.

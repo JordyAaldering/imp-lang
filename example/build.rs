@@ -9,10 +9,7 @@ fn main() {
     let cpath = imp_lang::compile(None, &infile.into(), Some(&outdir)).unwrap();
     let opath = cpath.file_stem().unwrap().to_str().unwrap();
 
-    cc::Build::new()
-        .file(&cpath)
-        .include(&outdir)
-        .compile(opath);
+    cc::Build::new().file(&cpath).include(&outdir).compile(opath);
 
     println!("cargo:rerun-if-changed={infile}");
 }
