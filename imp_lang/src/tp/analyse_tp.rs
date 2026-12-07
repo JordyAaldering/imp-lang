@@ -1,8 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{ast::*, Phase, phase_log};
+use crate::{Phase, ast::*, phase_log};
 
-pub fn analyse_tp<'ast>(program: &mut Program<'ast, ParsedAst>, scope: &'ast Scope<'ast, ParsedAst>) {
+pub fn analyse_tp<'ast>(
+    program: &mut Program<'ast, ParsedAst>,
+    scope: &'ast Scope<'ast, ParsedAst>,
+) {
     AnalyseTp::new(scope).trav_program(program);
 }
 
@@ -25,7 +28,12 @@ impl<'ast> AnalyseTp<'ast> {
         }
     }
 
-    fn alloc_avis(&self, fundef: &mut Fundef<'ast, ParsedAst>, name: String, ty: Option<Type>) -> &'ast VarInfo<'ast, ParsedAst> {
+    fn alloc_avis(
+        &self,
+        fundef: &mut Fundef<'ast, ParsedAst>,
+        name: String,
+        ty: Option<Type>,
+    ) -> &'ast VarInfo<'ast, ParsedAst> {
         let var = self.scope.alloc_avis(name, ty, ());
         fundef.decs.push(var);
         var
@@ -43,7 +51,9 @@ impl<'ast> AnalyseTp<'ast> {
 
     fn dim_at_expr(&self, arg_index: usize, axis_index: usize) -> Expr<'ast, ParsedAst> {
         let idx = self.scope.alloc_expr(Expr::Const(Const::Usize(axis_index)));
-        let idx_vec = self.scope.alloc_expr(Expr::Array(Array { elems: vec![idx] }));
+        let idx_vec = self
+            .scope
+            .alloc_expr(Expr::Array(Array { elems: vec![idx] }));
         let shp = self.scope.alloc_expr(self.shape_of_arg_expr(arg_index));
         Expr::Prf(Prf::SelVxA(idx_vec, shp))
     }
@@ -84,10 +94,13 @@ impl<'ast> AnalyseTp<'ast> {
         for (axis_index, axis) in axes.iter().enumerate() {
             match axis {
                 AxisPattern::FixedDim { .. } => {
-                    fundef.shape_facts.output_constraints.push(OutputShapeConstraint {
-                        output: ShapeTerm::RetDim { axis_index },
-                        constrained_by: Vec::new(),
-                    });
+                    fundef
+                        .shape_facts
+                        .output_constraints
+                        .push(OutputShapeConstraint {
+                            output: ShapeTerm::RetDim { axis_index },
+                            constrained_by: Vec::new(),
+                        });
                 }
                 AxisPattern::VarDim { len } => {
                     if let Some(len) = len {
@@ -97,10 +110,13 @@ impl<'ast> AnalyseTp<'ast> {
                             Vec::new()
                         };
 
-                        fundef.shape_facts.output_constraints.push(OutputShapeConstraint {
-                            output: ShapeTerm::RetDim { axis_index },
-                            constrained_by,
-                        });
+                        fundef
+                            .shape_facts
+                            .output_constraints
+                            .push(OutputShapeConstraint {
+                                output: ShapeTerm::RetDim { axis_index },
+                                constrained_by,
+                            });
                     }
                 }
                 AxisPattern::FixedShape { .. } => {}
@@ -113,10 +129,13 @@ impl<'ast> AnalyseTp<'ast> {
                             Vec::new()
                         };
 
-                        fundef.shape_facts.output_constraints.push(OutputShapeConstraint {
-                            output: ShapeTerm::RetRank { axis_index },
-                            constrained_by,
-                        });
+                        fundef
+                            .shape_facts
+                            .output_constraints
+                            .push(OutputShapeConstraint {
+                                output: ShapeTerm::RetRank { axis_index },
+                                constrained_by,
+                            });
                     }
                 }
             }
@@ -131,15 +150,13 @@ struct PendingTerms<'ast>(Vec<(String, ShapeTerm, Expr<'ast, ParsedAst>, Type)>)
 
 impl<'ast> FromIterator<PendingTerms<'ast>> for PendingTerms<'ast> {
     fn from_iter<T: IntoIterator<Item = PendingTerms<'ast>>>(iter: T) -> Self {
-        let terms: Vec<_> = iter.into_iter()
-            .flat_map(|x| x.0)
-            .collect();
+        let terms: Vec<_> = iter.into_iter().flat_map(|x| x.0).collect();
         Self(terms)
     }
 }
 
 impl<'ast> Traverse<'ast> for AnalyseTp<'ast> {
-	const PHASE: Phase = Phase::ATP;
+    const PHASE: Phase = Phase::ATP;
 
     type Ast = ParsedAst;
 

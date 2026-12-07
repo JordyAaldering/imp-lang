@@ -1,20 +1,20 @@
-mod phase_id;
-mod phase;
 mod ast;
-mod trav;
-mod show;
-mod scp;
-mod tp;
-mod pre;
-mod tc;
-mod opt;
 mod cg;
+mod opt;
+mod phase;
+mod phase_id;
+mod pre;
+mod scp;
+mod show;
+mod tc;
+mod tp;
+mod trav;
 
 use std::{fs, path::PathBuf};
 
+pub use phase::Phase;
 use phase::phase_log;
 use phase_id::PhaseId;
-pub use phase::Phase;
 
 macro_rules! breakpoint {
     ($breakpoint:ident, $phase:expr, $ast:ident) => {
@@ -34,7 +34,11 @@ macro_rules! breakpoint_str {
     };
 }
 
-pub fn compile(breakpoint: Option<Phase>, infile: &PathBuf, outdir: Option<&PathBuf>) -> Option<PathBuf> {
+pub fn compile(
+    breakpoint: Option<Phase>,
+    infile: &PathBuf,
+    outdir: Option<&PathBuf>,
+) -> Option<PathBuf> {
     let src = fs::read_to_string(&infile).unwrap();
     breakpoint_str!(breakpoint, Phase::RD, src);
 

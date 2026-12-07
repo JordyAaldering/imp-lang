@@ -42,7 +42,7 @@ where
     /// same argument base types are required to have the same return base type.
     /// This second HashMap contains for each unique base signature combination a list
     /// of all fundefs that have that base signature, which may differ in argument shapes.
-    pub families: HashMap<String, HashMap<BaseSignature, Vec<FundefId<'ast, Ast>>>>
+    pub families: HashMap<String, HashMap<BaseSignature, Vec<FundefId<'ast, Ast>>>>,
 }
 
 impl<'ast, Ast: Invariant> Program<'ast, Ast> {
@@ -56,29 +56,27 @@ impl<'ast, Ast: Invariant> Program<'ast, Ast> {
 }
 
 impl<'ast, Ast: Invariant> OverloadFamilies<'ast, Ast> {
-    pub fn flatten(&self) -> impl Iterator<Item = (&String, &BaseSignature, &Vec<FundefId<'ast, Ast>>)> {
-        self.families
-            .iter()
-            .flat_map(|(name, family)| {
-                debug_assert!(!family.is_empty());
-                family.iter()
-                    .map(move |(signature, overloads)| {
-                        debug_assert!(!overloads.is_empty());
-                        (name, signature, overloads)
-                    })
+    pub fn flatten(
+        &self,
+    ) -> impl Iterator<Item = (&String, &BaseSignature, &Vec<FundefId<'ast, Ast>>)> {
+        self.families.iter().flat_map(|(name, family)| {
+            debug_assert!(!family.is_empty());
+            family.iter().map(move |(signature, overloads)| {
+                debug_assert!(!overloads.is_empty());
+                (name, signature, overloads)
             })
+        })
     }
 
-    pub fn flatten_mut(&mut self) -> impl Iterator<Item = (&String, &BaseSignature, &mut Vec<FundefId<'ast, Ast>>)> {
-        self.families
-            .iter_mut()
-            .flat_map(|(name, family)| {
-                debug_assert!(!family.is_empty());
-                family.iter_mut()
-                    .map(move |(signature, overloads)| {
-                        debug_assert!(!overloads.is_empty());
-                        (name, signature, overloads)
-                    })
+    pub fn flatten_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (&String, &BaseSignature, &mut Vec<FundefId<'ast, Ast>>)> {
+        self.families.iter_mut().flat_map(|(name, family)| {
+            debug_assert!(!family.is_empty());
+            family.iter_mut().map(move |(signature, overloads)| {
+                debug_assert!(!overloads.is_empty());
+                (name, signature, overloads)
             })
+        })
     }
 }

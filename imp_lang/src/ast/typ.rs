@@ -24,29 +24,39 @@ pub enum BaseType {
 
 impl Default for Type {
     fn default() -> Self {
-        unreachable!("Type::default() only exists as a placeholder for traversals; it should never be called")
+        unreachable!(
+            "Type::default() only exists as a placeholder for traversals; it should never be called"
+        )
     }
 }
 
 impl Type {
     pub fn new(basetype: BaseType, axes: Vec<AxisPattern>) -> Self {
-        Self { basetype, shape: TypePattern(axes) }
+        Self {
+            basetype,
+            shape: TypePattern(axes),
+        }
     }
 
     pub fn new_aud(basetype: BaseType) -> Self {
-        Self { basetype, shape: TypePattern::aud() }
+        Self {
+            basetype,
+            shape: TypePattern::aud(),
+        }
     }
 
     pub const fn scalar(basetype: BaseType) -> Self {
-        Self { basetype, shape: TypePattern::scalar() }
+        Self {
+            basetype,
+            shape: TypePattern::scalar(),
+        }
     }
 
     pub fn get_vector(&self) -> Option<&AxisPattern> {
         match &self.shape.0[..] {
-            [AxisPattern::FixedDim { .. }] |
-            [AxisPattern::VarDim { .. }] |
-            [AxisPattern::FixedShape { dim: 1, .. }] =>
-                Some(&self.shape.0[0]),
+            [AxisPattern::FixedDim { .. }]
+            | [AxisPattern::VarDim { .. }]
+            | [AxisPattern::FixedShape { dim: 1, .. }] => Some(&self.shape.0[0]),
             _ => None,
         }
     }

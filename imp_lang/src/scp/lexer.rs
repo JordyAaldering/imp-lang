@@ -28,12 +28,21 @@ pub enum Token {
     // Keywords
     Fn,
     Fold,
-    If, Else,
+    If,
+    Else,
     Printf,
     // Operators
-    Add, Sub, Mul, Div,
-    Lt, Le, Gt, Ge,
-    Eq, Ne, Not,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    Not,
     // Literals
     BoolValue(bool),
     NatValue(usize),
@@ -69,7 +78,12 @@ pub struct Lexer<'src> {
 
 impl<'src> Lexer<'src> {
     pub fn new(source: &'src str) -> Self {
-        Self { src: source, current: 0, line: 1, col: 1 }
+        Self {
+            src: source,
+            current: 0,
+            line: 1,
+            col: 1,
+        }
     }
 
     /// Get the next character without consuming it.
@@ -124,7 +138,7 @@ impl<'src> Lexer<'src> {
                 ' ' | '\t' | '\r' => {
                     self.current += 1;
                     self.col += 1;
-                },
+                }
                 // Single-line comment
                 '/' if self.peek_next_char() == Some('/') => {
                     self.current += 2;
@@ -133,7 +147,7 @@ impl<'src> Lexer<'src> {
                         self.current += 1;
                         self.col += 1;
                     }
-                },
+                }
                 // Newline
                 '\n' => {
                     self.current += 1;
@@ -219,14 +233,17 @@ impl<'source> Iterator for Lexer<'source> {
                 '=' => Assign,
                 // Primitive function call
                 '@' => {
-                    while self.peek_char().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    while self
+                        .peek_char()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
                         self.current += 1;
                         self.col += 1;
                     }
 
                     let end_idx = self.current;
                     Prf(self.src[start_idx + 1..end_idx].to_string())
-                },
+                }
                 // Literals
                 c if c.is_ascii_digit() => {
                     while self.peek_char().is_some_and(|c| c.is_ascii_digit()) {
@@ -289,7 +306,10 @@ impl<'source> Iterator for Lexer<'source> {
                     }
                 }
                 c if c.is_ascii_alphabetic() || c == '_' => {
-                    while self.peek_char().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    while self
+                        .peek_char()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
                         self.current += 1;
                         self.col += 1;
                     }

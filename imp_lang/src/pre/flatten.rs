@@ -1,6 +1,6 @@
 use std::mem;
 
-use crate::{ast::*, PhaseId, Phase, phase_log};
+use crate::{Phase, PhaseId, ast::*, phase_log};
 
 pub fn flatten<'ast>(program: &mut Program<'ast, ParsedAst>, scope: &'ast Scope<'ast, ParsedAst>) {
     Flatten::new(scope).trav_program(program);
@@ -39,7 +39,7 @@ impl<'ast> Flatten<'ast> {
 }
 
 impl<'ast> Traverse<'ast> for Flatten<'ast> {
-	const PHASE: Phase = Phase::FLT;
+    const PHASE: Phase = Phase::FLT;
 
     type Ast = ParsedAst;
 
@@ -72,19 +72,30 @@ impl<'ast> Traverse<'ast> for Flatten<'ast> {
         let mut stmts = Vec::new();
         for mut stmt in body.stmts.drain(..) {
             self.trav_stmt(&mut stmt);
-            stmts.extend(mem::take(&mut self.new_assigns).into_iter().map(Stmt::Assign));
+            stmts.extend(
+                mem::take(&mut self.new_assigns)
+                    .into_iter()
+                    .map(Stmt::Assign),
+            );
             stmts.push(stmt);
         }
 
         self.trav_expr(&mut body.ret);
-        stmts.extend(mem::take(&mut self.new_assigns).into_iter().map(Stmt::Assign));
+        stmts.extend(
+            mem::take(&mut self.new_assigns)
+                .into_iter()
+                .map(Stmt::Assign),
+        );
 
         body.stmts = stmts;
 
         self.new_assigns = old_assigns;
     }
 
-    fn trav_expr_value(&mut self, expr: Expr<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_expr_value(
+        &mut self,
+        expr: Expr<'ast, Self::Ast>,
+    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         if let Expr::Id(_) = expr {
             (expr, ())
         } else {

@@ -1,52 +1,52 @@
 // Declarations
-mod program;
 mod fundef;
-mod shapefact;
+mod program;
 mod scope;
+mod shapefact;
 // Statements
-mod body;
-mod stmt;
 mod assign;
+mod body;
 mod printf;
+mod stmt;
 // Expressions
-mod expr;
-mod cond;
+mod array;
 mod call;
+mod cond;
+mod expr;
+mod fold;
 mod prf;
 mod tensor;
-mod fold;
-mod array;
 // Terminals
-mod id;
 mod constval;
+mod id;
 mod shape_knowledge;
-mod type_pattern;
 mod typ;
+mod type_pattern;
 
 // Declarations
-pub use program::*;
 pub use fundef::*;
-pub use shapefact::*;
+pub use program::*;
 pub use scope::*;
+pub use shapefact::*;
 // Statements
-pub use body::*;
-pub use stmt::*;
 pub use assign::*;
+pub use body::*;
 pub use printf::*;
+pub use stmt::*;
 // Expressions
-pub use expr::*;
-pub use cond::*;
+pub use array::*;
 pub use call::*;
+pub use cond::*;
+pub use expr::*;
+pub use fold::*;
 pub use prf::*;
 pub use tensor::*;
-pub use fold::*;
-pub use array::*;
 // Terminals
-pub use id::*;
 pub use constval::*;
+pub use id::*;
 pub use shape_knowledge::*;
-pub use type_pattern::*;
 pub use typ::*;
+pub use type_pattern::*;
 
 use std::{cell::RefCell, fmt};
 
@@ -111,7 +111,7 @@ impl Invariant for ParsedAst {
 
     fn trav_type<'ast, V>(trav: &mut V, ty: &Self::VarType)
     where
-        V: Traverse<'ast, Ast = Self> + ?Sized
+        V: Traverse<'ast, Ast = Self> + ?Sized,
     {
         if let Some(ty) = ty {
             trav.trav_type(ty);
@@ -150,7 +150,7 @@ impl Invariant for UntypedAst {
 
     fn trav_type<'ast, V>(trav: &mut V, ty: &Self::VarType)
     where
-        V: Traverse<'ast, Ast = Self> + ?Sized
+        V: Traverse<'ast, Ast = Self> + ?Sized,
     {
         if let Some(ty) = &*ty.borrow() {
             trav.trav_type(ty);
@@ -189,7 +189,7 @@ impl Invariant for TypedAst {
 
     fn trav_type<'ast, V>(trav: &mut V, ty: &Self::VarType)
     where
-        V: Traverse<'ast, Ast = Self> + ?Sized
+        V: Traverse<'ast, Ast = Self> + ?Sized,
     {
         trav.trav_type(ty);
     }

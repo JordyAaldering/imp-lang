@@ -18,7 +18,7 @@ impl CompileFfi {
 }
 
 impl<'ast> Traverse<'ast> for CompileFfi {
-	const PHASE: Phase = Phase::CGRS;
+    const PHASE: Phase = Phase::CGRS;
 
     type Ast = TypedAst;
 
@@ -47,7 +47,8 @@ impl<'ast> Traverse<'ast> for CompileFfi {
         for (name, overloads) in &program.overloads.families {
             for (sig, fundef_ids) in overloads {
                 self.push("\n");
-                let fundefs: Vec<&Fundef<TypedAst>> = fundef_ids.iter().map(|&id| program.fundef(id)).collect();
+                let fundefs: Vec<&Fundef<TypedAst>> =
+                    fundef_ids.iter().map(|&id| program.fundef(id)).collect();
                 if overloads.len() > 1 || fundefs.len() > 1 {
                     self.emit_family_wrapper(&name, sig, &fundefs);
                 } else {
@@ -87,7 +88,11 @@ impl CompileFfi {
         sig: &BaseSignature,
         fundefs: &Vec<&Fundef<'_, TypedAst>>,
     ) {
-        let sig_str = sig.base_types.iter().map(BaseType::rs_str).collect::<Vec<_>>();
+        let sig_str = sig
+            .base_types
+            .iter()
+            .map(BaseType::rs_str)
+            .collect::<Vec<_>>();
 
         // Per-position: is this arg scalar for ALL variants?
         let n_args = sig.base_types.len();
@@ -132,8 +137,7 @@ impl CompileFfi {
                 self.push(&format!("    }} else if {condition} {{\n"));
             }
 
-            let branch_arg_names: Vec<String> =
-                (0..n_args).map(|i| format!("arg{i}")).collect();
+            let branch_arg_names: Vec<String> = (0..n_args).map(|i| format!("arg{i}")).collect();
             let marshaled = emit_marshaled_branch_args(
                 &mut self.output,
                 &fundef.args,
@@ -141,12 +145,8 @@ impl CompileFfi {
                 &all_scalar_args,
                 2,
             );
-            let ret = emit_family_return_expr(
-                &fundef.name,
-                &fundef.ret_type,
-                &marshaled,
-                all_scalar_ret,
-            );
+            let ret =
+                emit_family_return_expr(&fundef.name, &fundef.ret_type, &marshaled, all_scalar_ret);
             for line in ret.lines() {
                 self.push("        ");
                 self.push(line);
@@ -190,7 +190,10 @@ fn emit_marshaled_call_args(out: &mut String, args: &[Farg]) -> Vec<String> {
     let mut call_args = Vec::with_capacity(args.len());
     for arg in args {
         if arg.ty.is_maybe_array() {
-            out.push_str(&format!("    let {}_raw = {}.into_raw();\n", arg.id, arg.id));
+            out.push_str(&format!(
+                "    let {}_raw = {}.into_raw();\n",
+                arg.id, arg.id
+            ));
             call_args.push(format!("{}_raw", arg.id));
         } else {
             call_args.push(arg.id.clone());
@@ -214,8 +217,10 @@ fn emit_marshaled_branch_args(
 ) -> Vec<String> {
     let pad = "    ".repeat(indent);
     let mut call_args = Vec::with_capacity(args.len());
-    for ((arg, branch_name), &exposed_as_scalar) in
-        args.iter().zip(branch_names.iter()).zip(all_scalar_args.iter())
+    for ((arg, branch_name), &exposed_as_scalar) in args
+        .iter()
+        .zip(branch_names.iter())
+        .zip(all_scalar_args.iter())
     {
         if arg.ty.is_maybe_array() {
             out.push_str(&format!(
@@ -227,7 +232,9 @@ fn emit_marshaled_branch_args(
             call_args.push(branch_name.clone());
         } else {
             // wrapper takes ImpArray<T>, variant expects scalar -> extract element
-            out.push_str(&format!("{pad}let {branch_name}_val = {branch_name}.unwrap_scalar();\n"));
+            out.push_str(&format!(
+                "{pad}let {branch_name}_val = {branch_name}.unwrap_scalar();\n"
+            ));
             call_args.push(format!("{branch_name}_val"));
         }
     }
@@ -269,7 +276,9 @@ fn emit_family_return_expr(
     } else {
         // variant returns scalar but wrapper return type is ImpArray<T>
         let args = call_args.join(", ");
-        format!("let __res_val = unsafe {{ IMP_{symbol_name}({args}) }};\nImpArray::scalar(__res_val)")
+        format!(
+            "let __res_val = unsafe {{ IMP_{symbol_name}({args}) }};\nImpArray::scalar(__res_val)"
+        )
     }
 }
 

@@ -37,8 +37,12 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 
-pub fn resolve_dispatch<'ast>(program: Program<'ast, UntypedAst>, scope: &'ast Scope<'ast, TypedAst>) -> Result<Program<'ast, TypedAst>, DispatchError> {
-    let mut families: HashMap<String, HashMap<BaseSignature, Vec<FundefId<'ast, TypedAst>>>> = HashMap::new();
+pub fn resolve_dispatch<'ast>(
+    program: Program<'ast, UntypedAst>,
+    scope: &'ast Scope<'ast, TypedAst>,
+) -> Result<Program<'ast, TypedAst>, DispatchError> {
+    let mut families: HashMap<String, HashMap<BaseSignature, Vec<FundefId<'ast, TypedAst>>>> =
+        HashMap::new();
     let mut stubs: id_arena::Arena<Fundef<'ast, TypedAst>> = id_arena::Arena::new();
     let mut work_items: Vec<(FundefId<'ast, TypedAst>, FundefId<'ast, UntypedAst>)> = Vec::new();
 
@@ -87,10 +91,20 @@ pub fn resolve_dispatch<'ast>(program: Program<'ast, UntypedAst>, scope: &'ast S
 #[allow(unused)]
 #[derive(Debug)]
 pub enum DispatchError {
-    MissingTypeAnnotation { name: String },
-    UndefinedFunction { name: String },
-    NoMatchingOverload { name: String, arg_bases: BaseSignature },
-    AmbiguousOverload { name: String, arg_bases: BaseSignature },
+    MissingTypeAnnotation {
+        name: String,
+    },
+    UndefinedFunction {
+        name: String,
+    },
+    NoMatchingOverload {
+        name: String,
+        arg_bases: BaseSignature,
+    },
+    AmbiguousOverload {
+        name: String,
+        arg_bases: BaseSignature,
+    },
 }
 
 struct DispatchResolver<'ast, 'stubs> {
@@ -120,7 +134,12 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
         }
     }
 
-    fn alloc_avis(&mut self, name: String, ty: Type, ssa: Option<&'ast ExprCell<'ast, TypedAst>>) -> &'ast VarInfo<'ast, TypedAst> {
+    fn alloc_avis(
+        &mut self,
+        name: String,
+        ty: Type,
+        ssa: Option<&'ast ExprCell<'ast, TypedAst>>,
+    ) -> &'ast VarInfo<'ast, TypedAst> {
         let var = self.scope.alloc_avis(name, ty, ssa);
         self.new_decs.push(var);
         var
@@ -154,7 +173,10 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
             self.errors.push(DispatchError::UndefinedFunction {
                 name: func_name.to_string(),
             });
-            panic!("undefined function during dispatch resolution: {}", func_name);
+            panic!(
+                "undefined function during dispatch resolution: {}",
+                func_name
+            );
         };
 
         let key = BaseSignature {
@@ -166,7 +188,10 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
                 name: func_name.to_string(),
                 arg_bases: key.clone(),
             });
-            panic!("no matching overload during dispatch resolution: {}", func_name);
+            panic!(
+                "no matching overload during dispatch resolution: {}",
+                func_name
+            );
         };
 
         let mut matched = None;
@@ -187,7 +212,10 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
                 name: func_name.to_string(),
                 arg_bases: key.clone(),
             });
-            panic!("no compatible overload during dispatch resolution: {}", func_name);
+            panic!(
+                "no compatible overload during dispatch resolution: {}",
+                func_name
+            );
         };
 
         matched
@@ -240,7 +268,10 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
         let lhs_ty = self.require_ty(&assign.lhs.name, &assign.lhs.ty.borrow());
         let lhs = self.alloc_avis(assign.lhs.name.clone(), lhs_ty, Some(expr_ref));
         self.idmap.insert(assign.lhs as *const _, lhs);
-        Assign { lhs, expr: expr_ref }
+        Assign {
+            lhs,
+            expr: expr_ref,
+        }
     }
 
     fn lower_printf(&mut self, printf: Printf<'ast, UntypedAst>) -> Printf<'ast, TypedAst> {
@@ -277,10 +308,7 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
         }
         let arg_types = args.iter().map(|arg| self.id_type(arg)).collect::<Vec<_>>();
         let target = self.resolve_target(&call.id, &arg_types);
-        Call {
-            id: target,
-            args,
-        }
+        Call { id: target, args }
     }
 
     fn lower_prf(&mut self, prf: Prf<'ast, UntypedAst>) -> Prf<'ast, TypedAst> {
@@ -315,7 +343,9 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
                 FoldFun::Name(target)
             }
             FoldFun::Apply { .. } => {
-                unimplemented!("dispatch resolution for partial-application fold is not implemented")
+                unimplemented!(
+                    "dispatch resolution for partial-application fold is not implemented"
+                )
             }
         };
 
@@ -341,7 +371,11 @@ impl<'ast, 'stubs> DispatchResolver<'ast, 'stubs> {
 
     fn lower_array(&mut self, array: Array<'ast, UntypedAst>) -> Array<'ast, TypedAst> {
         Array {
-            elems: array.elems.into_iter().map(|id| self.lower_id(id)).collect(),
+            elems: array
+                .elems
+                .into_iter()
+                .map(|id| self.lower_id(id))
+                .collect(),
         }
     }
 

@@ -73,7 +73,7 @@ impl FromIterator<MangledArgs> for MangledArgs {
 }
 
 impl<'ast> Traverse<'ast> for RenameFundefs {
-	const PHASE: Phase = Phase::RNF;
+    const PHASE: Phase = Phase::RNF;
 
     type Ast = TypedAst;
 
@@ -84,12 +84,20 @@ impl<'ast> Traverse<'ast> for RenameFundefs {
     fn trav_fundef(&mut self, fundef: &mut Fundef<'ast, Self::Ast>) {
         let arg_suffix = self.trav_fargs(&mut fundef.args).0;
 
-        debug_assert!(!fundef.name.ends_with(&arg_suffix), "It seems we tried to mangle function `{}' twice", fundef.name);
+        debug_assert!(
+            !fundef.name.ends_with(&arg_suffix),
+            "It seems we tried to mangle function `{}' twice",
+            fundef.name
+        );
 
         fundef.name.push_str("__");
         fundef.name.push_str(&arg_suffix);
 
-        debug_assert!(self.used_names.insert(fundef.name.clone()), "Name collision: {}", fundef.name);
+        debug_assert!(
+            self.used_names.insert(fundef.name.clone()),
+            "Name collision: {}",
+            fundef.name
+        );
     }
 
     fn trav_farg(&mut self, arg: &mut Farg) -> Self::DeclOut {
@@ -114,9 +122,7 @@ fn mangle_shape(ty: &Type) -> String {
 
 fn mangle_axis(axis: &AxisPattern) -> String {
     match axis {
-        AxisPattern::FixedDim { len } => {
-            len.to_string()
-        }
+        AxisPattern::FixedDim { len } => len.to_string(),
         AxisPattern::VarDim { len } => {
             let len = len.as_ref().map_or("X", |x| x);
             format!("{len}")

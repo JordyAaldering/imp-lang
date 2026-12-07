@@ -48,18 +48,55 @@ pub struct TypeInfer {
 #[allow(unused)]
 #[derive(Debug)]
 pub enum InferenceError {
-    SelectionIndexNotVector { ty: Type },
-    SelectionIndexNotInteger { ty: Type },
-    SelectionRankTooSmall { needed: usize, known_min_rank: Option<usize>, shape: AxisPattern },
-    InhomogeneousArray { element: usize, expected: Type, found: Type },
-    UndefinedFunction { name: String },
-    NoMatchingOverload { name: String, arg_bases: BaseSignature },
-    CallArgumentTypeMismatch { func_name: String, arg_index: usize, expected: Type, provided: Type },
-    PrimitiveArgumentKindMismatch { primitive: String, arg_index: usize, expected: &'static str, provided: Type },
-    FoldSelectionTypeMismatch { expected: Type, found: Type },
-    FoldFunPlaceholderCountMismatch { found: usize },
-    FoldFunctionTypeMismatch { expected: Type, found: Type },
-    MissingTypeAnnotation { name: String },
+    SelectionIndexNotVector {
+        ty: Type,
+    },
+    SelectionIndexNotInteger {
+        ty: Type,
+    },
+    SelectionRankTooSmall {
+        needed: usize,
+        known_min_rank: Option<usize>,
+        shape: AxisPattern,
+    },
+    InhomogeneousArray {
+        element: usize,
+        expected: Type,
+        found: Type,
+    },
+    UndefinedFunction {
+        name: String,
+    },
+    NoMatchingOverload {
+        name: String,
+        arg_bases: BaseSignature,
+    },
+    CallArgumentTypeMismatch {
+        func_name: String,
+        arg_index: usize,
+        expected: Type,
+        provided: Type,
+    },
+    PrimitiveArgumentKindMismatch {
+        primitive: String,
+        arg_index: usize,
+        expected: &'static str,
+        provided: Type,
+    },
+    FoldSelectionTypeMismatch {
+        expected: Type,
+        found: Type,
+    },
+    FoldFunPlaceholderCountMismatch {
+        found: usize,
+    },
+    FoldFunctionTypeMismatch {
+        expected: Type,
+        found: Type,
+    },
+    MissingTypeAnnotation {
+        name: String,
+    },
 }
 
 impl TypeInfer {
@@ -102,7 +139,10 @@ impl TypeInfer {
             TypePattern::scalar()
         };
 
-        Type { basetype: base_ty, shape: result_shape }
+        Type {
+            basetype: base_ty,
+            shape: result_shape,
+        }
     }
 
     fn tensor_iv_and_dims(ub_ty: &Type) -> (Type, Option<usize>) {
@@ -110,22 +150,34 @@ impl TypeInfer {
         if let Some(axis) = ub_ty.get_vector() {
             match axis {
                 AxisPattern::FixedDim { len } => {
-                    let ty = Type { basetype, shape: TypePattern::new(vec![AxisPattern::FixedDim { len: *len }]) };
+                    let ty = Type {
+                        basetype,
+                        shape: TypePattern::new(vec![AxisPattern::FixedDim { len: *len }]),
+                    };
                     (ty, Some(*len))
                 }
                 AxisPattern::VarDim { len } => {
-                    let ty = Type { basetype, shape: TypePattern::new(vec![AxisPattern::VarDim { len: len.clone() }]) };
+                    let ty = Type {
+                        basetype,
+                        shape: TypePattern::new(vec![AxisPattern::VarDim { len: len.clone() }]),
+                    };
                     (ty, None)
                 }
                 AxisPattern::FixedShape { dim: 1, .. } => {
-                    let ty = Type { basetype, shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]) };
+                    let ty = Type {
+                        basetype,
+                        shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]),
+                    };
                     (ty, None)
                 }
                 _ => unreachable!(),
             }
         } else {
             // unreachable!("cannot iterate over scalar ub")
-            let ty = Type { basetype, shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]) };
+            let ty = Type {
+                basetype,
+                shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]),
+            };
             (ty, None)
         }
     }
@@ -143,7 +195,10 @@ impl TypeInfer {
             TypePattern::new(leading_axes)
         };
 
-        Type { basetype: elem_ty.basetype, shape }
+        Type {
+            basetype: elem_ty.basetype,
+            shape,
+        }
     }
 
     fn extract_ub_axes<'ast>(&self, ub: &Id<'ast, UntypedAst>) -> Option<Vec<AxisPattern>> {
@@ -160,7 +215,9 @@ impl TypeInfer {
         let mut axes = Vec::with_capacity(elems.len());
         for elem in &elems {
             let dp = match elem {
-                Id::Arg(i) => AxisPattern::VarDim { len: Some(self.args[*i].id.clone()) },
+                Id::Arg(i) => AxisPattern::VarDim {
+                    len: Some(self.args[*i].id.clone()),
+                },
                 Id::Var(v) => {
                     let known_usize = v.ssa.and_then(|cell| match &*cell.borrow() {
                         Expr::Const(Const::Usize(val)) => Some(*val),
@@ -179,7 +236,9 @@ impl TypeInfer {
 
     fn resolve_overload(&mut self, func_name: &str, arg_types: &[Type]) -> (&DispatchStub, bool) {
         let Some(group) = self.stubs.get(func_name) else {
-            self.errors.push(InferenceError::UndefinedFunction { name: func_name.to_owned() });
+            self.errors.push(InferenceError::UndefinedFunction {
+                name: func_name.to_owned(),
+            });
             panic!("undefined function: {}", func_name);
         };
 
@@ -213,7 +272,10 @@ impl TypeInfer {
                 name: func_name.to_owned(),
                 arg_bases: key.clone(),
             });
-            panic!("no compatible overload during dispatch resolution: {}", func_name);
+            panic!(
+                "no compatible overload during dispatch resolution: {}",
+                func_name
+            );
         };
 
         (matched, false)
@@ -221,7 +283,7 @@ impl TypeInfer {
 }
 
 impl<'ast> Traverse<'ast> for TypeInfer {
-	const PHASE: Phase = Phase::TI;
+    const PHASE: Phase = Phase::TI;
 
     type Ast = UntypedAst;
 
@@ -252,24 +314,26 @@ impl<'ast> Traverse<'ast> for TypeInfer {
         let cond_ty = self.trav_id(&mut cond.cond);
 
         if !(cond_ty.is_definitely_scalar() && cond_ty.basetype == BaseType::Bool) {
-            self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
-                primitive: "cond".to_owned(),
-                arg_index: 0,
-                expected: "bool scalar",
-                provided: cond_ty,
-            });
+            self.errors
+                .push(InferenceError::PrimitiveArgumentKindMismatch {
+                    primitive: "cond".to_owned(),
+                    arg_index: 0,
+                    expected: "bool scalar",
+                    provided: cond_ty,
+                });
         }
 
         let then_ty = self.trav_body(&mut cond.then_branch);
         let else_ty = self.trav_body(&mut cond.else_branch);
 
         if !types_compatible(&then_ty, &else_ty) || !types_compatible(&else_ty, &then_ty) {
-            self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
-                primitive: "cond".to_owned(),
-                arg_index: 2,
-                expected: "same type as true-branch",
-                provided: then_ty.clone(),
-            });
+            self.errors
+                .push(InferenceError::PrimitiveArgumentKindMismatch {
+                    primitive: "cond".to_owned(),
+                    arg_index: 2,
+                    expected: "same type as true-branch",
+                    provided: then_ty.clone(),
+                });
         }
 
         then_ty
@@ -295,18 +359,20 @@ impl<'ast> Traverse<'ast> for TypeInfer {
     fn trav_prf(&mut self, prf: &mut Prf<'ast, UntypedAst>) -> Self::ExprOut {
         use Prf::*;
         match prf {
-            ShapeA(_) => {
-                Type { basetype: BaseType::Usize, shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]) }
-            }
+            ShapeA(_) => Type {
+                basetype: BaseType::Usize,
+                shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]),
+            },
             DimA(arr) => {
                 let arr_ty = self.trav_id(arr);
                 if arr_ty.is_definitely_scalar() {
-                    self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
-                        primitive: "dim".to_owned(),
-                        arg_index: 0,
-                        expected: "array",
-                        provided: arr_ty,
-                    });
+                    self.errors
+                        .push(InferenceError::PrimitiveArgumentKindMismatch {
+                            primitive: "dim".to_owned(),
+                            arg_index: 0,
+                            expected: "array",
+                            provided: arr_ty,
+                        });
                 }
                 Type::scalar(BaseType::Usize)
             }
@@ -395,7 +461,10 @@ impl<'ast> Traverse<'ast> for TypeInfer {
                 let arg_types = vec![neutral_ty.clone(), neutral_ty.clone()];
                 let (target, runtime_dispatch) = self.resolve_overload(&id, &arg_types);
                 let out_ty = if runtime_dispatch {
-                    Type { basetype: target.ret_type.basetype.clone(), shape: TypePattern::aud() }
+                    Type {
+                        basetype: target.ret_type.basetype.clone(),
+                        shape: TypePattern::aud(),
+                    }
                 } else {
                     target.ret_type.clone()
                 };
@@ -428,7 +497,9 @@ impl<'ast> Traverse<'ast> for TypeInfer {
     fn trav_id(&mut self, id: &mut Id<'ast, UntypedAst>) -> Self::ExprOut {
         match *id {
             Id::Arg(i) => self.args[i].ty.clone(),
-            Id::Var(id) => id.ty.borrow()
+            Id::Var(id) => id
+                .ty
+                .borrow()
                 .clone()
                 .expect("Id::Var referenced before its assignment was processed"),
         }
@@ -450,8 +521,7 @@ impl<'ast> Traverse<'ast> for TypeInfer {
 }
 
 fn types_compatible(expected: &Type, provided: &Type) -> bool {
-    expected.basetype == provided.basetype &&
-        shapes_compatible(&expected.shape, &provided.shape)
+    expected.basetype == provided.basetype && shapes_compatible(&expected.shape, &provided.shape)
 }
 
 fn shapes_compatible(expected: &TypePattern, provided: &TypePattern) -> bool {

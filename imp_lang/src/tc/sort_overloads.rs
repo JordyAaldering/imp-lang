@@ -57,10 +57,15 @@ impl<'ast> Traverse<'ast> for SortOverloads {
                 continue;
             }
 
-            phase_log!("Sorting overloads for `{}` with signature {}", name, signature);
+            phase_log!(
+                "Sorting overloads for `{}` with signature {}",
+                name,
+                signature
+            );
             ids.sort_by(|a, b| compare(a, b, fundefs));
 
-            phase_log!("Sorted overloads for `{}` with signature {}:\n{}",
+            phase_log!(
+                "Sorted overloads for `{}` with signature {}:\n{}",
                 name,
                 signature,
                 ids.iter()
@@ -98,9 +103,22 @@ fn compare<'ast>(
 
     let ord = compare_args(a_args, b_args);
 
-    ord.expect(&format!("No clear ordering between `{}({})` and `{}({})`",
-        fundefs[*a].name, fundefs[*a].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", "),
-        fundefs[*b].name, fundefs[*b].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", "),
+    ord.expect(&format!(
+        "No clear ordering between `{}({})` and `{}({})`",
+        fundefs[*a].name,
+        fundefs[*a]
+            .args
+            .iter()
+            .map(|arg| arg.ty.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        fundefs[*b].name,
+        fundefs[*b]
+            .args
+            .iter()
+            .map(|arg| arg.ty.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
     ))
 }
 
@@ -131,7 +149,6 @@ fn compare_args(a_args: &[Farg], b_args: &[Farg]) -> Option<Ordering> {
                     ord = Some(Ordering::Less)
                 }
             }
-
         } else if b_shape.shape_knowledge() < a_shape.shape_knowledge() {
             // `b` is more precise than `a` in this argument
             match ord {
@@ -150,7 +167,6 @@ fn compare_args(a_args: &[Farg], b_args: &[Farg]) -> Option<Ordering> {
                     ord = Some(Ordering::Greater)
                 }
             }
-
         } else {
             // The arguments are 'equally precise', so we don't change the ordering.
         }
@@ -169,8 +185,14 @@ mod tests {
         p2 = { vec![AxisPattern::VarDim { len: None }] },
     )]
     fn test_sort_overload(p1: Vec<AxisPattern>, p2: Vec<AxisPattern>) {
-        let a_args = vec![Farg { id: "x".to_string(), ty: Type::new(BaseType::I32, p1) }];
-        let b_args = vec![Farg { id: "x".to_string(), ty: Type::new(BaseType::I32, p2) }];
+        let a_args = vec![Farg {
+            id: "x".to_string(),
+            ty: Type::new(BaseType::I32, p1),
+        }];
+        let b_args = vec![Farg {
+            id: "x".to_string(),
+            ty: Type::new(BaseType::I32, p2),
+        }];
 
         let ord = compare_args(&a_args, &b_args);
         assert_eq!(ord, Some(Ordering::Less));

@@ -10,18 +10,11 @@ pub struct TypePattern(pub Vec<AxisPattern>);
 #[derive(Clone, Debug)]
 pub enum AxisPattern {
     /// Constant-rank capture, e.g. `5`.
-    FixedDim {
-        len: usize,
-    },
+    FixedDim { len: usize },
     /// Variable-rank capture, e.g. `5`.
-    VarDim {
-        len: Option<String>,
-    },
+    VarDim { len: Option<String> },
     /// Fixed-length shape capture, e.g. `5:shp`.
-    FixedShape {
-        dim: usize,
-        shp: Option<String>,
-    },
+    FixedShape { dim: usize, shp: Option<String> },
     /// Variable-length shape capture, e.g. `d>0:shp`.
     VarShape {
         dim: Option<String>,
@@ -41,7 +34,11 @@ impl TypePattern {
     }
 
     pub fn aud() -> Self {
-        Self(vec![AxisPattern::VarShape { dim: None, min_dim: 0, shp: None }])
+        Self(vec![AxisPattern::VarShape {
+            dim: None,
+            min_dim: 0,
+            shp: None,
+        }])
     }
 
     /// Check whether the type pattern is scalar. Returns None if the rank is possibly zero, but variable.
@@ -78,36 +75,29 @@ impl TypePattern {
 
     /// The minimum rank of this type pattern. The actual rank may be higher if there is a variable-rank axis.
     pub fn min_rank(&self) -> usize {
-        self.0
-            .iter()
-            .map(|axis| axis.rank().unwrap_or(0))
-            .sum()
+        self.0.iter().map(|axis| axis.rank().unwrap_or(0)).sum()
     }
 
     /// The shape of this type pattern, if it is fixed. Returns None if any shape component is variable.
     pub fn shape(&self) -> Option<Vec<usize>> {
         self.0
             .iter()
-            .map(|axis| {
-                match axis {
-                    AxisPattern::FixedDim { len } => Some(*len),
-                    _ => None,
-                }
+            .map(|axis| match axis {
+                AxisPattern::FixedDim { len } => Some(*len),
+                _ => None,
             })
             .collect()
     }
 
     /// The rank of this type pattern, if it is fixed. Returns None if the rank is variable.
     pub fn rank(&self) -> Option<usize> {
-        self.0
-            .iter()
-            .try_fold(0, |acc, axis| {
-                if let Some(dim) = axis.rank() {
-                    Some(acc + dim)
-                } else {
-                    None
-                }
-            })
+        self.0.iter().try_fold(0, |acc, axis| {
+            if let Some(dim) = axis.rank() {
+                Some(acc + dim)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn shape_knowledge(&self) -> ShapeKnowledge {
@@ -150,17 +140,27 @@ impl fmt::Display for TypePattern {
 impl fmt::Display for AxisPattern {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::FixedDim { len } =>
-                write!(f, "{}", len),
-            Self::VarDim { len } =>
-                write!(f, "{}", len.clone().unwrap_or("_".to_string())),
-            Self::FixedShape { dim, shp } =>
-                write!(f, "{}:{}", dim, shp.clone().unwrap_or("_".to_string())),
+            Self::FixedDim { len } => write!(f, "{}", len),
+            Self::VarDim { len } => write!(f, "{}", len.clone().unwrap_or("_".to_string())),
+            Self::FixedShape { dim, shp } => {
+                write!(f, "{}:{}", dim, shp.clone().unwrap_or("_".to_string()))
+            }
             Self::VarShape { dim, min_dim, shp } => {
                 if *min_dim == 0 {
-                    write!(f, "{}:{}", dim.clone().unwrap_or("_".to_string()), shp.clone().unwrap_or("_".to_string()))
+                    write!(
+                        f,
+                        "{}:{}",
+                        dim.clone().unwrap_or("_".to_string()),
+                        shp.clone().unwrap_or("_".to_string())
+                    )
                 } else {
-                    write!(f, "{}>{}:{}", dim.clone().unwrap_or("_".to_string()), min_dim, shp.clone().unwrap_or("_".to_string()))
+                    write!(
+                        f,
+                        "{}>{}:{}",
+                        dim.clone().unwrap_or("_".to_string()),
+                        min_dim,
+                        shp.clone().unwrap_or("_".to_string())
+                    )
                 }
             }
         }

@@ -35,7 +35,7 @@ impl<'ast, Ast: Invariant> Show<'ast, Ast> {
 }
 
 impl<'ast, Ast: Invariant + 'ast> Traverse<'ast> for Show<'ast, Ast> {
-	const PHASE: Phase = Phase::SHOW;
+    const PHASE: Phase = Phase::SHOW;
 
     type Ast = Ast;
 

@@ -1,7 +1,6 @@
 use crate::{Phase, ast::*};
 
-const HEADER: &str =
-r#"#include <stdio.h>
+const HEADER: &str = r#"#include <stdio.h>
 #include <string.h>
 
 // Allocate memory for an array's shape vector, for the given dimension.
@@ -80,31 +79,55 @@ impl CompileC {
     }
 
     fn emit_wrapper_prototype(&mut self, base_name: &str, sig: &BaseSignature, _ret_ty: &BaseType) {
-        let sig_str = sig.base_types.iter().map(BaseType::c_str).collect::<Vec<_>>();
-        let fargs: Vec<String> = sig.base_types
+        let sig_str = sig
+            .base_types
+            .iter()
+            .map(BaseType::c_str)
+            .collect::<Vec<_>>();
+        let fargs: Vec<String> = sig
+            .base_types
             .iter()
             .enumerate()
             .map(|(i, _base)| format!("ImpArrayRaw arg{i}"))
             .collect();
-        self.push_line(&format!("ImpArrayRaw IMP_{}_{}({});",
-            base_name, sig_str.join("_"), fargs.join(", ")));
+        self.push_line(&format!(
+            "ImpArrayRaw IMP_{}_{}({});",
+            base_name,
+            sig_str.join("_"),
+            fargs.join(", ")
+        ));
     }
 
-    fn emit_wrapper_function(&mut self, base_name: &str, sig: &BaseSignature, family: &Vec<&Fundef<'_, TypedAst>>) {
-        let sig_str = sig.base_types.iter().map(BaseType::c_str).collect::<Vec<_>>();
-        let fargs: Vec<String> = sig.base_types
+    fn emit_wrapper_function(
+        &mut self,
+        base_name: &str,
+        sig: &BaseSignature,
+        family: &Vec<&Fundef<'_, TypedAst>>,
+    ) {
+        let sig_str = sig
+            .base_types
+            .iter()
+            .map(BaseType::c_str)
+            .collect::<Vec<_>>();
+        let fargs: Vec<String> = sig
+            .base_types
             .iter()
             .enumerate()
             .map(|(i, _base)| format!("ImpArrayRaw arg{i}"))
             .collect();
 
         let first = family[0];
-        self.push_line(&format!("ImpArrayRaw IMP_{}_{}({}) {{",
-            base_name, sig_str.join("_"), fargs.join(", ")));
+        self.push_line(&format!(
+            "ImpArrayRaw IMP_{}_{}({}) {{",
+            base_name,
+            sig_str.join("_"),
+            fargs.join(", ")
+        ));
 
         self.indent += 1;
         for (idx, fundef) in family.iter().enumerate() {
-            let condition = fundef.args
+            let condition = fundef
+                .args
                 .iter()
                 .enumerate()
                 .map(|(i, arg)| shape_match_condition(&arg.ty, &format!("arg{i}")))
@@ -117,7 +140,8 @@ impl CompileC {
             self.push_line(&format!("if ({condition}) {{"));
             self.indent += 1;
 
-            let call_args: Vec<String> = fundef.args
+            let call_args: Vec<String> = fundef
+                .args
                 .iter()
                 .enumerate()
                 .map(|(i, arg)| wrapper_call_arg(&arg.ty, &format!("arg{i}"), &arg.ty.basetype))
@@ -141,7 +165,10 @@ impl CompileC {
 
         // suppress unused-variable warning for the last fundef we borrowed
         let _ = first;
-        self.push_line(&format!("fprintf(stderr, \"runtime overload dispatch failed: {}\\n\");", base_name));
+        self.push_line(&format!(
+            "fprintf(stderr, \"runtime overload dispatch failed: {}\\n\");",
+            base_name
+        ));
         self.push_line("abort();");
 
         self.indent -= 1;
@@ -150,7 +177,7 @@ impl CompileC {
 }
 
 impl<'ast> Traverse<'ast> for CompileC {
-	const PHASE: Phase = Phase::CGC;
+    const PHASE: Phase = Phase::CGC;
 
     type Ast = TypedAst;
 
@@ -161,7 +188,8 @@ impl<'ast> Traverse<'ast> for CompileC {
     fn trav_program(&mut self, program: &mut Program<'ast, TypedAst>) {
         self.fundef_names = program.fundef_names();
 
-        self.output.push_str(&format!("#include \"{}.h\"\n\n", self.module_name));
+        self.output
+            .push_str(&format!("#include \"{}.h\"\n\n", self.module_name));
         self.output.push_str(HEADER);
 
         self.output.push('\n');
@@ -207,7 +235,8 @@ impl<'ast> Traverse<'ast> for CompileC {
             for (sig, fundef_ids) in overloads {
                 if overloads.len() > 1 || fundef_ids.len() > 1 {
                     self.output.push('\n');
-                    let family: Vec<&Fundef<TypedAst>> = fundef_ids.iter().map(|&id| program.fundef(id)).collect();
+                    let family: Vec<&Fundef<TypedAst>> =
+                        fundef_ids.iter().map(|&id| program.fundef(id)).collect();
                     self.emit_wrapper_function(&name, sig, &family);
                 }
             }
@@ -218,13 +247,17 @@ impl<'ast> Traverse<'ast> for CompileC {
         self.arg_names = fundef.args.iter().map(|arg| arg.id.clone()).collect();
         self.arg_types = fundef.args.iter().map(|arg| arg.ty.clone()).collect();
         self.ret_type = Some(fundef.ret_type.clone());
-        let args: Vec<String> = fundef.args.iter()
+        let args: Vec<String> = fundef
+            .args
+            .iter()
             .map(|arg| format!("{} {}", arg.ty.c_str(), arg.id))
             .collect();
 
         self.push_line(&format!(
             "{} IMP_{}({}) {{",
-            fundef.ret_type.c_str(), fundef.name, args.join(", ")
+            fundef.ret_type.c_str(),
+            fundef.name,
+            args.join(", ")
         ));
 
         self.indent += 1;
@@ -256,7 +289,10 @@ impl<'ast> Traverse<'ast> for CompileC {
         let name = assign.lhs.name.clone();
 
         self.trav_expr(assign.expr);
-        if !matches!(&*assign.expr.borrow(), Expr::Tensor(_) | Expr::Fold(_) | Expr::Array(_)) {
+        if !matches!(
+            &*assign.expr.borrow(),
+            Expr::Tensor(_) | Expr::Fold(_) | Expr::Array(_)
+        ) {
             let rhs = self.expr_stack.pop().expect("expression stack underflow");
             self.push_line(&format!("{} {} = {};", ty.c_str(), name, rhs));
         }
@@ -276,7 +312,10 @@ impl<'ast> Traverse<'ast> for CompileC {
             let f = cond.else_branch.ret.get_name(&self.arg_names);
             self.expr_stack.push(format!("{} ? {} : {}", c, t, f));
         } else {
-            self.push_line(&format!("{} cond_ret;", cond.then_branch.ret.get_type(&self.arg_types).c_str()));
+            self.push_line(&format!(
+                "{} cond_ret;",
+                cond.then_branch.ret.get_type(&self.arg_types).c_str()
+            ));
 
             let c = cond.cond.get_name(&self.arg_names);
             self.push_line(&format!("if ({}) {{", c));
@@ -310,8 +349,12 @@ impl<'ast> Traverse<'ast> for CompileC {
         let base = target_ty.basetype.c_str();
         let iv_name = tensor.iv.name.clone();
 
-        let rank = tensor.iv.ty.rank()
-            .expect("tensor iv must have a statically-known rank for C codegen") as usize;
+        let rank = tensor
+            .iv
+            .ty
+            .rank()
+            .expect("tensor iv must have a statically-known rank for C codegen")
+            as usize;
 
         self.tensor_uid += 1;
         let t_uid = self.tensor_uid;
@@ -320,16 +363,20 @@ impl<'ast> Traverse<'ast> for CompileC {
         for d in 0..rank {
             if let Some(lb) = &tensor.lb {
                 let lb_name = lb.get_name(&self.arg_names);
-                self.push_line(&format!("size_t {iv_name}_lb{d}_{t_uid} = ((size_t *){lb_name}.data)[{d}];"));
+                self.push_line(&format!(
+                    "size_t {iv_name}_lb{d}_{t_uid} = ((size_t *){lb_name}.data)[{d}];"
+                ));
             }
             let ub_name = tensor.ub.get_name(&self.arg_names);
-            self.push_line(&format!("size_t {iv_name}_ub{d}_{t_uid} = ((size_t *){ub_name}.data)[{d}];"));
+            self.push_line(&format!(
+                "size_t {iv_name}_ub{d}_{t_uid} = ((size_t *){ub_name}.data)[{d}];"
+            ));
         }
 
         // Total element count in the result (product of extents).
-        let len_name  = format!("{target_name}_len");
+        let len_name = format!("{target_name}_len");
         let data_name = format!("{target_name}_data");
-        let shp_name  = format!("{target_name}_shp");
+        let shp_name = format!("{target_name}_shp");
         let extents: Vec<String> = (0..rank)
             .map(|d| {
                 if tensor.lb.is_some() {
@@ -339,20 +386,30 @@ impl<'ast> Traverse<'ast> for CompileC {
                 }
             })
             .collect();
-        let total_len = if extents.is_empty() { "1".to_owned() } else { extents.join(" * ") };
+        let total_len = if extents.is_empty() {
+            "1".to_owned()
+        } else {
+            extents.join(" * ")
+        };
         self.push_line(&format!("size_t {len_name} = {total_len};"));
 
         // Heap-allocate the result shape array.
-        self.push_line(&format!("size_t *{shp_name} = IMP_ALLOC_SHAPE_VEC({rank});"));
+        self.push_line(&format!(
+            "size_t *{shp_name} = IMP_ALLOC_SHAPE_VEC({rank});"
+        ));
         for d in 0..rank {
             if tensor.lb.is_some() {
-                self.push_line(&format!("{shp_name}[{d}] = {iv_name}_ub{d}_{t_uid} - {iv_name}_lb{d}_{t_uid};"));
+                self.push_line(&format!(
+                    "{shp_name}[{d}] = {iv_name}_ub{d}_{t_uid} - {iv_name}_lb{d}_{t_uid};"
+                ));
             } else {
                 self.push_line(&format!("{shp_name}[{d}] = {iv_name}_ub{d}_{t_uid};"));
             }
         }
 
-        self.push_line(&format!("{base} *{data_name} = IMP_ALLOC_DATA({base}, {len_name});"));
+        self.push_line(&format!(
+            "{base} *{data_name} = IMP_ALLOC_DATA({base}, {len_name});"
+        ));
 
         // Generate k nested for-loops.
         for d in 0..rank {
@@ -373,30 +430,42 @@ impl<'ast> Traverse<'ast> for CompileC {
             "{iv_elem} {iv_name}_data_{t_uid}[{rank}] = {{ {} }};",
             iv_components.join(", ")
         ));
-        self.push_line(&format!("size_t {iv_name}_shp_arr_{t_uid}[1] = {{ {rank} }};"));
+        self.push_line(&format!(
+            "size_t {iv_name}_shp_arr_{t_uid}[1] = {{ {rank} }};"
+        ));
         self.push_line(&format!("ImpArrayRaw {iv_name} = IMP_MK_ARRAY({rank}, 1, {iv_name}_shp_arr_{t_uid}, {iv_name}_data_{t_uid});"));
 
         // Row-major flat index: Σ (iv_d - lb_d) * stride_d
-        let flat_terms: Vec<String> = (0..rank).map(|d| {
-            let stride: Vec<String> = (d + 1..rank)
-                .map(|j| {
-                    if tensor.lb.is_some() {
-                        format!("({iv_name}_ub{j}_{t_uid} - {iv_name}_lb{j}_{t_uid})")
-                    } else {
-                        format!("{iv_name}_ub{j}_{t_uid}")
-                    }
-                })
-                .collect();
+        let flat_terms: Vec<String> = (0..rank)
+            .map(|d| {
+                let stride: Vec<String> = (d + 1..rank)
+                    .map(|j| {
+                        if tensor.lb.is_some() {
+                            format!("({iv_name}_ub{j}_{t_uid} - {iv_name}_lb{j}_{t_uid})")
+                        } else {
+                            format!("{iv_name}_ub{j}_{t_uid}")
+                        }
+                    })
+                    .collect();
 
-            let stride_expr = if stride.is_empty() { "1".to_owned() } else { stride.join(" * ") };
+                let stride_expr = if stride.is_empty() {
+                    "1".to_owned()
+                } else {
+                    stride.join(" * ")
+                };
 
-            if tensor.lb.is_some() {
-                format!("({iv_name}_{d}_{t_uid} - {iv_name}_lb{d}_{t_uid}) * {stride_expr}")
-            } else {
-                format!("{iv_name}_{d}_{t_uid} * {stride_expr}")
-            }
-        }).collect();
-        let flat_expr = if flat_terms.is_empty() { "0".to_owned() } else { flat_terms.join(" + ") };
+                if tensor.lb.is_some() {
+                    format!("({iv_name}_{d}_{t_uid} - {iv_name}_lb{d}_{t_uid}) * {stride_expr}")
+                } else {
+                    format!("{iv_name}_{d}_{t_uid} * {stride_expr}")
+                }
+            })
+            .collect();
+        let flat_expr = if flat_terms.is_empty() {
+            "0".to_owned()
+        } else {
+            flat_terms.join(" + ")
+        };
         self.push_line(&format!("size_t {iv_name}_flat = {flat_expr};"));
 
         // Body statements.
@@ -417,34 +486,55 @@ impl<'ast> Traverse<'ast> for CompileC {
             self.push_line("}");
         }
 
-        self.push_line(&format!("ImpArrayRaw {target_name} = IMP_MK_ARRAY({len_name}, {rank}, {shp_name}, {data_name});"));
+        self.push_line(&format!(
+            "ImpArrayRaw {target_name} = IMP_MK_ARRAY({len_name}, {rank}, {shp_name}, {data_name});"
+        ));
     }
 
     fn trav_fold(&mut self, fold: &mut Fold<'ast, Self::Ast>) {
-        let (target_name, target_ty, push_result) = if let Some((name, ty)) = self.lhs_target.clone() {
-            (name, ty, false)
-        } else {
-            self.tensor_uid += 1;
-            (format!("_fold_{}", self.tensor_uid), fold.neutral.get_type(&self.arg_types).clone(), true)
-        };
+        let (target_name, target_ty, push_result) =
+            if let Some((name, ty)) = self.lhs_target.clone() {
+                (name, ty, false)
+            } else {
+                self.tensor_uid += 1;
+                (
+                    format!("_fold_{}", self.tensor_uid),
+                    fold.neutral.get_type(&self.arg_types).clone(),
+                    true,
+                )
+            };
 
         let iv_name = fold.selection.iv.name.clone();
-        let rank = fold.selection.iv.ty.rank()
-            .expect("fold selection iv must have a statically-known rank for C codegen") as usize;
+        let rank = fold
+            .selection
+            .iv
+            .ty
+            .rank()
+            .expect("fold selection iv must have a statically-known rank for C codegen")
+            as usize;
 
         self.tensor_uid += 1;
         let t_uid = self.tensor_uid;
 
         let neutral_expr = self.render_id(fold.neutral);
-        self.push_line(&format!("{} {} = {};", target_ty.c_str(), target_name, neutral_expr));
+        self.push_line(&format!(
+            "{} {} = {};",
+            target_ty.c_str(),
+            target_name,
+            neutral_expr
+        ));
 
         for d in 0..rank {
             if let Some(lb) = &fold.selection.lb {
                 let lb_name = lb.get_name(&self.arg_names);
-                self.push_line(&format!("size_t {iv_name}_lb{d}_{t_uid} = ((size_t *){lb_name}.data)[{d}];"));
+                self.push_line(&format!(
+                    "size_t {iv_name}_lb{d}_{t_uid} = ((size_t *){lb_name}.data)[{d}];"
+                ));
             }
             let ub_name = fold.selection.ub.get_name(&self.arg_names);
-            self.push_line(&format!("size_t {iv_name}_ub{d}_{t_uid} = ((size_t *){ub_name}.data)[{d}];"));
+            self.push_line(&format!(
+                "size_t {iv_name}_ub{d}_{t_uid} = ((size_t *){ub_name}.data)[{d}];"
+            ));
         }
 
         for d in 0..rank {
@@ -464,7 +554,9 @@ impl<'ast> Traverse<'ast> for CompileC {
             "{iv_elem} {iv_name}_data_{t_uid}[{rank}] = {{ {} }};",
             iv_components.join(", ")
         ));
-        self.push_line(&format!("size_t {iv_name}_shp_arr_{t_uid}[1] = {{ {rank} }};"));
+        self.push_line(&format!(
+            "size_t {iv_name}_shp_arr_{t_uid}[1] = {{ {rank} }};"
+        ));
         self.push_line(&format!("ImpArrayRaw {iv_name} = IMP_MK_ARRAY({rank}, 1, {iv_name}_shp_arr_{t_uid}, {iv_name}_data_{t_uid});"));
 
         for stmt in &mut fold.selection.body.stmts {
@@ -501,7 +593,12 @@ impl<'ast> Traverse<'ast> for CompileC {
             }
         };
 
-        self.push_line(&format!("{} = IMP_{}({});", target_name, fold_name, call_args.join(", ")));
+        self.push_line(&format!(
+            "{} = IMP_{}({});",
+            target_name,
+            fold_name,
+            call_args.join(", ")
+        ));
 
         for _ in 0..rank {
             self.indent -= 1;
@@ -516,10 +613,9 @@ impl<'ast> Traverse<'ast> for CompileC {
     fn trav_call(&mut self, call: &mut Call<'ast, TypedAst>) {
         let name = self.fundef_names[call.id.index()].clone();
 
-        let args: Vec<String> = call.args.iter()
-            .map(|arg| self.render_id(*arg))
-            .collect();
-        self.expr_stack.push(format!("IMP_{}({})", name, args.join(", ")));
+        let args: Vec<String> = call.args.iter().map(|arg| self.render_id(*arg)).collect();
+        self.expr_stack
+            .push(format!("IMP_{}({})", name, args.join(", ")));
     }
 
     fn trav_prf(&mut self, prf: &mut Prf<'ast, TypedAst>) {
@@ -536,11 +632,17 @@ impl<'ast> Traverse<'ast> for CompileC {
                 let meta = format!("_shp{uid}_meta");
                 let data = format!("_shp{uid}_data");
                 let wrap = format!("_shp{uid}");
-                self.push_line(&format!("size_t *{meta} = (size_t *)malloc(sizeof(size_t));"));
+                self.push_line(&format!(
+                    "size_t *{meta} = (size_t *)malloc(sizeof(size_t));"
+                ));
                 self.push_line(&format!("*{meta} = {arg}.dim;"));
                 self.push_line(&format!("size_t *{data} = IMP_ALLOC_SHAPE_VEC({arg}.dim);"));
-                self.push_line(&format!("for (size_t _i = 0; _i < {arg}.dim; _i++) {{ {data}[_i] = {arg}.shp[_i]; }}"));
-                self.push_line(&format!("ImpArrayRaw {wrap} = IMP_MK_ARRAY({arg}.dim, 1, {meta}, {data});"));
+                self.push_line(&format!(
+                    "for (size_t _i = 0; _i < {arg}.dim; _i++) {{ {data}[_i] = {arg}.shp[_i]; }}"
+                ));
+                self.push_line(&format!(
+                    "ImpArrayRaw {wrap} = IMP_MK_ARRAY({arg}.dim, 1, {meta}, {data});"
+                ));
                 wrap
             }
             SelVxA(idx, arr) => {
@@ -574,7 +676,9 @@ impl<'ast> Traverse<'ast> for CompileC {
         let base = target_ty.basetype.c_str();
 
         self.push_line(&format!("size_t {} = {};", len_name, array.elems.len()));
-        self.push_line(&format!("{base} *{data_name} = IMP_ALLOC_DATA({base}, {len_name});"));
+        self.push_line(&format!(
+            "{base} *{data_name} = IMP_ALLOC_DATA({base}, {len_name});"
+        ));
 
         for (i, value) in array.elems.iter().enumerate() {
             let rendered = self.render_id(*value);
@@ -583,7 +687,9 @@ impl<'ast> Traverse<'ast> for CompileC {
 
         self.push_line(&format!("size_t *{shp_name} = IMP_ALLOC_SHAPE_VEC(1);"));
         self.push_line(&format!("{shp_name}[0] = {len_name};"));
-        self.push_line(&format!("ImpArrayRaw {target_name} = IMP_MK_ARRAY({len_name}, 1, {shp_name}, {data_name});"));
+        self.push_line(&format!(
+            "ImpArrayRaw {target_name} = IMP_MK_ARRAY({len_name}, 1, {shp_name}, {data_name});"
+        ));
     }
 
     fn trav_id(&mut self, id: &mut Id<'ast, Self::Ast>) {

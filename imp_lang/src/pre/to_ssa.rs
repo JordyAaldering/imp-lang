@@ -1,8 +1,11 @@
 use std::{cell::RefCell, collections::HashMap, mem};
 
-use crate::{ast::*, PhaseId};
+use crate::{PhaseId, ast::*};
 
-pub fn to_ssa<'ast>(program: Program<'ast, ParsedAst>, scope: &'ast Scope<'ast, UntypedAst>) -> Program<'ast, UntypedAst> {
+pub fn to_ssa<'ast>(
+    program: Program<'ast, ParsedAst>,
+    scope: &'ast Scope<'ast, UntypedAst>,
+) -> Program<'ast, UntypedAst> {
     let mut families = HashMap::new();
     let mut fundefs = id_arena::Arena::new();
 
@@ -50,7 +53,11 @@ impl<'ast> ToSsa<'ast> {
         }
     }
 
-    fn alloc_avis(&mut self, name: String, ssa: Option<&'ast ExprCell<'ast, UntypedAst>>) -> &'ast VarInfo<'ast, UntypedAst> {
+    fn alloc_avis(
+        &mut self,
+        name: String,
+        ssa: Option<&'ast ExprCell<'ast, UntypedAst>>,
+    ) -> &'ast VarInfo<'ast, UntypedAst> {
         let var = self.scope.alloc_avis(name, RefCell::new(None), ssa);
         self.new_decs.push(var);
         var
@@ -60,7 +67,10 @@ impl<'ast> ToSsa<'ast> {
         self.scope.alloc_expr(expr)
     }
 
-    fn unwrap_id_operand(&mut self, operand: &'ast ExprCell<'ast, ParsedAst>) -> Id<'ast, UntypedAst> {
+    fn unwrap_id_operand(
+        &mut self,
+        operand: &'ast ExprCell<'ast, ParsedAst>,
+    ) -> Id<'ast, UntypedAst> {
         match &*operand.borrow() {
             Expr::Id(id) => self.trav_id(id.clone()),
             _ => panic!("to_ssa expected flattened Expr::Id operand"),
@@ -255,7 +265,9 @@ impl<'ast> ToSsa<'ast> {
                     .into_iter()
                     .map(|arg| match arg {
                         FoldFunArg::Placeholder => FoldFunArg::Placeholder,
-                        FoldFunArg::Bound(bound) => FoldFunArg::Bound(self.unwrap_id_operand(bound)),
+                        FoldFunArg::Bound(bound) => {
+                            FoldFunArg::Bound(self.unwrap_id_operand(bound))
+                        }
                     })
                     .collect();
                 FoldFun::Apply { id, args }

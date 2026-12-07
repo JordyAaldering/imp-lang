@@ -27,7 +27,6 @@ mod tests {
         let arr = genarray_usize_usize(imp_shp, val);
         assert_eq!(arr.shape(), shp);
         assert_eq!(arr.data(), vec![val; arr.len()]);
-
     }
 
     #[parameterized(n = { 0, 1, 10 })]

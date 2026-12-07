@@ -23,7 +23,7 @@ impl DeadCodeRemoval {
 }
 
 impl<'ast> Traverse<'ast> for DeadCodeRemoval {
-	const PHASE: Phase = Phase::DCR;
+    const PHASE: Phase = Phase::DCR;
 
     type Ast = TypedAst;
 

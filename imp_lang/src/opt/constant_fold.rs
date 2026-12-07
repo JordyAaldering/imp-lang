@@ -30,7 +30,7 @@ impl ConstantFold {
 }
 
 impl<'ast> Traverse<'ast> for ConstantFold {
-	const PHASE: Phase = Phase::CF;
+    const PHASE: Phase = Phase::CF;
 
     type Ast = TypedAst;
 
@@ -51,7 +51,10 @@ impl<'ast> Traverse<'ast> for ConstantFold {
         }
     }
 
-    fn trav_prf_expr(&mut self, prf: Prf<'ast, Self::Ast>) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
+    fn trav_prf_expr(
+        &mut self,
+        prf: Prf<'ast, Self::Ast>,
+    ) -> (Expr<'ast, Self::Ast>, Self::ExprOut) {
         use Prf::*;
         match &prf {
             AddSxS(l, r) => {
@@ -70,7 +73,9 @@ impl<'ast> Traverse<'ast> for ConstantFold {
                 }
             }
             DivSxS(l, r) => {
-                if let (Some(l), Some(r)) = (self.const_u32(l), self.const_u32(r)) && r != 0 {
+                if let (Some(l), Some(r)) = (self.const_u32(l), self.const_u32(r))
+                    && r != 0
+                {
                     return (Expr::Const(Const::U32(l / r)), ());
                 }
             }

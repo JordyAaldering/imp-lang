@@ -1,7 +1,6 @@
 use crate::{Phase, ast::*};
 
-const HEADER: &str =
-r#"#pragma once
+const HEADER: &str = r#"#pragma once
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,7 +25,7 @@ struct CompileHeader {
 }
 
 impl<'ast> Traverse<'ast> for CompileHeader {
-	const PHASE: Phase = Phase::CGH;
+    const PHASE: Phase = Phase::CGH;
 
     type Ast = TypedAst;
 
@@ -44,7 +43,8 @@ impl<'ast> Traverse<'ast> for CompileHeader {
     }
 
     fn trav_fundef(&mut self, fundef: &mut Fundef<'ast, TypedAst>) {
-        let args: Vec<String> = fundef.args
+        let args: Vec<String> = fundef
+            .args
             .iter()
             .map(|arg| format!("{} {}", &arg.ty.c_str(), arg.id))
             .collect();
