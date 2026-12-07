@@ -16,7 +16,7 @@
 //!
 //! ## Limitations
 //!
-//! - Does not check that the instances of a family are disjoint (see doc/overloading.md).
+//! - Does not reject ambiguous instances (see doc/overloading.md). `SO` panics on some of them.
 
 use crate::{Phase, ast::*};
 

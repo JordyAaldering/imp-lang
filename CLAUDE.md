@@ -1,0 +1,69 @@
+# IMP
+
+IMP is a functional array language inspired by SaC. It deliberately cannot exist on its own:
+an IMP module has no IO and no state. All effects live in the **host language**, currently Rust.
+The compiler (`imp_lang`) emits C plus a Rust FFI wrapper. LLVM IR may replace C later.
+Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
+
+## Rules
+
+- **Never write to git.** Read-only git commands only (status/diff/log/show/blame). Never
+  commit, stage, stash, reset, or push. Do not offer to. The user reviews every change by hand.
+- **Ask when unclear.** In any stage, ask the user about anything ambiguous in semantics, syntax,
+  or design rather than guessing. Record the question in the feature's design doc (see below).
+- **Push back.** Challenge the user's ideas when you see problems in semantics, usability,
+  AST/traversal design, or implementation, and also in how we work together (stages, docs,
+  scripts). Say so plainly, give the reason, and then accept the user's decision.
+- Keep context small: use `tutorial/` for the idea of something, and `scripts/phase-docs.sh`,
+  `scripts/fn-doc.sh` and `scripts/section.sh` instead of reading whole files. Read a phase's
+  full source only when you are changing or reviewing it.
+- The project is not stable: broken examples and failing builds outside your change are
+  expected. Do not fix unrelated problems. Add them to [TODO.md](TODO.md) instead.
+- Type-pattern terminology is still settling. Suggest better terms when you see them.
+
+## Layout
+
+- `imp_lang/src/lib.rs`: the pipeline in `compile()`, one line per phase, in order.
+- `imp_lang/src/phase.rs`: `Phase` enum (CLI `-b <phase>` to break, `-d <phase>` to trace).
+- `imp_lang/src/trav.rs`: `Traverse` trait; phases override only the `trav_*` they need.
+- `imp_lang/src/ast.rs` and `ast/`: AST, generic over an `Invariant` (`ParsedAst` →
+  `UntypedAst` → `TypedAst`).
+- Phase groups: `scp/` scan-parse, `tp/` type patterns, `pre/` flatten + SSA,
+  `tc/` overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
+- `imp_core/`: Rust runtime (`ImpArray`) used by generated FFI. `stdlib/`, `example/`: IMP
+  sources compiled by `build.rs`.
+- `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and traversal.
+  `doc/design/<feature>.md`: one doc per feature, holding all stages.
+- `tutorial/`: human-readable explanations, less detailed than `doc/`.
+- `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
+- [TODO.md](TODO.md): known problems we chose not to fix yet.
+
+## Workflow stages
+
+Work moves through **stages** ("phase" always means a compiler phase). Each stage starts with a
+fresh context and reads only the feature's design doc and the files it names.
+
+| Stage | Run as | Command | Output section | Reviewed by |
+|---|---|---|---|---|
+| design | main session, interactive | `/design <feature>` | Design | `reviewer` subagent |
+| refine | main session, interactive | `/refine <feature>` | Plan | `reviewer` subagent |
+| implement | `implementer` subagent, one step at a time | `/implement <feature>` | Implementation log | `checker` subagent, per step |
+| check | `checker` subagent | `/check <feature>` | Check report | (is the review of the whole feature) |
+
+Run `/clear` between stages. A later stage may send a feature back to an earlier one. The
+reviewing subagents never see the conversation or the author's reasoning, only the docs and
+the diff.
+
+**Short track:** `/quick <task>` handles small changes such as bug fixes, doc fixes, small
+refactors, and TODO.md items. It has no design doc: plan in chat, implement, then a `checker`
+review. It switches to the full track when a change needs a language-level decision, touches
+the AST or traversal, or grows beyond about three files.
+
+## Conventions
+
+- Every phase module starts with a `//!` header. Per-node details go in `///` docs on the
+  overridden `trav_*` methods. See [doc/conventions.md](doc/conventions.md).
+- Formatting: rustfmt defaults (`rustfmt.toml`). A hook formats edited files that are clean in HEAD.
+- Build/test: `scripts/test.sh`. Run a program to a phase: `scripts/run.sh <file> <phase>`.
+- Papers in `resources/` are PDFs and expensive to read. Read one only when a stage needs it,
+  and summarise what matters into the design doc so it never has to be read again.
