@@ -52,6 +52,9 @@ step.
   Each step is a reviewable diff (aim for under ~200 lines), compiles, and passes tests on its
   own. Put pure refactors in their own steps, before the feature steps.
 
+The user may run `/critique $ARGUMENTS Plan` at any time. Keep the Plan section up to date
+as you go, so a critique sees the current state.
+
 ## Finish
 
 1. When there are no `[open]` questions and the user considers the Plan complete, start the

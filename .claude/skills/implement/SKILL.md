@@ -17,9 +17,15 @@ Design or Plan yourself, beyond what is needed below.
 2. Check `scripts/questions.sh <feature>`. If any are open, ask the user before continuing.
 3. Start the `implementer` agent with the prompt `Feature: <feature>. Step: <step>.` and nothing
    else. It reads what it needs itself.
-4. When it returns with open questions, ask the user. Write the answers into the Questions
-   section (`[answered] ... → ...`). Then continue the same agent with SendMessage, passing
-   only the answers.
+4. When it returns:
+   - **`STUCK:`**: follow the `/fix` skill (.claude/skills/fix/SKILL.md) with this feature,
+     step, and the report as the problem. The fixer decides, and you ask the user only when
+     the fixer says a decision is needed. Then the implementer continues.
+   - **Open questions about the plan:** start the `fixer` for these as well, since many have
+     an answer that follows from the Design and the Summary's priorities. Ask the user only
+     when the fixer escalates. Write the answers into the Questions section
+     (`[answered] ... → ...`), then continue the same agent with SendMessage, passing only the
+     answers.
 5. When the step is done, start the `checker` agent with the prompt
    `Feature: <feature>. Review only step <step>.` Pass on nothing from the implementer: the
    checker must judge the diff on its own. Append its report verbatim under `## Check report`

@@ -50,6 +50,9 @@ step-by-step migration to refine.
   Extend the Design section in prose plus `imp` code blocks. New terms go into
   doc/glossary.md once the user agrees on them.
 
+The user may run `/critique $ARGUMENTS` at any time. Keep the Design section up to date
+as you go, so a critique sees the current state.
+
 ## Finish
 
 1. When there are no `[open]` questions and the user considers the Design complete, start the

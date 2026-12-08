@@ -23,6 +23,13 @@ Your prompt gives a feature name and a step id (`S3`, or a fix step such as `F1`
 - If the plan is wrong, ambiguous, or needs a decision the plan did not make, **stop**. Add an
   `- Qn [open] ... (asked in: implement)` line to the Questions section and report it. Do not
   guess. A small, obviously correct deviation is fine, but log it under Deviations.
+- If you are stuck, because errors keep coming back or the planned approach does not work out,
+  **stop after two genuinely different attempts**. Do not keep trying variations. Leave your
+  partial work in place and reply with a report that starts with `STUCK:`. Include what you
+  were trying to do, the exact errors (trimmed), what you tried and why it failed, and your
+  best guess at the cause. A `fixer` will diagnose it and send you a solution.
+- When you are given a solution recorded in Questions, apply it. Log it under Deviations with
+  a reference to the question (`see Qn`).
 - Follow doc/conventions.md: a `//!` header on every new phase module, and an update to the
   header of any phase whose behaviour you change. Add `///` docs on overridden `trav_*`
   methods. Add unit tests for the step's edge cases.

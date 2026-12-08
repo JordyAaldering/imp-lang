@@ -22,17 +22,22 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Phase**: one compiler pass, listed in the `Phase` enum and called in `lib.rs::compile`.
   Identified by its abbreviation (`TI`, `DR`, ...).
 - **Traversal**: a struct implementing `Traverse` that walks the AST. Most phases are one
-  traversal. *(After ast-refactor: a struct implementing `Visit`, `VisitMut`, or `Fold`.)*
+  traversal. *(After ast-refactor: a struct implementing `Visit`, `VisitMut`, or `Rebuild`.)*
 - **AST**: the tree representation from parsing up to `ATP`. Operands are nested expressions,
   and variables are names. Not generic. *(Planned by ast-refactor. Today "AST" means every
   representation.)*
 - **IR**: the flat SSA representation from lowering to codegen. Every operand is a `VarId`, and
   nested regions (comprehension, fold, and cond bodies) are blocks. Generic over an invariant.
   *(Planned by ast-refactor.)*
+- **Codegen representation** *(proposed)*: a planned third representation, lowered from
+  `IR<Typed>`, with fewer structural rules, made for code generation (explicit memory
+  operations, loop nests). Not designed yet. *(Planned by ast-refactor.)*
 - **Lowering**: a translation from one representation to the next. `LOWER` translates the AST
   to the IR, replacing `FLT` and `SSA`. *(Planned by ast-refactor.)*
-- **Side table**: per-variable data of one phase, stored as `IndexVec<VarId, T>` beside the IR
-  instead of on `VarInfo`. *(Planned by ast-refactor.)*
+- **Side table**: per-variable data that lives inside one phase, stored as a `VarMap<T>` beside
+  the IR instead of on `VarInfo`. Never passed between phases. *(Planned by ast-refactor.)*
+- **Phase driver** *(proposed)*: the part of `compile` that runs each phase and handles `-b`,
+  `-d`, validation, and diagnostics around it. *(Planned by ast-refactor.)*
 - **Invariant**: the type parameter that fixes what is known at a point in the pipeline. After
   ast-refactor only the IR has one: `Untyped` and `Typed`. Today, on the AST: `ParsedAst` (names are strings, types optional), `UntypedAst` (SSA, variables
   linked to `VarInfo`), `TypedAst` (every variable typed, every call dispatched to a `FundefId`).
@@ -50,7 +55,12 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Host language**: the language that calls IMP and performs all effects (currently Rust).
 - **Host interface**: the generated wrapper (`cg/codegen_ffi.rs`) through which the host calls
   IMP functions, built on `imp_core::ImpArray`.
-- **Array**: every value is an array. A scalar is an array of rank 0.
+- **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
+  tuple result (below).
+- **Tuple** *(proposed; planned by ast-refactor)*: a flat tuple of arrays, used only as the
+  result of a function or conditional with several results, and destructured right away
+  (`a, b = f(x);`). Not nested, not an array element, not an argument. The host sees a Rust
+  tuple of `ImpArray`s.
 - **Rank** (also **dimensionality**, written `d`): the number of axes of an array. `@dimA`
   returns it.
 - **Extent**: the length of one axis.
@@ -132,6 +142,9 @@ See [architecture.md](architecture.md) for how these fit together.
   genarray with-loop. `lb` is optional, and elements below it are zero.
 - **Fold**: `fold(neutral, foldfun, { expr | ... })`, a reduction over a comprehension range.
   See [fold.md](fold.md).
+- **Check** *(proposed; planned by ast-refactor)*: the IR form of a type annotation,
+  `y = Check { var: x, ty }`. `y` gets the declared type. The check runs at runtime only when
+  it cannot be decided statically, and a failure reaches the host as an `Err`.
 - **debug_print** *(code: `Printf`)*: a debug-only statement that prints a variable. It is not
   part of IMP's semantics: release builds drop it, and when it runs is unspecified (it may be
   moved, and inside a comprehension the order is unspecified). Dead code removal treats it as

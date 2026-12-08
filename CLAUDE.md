@@ -52,7 +52,11 @@ fresh context and reads only the feature's design doc and the files it names.
 
 Run `/clear` between stages. A later stage may send a feature back to an earlier one. The
 reviewing subagents never see the conversation or the author's reasoning, only the docs and
-the diff.
+the diff. At any point in design or refine, `/critique <feature> [section] [focus]` has a
+`critic` subagent attack the current doc: what goes wrong, what is hard, unasked questions.
+When the implementer gets stuck, `/implement` calls a `fixer` subagent (also available as
+`/fix <feature> [step]`). The fixer decides how to proceed and asks the user only when the
+choice is genuinely open.
 
 **Short track:** `/quick <task>` handles small changes such as bug fixes, doc fixes, small
 refactors, and TODO.md items. It has no design doc: plan in chat, implement, then a `checker`

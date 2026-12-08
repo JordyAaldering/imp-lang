@@ -53,11 +53,19 @@ only through `doc/design/<feature>.md`.
    of questions and pushes back. The design is written into the doc as you go. At the end, a
    `reviewer` subagent reads the doc cold and reports gaps and inconsistencies. You decide
    what to change, then approve.
+   Whenever you want the design attacked rather than improved, run
+   **`/critique <feature> [section] [focus]`**, for example
+   `/critique ast-refactor Design the Fold trait`. A `critic` subagent looks for what will go
+   wrong, what will be hard to implement, and the naive questions nobody asked. It works in the
+   middle of a stage too.
 2. **`/refine <feature>`**: Claude turns the design into a compiler plan: AST changes, phases,
    and small numbered steps. It asks about the choices that matter. A `reviewer` checks the plan.
    You approve.
 3. **`/implement <feature>`**: runs one step. An `implementer` subagent writes the code, then a
-   `checker` subagent reviews it independently. You review the diff, then run `/implement`
+   `checker` subagent reviews it independently. If the implementer gets stuck, a `fixer`
+   subagent diagnoses the problem and picks a solution. You are only asked when the right
+   choice is unclear, such as when it would change the design or trade your priorities against
+   each other. You can also run **`/fix <feature> [step] [problem]`** yourself. You review the diff, then run `/implement`
    again for the next step. Nothing happens between steps without your go-ahead.
 4. **`/check <feature>`**: a final independent review of the whole feature. On a pass, Claude
    offers to write a page in `tutorial/`.
@@ -91,8 +99,8 @@ task turns out to need a design decision, Claude stops and suggests the full tra
 | File | Purpose |
 |---|---|
 | `CLAUDE.md` | Rules and layout Claude loads in every session. Keep it short. |
-| `.claude/skills/` | The `/design`, `/refine`, `/implement`, `/check`, `/quick` commands. |
-| `.claude/agents/` | The `implementer`, `checker`, and `reviewer` subagents. |
+| `.claude/skills/` | The `/design`, `/refine`, `/implement`, `/check`, `/quick`, `/critique`, `/fix` commands. |
+| `.claude/agents/` | The `implementer`, `checker`, `reviewer`, `critic`, and `fixer` subagents. |
 | `.claude/hooks/` | `guard.sh` (blocks git writes and uploads), `rust-after-edit.sh` (format and check). |
 | `.claude/settings.json` | Permissions and hook registration. |
 | `doc/design/` | One doc per feature, with every stage's output. |
