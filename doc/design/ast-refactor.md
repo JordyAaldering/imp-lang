@@ -1,6 +1,6 @@
 # ast-refactor
 
-**Stage:** design
+**Stage:** refine
 
 ## Summary
 
@@ -54,8 +54,24 @@ if it serves the first two priorities.
 - Q28 [answered] (fourth review, finding 4 / second critique C8) Which variables may an IR type name? (asked in: design) → Only the fundef's `pattern_vars`, which are in scope everywhere. Any other extent becomes a constant or unknown. `DCR` never deletes a pattern variable's definition, so any phase may turn a type extent into an operand.
 - Q29 [answered] (fourth review, finding 11) How does a runtime failure reach the host? (asked in: design) → As a `Result`. The generated C returns an error code, and the generated Rust wrapper returns `Result<T, ImpError>`. IMP has no effects, so the host decides.
 - Q30 [answered] (fourth review, finding 10 / second critique C7) Does the driver support optimisation cycles in this refactor? (asked in: design) → Later. Cycles, their "changed" signal, and their `-b` semantics come with the first cycle (for example with-loop folding).
-- Q31 [answered] (fourth review, finding 5) What type does a call through a `Wrapper` get? (asked in: design) → Claude decided: the join (least precise common type) of the instances' return types, each after Q25 substitution. It is the only sound choice.
+- Q31 [answered] (fourth review, finding 5) What type does a call through a `Wrapper` get? (asked in: design) → Claude decided: the join (least precise common type) of the instances' return types, each after Q25 substitution. It is the only sound choice. *Correction (fifth review, finding 4):* not the only sound choice. A join over only the reachable UDFs is sound too, see Q45.
 - Q25 [answered] (third review, finding 3 / critique C2) Pattern variables inside IR types: should IR types refer to them by `VarId` (`Type<N>`: `Symbol` in the AST, `VarId` in the IR), with `TI` substituting the callee's return pattern at each call, and extents known only inside the callee becoming unknown? See "Types in the IR". (asked in: design) → Yes, as proposed.
+- Q32 [answered] (refine) Where are type checks done at runtime, and what does an annotation in a body mean? (asked in: refine) → Only the generated Rust wrapper checks at runtime: it checks the arguments of the exported function against its signature and returns `Err` on a mismatch. Inside IMP, the entry point is assumed strict enough that nothing can fail. The generated C never returns an error code. Internal failures, such as an out-of-bounds selection or a dispatch wrapper with no matching instance, panic (abort). In a body, an annotation must hold statically: `TI` removes it when it holds, and reports a compile error when it cannot prove it (`i32[5] y = x;` with `x: i32[*]` is an error). So `Check` never reaches `IR<Typed>`. An annotation may name a pattern variable that is not bound yet: `i32[n] y = x;` introduces `n` as a new pattern variable, usable below. Only the rank part must be proven (here: `x` has rank 1), and the extent is free, so it cannot fail. Claude pushed back: whether a program is accepted then depends on `TI`'s precision (a wrapper call's join type, often `i32[*]`, can no longer be narrowed by an annotation, only by a call that dispatches), and the internal panics mean IMP can fail anyway, so a panicking body check would be consistent. The user kept compile errors. This replaces the answers to Q17, Q27 (the meet, and annotations steering dispatch) and Q29 (C error codes), and makes Q22 moot for checks. The feature returned to design to update the Design and have the delta reviewed.
+- Q33 [answered] (after Q32) After `i32[n] y = x;` with `n` new and `x: i32[.]`, what type does `y` get? (asked in: design) → `y` aliases `x` and keeps `x`'s inferred type (`i32[.]`). `n` is only a value (`n = @selVxA([0], @shapeA(x))`) and never appears in a type. Annotations therefore leave no trace in `IR<Typed>`. Claude had recommended giving `y` the type `i32[n]` through a type-narrowing copy, so that later annotations could name `n`. Q35 makes that moot: a body annotation may not name a bound pattern variable anyway.
+- Q34 [answered] (after Q32) What does an internal call do when its match with an instance is not proven (`foo(a, b)` with `a, b: i32[.]`, only instance `foo(i32[n] a, i32[n] b)`)? (asked in: design) → `TI` resolves to `Callee::Instance` only when it proves that the instance matches and that no more precise instance could match. Otherwise the call goes through the family's dispatch wrapper, which panics when nothing matches. This corrects the first refine draft ("one instance → `Instance`").
+- Q35 [answered] (after Q32) In a body annotation, what may an extent name? (asked in: design) → Only constants and **new** pattern variables. `int[n] y = x;` is allowed only if `x` is statically known to be a vector and `n` is not defined yet. `int[d:shp] y = foo(x);` admits any rank and shape, but `d` and `shp` must both be new. Naming a local or an already bound pattern variable is a compile error.
+- Q36 [answered] (after Q32) May an annotation introduce a pattern variable inside a nested block? (asked in: design) → Yes. It is scoped to the rest of that block, like any local. (With Q33 it never appears in a type, so no type-scoping rule is needed.)
+- Q37 [answered] (after Q35) Does "not defined yet" mean not in scope, or not defined anywhere earlier in the function? (asked in: design) → Not in scope. Sibling branches may each introduce `n`.
+- Q38 [answered] (after Q32) How does the Rust wrapper know whether the arguments match an instance? (asked in: design) → The Rust wrapper does the type-pattern checks and the dispatch itself, and calls the matching C (later LLVM) instance directly. C dispatch wrappers exist for internal calls that are not dispatched statically. They only select the matching instance, or panic if there is none. Claude noted that the decision is then generated in two languages. Both generators read one shared `cg::dispatch_plan`, so they cannot drift apart.
+- Q39 [answered] (after Q35) May a body annotation name a new pattern variable twice (`i32[n, n] y = x;`)? (asked in: design) → No, a compile error. Body annotations may only define new variables, and never add checks.
+- Q40 [answered] (refine gap) IR `Fundef::params: Vec<VarId>` loses the declared parameter types that `signatures()` and `VO`/`SO` need. (asked in: refine) → Claude decided: `params: Vec<Param>` with `Param { var: VarId, ty: Type }`, the declared type pattern. `VarInfo::ty` stays the inferred type. *After critique F9:* `Param::ty` is the UDF's declared pattern and never changes. Only `VarInfo::ty` may become more precise.
+- Q41 [answered] (third critique, F1) Under Q38, the Rust wrapper is compiled into the host and calls a C instance directly, so a specialisation added at runtime can never be reached from the host. How should the boundary work? (asked in: design) → Add a layer. A family is an ordered list (really a DAG, by precision) of **UDFs** (user-defined functions) with the same base signature. Each UDF has zero or more **specialisations**, and every specialisation belongs to exactly one UDF. The Rust wrapper does the type-pattern checks and dispatch over the UDFs (Q38 still holds at this level), returning `Err` when none matches. It then calls that UDF's **UDF wrapper** in C (later LLVM), which selects between the UDF and its specialisations. That selection always succeeds, because the UDF itself is a known match. Inside C, a call may go to a UDF wrapper, or directly to a UDF or a specialisation. This supersedes Q38's "calls the matching C instance directly".
+- Q42 [answered] (third critique, F3) Should a dispatch wrapper's join (Q31) cover only the instances that are reachable for the argument types? (asked in: design) → Not needed, according to the user: all overloads of a family must be defined in the same file, so a new overload never appears behind a caller's back. Specialisations sit below a UDF (Q41), so they never widen a family's join. A call that was dispatched statically to a UDF still reaches a more concrete specialisation through the UDF wrapper. Re-dispatching it statically after recompilation is only an optimisation. *Revised by Q45:* the join covers only the selectable UDFs.
+- Q43 [answered] (third critique, F8) Are new pattern variables in body annotations part of this refactor? (asked in: design) → No, they are a separate feature. In this refactor, a body annotation may contain only constants and wildcards. Naming any pattern variable is a compile error ("not supported yet"). The answers to Q35–Q37 and Q39 are kept as decisions for that follow-up feature, together with critique F7 (prove the annotation before typing the derived statements).
+- Q45 [answered] (fifth review, finding 4; revisits Q42) Is a `Wrapper` call typed as the join of all the family's UDFs, or only of the selectable ones? (asked in: design) → Only the selectable ones: the UDFs that can match the argument types and are not shadowed by a more precise UDF that surely matches. With `foo(i32[5])`, `foo(i32[n])` and `foo(i32[*])`, a call with `x: i32[.]` joins `i32[5]` and `i32[n]` to `i32[.]`. Adding a UDF then makes a caller's type less precise only if the new UDF can actually be selected. This revises Q31 and replaces the conclusion of Q42.
+- Q46 [answered] (fifth review, finding 2) Does a static call go to the UDF wrapper or to the function itself? (asked in: design) → `Callee::Instance` is renamed `Callee::Udf { family, udf }`: a call of that UDF's UDF wrapper, which today is the UDF itself. A direct call to a specialisation comes with that feature.
+- Q47 [answered] (fifth review, finding 5) Are tuples generated in this refactor? (asked in: design) → Designed and built in this refactor, including the Rust host interface, except the C generation, which is `todo!()`, because the C backend may be replaced by LLVM.
+- Q44 [answered] (after Q41) Terminology for the new layer. (asked in: design) → **UDF**: a user-written function, one per overload definition. **Instance**: any member of a family, either a UDF or a specialisation. **Specialisation**: a compiler-generated instance belonging to exactly one UDF. **UDF wrapper**: the generated function that selects between a UDF and its specialisations. The **dispatch wrapper** stays per family and selects among the UDFs.
 
 ## Design
 
@@ -108,13 +124,13 @@ Type level:
 | Variables are `VarId`s into a per-fundef `IndexVec`. Parameters are variables too. Expressions are owned by their statement. | Q3, Q8 | W5, W7, W9 |
 | Traits `Visit`, `VisitMut`, `Rebuild`, all returning `()` or the rebuilt node. Walks are hand-written and destructure every node. | Q7, Q10 | W1, W6, W8 |
 | `TI` resolves dispatch into `CallTarget::resolved` in the IR, and `DR` only applies it. Calls refer to an instance or a family's wrapper. | Q15, Q18 | W1 |
-| Annotations are `Check` expressions. The checked variable gets the declared type. Runtime failures reach the host as a `Result`. | Q17, Q22, Q27, Q29 | |
+| A body annotation is a static assertion that `TI` proves or rejects. It exists only in `IR<Untyped>`, and it may not name pattern variables yet. Runtime checks happen only in the Rust wrapper, which dispatches over the UDFs and returns `Err`. A family is a list of UDFs, and each UDF may have specialisations. Internal failures panic. | Q32–Q44 (replaces Q17, Q27, Q29) | |
 | The shape prelude becomes ordinary IR statements, plus a pattern-variable map. | Q11 | W2, W10 |
 | Ordered collections (`IndexVec`, `IndexMap`) everywhere. | Q4 | W3 |
 | Spans on AST nodes and IR statements, and one diagnostic type. | Q13 | W4 |
 | A phase is a plain function, run by a **phase driver** that handles `-b`, `-d`, validation, and diagnostics. Phases communicate only through the program. | Q19 | W1, priority 1 |
 | Multiple results are one value of a flat **tuple** type: `Expr::Tuple` builds one, and `Expr::Proj` takes one apart. Every `Let` still defines one variable. | Q24, Q26 | critique C3 |
-| Typing and dispatch rules are functions that do not depend on the invariant. `Typed` allows a type to become more precise in place, and a `Wrapper` to become an `Instance`. | Q23 | critique C1 |
+| Typing and dispatch rules are functions that do not depend on the invariant. `Typed` allows a type to become more precise in place, and a `Wrapper` to become a `Udf`. | Q23 | critique C1 |
 | IR phases are per fundef by default (`each_fundef_mut` → `FundefMut`). `VisitMut` can insert and delete statements. Side tables grow on demand (`VarMap`). | Q20, Q21 | priority 1 |
 
 Kept: strengths 1, 2, 3 (a node has one owner, so an in-place replacement is the only copy),
@@ -304,8 +320,14 @@ Operands are nested `Expr`s. There are no ids and no invariant parameter.
 pub trait Inv {
     type VarType: Clone + Debug;          // Untyped: TypeState;    Typed: ValueType
     type Callee:  Clone + Debug;          // Untyped: CallTarget;   Typed: Callee
+    type Annotations: Clone + Debug;      // Untyped: Vec<Annotation>; Typed: () (Q32)
 }
-pub enum Callee { Instance { family: FamilyId, fundef: FundefId }, Wrapper(FamilyId) }  // Q15
+/// A body annotation, still to be proven by TI (Q32). `ty` cannot name a pattern variable
+/// (`Never` is uninhabited). LOWER reports any name in a body annotation (Q43).
+pub struct Annotation { pub var: VarId, pub ty: Type<Never>, pub span: Span }
+/// Udf: call this UDF's UDF wrapper (today, the UDF itself). Wrapper: the family's dispatch
+/// wrapper. A direct call to a specialisation comes with that feature (Q15, Q46).
+pub enum Callee { Udf { family: FamilyId, udf: FundefId }, Wrapper(FamilyId) }
 pub struct CallTarget { pub name: Symbol, pub resolved: Option<Callee> }  // Untyped::Callee; TI fills `resolved`
 /// Untyped::VarType. `Error` means typing failed and was reported: a use of it reports
 /// nothing more, so one user error gives one diagnostic, and TI never panics on user input
@@ -316,15 +338,16 @@ pub struct Typed;
 
 pub struct Program<I: Inv> {
     pub fundefs:  IndexVec<FundefId, Fundef<I>>,
-    pub families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>>,   // FamilyId = index
+    pub families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>>,   // FamilyId = index; the UDFs (Q41)
 }
 
 pub struct Fundef<I: Inv> {
     pub name: Symbol,
-    pub params: Vec<VarId>,
+    pub params: Vec<Param>,                      // Param { var: VarId, ty: Type }: declared pattern (Q40)
     pub ret: ValueType,
     pub vars: Vars<I>,                           // IndexVec<VarId, VarInfo<I>> + fresh()
-    pub pattern_vars: IndexMap<Symbol, VarId>,   // n, d, shp → their variable (W10)
+    pub pattern_vars: IndexMap<Symbol, VarId>,   // signature's n, d, shp → their variable (W10)
+    pub annotations: I::Annotations,             // body annotations, until TI proves them
     pub body: Block<I>,                          // starts with the former shape prelude
     pub span: Span,
 }
@@ -350,7 +373,6 @@ pub enum Expr<I: Inv> {
     Fold(Fold<I>),
     Array(Vec<VarId>),
     Const(Const),
-    Check { var: VarId, ty: Type },       // annotation (Q17, Q27): the value of `var`, checked against `ty`
     Tuple(Vec<VarId>),                    // build an N-tuple (Q24)
     Proj { tuple: VarId, index: usize },  // take element `index` of a tuple
 }
@@ -368,8 +390,8 @@ Notes:
   tables. The types cannot express this, so the validator checks it.
 - **Call sites.** Every `Call` and `Fold` is the rhs of exactly one `Let`, so that `Let`'s
   `lhs` identifies the call site. A phase-local side table about calls is keyed by it.
-- **Pattern variables.** `DCR` may delete prelude statements like any others. A
-  `pattern_vars` entry whose definition was deleted means the pattern variable is unused.
+- **Pattern variables.** Every `pattern_vars` entry keeps its definition, see "Pattern
+  variables are never deleted" below (Q28). Other prelude statements are ordinary statements.
 - **Definitions.** In SSA a forward walk reaches every definition before its uses. A phase
   that mutates and needs definitions (`TI` following `ub` to an array literal, later with-loop
   folding) records what it needs in a `VarMap` as it passes each `Let`, like `CF`'s `known`.
@@ -404,18 +426,11 @@ Notes:
   `IndexVec<FundefId, T>` (as `signatures` does), or clones what it needs (later: a callee
   body to inline). Only then does it mutate. No phase takes fundefs out of the program
   temporarily.
-- **Copies.** An unannotated `y = x` creates no statement: the lowering binds the name `y` to
-  `x`'s `VarId`.
-- **Annotations are `Check` expressions** (Q17, Q27). `T y = e;` lowers to `t = e; y = Check {
-  var: t, ty: T }`. `t` is a use. `TI` gives `y` the meet of `T` and `t`'s inferred type, so
-  an annotation can steer static dispatch. If `t`'s type is already at least as precise as `T`,
-  the check holds statically, and `TI` replaces the `Check` by binding `y` to `t`. If the two
-  types cannot both hold, `TI` reports an error. Otherwise the check stays and runs at runtime.
-  Copy propagation must not look through a `Check`. `DCR` treats it like any `Let`: it is kept
-  exactly when `y` is live, so dead code that would fail is removed (Q22).
-- **Runtime failures reach the host as a `Result`** (Q29). A failed `Check`, a wrapper with no
-  matching instance, and (later) an out-of-bounds selection make the generated C return an
-  error code. The generated Rust wrapper returns `Result<T, ImpError>`.
+- **Copies.** A `y = x`, annotated or not, creates no statement: the lowering binds the name
+  `y` to `x`'s `VarId`. The IR has no copy expression.
+- **Annotations** are covered in "Annotations and runtime failures (Q32)" below. In short,
+  they are `Fundef::annotations` in `IR<Untyped>`, and `()` in `IR<Typed>`, so no phase after
+  `TI` can see one.
 - **Shape facts** (`ShapeFacts`) are not carried over. Their replacement belongs to the
   pattern-variable resolution work, which is a separate feature.
 - **Remaining type-safety gaps.** `VarId`s are not tied to their fundef at the type level (only
@@ -436,7 +451,8 @@ The rules do not depend on the invariant, so a later phase can apply them again 
 pub fn type_of<I: Inv>(e: &Expr<I>, ty: impl Fn(VarId) -> Result<&ValueType, ()>)
     -> Result<ValueType, TypeError>;
 /// Calls and folds, once the target is known. Does the Q25 substitution. For a Wrapper,
-/// the result is the join of the instances' substituted return types (Q31).
+/// the result is the join of the selectable UDFs' substituted return types (Q31, Q45):
+/// those that can match `args` and are not shadowed by a more precise UDF that surely matches.
 pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[&Type]) -> ValueType;
 pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[&Type]) -> Option<Callee>;
 ```
@@ -445,18 +461,91 @@ pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[&Type]) -> Option<Ca
   everything else. It stores the results in `TypeState`/`CallTarget`. Arguments are never
   tuples (Q26), so `resolve` takes `Type`s.
 - On `Typed`, a phase may make a `ty` more precise in place (never less precise), and replace a
-  `Callee::Wrapper` with a `Callee::Instance` when the new types decide it. Both keep the
+  `Callee::Wrapper` with a `Callee::Udf` when the new types decide it. Both keep the
   program valid, so `Typed` needs no new invariant. Example: after `CF` turns `s = @shapeA(a)`
   into `[500, 500]`, re-typing makes the tensor built from `s` `i32[500,500]`, and
   `matmul(t, t)` can then be dispatched statically.
 - `VO` and `SO` are generic over `I`, so they can run again on `Typed`.
 - **A specialisation** (execution-time specialisation, later) enters as a new fundef appended
-  to `fundefs`, pushed onto its family, after which `SO` runs again. Wrappers are generated
-  from the families, so they pick it up. A call already fixed to `Instance { family, .. }` can
-  be re-resolved through its `family`: adding an instance may turn it back into a `Wrapper`,
-  or into the new instance (fourth review, finding 8).
+  to `fundefs` and attached to exactly one UDF (Q41). It is not added to the family's UDF list,
+  so `SO`, the family's dispatch wrapper, and the join (Q31) do not change. The UDF wrapper is
+  generated from the UDF's specialisations, so it picks the new one up. A call fixed to
+  `Udf` call of that UDF still reaches the specialisation through the UDF wrapper. Re-dispatching
+  it straight to the specialisation is an optimisation, not needed for correctness (Q42).
+  Adding a specialisation therefore never turns a `Udf` call back into a `Wrapper`, and never
+  makes a type less precise (third critique, F2). Where specialisations are stored in the IR
+  is left to that feature. In this refactor every family member is a UDF.
 
 This refactor does not add a re-typing phase. It only keeps one possible (Q23).
+
+**When a call is static (Q34).** `resolve` returns `Callee::Udf` only when it proves, from
+the argument types, that the UDF matches (rank, extents, and repeated pattern variables
+such as `foo(i32[n] a, i32[n] b)`) and that no more precise UDF of the family could
+match. Otherwise it returns `Callee::Wrapper`, even for a family with one instance: the
+wrapper is where the match is decided at runtime, and it panics when nothing matches. The proof
+is syntactic on types: equal constants, the same pattern variable after Q25 substitution, or
+the same argument `VarId` (`foo(a, a)` matches `foo(i32[n] a, i32[n] b)` whatever `a`'s extent;
+third critique, F4). Under Q28, two different locals with unknown extents still need the
+wrapper. Better shape knowledge belongs to the pattern-variable resolution feature.
+`resolve` returns `None` (the "no matching instance" diagnostic) only when it proves that no
+instance can match, for example on a rank mismatch.
+
+### Annotations and runtime failures (Q32)
+
+**Where runtime checks happen.** Only at the host boundary. The generated Rust wrapper of an
+exported family checks the arguments against the type patterns of its UDFs, picks the most
+precise matching UDF itself (Q38), and calls that UDF's UDF wrapper in C (later LLVM; Q41). If no
+UDF matches, it returns `Err(ImpError)`. The UDF wrapper selects between the UDF and its
+specialisations, and always succeeds, because the UDF itself matches. Until specialisations
+exist, a UDF wrapper is just the UDF, and codegen calls the UDF directly. Inside IMP nothing
+returns an error: the generated C has no error codes. Internal failures panic (abort): a C
+dispatch wrapper with no matching UDF (Q34), and later an out-of-bounds selection. Dead code
+that would panic may be removed (Q22).
+
+The Rust wrapper and the C dispatch wrappers select among the same UDFs, so both are generated
+from one shared function, `cg::dispatch_plan(&Program<Typed>, FamilyId) -> DispatchPlan`: the
+UDFs in the order they are tried, with the rank, extent, and equality tests of each. This
+mirrors `c_names`: one source, so the two generators cannot disagree. A C dispatch wrapper is
+generated only for a family that some internal call reaches through `Callee::Wrapper`.
+
+**Body annotations are static assertions.** In a body, `T y = e;` is a promise that `TI` must
+prove, never a runtime check (Q32, Q39). In this refactor, an extent in `T` is a constant or a
+wildcard (`.`, `*`). Naming any pattern variable is a compile error that says it is not
+supported yet (Q43). Introducing new pattern variables in body annotations is a follow-up
+feature, with its rules already decided in Q35–Q37 and Q39. An annotation on a variable of tuple
+type is an error, so the tuple must be taken apart first. Examples, with `x: i32[.]`,
+`v: i32[*]`, and `m` a pattern variable of the signature:
+
+```imp
+i32[.] y = x;          // ok: rank 1 proven; y is x
+i32[*] z = v;          // ok: anything
+i32[5] a = x;          // error: extent 5 not proven
+i32[.] b = v;          // error: rank 1 not proven
+i32[m] c = x;          // error: pattern variables in body annotations are not supported yet (Q43)
+```
+
+- **Lowering.** `T y = e;` binds `y` to `e`'s `VarId`, so there is no copy (Q33). It pushes
+  `Annotation { var, ty, span }` onto `Fundef::annotations`. `ty` is a `Type<Never>`, so
+  "names no pattern variable" holds by construction. `LOWER` reports any name in a body
+  annotation. If the name is a pattern variable in scope, or is not bound at all, the message
+  says that pattern variables in body annotations are not supported yet (Q43). If it is an
+  ordinary local, the message says that extents must be constants or wildcards (Q35).
+- **Typing.** `y` keeps `e`'s inferred type (Q33). After inferring a fundef, `TI` checks each
+  annotation: the variable's type must be at least as precise as `ty`. Otherwise it reports an
+  error at the annotation's span. A variable whose typing already failed (`TypeState::Error`)
+  is skipped. An annotation never steers dispatch.
+- **After `TI`.** `DR` drops the list through the required `Rebuild::rebuild_annotations`
+  (`Typed::Annotations = ()`). Later phases only make types more precise, and adding a
+  specialisation does not change a call's type (Q41), so a proven annotation stays true without
+  being stored.
+- **Off-tree, so guarded** (third critique, F6). Annotations are not part of the body, so walks
+  and `clone_block_fresh` do not see them. Rule: no `Untyped` phase may rewrite or copy bodies
+  before `TI` (today only `VO` and `SO` run there, and they do not touch bodies). The validator
+  checks that each `Annotation::var` is in range and defined, and `show` prints the list after
+  the body, so `-b LOWER` shows them.
+- **Consequence** (Claude's objection to Q32, recorded). Whether a program compiles depends on
+  how precise `TI` is. A wrapper call's join type (Q31) is often `i32[*]`, and an annotation
+  cannot narrow it. Only a call that dispatches statically can.
 
 ### Types in the IR (Q25)
 
@@ -466,13 +555,16 @@ caller unchanged, so the callee's `n` silently means whatever `n` is in the call
 
 - `Type<N>` and `TypePattern<N>` are generic over how a pattern variable is named: `Symbol` in
   the AST, `VarId` in the IR.
-- `LOWER` resolves the names in annotations and signatures by scope. An IR type may name only
+- `LOWER` resolves the names in signatures by scope (body annotations may not name pattern
+  variables yet, Q43). An IR type may name only
   the fundef's `pattern_vars` (Q28). Any other extent becomes a constant or unknown (`.`), so a
   type never refers to a variable that is out of scope, such as one defined inside a
   comprehension body.
 - At each call, `TI` substitutes the callee's return pattern, putting the caller's argument
   extents in place of the callee's pattern variables. An extent that is known only inside the
-  callee becomes unknown (`.`).
+  callee becomes unknown (`.`). A pattern variable bound by several arguments (`foo(i32[n] a,
+  i32[n] b)` called with `i32[5]` and `i32[.]`) takes the most precise of their extents (`5`),
+  because they are equal whenever that UDF is selected.
 - A `VarId` inside a type is **not a use**. Pattern-variable definitions are never deleted
   (Q28), so it always refers to a defined variable, and a phase may turn it into an operand
   (for example `CF` folding `@shapeA(b)` with `b: i32[n]` into `[n]`). The validator checks
@@ -485,7 +577,7 @@ A variable holds either an array or a flat tuple of arrays:
 ```rust
 pub enum ValueType<N = VarId> { Array(Type<N>), Tuple(Vec<Type<N>>) }
 // Typed::VarType, TypeState::Known, Fundef::ret, and the result of the typing rules.
-// Arguments, `resolve`, and `Check::ty` use Type: arguments are never tuples (Q26).
+// Arguments, `resolve`, and `Annotation::ty` use Type: arguments are never tuples (Q26).
 ```
 
 - **AST.** `Assign::lhs` holds one or more names (`a, b = e;`), and `Block::ret` and
@@ -499,8 +591,10 @@ pub enum ValueType<N = VarId> { Array(Type<N>), Tuple(Vec<Type<N>>) }
 - **Optimisation.** `Proj(t, i)` where `t = Tuple(xs)` simplifies to `xs[i]`. `DCR` treats a tuple
   as one value: it is live if any projection of it is live. Splitting tuples into separate
   variables (scalarisation) is a later optimisation.
-- **Codegen and host.** One C struct per tuple type that occurs, returned by value. On the Rust
-  side, the host interface returns a tuple of `ImpArray`s.
+- **Codegen and host** (Q47). On the Rust side, the host interface returns a tuple of
+  `ImpArray`s. This is built in this refactor. The C side (one struct per tuple type that occurs,
+  returned by value, named by `c_names`) is designed here but not built: the C generator has
+  `todo!()` for `Tuple`/`Proj` and tuple results, because the C backend may be replaced by LLVM.
 - Dispatch is unchanged, because arguments are never tuples (Q26). The family rule becomes:
   all instances have the same number of results and the same base type per result (`VO`
   checks it). doc/overloading.md and the glossary entry for family need this update when the
@@ -515,9 +609,10 @@ hands each fundef over with its borrows already split:
 pub struct FundefMut<'a, I: Inv> {
     pub id: FundefId,
     pub name: Symbol,
-    pub params: &'a [VarId],
+    pub params: &'a [Param],
     pub ret: &'a ValueType,
     pub pattern_vars: &'a IndexMap<Symbol, VarId>,
+    pub annotations: &'a I::Annotations,
     pub vars: &'a mut Vars<I>,
     pub body: &'a mut Block<I>,
 }
@@ -573,6 +668,8 @@ pub trait Rebuild<F: Inv, T: Inv> {
     fn rebuild_var_type(&mut self, var: VarId, ty: F::VarType) -> T::VarType;
     /// `site` is the lhs of the Let whose rhs holds this Call or Fold.
     fn rebuild_callee(&mut self, site: VarId, callee: F::Callee) -> T::Callee;
+    /// DR: drops the proven annotations. Typed→Typed rebuilds pass `()` through.
+    fn rebuild_annotations(&mut self, a: F::Annotations) -> T::Annotations;
 
     fn rebuild_program(&mut self, p: Program<F>) -> Program<T> { rebuild_program(self, p) }
     fn rebuild_fundef(&mut self, f: Fundef<F>) -> Fundef<T>    { rebuild_fundef(self, f) }
@@ -586,7 +683,7 @@ pub trait Rebuild<F: Inv, T: Inv> {
   instead of it.
 - **Every `VarId` field is visited exactly once**, as a use (`visit_use`/`visit_use_mut`) or a
   def (`visit_def`). Uses: operands of `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`,
-  `Check::var`, `Cond::cond`,
+  `Cond::cond`,
   `Tensor::lb`/`ub`, `Fold::neutral`, bound `FoldFun` args, `DebugPrint::var`, `Block::ret`.
   Defs: `Let::lhs` and `Tensor::iv`. Parameters are defs, but they are not in the `Block`: a
   phase that needs them reads `FundefMut::params`. Phases such as `DCR` rely on this list being
@@ -636,7 +733,7 @@ impl VisitMut<Typed> for ConstantFold {
 **`DCR` (`Visit` + `VisitMut` on `IR<Typed>`)**: `VarId`s are unique per function, so one
 `used` table serves all nested regions, which removes today's comprehension bug. A `Let` is
 live if its variable is used, if its rhs contains a `debug_print` (Q12), or if it defines a
-pattern variable (Q28). A `Check` is an ordinary `Let`, so Q22 needs no special rule. A first `Visit`
+pattern variable (Q28). A first `Visit`
 computes the second condition bottom-up in one linear pass (second review, finding 9):
 
 ```rust
@@ -673,26 +770,26 @@ impl VisitMut<Typed> for DeadCode {
 **`TI` (`VisitMut` on `IR<Untyped>`)**: no `ExprOut`. Operands are variables, so an
 expression's type is a lookup plus a shared rule ("Typing and dispatch rules"). For a `Call`
 or `Fold`, `TI` resolves the target, writes it into the node's `CallTarget::resolved` (Q18),
-and types the call with `type_of_call`. A `Check` gets the meet of its declared and inferred
-types (Q27):
+and types the call with `type_of_call`. After the body, it proves the fundef's annotations
+(Q32):
 
 ```rust
 pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let sigs = signatures(p);                      // collect, then apply
     let mut diags = Vec::new();
     each_fundef_mut(p, |f| {
-        for (i, &v) in f.params.iter().enumerate() { f.vars[v].ty = TypeState::Known(sigs[f.id].params[i].clone()); }
+        for p in f.params { f.vars[p.var].ty = TypeState::Known(ValueType::Array(p.ty.clone())); }
         TypeInfer { vars: f.vars, sigs: &sigs, diags: &mut diags }.visit_block_mut(f.body);
+        check_annotations(f.annotations, f.vars, &mut diags);   // skips TypeState::Error
     });
     if diags.is_empty() { Ok(()) } else { Err(diags) }
 }
 
 impl VisitMut<Untyped> for TypeInfer<'_> {
-    fn rewrite_stmt(&mut self, mut s: Stmt<Untyped>, out: &mut Vec<Stmt<Untyped>>) {
-        self.visit_stmt_mut(&mut s);                   // nested blocks first
-        if let Stmt::Let { lhs, rhs, span } = &mut s {
-            // calls: resolve + type_of_call; Check: meet, or bind lhs to var if static;
-            // everything else: rules::type_of
+    fn visit_stmt_mut(&mut self, s: &mut Stmt<Untyped>) {
+        walk_stmt_mut(self, s);                        // nested blocks first
+        if let Stmt::Let { lhs, rhs, span } = s {
+            // calls: resolve + type_of_call; everything else: rules::type_of
             match self.infer(*lhs, rhs) {
                 Ok(ty) => self.vars[*lhs].ty = TypeState::Known(ty),
                 Err(TypeError::FromErrorOperand) => self.vars[*lhs].ty = TypeState::Error,  // already reported
@@ -702,7 +799,6 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
                 }
             }
         }
-        if !self.became_alias(&s) { out.push(s); }    // a static Check disappears (Q21 hook)
     }
 
     fn visit_tensor_mut(&mut self, t: &mut Tensor<Untyped>) {
@@ -732,6 +828,7 @@ impl Rebuild<Untyped, Typed> for ResolveDispatch {
     fn rebuild_callee(&mut self, _: VarId, c: CallTarget) -> Callee {
         c.resolved.expect("TI resolves every call")
     }
+    fn rebuild_annotations(&mut self, _: Vec<Annotation>) {}   // proven by TI (Q32)
 }
 ```
 
@@ -764,6 +861,7 @@ problems in the source as diagnostics. The IR validator checks:
 
 - every `VarId` is in range, defined at most once, and every used `VarId` exactly once
 - every `Call`/`Fold` is the rhs of a `Let`
+- for `Untyped`: every `Annotation::var` is in range and defined (Q32)
 - every use is in scope: defined earlier in the same block or an enclosing one, and an `iv` is
   used only inside its comprehension
 - for `Typed`: every callee exists, and the argument count matches the instance. For
@@ -781,7 +879,8 @@ is done once, in `compile` (crate choice: refine).
 
 The new types use the glossary terms: `AxisPattern::Extent { .. }` / `AxisPattern::Segment { .. }`
 replace `FixedDim`, `VarDim`, `FixedShape`, `VarShape`. `Stmt::DebugPrint` replaces `Printf`.
-An instance is an element of a family (`FundefId`). The exact variant fields are for refine.
+A UDF is an element of a family (`FundefId`), and an instance is a UDF or one of its
+specialisations (Q44). The exact variant fields are for refine.
 
 ### debug_print
 
@@ -835,10 +934,52 @@ docs. The new IR should make them easier, and none of them change this design:
   made of several traversals, phases with no traversal, or shared helper traversals.
 - **A dispatch side table passed from `TI` to `DR`** (first answer to Q18). Replaced by
   `CallTarget::resolved` (Q19): phases communicate only through the program.
+- **Runtime checks for body annotations** (Q17, Q27, Q29: `Check` expressions that the C
+  evaluates, with failures returned as error codes and then as `Err`). Replaced by Q32: only the
+  Rust wrapper checks at runtime, and body annotations are proven statically. Claude preferred
+  keeping a panicking runtime check in bodies, because internal failures panic anyway and the
+  static rule makes acceptance depend on `TI`'s precision. The user kept compile errors.
+- **Annotations that narrow types** (Q33, option A): `y` gets `i32[n]` through a type-narrowing
+  `Copy`. Rejected: body annotations may not name bound pattern variables (Q35), so the
+  narrower type would never be used.
+- **The Rust wrapper calling a C instance directly** (Q38 as first answered). Rejected (Q41):
+  the host binary could never reach a specialisation added at runtime. The Rust wrapper now
+  calls a UDF wrapper.
+- **New pattern variables in body annotations in this refactor** (Q35–Q37, Q39). Deferred to a
+  separate feature (Q43): they need derivation statements shared with `ATP`, scope rules, and
+  ordering care in `TI` (third critique, F7), and nothing else in this refactor depends on them.
+- **One dispatch decision, in C** (Q38): a C `foo_select(args) -> int` used by both the C
+  wrapper and the Rust wrapper. Rejected by the user in favour of the Rust wrapper dispatching
+  itself. Drift is prevented by the shared `cg::dispatch_plan`.
 - **Whole-program traversal by default** (`visit_program`/`visit_fundef` in the traits).
   Rejected (Q20): every phase would repeat the borrow split between `vars` and `body`.
 
 ## Plan
+
+Draft. The first refine session (2026-12-08) stopped at Q32, which sent the feature back to
+design. Decisions already made with the user, to carry into the next refine:
+
+- **Scope.** Tuples and annotations are implemented through parser syntax (`a, b = e;`,
+  `(x, y)` results, `-> (T, U)`, `T y = e;`), AST, `LOWER`, typing rules, `CF`/`DCR`, `show`
+  and the validator. *Revised by Q47:* the Rust host interface returns tuples in this
+  refactor, and C codegen of tuples is `todo!()`. Runtime argument checks in
+  the Rust wrapper follow Q32. Whether they are in this refactor is open for the next refine.
+- **Migration.** S1 moves the old compiler unchanged into `imp_lang/src/legacy/` (a pure
+  move plus path edits). New code is written at its final paths, unit-tested, and runnable
+  through a temporary `--next` CLI flag, so `-b` works on the new pipeline as phases arrive.
+  The last step switches `compile`, deletes `legacy/`, and drops `id-arena`/`typed-arena`.
+- **Crates.** `indexmap` for `IndexMap`. `codespan-reporting` renders diagnostics. The
+  interner and `IndexVec`/`VarMap` are small hand-written modules (`VarId`'s debug-only owner
+  field does not fit the `index_vec` crate).
+- **Dispatch in `TI`.** *Superseded by Q34:* `rules::resolve` returns `Callee::Udf` (Q46) only
+  when the match is proven, and `Callee::Wrapper` otherwise, typed as the join (Q31).
+
+Gaps found in the Design, to fix there or in the Plan:
+
+- **Parameter types.** *Resolved in the Design (Q40):* `params: Vec<Param>` with
+  `Param { var: VarId, ty: Type }`.
+- **Spans.** The lexer's `Span` is line/column. The design (and `codespan-reporting`) needs
+  byte offsets, so the shared lexer changes.
 
 ## Reviews
 
@@ -1023,6 +1164,76 @@ Questions for the user:
 Reviewed: /home/jordy/Documents/imp-lang/doc/design/ast-refactor.md. Checked against /home/jordy/Documents/imp-lang/doc/glossary.md, /home/jordy/Documents/imp-lang/doc/overloading.md, /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs, /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_c.rs, /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs and /home/jordy/Documents/imp-lang/imp_lang/src/lib.rs.
 
 **Resolution** (2026-12-08): 1 applied. 2 applied (Q27). 3 applied. 4 Q28: pattern variables only, never deleted. 5 applied, wrapper result is the join (Q31). 6 applied. 7 fixed. 8 applied. 9 applied. 10 later (Q30). 11 `Result` to the host (Q29).
+
+### Critique 2026-12-08 (third; section: Design; focus: Q32–Q40 changes)
+
+Most likely to sink it: Q38 has the Rust wrapper do its own dispatch, so it is compiled into the host and cannot see instances added later. Execution-time specialisation, the planned feature the glossary describes, can then never take effect for host calls. Together with the join typing, adding an instance can also break programs that were already accepted.
+
+Findings (most damaging first):
+1. [breaks] Q38 against the glossary's "Execution-time specialisation": the glossary's own example is `matmul` called from the host with 500x500 arrays. After that, "the dispatch wrapper calls that [specialisation] from then on". Under Q38 the host never goes through the C dispatch wrapper. The Rust wrapper, built into the host binary by `build.rs`, picks a C instance from a fixed `dispatch_plan` and calls it directly. A specialisation compiled at runtime cannot be reached from the host, which is exactly where the design says shape information is lost. The rejected `foo_select` in C would not have had this problem. Confidence: high.
+2. [breaks] "After `TI`" says "Later phases only make types more precise, so a proven annotation stays true without being stored." The Typing rules section says the opposite for specialisation: "adding an instance may turn it back into a `Wrapper`", and a Wrapper call is typed as the join of all instances (Q31). Take the family `foo(i32[*])->i32[*]`, `foo(i32[n])->i32[n]` and a call `r = foo(x)` with `x: i32[.]`. `TI` gives `Instance` with `r: i32[.]`, and `i32[k] s = r;` is proven and then thrown away. Specialisation appends `foo(i32[5])`. Re-resolving makes the call a `Wrapper` with join `i32[*]`, so `r` becomes less precise, and the derived `k = @selVxA([0], @shapeA(r))` loses its rank proof. That violates the "never less precise" rule on `Typed`, and no stored annotation is left to notice. Confidence: high.
+3. [claim] Q32/Q34 together: whether a program compiles depends on the full set of instances in a family, including ones that can never match. Use the same family without the specialisation. A stdlib author adds `foo(i32[5])`. Every client `i32[n] r = foo(x);` with `x: i32[.]` stops compiling, because the call becomes a Wrapper typed as a join that includes `i32[*]`, so rank 1 is no longer provable. Adding an overload breaks callers who never use it. Confidence: high (unless Q31's "the instances" means only instances that could match, which the design does not say).
+4. [hard] Q34's "proof is syntactic on types": `foo(a, a)` with `a: i32[.]` and `foo(i32[n] a, i32[n] b)` cannot be proven, because `.` vs `.` is not equal, so the call goes through a Wrapper with a panic path. Under Q28 every local's extent is `.`, so every elementwise call on two locals (results of comprehensions or wrapper calls) is dispatched at runtime. Q35 removes the only thing a user could do about it (`i32[n] p = x; i32[n] q = y;` is an error). Confidence: high.
+5. [breaks] `Rebuild<F, T>` (only `rebuild_var_type` and `rebuild_callee` are required) cannot produce `Fundef<T>::annotations: T::Annotations` from `F::Annotations` in its generic default `rebuild_fundef`. No conversion exists. As written, DR's two-method impl does not compile. A new required method is needed, and every future `Rebuild` impl must write it, including a `Typed -> Typed` one that only passes `()` through. Confidence: high.
+6. [assumption] Annotations live off-tree (`Fundef::annotations`). They are not on the "Every `VarId` field is visited exactly once" list, not covered by the validator, and not renamed by `clone_block_fresh`. Today only VO and SO run before `TI` and leave bodies alone. A future `Untyped` phase that inlines or rewrites before `TI` would leave annotations pointing at stale `VarId`s. The result is a silently wrong proof or an index panic, not a compile error. Also, `-b LOWER` shows `n = @selVxA(...)` with no visible annotation unless `show` prints a separate list. Confidence: medium.
+7. [hard] Lowering emits the derivation before `TI` decides whether the rank holds. For `i32[n] b = v;` with `v: i32` (a scalar), `n = @selVxA([0], @shapeA(v))` selects from `[]`. If the `selVxA` rule rejects that, the user first sees a primitive-function error at code they never wrote, and only then the annotation error. With a segment pattern such as `i32[a, b, d:shp] y = x;` and `x: i32[.]`, the derived `drop` or `- 2` goes negative in the same way. Confidence: medium.
+8. [claim] Q33 drops type narrowing because "the narrower type would never be used", but that is only true because Q35 forbids naming a bound variable. The two rules justify each other. What remains is a rank assertion plus syntax for `n = shape(x)[0]`. For that, the design adds `Inv::Annotations`, `Type<Never>`, erasure, a derivation shared between `ATP` (which works on AST names) and `LOWER` (which knows scopes), and the Q37 and Q39 scope rules. Confidence: medium.
+9. [cost] Q40 keeps two sources of truth for a parameter's type: `Param::ty` (read by `signatures()`, `dispatch_plan` and the Rust wrapper's checks) and `vars[p.var].ty` (read by the body and by later re-typing). Nothing ties them together after `TI`. A specialisation or re-typing phase that narrows one has no rule saying it must narrow the other. Confidence: low.
+10. [cost] There is now a terminology split. The glossary's "Pattern variable" means in scope in the whole body, and Q28 says its definition is never deleted. A body "new pattern variable" is a deletable local that never appears in a type. Meanwhile the IR Notes still say "`DCR` may delete prelude statements like any others", which contradicts Q28. A phase author reading "pattern variable" cannot tell which rule applies. Confidence: medium.
+
+Stupid questions:
+- In a Wrapper join, which argument's extent replaces a repeated `n` (`foo(a: i32[5], b: i32[.])`): `5` or `.`?
+- `i32[n] a, i32[n] b = f(x);`: the second `n` is "already in scope" after the first derivation. Is it intended that the most natural tuple annotation is an error?
+- If the Rust wrapper dispatches, what are the C dispatch wrappers of exported families for? Are both generated?
+- What does `Annotation::ty: Type` (not `ValueType`) do for `i32[n] t = f(x)` when `f` returns a tuple?
+- Why must new pattern variables be part of this AST refactor at all, rather than a separate feature?
+
+Resolution (with the user):
+
+1. Accepted, resolved differently (Q41). A family is a list of UDFs, and each UDF has its own specialisations. The Rust wrapper dispatches over the UDFs and calls the chosen UDF's UDF wrapper, which can reach specialisations added at runtime.
+2. Resolved by Q41. Specialisations sit below a UDF and do not change the family's join, so a call never becomes less precise.
+3. Q42: the user ruled it out at first, because all overloads of a family are in one file. *Later adopted after the fifth review (Q45).*
+4. Partly fixed: the same argument `VarId` now counts as equal extents. The rest is a known limitation of Q28, to be addressed by pattern-variable resolution.
+5. Fixed: `Rebuild::rebuild_annotations` is now required.
+6. Fixed: added a rule that no `Untyped` phase may rewrite or copy bodies before `TI`, and annotations are now covered by the validator and by `show`.
+7. Moot for this refactor (Q43). Recorded for the follow-up feature.
+8. Accepted (Q43): new pattern variables are a separate feature, and body annotations hold constants and wildcards only.
+9. Fixed: `Param::ty` is the UDF's declared pattern and never changes (Q40).
+10. Fixed: the stale "`DCR` may delete prelude statements" note now refers to Q28. "Body pattern variable" is moot now (Q43).
+
+Stupid questions: (a) a repeated `n` in a join takes the more precise argument extent, because the two are equal whenever that UDF is selected; (b) yes, that is an error (Q39), and moot now (Q43); (c) C dispatch wrappers are generated only for families that internal calls reach through `Callee::Wrapper`; (d) an annotation on a tuple variable is an error; (e) it no longer is (Q43).
+
+### Design review 2026-12-08 (fifth, assessing the third critique)
+
+Verdict: revise (small. The Q41–Q44 delta holds up, but the new terminology has not reached the whole Design section.)
+
+Findings (most important first):
+1. [inconsistency] Q44 redefines "instance" as "a UDF or a specialisation", but the Design still uses "instance" where it now has to mean UDF. Line 449: `type_of_call` "join of the instances' … return types". Line 477: `resolve` checks that "no more precise instance of the family could match". Line 871 (Naming): "An instance is an element of a family (`FundefId`)". Q31 has the same wording. Read literally, a specialisation would widen the join and turn an `Instance` back into a `Wrapper`. That is exactly the F2 failure Q41 was meant to remove. Fix: say "UDF" in all four places.
+2. [ambiguity] `Callee::Instance { family, fundef }` (line 325) has two readings. Lines 466-468 say a call fixed to a UDF "still reaches the specialisation through the UDF wrapper", so `Instance` compiles to a call of the UDF wrapper. Q41 says "Inside C, a call may go to a UDF wrapper, or directly to a UDF or a specialisation". The IR cannot express that difference. Fix: for this refactor, rename it `Callee::Udf { family, udf }`, meaning "this UDF's UDF wrapper" (today the same thing as the UDF). Leave a direct-call variant to the specialisation feature.
+3. [inconsistency] Line 323, the `Annotation` doc comment, says "new pattern variables are erased to `.` or `*`". Since Q43, naming any pattern variable is a compile error. Also state which phase reports that error (`LOWER`, since `Type<Never>` cannot hold a name), and what happens to a name that is not a pattern variable (a local or an unbound name). The message "not supported yet" is wrong for those.
+4. [usability, assessing F3 and Q42] I think the user's reason for Q42 answers a different case than F3. doc/overloading.md already keeps overloads within one module. F3 is about a library author changing the library's own family: adding `foo(i32[5])` to a stdlib family breaks client modules (`i32[.] r = foo(x)` no longer compiles). It also costs precision in the same file: one more precise UDF turns an `Instance` typed `i32[.]` into a `Wrapper` joined to `i32[*]`. With Q32 making body annotations compile errors, that changes which programs are accepted. The reachable join is also sound, so Q31's "the only sound choice" is wrong. Recommend adopting the reachable join, or at least correcting Q31's wording and recording the library-evolution consequence.
+5. [inconsistency] The glossary's "dispatch wrapper (`DR`)" (glossary.md around line 139) is stale: Q15 says `CGC` generates wrappers. The Plan draft's "Codegen of tuples is a follow-up" contradicts the Design, where `c_names` emits tuple structs and the host interface returns Rust tuples. Settle one in the Design.
+
+Assessment of the third critique's resolution:
+- F1, F2: resolved by Q41. The UDF and specialisation layering is coherent and matches the updated glossary entries for host interface, UDF, specialisation and UDF wrapper.
+- F3: see finding 4. The reason given does not address the case.
+- F4: the same-`VarId` rule is a reasonable partial fix, and the known limitation is recorded. Fine.
+- F5, F9, F10: fixed.
+- F6: guarded by a prose rule plus the validator and `show`. Acceptable for now.
+- F7, F8: moot after Q43. Deferring new pattern variables is the right call: it removes the most fragile part of the delta.
+
+Questions for the user:
+- Should a `Wrapper` call's type be the join over the UDFs that could match these arguments, rather than all UDFs (finding 4)?
+- In this refactor, does a statically resolved call target the UDF wrapper or the UDF itself, and should the variant be renamed `Udf` (finding 2)?
+- Are tuples generated in C and Rust in this refactor (Design) or in a follow-up feature (Plan draft)?
+
+Resolution (with the user):
+
+1. Fixed: "UDF" now appears in `type_of_call`, `resolve`, Naming, and the Q31 correction.
+2. Fixed (Q46): `Callee::Udf { family, udf }`, which calls the UDF wrapper.
+3. Fixed: the `Annotation` comment is updated. `LOWER` reports names in body annotations, with separate messages for pattern variables or unbound names (Q43) and for locals (Q35).
+4. Adopted (Q45): the join covers only the selectable UDFs. The "only sound choice" wording in Q31 is corrected.
+5. Fixed: the glossary now says `CGC` for the dispatch wrapper. Tuples (Q47): built in this refactor, including the Rust host interface, with C generation left as `todo!()`. The Plan draft is updated.
 
 ## Implementation log
 
