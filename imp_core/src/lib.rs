@@ -41,9 +41,8 @@ where
     /// Create a new vector (1-dimensional array) with the given length and data.
     ///
     /// The length of the data must match the specified length.
-    pub fn vector(len: usize, data: Vec<T>) -> Self {
-        debug_assert_eq!(len, data.len(), "Length and data length mismatch");
-        Self { shp: vec![len], data }
+    pub fn vector(data: Vec<T>) -> Self {
+        Self { shp: vec![data.len()], data }
     }
 
     /// Create a scalar (0-dimensional array) from the given value.
