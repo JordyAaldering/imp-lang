@@ -32,7 +32,7 @@
 
 use std::mem;
 
-use crate::{Phase, PhaseId, ast::*, phase_log};
+use crate::legacy::{Phase, PhaseId, ast::*, legacy_phase_log};
 
 pub fn flatten<'ast>(program: &mut Program<'ast, ParsedAst>, scope: &'ast Scope<'ast, ParsedAst>) {
     Flatten::new(scope).trav_program(program);
@@ -80,7 +80,7 @@ impl<'ast> Traverse<'ast> for Flatten<'ast> {
     type ExprOut = ();
 
     fn trav_fundef(&mut self, fundef: &mut Fundef<'ast, ParsedAst>) {
-        phase_log!("Flattening {}", fundef.name);
+        legacy_phase_log!("Flattening {}", fundef.name);
 
         debug_assert!(self.new_decs.is_empty());
         debug_assert!(self.new_assigns.is_empty());

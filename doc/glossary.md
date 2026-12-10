@@ -46,7 +46,7 @@ See [architecture.md](architecture.md) for how these fit together.
   points to its defining expression.
 - **Shape prelude** *(code: `Fundef::shape_prelude`)*: the assignments that `ATP` generates at
   the start of a function body to compute the values of pattern variables from the arguments,
-  such as `d = @dimA(a)` or `n = @selVxA([0], @shapeA(b))`. It is not written by the user.
+  such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`. It is not written by the user.
   See the note under type patterns: today it computes each variable from its *first*
   occurrence, which is not the intended semantics.
 
@@ -59,10 +59,11 @@ See [architecture.md](architecture.md) for how these fit together.
   match. Otherwise it calls the matching UDF's UDF wrapper.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
   tuple result (below).
-- **Tuple** *(proposed; planned by ast-refactor)*: a flat tuple of arrays, used only as the
-  result of a function or conditional with several results, and destructured right away
-  (`a, b = f(x);`). Not nested, not an array element, not an argument. The host sees a Rust
-  tuple of `ImpArray`s.
+- **Tuple** *(proposed; planned by ast-refactor)*: a flat tuple of arrays, built by `(x, y)`
+  and taken apart by a projection `t.0` or by `let a, b = e;` (which the parser expands into
+  projections). Used for the result of a function or conditional with several results. Not
+  nested, not an array element, not an argument (rejected by `TI`, not the parser). The host
+  sees a Rust tuple of `ImpArray`s.
 - **Rank** (also **dimensionality**, written `d`): the number of axes of an array. `@dimA`
   returns it.
 - **Extent**: the length of one axis.
@@ -90,7 +91,8 @@ See [architecture.md](architecture.md) for how these fit together.
     fixed extent (`5`) or an extent variable (`n`).
   - **Segment pattern** *(code: `FixedShape`, `VarShape`; renamed by ast-refactor)*: a run of axes `d:shp`,
     where `d` is the segment's rank (fixed, such as `3:shp`, or a variable with an optional
-    lower bound, such as `d>0:shp`), and `shp` is the segment's shape.
+    lower bound, such as `d>0:shp`), and `shp` is the segment's shape. The bound is strict and
+    only `>` exists: `d>k:shp` has at least k+1 axes, so a bounded segment is never a scalar.
 
   Reason for the names: the code's `Dim` names mean "one axis", but everywhere else `dim` means *rank*
   (`@dimA`, `d`). "Extent" and "segment" avoid that clash.
@@ -122,7 +124,9 @@ See [architecture.md](architecture.md) for how these fit together.
   time; shapes in general cannot be.
 - **UDF** *(user-defined function; planned by ast-refactor)*: one user-written definition in
   a family. A family is an ordered list (really a DAG, by precision) of UDFs. All overloads of a
-  family are defined in the same file.
+  family are defined in the same file. Not to be confused with **UDT**.
+- **UDT** *(user-defined type; code: `BaseType::Udt`)*: a base type that the user names rather
+  than a built-in one such as `i32`.
 - **Instance**: one member of a family: a UDF, or a specialisation of one. Instances
   differ only in their type patterns. Which instance a call reaches depends on the argument
   shapes, so it is decided statically only when enough shape knowledge is available.
@@ -149,10 +153,10 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Fold**: `fold(neutral, foldfun, { expr | ... })`, a reduction over a comprehension range.
   See [fold.md](fold.md).
 - **Body annotation** *(proposed; planned by ast-refactor)*: a type on an assignment in a
-  body, `T y = e;`. It is a static assertion that the compiler proves or rejects with a compile
+  body, `let y: T = e;`. It is a static assertion that the compiler proves or rejects with a compile
   error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its
   extents are constants and wildcards only. Introducing new pattern variables
-  (`i32[n] y = x;`) is a planned follow-up.
+  (`let y: i32[n] = x;`) is a planned follow-up.
 - **debug_print** *(code: `Printf`)*: a debug-only statement that prints a variable. It is not
   part of IMP's semantics: release builds drop it, and when it runs is unspecified (it may be
   moved, and inside a comprehension the order is unspecified). Dead code removal treats it as

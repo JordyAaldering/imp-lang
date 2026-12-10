@@ -1,625 +1,598 @@
 //! # Type inference (`TI`)
 //!
-//! Infers the type (base type and type pattern) of every local variable, and checks
-//! primitive functions, conditionals, folds, and array literals.
+//! Gives every variable a type, resolves every call to a UDF or to its family's dispatch
+//! wrapper, and proves the body annotations. Uses the shared rules in `tc::rules`, so a later
+//! phase can re-type on `IR<Typed>` (Q23).
 //!
-//! **Runs:** after `SO`, before `DR`. **Input:** `UntypedAst`.
-//! **Establishes:** every `VarInfo::ty` is `Some`, which `DR` relies on to build `TypedAst`.
+//! **Runs:** after `SO`, before `DR`. **Input:** `IR<Untyped>`, families sorted by `SO`.
+//! **Establishes** (when it returns `Ok`): every `VarInfo::ty` is `Known`, every
+//! `CallTarget::resolved` is `Some`, every annotation holds. `DR` relies on all three.
+//!
+//! ## Examples
+//!
+//! ```imp
+//! // foo(i32[5]), foo(i32[n]), foo(i32[_:_]); x: i32[_]
+//! let r = foo(x);     // Wrapper(foo), r: i32[_]  (join of i32[5] and i32[n], Q45)
+//! // only foo(i32[n] a, i32[n] b); a: i32[_]
+//! let s = foo(a, a);  // Udf(foo#0), s: as foo's return with n := a's extent
+//! let y: i32[5] = x;  // error: annotation not proven
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - A variable whose typing failed is `TypeState::Error`. Uses of it report nothing more, so
+//!   one user error gives one diagnostic.
+//! - A tuple operand of anything but `Proj` is an error (Q26), and so is a tuple element
+//!   that is itself a tuple. `Proj` of a non-tuple, or past the arity, is an error (Q76).
+//! - A `Cond`'s type is the join of its branches; differing base types or tuple arity are an
+//!   error.
+//! - A call whose name and argument base types match no family is an error ("no function"),
+//!   and so is a call that no UDF of the family can match ("no matching instance").
+//! - A fold function takes exactly two placeholders: the first gets the accumulator, the
+//!   second the element (the selection body's type). A tuple-valued comprehension or fold body
+//!   is not supported yet (Q75). A fold checks its bounds before its body.
+//! - The accumulator starts as the neutral element's type. An element or function result that
+//!   provably differs from it (base type, rank, a constant extent) is an error (Q93). A less
+//!   precise element is accepted as it is; a less precise result widens the accumulator to the
+//!   join and the call is resolved again, until stable (Q91, Q94).
+//! - Declared parameter types and annotations are put in `normal_form` first, so `join` and
+//!   `satisfies` never compare two spellings of one type.
 //!
 //! ## Implementation
 //!
-//! `ExprOut = Type`: each expression traversal returns its type, and `trav_assign` stores it in
-//! the variable's `RefCell`. A call's type is the return type of the instance it resolves to.
-//! Overloads are looked up through `DispatchStub`s, which are copies of each instance's
-//! signature taken before the traversal, so fundefs can be borrowed mutably. A call that may
-//! need a runtime dispatch gets an `AUD` result type.
+//! Per fundef (`each_fundef_mut`), with `signatures` built once before (collect, then apply).
+//! Parameters get their declared types. A forward `VisitMut`: `visit_tensor_mut` types the `iv`
+//! from `ub` before the body; `visit_stmt_mut` walks nested blocks first, then types the
+//! `Let`'s rhs with `rules::type_of`, or with `resolve` + `type_of_call` for `Call`/`Fold`,
+//! writing the callee into `CallTarget::resolved`, and records the definition in a `VarMap`
+//! (`rules::Defs`), from which a comprehension's leading axes are read. After the body, each
+//! annotation is checked with `rules::satisfies`, and so is the body's result against the
+//! declared return type, reported at that type (`Fundef::ret_span`). In debug builds, a fundef
+//! that typed a variable `Error` without a diagnostic panics.
 //!
 //! ## Limitations
 //!
-//! - In progress: `resolve_overload` does not yet check argument shapes. It takes the last
-//!   candidate of the family. Several helpers below are unused for now.
-//! - Unknown functions panic instead of returning an `InferenceError`, and only the first
-//!   error is returned.
-//! - Return types are taken from the signature; the body's type is not checked against it.
+//! - Proofs are syntactic (Q34), and segments are not tracked symbolically (Q52): calls on
+//!   values of unknown rank usually go through a dispatch wrapper.
+//! - A body's type is checked against the declared return type only after
+//!   `erase_pattern_vars` (Q92): base type, tuple arity, constant ranks and constant extents.
+//!   A pattern variable is not compared, so `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` passes.
+//! - Inherits `SO`'s ordering limits (TODO.md).
 
-use std::collections::HashMap;
+use indexmap::IndexMap;
 
-use crate::{Phase, ast::*};
-
-pub fn type_infer<'ast>(program: &mut Program<'ast, UntypedAst>) -> Result<(), InferenceError> {
-    let mut stubs: HashMap<String, HashMap<BaseSignature, Vec<DispatchStub>>> = HashMap::new();
-
-    for (name, overloads) in &program.overloads.families {
-        let mut stub_groups = HashMap::new();
-        for (sig, fundef_ids) in overloads {
-            let mut stub_fundefs = Vec::new();
-            for &fundef_id in fundef_ids {
-                let fundef = program.fundef(fundef_id);
-                stub_fundefs.push(DispatchStub {
-                    args: fundef.args.clone(),
-                    ret_type: fundef.ret_type.clone(),
-                });
-            }
-            stub_groups.insert(sig.clone(), stub_fundefs);
-        }
-        stubs.insert(name.clone(), stub_groups);
-    }
-
-    for (_, fundef) in program.fundefs.iter_mut() {
-        let mut tc = TypeInfer::new(stubs.clone());
-        tc.trav_fundef(fundef);
-
-        if let Some(err) = tc.errors.into_iter().next() {
-            return Err(err);
-        }
-    }
-
-    Ok(())
-}
-
-#[derive(Clone, Debug)]
-struct DispatchStub {
-    args: Vec<Farg>,
-    ret_type: Type,
-}
-
-pub struct TypeInfer {
-    args: Vec<Farg>,
-    stubs: HashMap<String, HashMap<BaseSignature, Vec<DispatchStub>>>,
-    errors: Vec<InferenceError>,
-}
-
-#[allow(unused)]
-#[derive(Debug)]
-pub enum InferenceError {
-    SelectionIndexNotVector {
-        ty: Type,
+use super::{
+    rules::{
+        Def, Defs, TypeError, array, erase_pattern_vars, iv_type, join_type, normal_form, provably_differs, resolve,
+        satisfies, type_of, type_of_call,
     },
-    SelectionIndexNotInteger {
-        ty: Type,
+    signatures::{Signatures, signatures},
+};
+use crate::{
+    common::{
+        index_vec::{FamilyId, Idx, VarId, VarMap},
+        symbol::Symbol,
+        ty::{Type, ValueType},
     },
-    SelectionRankTooSmall {
-        needed: usize,
-        known_min_rank: Option<usize>,
-        shape: AxisPattern,
+    diag::Diagnostic,
+    driver::Ctx,
+    ir::{
+        BaseSignature, CallTarget, Expr, Fold, Program, Stmt, Tensor, TypeState, Untyped, Vars, VisitMut,
+        each_fundef_mut, walk_stmt_mut, walk_tensor_mut,
     },
-    InhomogeneousArray {
-        element: usize,
-        expected: Type,
-        found: Type,
-    },
-    UndefinedFunction {
-        name: String,
-    },
-    NoMatchingOverload {
-        name: String,
-        arg_bases: BaseSignature,
-    },
-    CallArgumentTypeMismatch {
-        func_name: String,
-        arg_index: usize,
-        expected: Type,
-        provided: Type,
-    },
-    PrimitiveArgumentKindMismatch {
-        primitive: String,
-        arg_index: usize,
-        expected: &'static str,
-        provided: Type,
-    },
-    FoldSelectionTypeMismatch {
-        expected: Type,
-        found: Type,
-    },
-    FoldFunPlaceholderCountMismatch {
-        found: usize,
-    },
-    FoldFunctionTypeMismatch {
-        expected: Type,
-        found: Type,
-    },
-    MissingTypeAnnotation {
-        name: String,
-    },
-}
+    phase::phase_log,
+};
 
-impl TypeInfer {
-    fn new(overloads: HashMap<String, HashMap<BaseSignature, Vec<DispatchStub>>>) -> Self {
-        Self {
-            args: Vec::new(),
-            stubs: overloads,
-            errors: Vec::new(),
+pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
+    let sigs = signatures(p);
+    let families: IndexMap<(Symbol, BaseSignature), FamilyId> = (p.families.keys().enumerate())
+        .map(|(i, key)| (key.clone(), FamilyId::new(i)))
+        .collect();
+    let mut diags = Vec::new();
+    each_fundef_mut(p, |f| {
+        phase_log!("typing {}", f.name);
+        for param in f.params {
+            f.vars[param.var].ty = TypeState::Known(ValueType::Array(normal_form(&param.ty)));
         }
-    }
-
-    fn array_literal_type(&mut self, elem_types: Vec<Type>) -> Type {
-        let count = elem_types.len();
-        let Some(first) = elem_types.first() else {
-            return Type::new(BaseType::I32, Vec::new());
-        };
-
-        let base_ty = first.basetype.clone();
-        let elem_rank = first.rank();
-
-        for (i, ty) in elem_types.iter().enumerate().skip(1) {
-            if ty.basetype != base_ty || ty.rank() != elem_rank {
-                self.errors.push(InferenceError::InhomogeneousArray {
-                    element: i,
-                    expected: first.clone(),
-                    found: ty.clone(),
-                });
-            }
-        }
-
-        let leading = AxisPattern::FixedDim { len: count };
-        let result_shape = if let Some(axes) = first.type_pattern() {
-            // (Potentially) non-scalar
-            let mut new_axes = Vec::with_capacity(1 + axes.len());
-            new_axes.push(leading);
-            new_axes.extend_from_slice(axes);
-            TypePattern::new(new_axes)
-        } else {
-            // Scalar
-            TypePattern::scalar()
-        };
-
-        Type {
-            basetype: base_ty,
-            shape: result_shape,
-        }
-    }
-
-    fn tensor_iv_and_dims(ub_ty: &Type) -> (Type, Option<usize>) {
-        let basetype = ub_ty.basetype.clone();
-        if let Some(axis) = ub_ty.get_vector() {
-            match axis {
-                AxisPattern::FixedDim { len } => {
-                    let ty = Type {
-                        basetype,
-                        shape: TypePattern::new(vec![AxisPattern::FixedDim { len: *len }]),
-                    };
-                    (ty, Some(*len))
-                }
-                AxisPattern::VarDim { len } => {
-                    let ty = Type {
-                        basetype,
-                        shape: TypePattern::new(vec![AxisPattern::VarDim { len: len.clone() }]),
-                    };
-                    (ty, None)
-                }
-                AxisPattern::FixedShape { dim: 1, .. } => {
-                    let ty = Type {
-                        basetype,
-                        shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]),
-                    };
-                    (ty, None)
-                }
-                _ => unreachable!(),
-            }
-        } else {
-            // unreachable!("cannot iterate over scalar ub")
-            let ty = Type {
-                basetype,
-                shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]),
-            };
-            (ty, None)
-        }
-    }
-
-    fn tensor_result_type(elem_ty: Type, leading_axes: Vec<AxisPattern>) -> Type {
-        if leading_axes.is_empty() {
-            return elem_ty;
-        }
-
-        let shape = if let Some(axes) = elem_ty.type_pattern() {
-            let mut new_axes = leading_axes;
-            new_axes.extend(axes.clone());
-            TypePattern::new(new_axes)
-        } else {
-            TypePattern::new(leading_axes)
-        };
-
-        Type {
-            basetype: elem_ty.basetype,
-            shape,
-        }
-    }
-
-    fn extract_ub_axes<'ast>(&self, ub: &Id<'ast, UntypedAst>) -> Option<Vec<AxisPattern>> {
-        let var = match ub {
-            Id::Var(v) => v,
-            Id::Arg(_) => return None,
-        };
-
-        let elems: Vec<Id<'ast, UntypedAst>> = match &*var.ssa?.borrow() {
-            Expr::Array(arr) => arr.elems.clone(),
-            _ => return None,
-        };
-
-        let mut axes = Vec::with_capacity(elems.len());
-        for elem in &elems {
-            let dp = match elem {
-                Id::Arg(i) => AxisPattern::VarDim {
-                    len: Some(self.args[*i].id.clone()),
-                },
-                Id::Var(v) => {
-                    let known_usize = v.ssa.and_then(|cell| match &*cell.borrow() {
-                        Expr::Const(Const::Usize(val)) => Some(*val),
-                        _ => None,
-                    });
-                    match known_usize {
-                        Some(len) => AxisPattern::FixedDim { len },
-                        None => AxisPattern::VarDim { len: None },
-                    }
-                }
-            };
-            axes.push(dp);
-        }
-        Some(axes)
-    }
-
-    fn resolve_overload(&mut self, func_name: &str, arg_types: &[Type]) -> (&DispatchStub, bool) {
-        let Some(group) = self.stubs.get(func_name) else {
-            self.errors.push(InferenceError::UndefinedFunction {
-                name: func_name.to_owned(),
-            });
-            panic!("undefined function: {}", func_name);
-        };
-
-        let key = BaseSignature {
-            base_types: arg_types.iter().map(|t| t.basetype.clone()).collect(),
-        };
-
-        let Some(candidates) = group.get(&key) else {
-            self.errors.push(InferenceError::NoMatchingOverload {
-                name: func_name.to_owned(),
-                arg_bases: key.clone(),
-            });
-            panic!("no matching overload for function: {}", func_name);
-        };
-
-        let mut matched = None;
-
-        // At this point, candidates are already sorted by specificity,
-        // so we can just take the first one that is compatible with the provided types.
-        for target in candidates {
-            for (candidate, provided) in target.args.iter().zip(arg_types.iter()) {
-                if true {
-                    matched = Some(target);
-                    break;
-                }
-            }
-        }
-
-        let Some(matched) = matched else {
-            self.errors.push(InferenceError::NoMatchingOverload {
-                name: func_name.to_owned(),
-                arg_bases: key.clone(),
-            });
-            panic!("no compatible overload during dispatch resolution: {}", func_name);
-        };
-
-        (matched, false)
-    }
-}
-
-impl<'ast> Traverse<'ast> for TypeInfer {
-    const PHASE: Phase = Phase::TI;
-
-    type Ast = UntypedAst;
-
-    type DeclOut = ();
-
-    type ExprOut = Type;
-
-    fn trav_fundef(&mut self, fundef: &mut Fundef<'ast, UntypedAst>) {
-        debug_assert!(self.args.is_empty());
-
-        self.args = fundef.args.clone();
-
-        for assign in &mut fundef.shape_prelude {
-            self.trav_assign(assign);
-        }
-
-        let _ret_ty = self.trav_body(&mut fundef.body);
-
-        self.args.clear();
-    }
-
-    fn trav_assign(&mut self, assign: &mut Assign<'ast, UntypedAst>) {
-        let ty = self.trav_expr(assign.expr);
-        *assign.lhs.ty.borrow_mut() = Some(ty);
-    }
-
-    fn trav_cond(&mut self, cond: &mut Cond<'ast, UntypedAst>) -> Self::ExprOut {
-        let cond_ty = self.trav_id(&mut cond.cond);
-
-        if !(cond_ty.is_definitely_scalar() && cond_ty.basetype == BaseType::Bool) {
-            self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
-                primitive: "cond".to_owned(),
-                arg_index: 0,
-                expected: "bool scalar",
-                provided: cond_ty,
-            });
-        }
-
-        let then_ty = self.trav_body(&mut cond.then_branch);
-        let else_ty = self.trav_body(&mut cond.else_branch);
-
-        if !types_compatible(&then_ty, &else_ty) || !types_compatible(&else_ty, &then_ty) {
-            self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
-                primitive: "cond".to_owned(),
-                arg_index: 2,
-                expected: "same type as true-branch",
-                provided: then_ty.clone(),
-            });
-        }
-
-        then_ty
-    }
-
-    fn trav_call(&mut self, call: &mut Call<'ast, UntypedAst>) -> Self::ExprOut {
-        let mut arg_types = Vec::with_capacity(call.args.len());
-        for arg in &mut call.args {
-            let ty = self.trav_id(arg);
-            arg_types.push(ty);
-        }
-
-        let (target, runtime_dispatch) = self.resolve_overload(&call.id, &arg_types);
-        let out_ty = if runtime_dispatch {
-            Type::new_aud(target.ret_type.basetype.clone())
-        } else {
-            target.ret_type.clone()
-        };
-
-        out_ty
-    }
-
-    fn trav_prf(&mut self, prf: &mut Prf<'ast, UntypedAst>) -> Self::ExprOut {
-        use Prf::*;
-        match prf {
-            ShapeA(_) => Type {
-                basetype: BaseType::Usize,
-                shape: TypePattern::new(vec![AxisPattern::VarDim { len: None }]),
+        let before = diags.len();
+        TypeInfer {
+            vars: &mut *f.vars,
+            sigs: &sigs,
+            families: &families,
+            defs: Defs {
+                defs: VarMap::default(),
+                pattern_vars: f.pattern_vars,
             },
-            DimA(arr) => {
-                let arr_ty = self.trav_id(arr);
-                if arr_ty.is_definitely_scalar() {
-                    self.errors.push(InferenceError::PrimitiveArgumentKindMismatch {
-                        primitive: "dim".to_owned(),
-                        arg_index: 0,
-                        expected: "array",
-                        provided: arr_ty,
-                    });
+            diags: &mut diags,
+        }
+        .visit_block_mut(f.body);
+        debug_assert!(
+            diags.len() > before || f.vars.iter_enumerated().all(|(_, v)| !matches!(v.ty, TypeState::Error)),
+            "TI: `{}` has an `Error` type without a diagnostic",
+            f.name
+        );
+
+        for ann in f.annotations {
+            let message = match &f.vars[ann.var].ty {
+                TypeState::Known(ValueType::Array(ty)) if satisfies(ty, &normal_form(&ann.ty)) => continue,
+                TypeState::Known(ValueType::Array(ty)) => format!(
+                    "cannot prove the annotation `{}`: the value has type `{}`",
+                    ann.ty,
+                    show_type(f.vars, ty)
+                ),
+                TypeState::Known(ValueType::Tuple(_)) => {
+                    format!("cannot prove the annotation `{}`: the value is a tuple", ann.ty)
                 }
-                Type::scalar(BaseType::Usize)
-            }
-            SelVxA(idx, arr) => {
-                let _idx_ty = self.trav_id(idx);
-                let arr_ty = self.trav_id(arr);
-                Type::scalar(arr_ty.basetype)
-            }
-            AddSxS(l, r) => {
-                let l_ty = self.trav_id(l);
-                let _r_ty = self.trav_id(r);
-                Type::scalar(l_ty.basetype)
-            }
-            SubSxS(l, r) => {
-                let l_ty = self.trav_id(l);
-                let _r_ty = self.trav_id(r);
-                Type::scalar(l_ty.basetype)
-            }
-            MulSxS(l, r) => {
-                let l_ty = self.trav_id(l);
-                let _r_ty = self.trav_id(r);
-                Type::scalar(l_ty.basetype)
-            }
-            DivSxS(l, r) => {
-                let l_ty = self.trav_id(l);
-                let _r_ty = self.trav_id(r);
-                Type::scalar(l_ty.basetype)
-            }
-            LtSxS(l, r) | LeSxS(l, r) | GtSxS(l, r) | GeSxS(l, r) | EqSxS(l, r) | NeSxS(l, r) => {
-                let _l_ty = self.trav_id(l);
-                let _r_ty = self.trav_id(r);
-                Type::scalar(BaseType::Bool)
-            }
-            NegS(r) => {
-                let r_ty = self.trav_id(r);
-                Type::scalar(r_ty.basetype)
-            }
-            NotS(r) => {
-                let _r_ty = self.trav_id(r);
-                Type::scalar(BaseType::Bool)
-            }
+                TypeState::Error => continue,
+                TypeState::Unknown => panic!("TI: an annotated variable is typed with its body"),
+            };
+            diags.push(Diagnostic::error(ann.span, message));
+        }
+
+        if let TypeState::Known(body) = &f.vars[f.body.ret].ty
+            && let Some(message) = check_return(f.vars, body, f.ret)
+        {
+            diags.push(Diagnostic::error(f.ret_span, message));
+        }
+    });
+    if diags.is_empty() { Ok(()) } else { Err(diags) }
+}
+
+/// Why the body's type `body` does not prove the declared return type `ret`, checked per tuple
+/// element like an annotation, after `erase_pattern_vars` (Q92).
+fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Option<String> {
+    let pairs: Vec<_> = match (body, ret) {
+        (ValueType::Array(b), ValueType::Array(r)) => vec![(b, r)],
+        (ValueType::Tuple(b), ValueType::Tuple(r)) if b.len() == r.len() => b.iter().zip(r).collect(),
+        _ => {
+            let describe = |t: &ValueType| match t {
+                ValueType::Array(_) => "an array".to_owned(),
+                ValueType::Tuple(ts) => format!("a tuple of {} elements", ts.len()),
+            };
+            return Some(format!(
+                "the body is {}, but the declared return type is {}",
+                describe(body),
+                describe(ret)
+            ));
+        }
+    };
+    let (b, r) = (pairs.into_iter()).find(|(b, r)| !satisfies(b, &normal_form(&erase_pattern_vars(r))))?;
+    Some(format!(
+        "cannot prove the return type `{}`: the body has type `{}`",
+        show_type(vars, r),
+        show_type(vars, b)
+    ))
+}
+
+/// `ty` with the fundef's names for its pattern variables.
+fn show_type(vars: &Vars<Untyped>, ty: &Type<VarId>) -> String {
+    ty.map_vars(|v| vars[*v].name.map_or_else(|| "?".to_owned(), |s| s.to_string()))
+        .to_string()
+}
+
+/// Types one fundef's body.
+struct TypeInfer<'a> {
+    vars: &'a mut Vars<Untyped>,
+    sigs: &'a Signatures,
+    /// Every family by name and base signature.
+    families: &'a IndexMap<(Symbol, BaseSignature), FamilyId>,
+    /// Filled as each `Let` is passed.
+    defs: Defs<'a>,
+    diags: &'a mut Vec<Diagnostic>,
+}
+
+impl TypeInfer<'_> {
+    /// `v`'s type, or `Err(())` if its typing failed. Panics if `v` is not typed yet, which the
+    /// walk order rules out (Q85).
+    fn ty(&self, v: VarId) -> Result<&ValueType, ()> {
+        match &self.vars[v].ty {
+            TypeState::Known(ty) => Ok(ty),
+            TypeState::Error => Err(()),
+            TypeState::Unknown => panic!("TI: variable {} is used before it is typed", v.index()),
         }
     }
 
-    fn trav_tensor(&mut self, tensor: &mut Tensor<'ast, UntypedAst>) -> Self::ExprOut {
-        let ub_named_axes = self.extract_ub_axes(&tensor.ub);
-
-        if let Some(lb) = &mut tensor.lb {
-            self.trav_id(lb);
+    /// The type of `lhs = rhs`. Resolves a `Call`'s or `Fold`'s callee.
+    fn infer(&self, lhs: VarId, rhs: &mut Expr<Untyped>) -> Result<ValueType, TypeError> {
+        match rhs {
+            Expr::Call { callee, args } => {
+                let args = (args.iter())
+                    .map(|&v| Ok((v, array(self.ty(v))?)))
+                    .collect::<Result<Vec<_>, TypeError>>()?;
+                self.call(callee, &args)
+            }
+            Expr::Fold(fold) => self.fold(lhs, fold),
+            rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)),
         }
+    }
 
-        let ub_ty = self.trav_id(&mut tensor.ub);
-
-        let (iv_ty, leading_k) = Self::tensor_iv_and_dims(&ub_ty);
-
-        let leading_axes: Option<Vec<AxisPattern>> =
-            ub_named_axes.or_else(|| leading_k.map(|k| (0..k).map(|_| AxisPattern::VarDim { len: None }).collect()));
-
-        *tensor.iv.ty.borrow_mut() = Some(iv_ty);
-
-        let ret_ty = self.trav_body(&mut tensor.body);
-
-        let result_ty = match leading_axes {
-            Some(axes) => Self::tensor_result_type(ret_ty, axes),
-            None => Type::new_aud(ret_ty.basetype),
+    /// Looks up the family by name and argument base types, resolves the callee and types the
+    /// call.
+    fn call(&self, target: &mut CallTarget, args: &[(VarId, &Type<VarId>)]) -> Result<ValueType, TypeError> {
+        let name = target.name;
+        let bases: BaseSignature = args.iter().map(|(_, ty)| ty.base.clone()).collect();
+        let Some(&family) = self.families.get(&(name, bases.clone())) else {
+            let bases: Vec<String> = bases.iter().map(|b| b.to_string()).collect();
+            return Err(TypeError::Invalid(format!(
+                "no function `{name}` for ({})",
+                bases.join(", ")
+            )));
         };
-
-        result_ty
+        let Some(callee) = resolve(family, self.sigs, args) else {
+            let types: Vec<String> = args.iter().map(|(_, ty)| show_type(self.vars, ty)).collect();
+            return Err(TypeError::Invalid(format!(
+                "no matching instance of `{name}` for ({})",
+                types.join(", ")
+            )));
+        };
+        phase_log!("`{name}` resolved to {callee:?}");
+        target.resolved = Some(callee);
+        Ok(type_of_call(&callee, self.sigs, args))
     }
 
-    fn trav_fold(&mut self, fold: &mut Fold<'ast, UntypedAst>) -> Self::ExprOut {
-        let neutral_ty = self.trav_id(&mut fold.neutral);
-
-        let _selection_ty = self.trav_tensor(&mut fold.selection);
-
-        //if !types_compatible(&neutral_ty, &selection_ty) {
-        //    self.errors.push(InferenceError::FoldSelectionTypeMismatch {
-        //        expected: neutral_ty.clone(),
-        //        found: selection_ty.clone(),
-        //    });
-        //}
-
-        let ret_ty = match &mut fold.foldfun {
-            FoldFun::Name(id) => {
-                let arg_types = vec![neutral_ty.clone(), neutral_ty.clone()];
-                let (target, runtime_dispatch) = self.resolve_overload(&id, &arg_types);
-                let out_ty = if runtime_dispatch {
-                    Type {
-                        basetype: target.ret_type.basetype.clone(),
-                        shape: TypePattern::aud(),
-                    }
-                } else {
-                    target.ret_type.clone()
-                };
-                out_ty
+    /// A fold is a call of its function, with the accumulator and the element in the two
+    /// placeholders. The fold's own `lhs` stands for the accumulator's variable: it is never
+    /// another argument, so `bind` proves nothing equal through it. The accumulator starts as
+    /// the neutral element's type and is widened to its join with the call's result until
+    /// stable (Q91); an element or result that provably differs from it is an error (Q93). The
+    /// element never widens the accumulator (Q94).
+    fn fold(&self, lhs: VarId, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
+        let neutral = array(self.ty(fold.neutral))?;
+        // The bounds first: a tuple `ub` leaves the body `Error` without a diagnostic.
+        let selection = &fold.selection;
+        if let Some(lb) = selection.lb {
+            array(self.ty(lb))?;
+        }
+        array(self.ty(selection.ub))?;
+        let body = selection.body.ret;
+        let elem = match self.ty(body) {
+            Err(()) => return Err(TypeError::FromErrorOperand),
+            Ok(ValueType::Tuple(_)) => {
+                return Err(TypeError::Invalid(
+                    "a tuple-valued fold body is not supported yet".to_owned(),
+                ));
             }
-            FoldFun::Apply { .. } => {
-                unimplemented!("'partial application' fold not yet supported")
+            Ok(ValueType::Array(elem)) => elem,
+        };
+        let placeholders = fold.fun.args.iter().filter(|a| a.is_none()).count();
+        if placeholders != 2 {
+            return Err(TypeError::Invalid(format!(
+                "a fold function takes exactly two placeholders `_`, found {placeholders}"
+            )));
+        }
+        if provably_differs(neutral, elem) {
+            return Err(TypeError::Invalid(
+                "the fold's element type differs from the accumulator's type".to_owned(),
+            ));
+        }
+        let changes = || TypeError::Invalid("the fold function changes the accumulator's type".to_owned());
+        let mut acc = neutral.clone();
+        loop {
+            let result = {
+                let mut fill = [(lhs, &acc), (body, elem)].into_iter();
+                let args = (fold.fun.args.iter())
+                    .map(|a| match a {
+                        Some(v) => Ok((*v, array(self.ty(*v))?)),
+                        None => Ok(fill.next().expect("two placeholders")),
+                    })
+                    .collect::<Result<Vec<_>, TypeError>>()?;
+                self.call(&mut fold.fun.callee, &args)?
+            };
+            let ValueType::Array(result) = result else {
+                return Err(changes());
+            };
+            if provably_differs(&acc, &result) {
+                return Err(changes());
+            }
+            let joined = join_type(&acc, &result).expect("equal base types");
+            if joined == acc {
+                return Ok(ValueType::Array(acc));
+            }
+            phase_log!("fold accumulator widened to {}", show_type(self.vars, &joined));
+            acc = joined;
+        }
+    }
+}
+
+impl VisitMut<Untyped> for TypeInfer<'_> {
+    /// Walks nested blocks first, then types a `Let`'s lhs and records its definition in
+    /// `defs`. A failure is reported at the `Let`'s span, unless an operand already failed, and
+    /// the lhs becomes `TypeState::Error`.
+    fn visit_stmt_mut(&mut self, s: &mut Stmt<Untyped>) {
+        walk_stmt_mut(self, s);
+        let Stmt::Let { lhs, rhs, span } = s else {
+            return;
+        };
+        self.defs.defs[*lhs] = Def::of(rhs);
+        let ty = match self.infer(*lhs, rhs) {
+            Ok(ty) => TypeState::Known(ty),
+            Err(TypeError::FromErrorOperand) => TypeState::Error,
+            Err(e) => {
+                self.diags.push(e.at(*span));
+                TypeState::Error
             }
         };
-
-        //if !types_compatible(&neutral_ty, &ret_ty) {
-        //    self.errors.push(InferenceError::FoldFunctionTypeMismatch {
-        //        expected: neutral_ty.clone(),
-        //        found: ret_ty,
-        //    });
-        //}
-
-        ret_ty
+        self.vars[*lhs].ty = ty;
     }
 
-    fn trav_array(&mut self, array: &mut Array<'ast, UntypedAst>) -> Self::ExprOut {
-        let mut elem_types = Vec::with_capacity(array.elems.len());
-        for value in &mut array.elems {
-            let ty = self.trav_id(value);
-            elem_types.push(ty);
-        }
-        self.array_literal_type(elem_types)
-    }
-
-    fn trav_id(&mut self, id: &mut Id<'ast, UntypedAst>) -> Self::ExprOut {
-        match *id {
-            Id::Arg(i) => self.args[i].ty.clone(),
-            Id::Var(id) => id.ty.borrow().clone().expect("Id::Var referenced before its assignment was processed"),
-        }
-    }
-
-    fn trav_const(&mut self, c: &mut Const) -> Self::ExprOut {
-        use Const::*;
-        match c {
-            Bool(_) => Type::scalar(BaseType::Bool),
-            Usize(_) => Type::scalar(BaseType::Usize),
-            U32(_) => Type::scalar(BaseType::U32),
-            U64(_) => Type::scalar(BaseType::U64),
-            I32(_) => Type::scalar(BaseType::I32),
-            I64(_) => Type::scalar(BaseType::I64),
-            F32(_) => Type::scalar(BaseType::F32),
-            F64(_) => Type::scalar(BaseType::F64),
-        }
+    /// Types the `iv` from `ub` before the body (`iv_type`). A `ub` that failed or is a tuple
+    /// makes the `iv` `Error`; the comprehension's `Let` reports the tuple.
+    fn visit_tensor_mut(&mut self, t: &mut Tensor<Untyped>) {
+        self.vars[t.iv].ty = match self.ty(t.ub) {
+            Ok(ValueType::Array(ub)) => TypeState::Known(ValueType::Array(iv_type(ub))),
+            Ok(ValueType::Tuple(_)) | Err(()) => TypeState::Error,
+        };
+        walk_tensor_mut(self, t);
     }
 }
 
-fn types_compatible(expected: &Type, provided: &Type) -> bool {
-    expected.basetype == provided.basetype && shapes_compatible(&expected.shape, &provided.shape)
-}
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Phase,
+        test_util::{errors, run_to},
+    };
 
-fn shapes_compatible(expected: &TypePattern, provided: &TypePattern) -> bool {
-    match (expected.rank(), provided.rank()) {
-        (Some(er), Some(pr)) => er == pr,
-        (None, Some(_)) => true,
-        (Some(_), None) => true,
-        (None, None) => true,
-    }
-}
-
-fn maximal_candidates<'a>(candidates: &[&'a DispatchStub]) -> Vec<&'a DispatchStub> {
-    let mut maximal = Vec::new();
-
-    'outer: for a in candidates {
-        for b in candidates {
-            if std::ptr::eq(*a, *b) {
-                continue;
-            }
-            if overload_more_specific(&b.args, &a.args) {
-                continue 'outer;
-            }
-        }
-        maximal.push(*a);
-    }
-
-    maximal
-}
-
-fn overload_more_specific(a: &[Farg], b: &[Farg]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-
-    let mut any_strict = false;
-    for (a_arg, b_arg) in a.iter().zip(b.iter()) {
-        let rel = shape_relation(&a_arg.ty.shape, &b_arg.ty.shape);
-        match rel {
-            ShapeRel::Greater => any_strict = true,
-            ShapeRel::Equal => {}
-            ShapeRel::Less | ShapeRel::Incomparable => return false,
+    /// The `show` text after `TI`; panics on errors.
+    fn typed(src: &str) -> String {
+        match run_to(src, Phase::TI) {
+            Ok(text) => text,
+            Err(diags) => panic!("unexpected errors: {diags:?}"),
         }
     }
 
-    any_strict
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShapeRel {
-    Greater,
-    Equal,
-    Less,
-    Incomparable,
-}
-
-fn shape_relation(a: &TypePattern, b: &TypePattern) -> ShapeRel {
-    let a_axes = &a.0;
-    let b_axes = &b.0;
-
-    if a_axes.len() != b_axes.len() {
-        return ShapeRel::Incomparable;
+    #[test]
+    fn annotations_are_proven() {
+        let src = "\
+fn f(i32[_] x, i32[_:_] v) -> i32 {
+    let y: i32[_] = x;
+    let z: i32[_:_] = v;
+    let w: i32[2:_] = [x, x];
+    0i32
+}";
+        typed(src);
+        assert_eq!(
+            errors("fn f(i32[_] x) -> i32 { let a: i32[5] = x; 0i32 }", Phase::TI),
+            ["cannot prove the annotation `i32[5]`: the value has type `i32[_]`"]
+        );
+        assert_eq!(
+            errors("fn f(i32[_:_] v) -> i32 { let b: i32[_] = v; 0i32 }", Phase::TI),
+            ["cannot prove the annotation `i32[_]`: the value has type `i32[_:_]`"]
+        );
     }
 
-    let a_ge_b = a_axes.iter().zip(b_axes.iter()).all(|(a, b)| axis_more_or_equal(a, b));
-
-    let b_ge_a = a_axes.iter().zip(b_axes.iter()).all(|(a, b)| axis_more_or_equal(b, a));
-
-    match (a_ge_b, b_ge_a) {
-        (true, true) => ShapeRel::Equal,
-        (true, false) => ShapeRel::Greater,
-        (false, true) => ShapeRel::Less,
-        (false, false) => ShapeRel::Incomparable,
+    #[test]
+    fn wrapper_call_is_typed_as_the_join_of_the_selectable_udfs() {
+        let src = "\
+fn foo(i32[5] a) -> i32[5] { a }
+fn foo(i32[n] a) -> i32[n] { a }
+fn foo(i32[d:s] a) -> i32[d:s] { a }
+fn g(i32[_] x) -> i32[_] { foo(x) }";
+        assert!(typed(src).contains("_1: i32[_] = foo@wrapper(x);"), "{}", typed(src));
     }
-}
 
-fn axis_more_or_equal(a: &AxisPattern, b: &AxisPattern) -> bool {
-    match (a, b) {
-        _ => false,
+    #[test]
+    fn rank_mismatch_is_no_matching_instance() {
+        let src = "\
+fn foo(i32[n] a) -> i32[n] { a }
+fn g(i32[_,_] y) -> i32[_] { foo(y) }";
+        assert_eq!(errors(src, Phase::TI), ["no matching instance of `foo` for (i32[_,_])"]);
     }
-}
 
-fn type_requires_runtime_dispatch(ty: &Type) -> bool {
-    ty.type_pattern().into_iter().flatten().any(axis_requires_runtime_dispatch)
-}
+    #[test]
+    fn missing_family_is_reported() {
+        let src = "\
+fn foo(i32 a) -> i32 { a }
+fn g(usize x) -> i32 { foo(x) }";
+        assert_eq!(errors(src, Phase::TI), ["no function `foo` for (usize)"]);
+    }
 
-fn axis_requires_runtime_dispatch(axis: &AxisPattern) -> bool {
-    true
+    #[test]
+    fn an_error_propagates_without_more_diagnostics() {
+        let src = "\
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn g(i32 x) -> i32 {
+    let a = h(x);
+    let b = a + 1i32;
+    let t = (a, b);
+    let c = t.0;
+    [c, c]
+}";
+        assert_eq!(errors(src, Phase::TI), ["no function `h` for (i32)"]);
+    }
+
+    #[test]
+    fn tuple_conditional_is_typed_as_one_tuple() {
+        let src = "\
+fn f(bool c, i32[5] x, i32[n] y) -> i32[_] {
+    let res, b = if c { (x, y) } else { (y, x) };
+    res
+}";
+        let text = typed(src);
+        assert!(text.contains("__scp1: (i32[_], i32[_]) = if c"), "{text}");
+        assert!(text.contains("res: i32[_] = __scp1.0;"), "{text}");
+    }
+
+    #[test]
+    fn wrong_name_count_is_a_projection_out_of_range_at_the_name() {
+        let src = "\
+fn f(i32 x) -> (i32, i32) { (x, x) }
+fn g() -> i32 {
+    let a, b, c = f(1i32);
+    a
+}";
+        let diags = run_to(src, Phase::TI).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].message,
+            "tuple index 2 is out of range for a tuple of 2 elements"
+        );
+        assert_eq!(&src[diags[0].span.range()], "c");
+    }
+
+    #[test]
+    fn tuple_misuse_is_reported() {
+        let prelude = "\
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn g(i32 a) -> i32 { a }
+";
+        let operand = "a tuple cannot be an operand; take it apart first (`t.0`)";
+        let cases = [
+            ("fn f(i32 x, i32 y) -> i32 { (x, y) + 1i32 }", operand),
+            ("fn f(i32 x, i32 y) -> i32 { g((x, y)) }", operand),
+            ("fn f(i32 x, i32 y) -> i32[1] { [(x, y)] }", operand),
+            ("fn f(i32 x) -> i32 { x.0 }", "only a tuple can be projected"),
+            (
+                "fn f(i32 x) -> i32[3] { { (x, x) | iv < [3] } }",
+                "a tuple-valued comprehension body is not supported yet",
+            ),
+            (
+                "fn f(i32 x) -> i32 { fold(x, add, { (x, x) | iv < [3] }) }",
+                "a tuple-valued fold body is not supported yet",
+            ),
+            // The bound is checked before the body, which the tuple `ub` leaves untyped.
+            (
+                "fn f(i32 x) -> i32 { let t = ([3], [3]); fold(x, add, { x | iv < t }) }",
+                operand,
+            ),
+        ];
+        for (f, message) in cases {
+            assert_eq!(errors(&format!("{prelude}{f}"), Phase::TI), [message], "{f}");
+        }
+    }
+
+    #[test]
+    fn fold_fills_the_placeholders() {
+        let src = "\
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn mad(i32 k, i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn f(i32[n] x) -> i32 {
+    let s = fold(0i32, add, { @selVxA(iv, x) | iv < [n] });
+    fold(s, mad(s, _, _), { @selVxA(iv, x) | iv < [n] })
+}";
+        let text = typed(src);
+        assert!(text.contains("s: i32 = fold(_5, add@0(_, _), {"), "{text}");
+        assert!(text.contains("_13: i32 = fold(s, mad@1(s, _, _), {"), "{text}");
+        assert_eq!(
+            errors(
+                "fn add(i32 a, i32 b) -> i32 { a }\nfn f(i32 x) -> i32 { fold(x, add(_, _, _), { x | iv < [3] }) }",
+                Phase::TI
+            ),
+            ["a fold function takes exactly two placeholders `_`, found 3"]
+        );
+    }
+
+    #[test]
+    fn fold_function_must_keep_the_accumulator_type() {
+        // `foo@0` fits the first step, but its `i32[6]` result does not fit `foo@0` again.
+        let src = "\
+fn foo(i32[5] a, i32[5] b) -> i32[6] { { 0i32 | iv < [6] } }
+fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
+fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
+        assert_eq!(
+            errors(src, Phase::TI),
+            ["the fold function changes the accumulator's type"]
+        );
+    }
+
+    #[test]
+    fn a_less_precise_fold_result_widens_the_accumulator() {
+        let src = "\
+fn foo(i32[5] a, i32[5] b) -> i32[_] { a }
+fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
+fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
+        let text = typed(src);
+        assert!(text.contains(": i32[_] = fold(x, foo@wrapper(_, _), { x |"), "{text}");
+    }
+
+    #[test]
+    fn fold_element_must_have_the_accumulator_type() {
+        let src = "\
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn f(i32 x) -> i32 { fold(0i32, add, { [x, x] | iv < [3] }) }";
+        assert_eq!(
+            errors(src, Phase::TI),
+            ["the fold's element type differs from the accumulator's type"]
+        );
+        // A less precise element is accepted and does not widen the accumulator (Q94).
+        let src = "\
+fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
+fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
+        let text = typed(src);
+        assert!(text.contains(": i32[5] = fold(x, foo@wrapper(_, _), { y |"), "{text}");
+    }
+
+    #[test]
+    fn return_type_mismatch_is_reported_at_the_return_type() {
+        let src = "fn g(i32 x) -> bool { x }";
+        let diags = run_to(src, Phase::TI).unwrap_err();
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(&src[diags[0].span.range()], "bool");
+    }
+
+    #[test]
+    fn annotation_on_a_tuple_or_a_failed_variable() {
+        assert_eq!(
+            errors("fn f(i32 x) -> i32 { let t: i32 = (x, x); x }", Phase::TI),
+            ["cannot prove the annotation `i32`: the value is a tuple"]
+        );
+        assert_eq!(
+            errors("fn f(i32 x) -> i32 { let a: i32 = h(x); x }", Phase::TI),
+            ["no function `h` for (i32)"]
+        );
+    }
+
+    #[test]
+    fn body_is_checked_against_the_return_type() {
+        assert_eq!(
+            errors("fn f(i32 x) -> bool { x }", Phase::TI),
+            ["cannot prove the return type `bool`: the body has type `i32`"]
+        );
+        assert_eq!(
+            errors("fn f(usize[4] x) -> usize[5] { x }", Phase::TI),
+            ["cannot prove the return type `usize[5]`: the body has type `usize[4]`"]
+        );
+        assert_eq!(
+            errors("fn f(i32 x) -> (i32, bool) { (x, x) }", Phase::TI),
+            ["cannot prove the return type `bool`: the body has type `i32`"]
+        );
+        assert_eq!(
+            errors("fn f(i32 x) -> (i32, i32) { x }", Phase::TI),
+            ["the body is an array, but the declared return type is a tuple of 2 elements"]
+        );
+        // Erased to `i32[_:_]`, which the comprehension's `i32[_:_]` proves.
+        typed("fn f(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] { { @addSxS(a, @selVxA(iv, b)) | iv < shp } }");
+    }
+
+    #[test]
+    fn return_type_pattern_variables_are_not_compared() {
+        // A known gap (Q92): `n` is erased to `_`, so an `i32[m]` body passes.
+        typed("fn f(i32[n] a, i32[m] b) -> i32[n] { b }");
+    }
+
+    #[test]
+    fn stdlib_is_fully_typed_and_resolved() {
+        let text = typed(include_str!("../../../stdlib/src/stdlib.imp"));
+        assert!(!text.contains('?'), "an unresolved call:\n{text}");
+        assert!(!text.contains("<error>"), "{text}");
+    }
+
+    #[test]
+    fn simple_imp_has_exactly_the_q53_diagnostic() {
+        let src = include_str!("../../../example/src/simple.imp");
+        let diags = run_to(src, Phase::TI).unwrap_err();
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        let at = diags[0].span.range();
+        assert_eq!(&src[at.clone()], "four + five");
+        let bad = src.find("fn we_could_statically_figure_this_error_out").unwrap();
+        assert!(at.start > bad && !src[bad..at.start].contains("\n}\n"));
+
+        // Without it, `add_demo`'s `four + five` goes through the dispatch wrapper.
+        let end = bad + src[bad..].find("\n}\n").unwrap() + 3;
+        let rest = format!("{}{}", &src[..bad], &src[end..]);
+        let text = typed(&rest);
+        let add_demo = &text[text.find("fn add_demo").unwrap()..];
+        let add_demo = &add_demo[..add_demo.find("\n}\n").unwrap()];
+        assert!(add_demo.contains("add@wrapper(four, five)"), "{add_demo}");
+    }
 }

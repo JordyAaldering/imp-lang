@@ -1,0 +1,5 @@
+fn foo(i32[5] a, i32 b) -> i32[6] { [b,b,b,b,b,b] }
+fn foo(i32[n] a, i32 b) -> i32[n] { a }
+fn f(i32[5] x) -> i32[_] {
+    fold(x, foo, { 1i32 | iv < [3] })
+}

@@ -1,0 +1,620 @@
+//! # Lowering (`LOWER`)
+//!
+//! Translates the AST into the IR: resolves names to `VarId`s, flattens nested expressions so
+//! every operand is a variable, and gives every definition its own variable (SSA). In IMP
+//! these are one walk, because there are no loops, only nested regions. Also builds the
+//! overload families, turns the shape prelude into ordinary statements, and records the body
+//! annotations for `TI` to prove.
+//!
+//! **Runs:** after `ATP`, before `VO`. **Input:** `ast::Program`.
+//! **Output:** `ir::Program<Untyped>`, with every type `Unknown` and every call unresolved.
+//! **Establishes:** the IR validator's rules; `pattern_vars` holds every pattern variable of
+//! the signature; types name only `pattern_vars`; no `DebugPrint` without `--debug-print`.
+//!
+//! ## Examples
+//!
+//! ```imp
+//! let y = a + b * c;  // before
+//! _3 = mul(b, c);      // after: one Let per nested expression
+//! y = add(a, _3);
+//! let x = y;           // binds `x` to y's VarId: no statement
+//! let a, b = f(v);     // t = f(v); a = Proj(t, 0); b = Proj(t, 1)
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - A name in a signature type that is not a pattern variable becomes `_` (or an unknown
+//!   segment): an IR type may name only `pattern_vars` (Q28). This includes a parameter name:
+//!   `zeros(usize n) -> usize[n]` returns `usize[_]`.
+//! - A body annotation that names any variable is an error: pattern variables in annotations
+//!   are not supported yet (Q43); locals are never allowed (Q35). A name counts as a pattern
+//!   variable only while it still resolves to that pattern variable, so a shadowing local or
+//!   a copy (`let m = n;`) gets the "local" message.
+//! - A copy `let y = x` binds the name, so a variable may have several source names; it keeps the
+//!   first.
+//! - A `debug_print` of an unbound name is reported even when the print is dropped.
+//! - A duplicate parameter name (`fn f(i32 x, i32 x)`) is reported at the second parameter.
+//!
+//! ## Implementation
+//!
+//! Per fundef: parameters, then the prelude (filling `pattern_vars`), then the signature types,
+//! then the body. A stack of `Symbol → VarId` environments follows the nested blocks; the
+//! parameters, the prelude and the body's top level share the outermost one. `lower_expr`
+//! returns the `VarId` holding the expression's value, appending `Let`s. Errors are collected
+//! as diagnostics; lowering continues with a fresh variable.
+//!
+//! ## Limitations
+//!
+//! - Inherits `ATP`'s prelude, including its known bugs (TODO.md).
+
+use indexmap::IndexMap;
+
+use crate::{
+    ast,
+    common::{
+        index_vec::{FundefId, Idx, IndexVec, VarId},
+        span::Span,
+        symbol::Symbol,
+        ty::{AxisPattern, Extent, Never, Rank, Type, ValueType},
+    },
+    diag::Diagnostic,
+    driver::Ctx,
+    ir::{
+        Annotation, BaseSignature, Block, CallTarget, Expr, Fold, FoldFun, Fundef, Param, Program, Stmt, Tensor,
+        Untyped, VarKind, Vars,
+    },
+    phase::phase_log,
+};
+
+/// Lowers every fundef, in source order, and groups them into families by name and base
+/// signature.
+pub fn lower(program: ast::Program, ctx: &Ctx) -> Result<Program<Untyped>, Vec<Diagnostic>> {
+    let mut fundefs = IndexVec::new();
+    let mut families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>> = IndexMap::new();
+    let mut diags = Vec::new();
+    for fundef in program.fundefs {
+        let id = FundefId::new(fundefs.len());
+        let signature = fundef.params.iter().map(|p| p.ty.base.clone()).collect();
+        families.entry((fundef.name, signature)).or_default().push(id);
+        let lower = Lower {
+            vars: Vars::new(id),
+            env: Vec::new(),
+            pattern_vars: IndexMap::new(),
+            annotations: Vec::new(),
+            debug_print: ctx.debug_print,
+            diags: &mut diags,
+        };
+        fundefs.push(lower.fundef(fundef));
+    }
+    if diags.is_empty() {
+        Ok(Program { fundefs, families })
+    } else {
+        Err(diags)
+    }
+}
+
+/// The state of lowering one fundef.
+struct Lower<'a> {
+    vars: Vars<Untyped>,
+    /// The names in scope, innermost block last.
+    env: Vec<IndexMap<Symbol, VarId>>,
+    pattern_vars: IndexMap<Symbol, VarId>,
+    annotations: Vec<Annotation>,
+    debug_print: bool,
+    diags: &'a mut Vec<Diagnostic>,
+}
+
+impl Lower<'_> {
+    fn fundef(mut self, f: ast::Fundef) -> Fundef<Untyped> {
+        phase_log!("lowering {}", f.name);
+        self.env.push(IndexMap::new());
+        let param_vars: Vec<VarId> = (f.params.iter().enumerate())
+            .map(|(i, p)| {
+                if self.find(p.name).is_some() {
+                    self.diags
+                        .push(Diagnostic::error(p.span, format!("duplicate parameter `{}`", p.name)));
+                }
+                let v = self.vars.fresh(Some(p.name), VarKind::Param(i), p.span);
+                self.bind(p.name, v);
+                v
+            })
+            .collect();
+
+        let mut stmts = Vec::new();
+        for assign in f.shape_prelude {
+            let name = assign.lhs;
+            let v = self.assign(assign, &mut stmts);
+            self.pattern_vars.insert(name, v);
+        }
+
+        let params = (f.params.iter().zip(param_vars))
+            .map(|(p, var)| Param {
+                var,
+                ty: self.signature_type(&p.ty),
+                span: p.span,
+            })
+            .collect();
+        let ret = match &f.ret {
+            ValueType::Array(ty) => ValueType::Array(self.signature_type(ty)),
+            ValueType::Tuple(tys) => ValueType::Tuple(tys.iter().map(|ty| self.signature_type(ty)).collect()),
+        };
+
+        let ret_var = self.block_items(f.body, &mut stmts);
+        Fundef {
+            name: f.name,
+            params,
+            ret,
+            ret_span: f.ret_span,
+            vars: self.vars,
+            pattern_vars: self.pattern_vars,
+            annotations: self.annotations,
+            body: Block { stmts, ret: ret_var },
+            span: f.span,
+        }
+    }
+
+    /// Resolves a signature type: a name in `pattern_vars` becomes its `VarId`, any other name
+    /// becomes `_`, an unknown rank, or an unknown shape (Q28).
+    fn signature_type(&self, ty: &ast::Type) -> Type<VarId> {
+        let pattern_var = |name: &Symbol| self.pattern_vars.get(name).copied();
+        let axes = (ty.shape.0.iter())
+            .map(|axis| match axis {
+                AxisPattern::Extent(Extent::Const(k)) => AxisPattern::Extent(Extent::Const(*k)),
+                AxisPattern::Extent(Extent::Var(name)) => {
+                    AxisPattern::Extent(pattern_var(name).map_or(Extent::Any, Extent::Var))
+                }
+                AxisPattern::Extent(Extent::Any) => AxisPattern::Extent(Extent::Any),
+                AxisPattern::Segment { rank, shp } => AxisPattern::Segment {
+                    rank: match rank {
+                        Rank::Const(k) => Rank::Const(*k),
+                        Rank::Var { name, min } => Rank::Var {
+                            name: name.as_ref().and_then(pattern_var),
+                            min: *min,
+                        },
+                    },
+                    shp: shp.as_ref().and_then(pattern_var),
+                },
+            })
+            .collect();
+        Type::new(ty.base.clone(), axes)
+    }
+
+    /// Lowers a nested block in its own scope.
+    fn block(&mut self, b: ast::Block) -> Block<Untyped> {
+        self.env.push(IndexMap::new());
+        let mut stmts = Vec::new();
+        let ret = self.block_items(b, &mut stmts);
+        self.env.pop();
+        Block { stmts, ret }
+    }
+
+    /// Lowers `b`'s statements into `out` in the current scope, and returns its result.
+    fn block_items(&mut self, b: ast::Block, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+        for stmt in b.stmts {
+            match stmt {
+                ast::Stmt::Assign(assign) => {
+                    self.assign(assign, out);
+                }
+                ast::Stmt::DebugPrint { var, span } => {
+                    let var = self.lookup(var, span);
+                    if self.debug_print {
+                        out.push(Stmt::DebugPrint { var, span });
+                    }
+                }
+            }
+        }
+        self.lower_expr(*b.ret, out)
+    }
+
+    /// `let y = x;` binds `y` to `x`'s variable. Otherwise the rhs's fresh temporary takes the
+    /// name `y`, so no copy is made. An annotation is recorded for `TI` (Q32).
+    fn assign(&mut self, a: ast::Assign, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+        let var = match a.rhs.kind {
+            ast::ExprKind::Var(name) => self.lookup(name, a.rhs.span),
+            _ => {
+                let v = self.lower_expr(a.rhs, out);
+                self.vars[v].name = Some(a.lhs);
+                v
+            }
+        };
+        if let Some(ty) = &a.ty {
+            self.annotate(var, ty, a.span);
+        }
+        self.bind(a.lhs, var);
+        var
+    }
+
+    /// Records the annotation `ty` on `var`, or reports the first name in it (Q35, Q43). A name
+    /// counts as a local when it resolves to a variable other than its pattern variable.
+    fn annotate(&mut self, var: VarId, ty: &ast::Type, span: Span) {
+        match ty.try_map_vars(|name| Err::<Never, Symbol>(*name)) {
+            Ok(ty) => self.annotations.push(Annotation { var, ty, span }),
+            Err(name) => {
+                let is_local = self
+                    .find(name)
+                    .is_some_and(|v| self.pattern_vars.get(&name) != Some(&v));
+                let msg = if is_local {
+                    format!("`{name}` in a body annotation: extents must be constants or wildcards")
+                } else {
+                    format!("pattern variable `{name}` in a body annotation: not supported yet")
+                };
+                self.diags.push(Diagnostic::error(span, msg));
+            }
+        }
+    }
+
+    /// Lowers `e` into `out` and returns the variable holding its value: the bound variable for
+    /// a name, otherwise a fresh temporary defined by a new `Let`.
+    fn lower_expr(&mut self, e: ast::Expr, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+        let rhs = match e.kind {
+            ast::ExprKind::Var(name) => return self.lookup(name, e.span),
+            ast::ExprKind::Const(c) => Expr::Const(c),
+            ast::ExprKind::Prf(prf) => Expr::Prf(prf.map(|a| self.lower_expr(*a, out))),
+            ast::ExprKind::Call { name, args } => Expr::Call {
+                callee: unresolved(name),
+                args: self.lower_exprs(args, out),
+            },
+            ast::ExprKind::Array(elems) => Expr::Array(self.lower_exprs(elems, out)),
+            ast::ExprKind::Tuple(elems) => Expr::Tuple(self.lower_exprs(elems, out)),
+            ast::ExprKind::Proj { tuple, index } => Expr::Proj {
+                tuple: self.lower_expr(*tuple, out),
+                index,
+            },
+            ast::ExprKind::Cond { cond, then, els } => Expr::Cond {
+                cond: self.lower_expr(*cond, out),
+                then: self.block(then),
+                els: self.block(els),
+            },
+            ast::ExprKind::Tensor(t) => Expr::Tensor(self.tensor(t, e.span, out)),
+            ast::ExprKind::Fold(f) => {
+                let neutral = self.lower_expr(*f.neutral, out);
+                let args = (f.fun.args.into_iter())
+                    .map(|arg| arg.map(|arg| self.lower_expr(arg, out)))
+                    .collect();
+                Expr::Fold(Fold {
+                    neutral,
+                    fun: FoldFun {
+                        callee: unresolved(f.fun.name),
+                        args,
+                    },
+                    selection: self.tensor(f.selection, e.span, out),
+                })
+            }
+        };
+        let lhs = self.vars.fresh(None, VarKind::Local, e.span);
+        out.push(Stmt::Let { lhs, rhs, span: e.span });
+        lhs
+    }
+
+    fn lower_exprs(&mut self, es: Vec<ast::Expr>, out: &mut Vec<Stmt<Untyped>>) -> Vec<VarId> {
+        es.into_iter().map(|e| self.lower_expr(e, out)).collect()
+    }
+
+    /// The bounds go into `out`; the body is its own scope, with `iv` bound in it. The AST has
+    /// no span for `iv`, so it gets `span`, the comprehension's.
+    fn tensor(&mut self, t: ast::Tensor, span: Span, out: &mut Vec<Stmt<Untyped>>) -> Tensor<Untyped> {
+        let lb = t.lb.map(|lb| self.lower_expr(*lb, out));
+        let ub = self.lower_expr(*t.ub, out);
+        self.env.push(IndexMap::new());
+        let iv = self.vars.fresh(Some(t.iv), VarKind::IndexVar, span);
+        self.bind(t.iv, iv);
+        let mut stmts = Vec::new();
+        let ret = self.block_items(t.body, &mut stmts);
+        self.env.pop();
+        Tensor {
+            iv,
+            lb,
+            ub,
+            body: Block { stmts, ret },
+        }
+    }
+
+    fn bind(&mut self, name: Symbol, v: VarId) {
+        self.env.last_mut().expect("a scope is open").insert(name, v);
+    }
+
+    fn find(&self, name: Symbol) -> Option<VarId> {
+        self.env.iter().rev().find_map(|scope| scope.get(&name).copied())
+    }
+
+    /// The variable bound to `name`. An unbound name is reported and gets a fresh variable, so
+    /// lowering can continue.
+    fn lookup(&mut self, name: Symbol, span: Span) -> VarId {
+        self.find(name).unwrap_or_else(|| {
+            self.diags
+                .push(Diagnostic::error(span, format!("`{name}` is not defined")));
+            self.vars.fresh(Some(name), VarKind::Local, span)
+        })
+    }
+}
+
+fn unresolved(name: Symbol) -> CallTarget {
+    CallTarget { name, resolved: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Phase, compile_next,
+        driver::{Ctx, Driver, Stop},
+        test_util::{errors, run_to},
+    };
+
+    fn lowered(src: &str) -> String {
+        run_to(src, Phase::LOWER).unwrap_or_else(|diags| panic!("{diags:?}"))
+    }
+
+    #[test]
+    fn flattens_and_names_nested_expressions() {
+        let src = "fn f(i32 a, i32 b, i32 c) -> i32 { let y = a + b * c; y }";
+        let expected = "\
+fn f@0(i32 a, i32 b, i32 c) -> i32 {
+    _3 = mul?(b, c);
+    y = add?(a, _3);
+    y
+}
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    #[test]
+    fn copies_bind_without_a_statement() {
+        let src = "fn f(i32 a) -> i32 { let x = a; let y = x; y }";
+        let expected = "\
+fn f@0(i32 a) -> i32 {
+    a
+}
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    /// Each block is its own scope: the inner `x`s are new variables, and after the block `x`
+    /// is the parameter again. The fold's bound argument and bounds are in the outer scope.
+    #[test]
+    fn nested_blocks_and_comprehensions_are_scopes() {
+        let src = "\
+fn f(i32[n] v, i32 x, bool c) -> i32 {
+    let y = if c { let x = 1i32; x } else { x };
+    let w = { let x = sel(iv, v); x | iv < [n] };
+    let s = fold(0i32, add(x, _), { sel(iv, w) | [0] <= iv < [n] });
+    add(y, x)
+}";
+        let expected = "\
+fn f@0(i32[n] v, i32 x, bool c) -> i32 {  // pattern vars: n=n
+    _3 = 0;
+    _4 = [_3];
+    _5 = @shapeA(v);
+    n = @selVxA(_4, _5);
+    y = if c {
+        x#2 = 1i32;
+        x#2
+    } else { x };
+    _9 = [n];
+    w = {
+        x#3 = sel?(iv, v);
+        x#3
+    | iv < _9 };
+    _13 = 0i32;
+    _14 = 0;
+    _15 = [_14];
+    _16 = [n];
+    s = fold(_13, add?(x, _), {
+        _18 = sel?(iv#2, w);
+        _18
+    | _15 <= iv#2 < _16 });
+    _20 = add?(y, x);
+    _20
+}
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    /// The prelude defines `pattern_vars`, and the signature types name them. A parameter name
+    /// in the return type (`usize[n]`) and an unknown name (`m`, `q`) become `_` (Q28).
+    #[test]
+    fn signature_types_name_only_pattern_variables() {
+        let src = "fn g(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[m], i32[d:q]) { (n, a, n, a) }";
+        let expected = "\
+fn g@0(i32[d:shp] a, usize n) -> (usize[_], i32[d:shp], usize[_], i32[d:_]) {  // pattern vars: d=d, shp=shp
+    d = @dimA(a);
+    shp = @shapeA(a);
+    _4 = (n, a, n, a);
+    _4
+}
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    /// An unknown rank name becomes an unnamed rank with the same minimum. `CTP` rejects it in
+    /// source, so the type is built by hand.
+    #[test]
+    fn unknown_rank_name_becomes_unnamed() {
+        use super::Lower;
+        use crate::{
+            common::{
+                index_vec::{FundefId, Idx},
+                symbol::Symbol,
+                ty::{AxisPattern, BaseType, Rank, Type},
+            },
+            ir::Vars,
+        };
+        use indexmap::IndexMap;
+
+        let mut diags = Vec::new();
+        let lower = Lower {
+            vars: Vars::new(FundefId::new(0)),
+            env: Vec::new(),
+            pattern_vars: IndexMap::new(),
+            annotations: Vec::new(),
+            debug_print: false,
+            diags: &mut diags,
+        };
+        let k = Symbol::intern("k");
+        let ty = Type::new(
+            BaseType::I32,
+            vec![AxisPattern::Segment {
+                rank: Rank::Var { name: Some(k), min: 2 },
+                shp: Some(k),
+            }],
+        );
+        let expected = Type::new(
+            BaseType::I32,
+            vec![AxisPattern::Segment {
+                rank: Rank::Var { name: None, min: 2 },
+                shp: None,
+            }],
+        );
+        assert_eq!(lower.signature_type(&ty), expected);
+    }
+
+    #[test]
+    fn tuples_and_projections_lower_one_to_one() {
+        let src = "\
+fn f(i32 x) -> (i32, i32) { (x, x) }
+fn h(i32 y) -> i32 { let a, b = f(1i32); let t = (a, b); t.0 }";
+        let expected = "\
+fn f@0(i32 x) -> (i32, i32) {
+    _1 = (x, x);
+    _1
+}
+
+fn h@1(i32 y) -> i32 {
+    _1 = 1i32;
+    __scp1 = f?(_1);
+    a = __scp1.0;
+    b = __scp1.1;
+    t = (a, b);
+    _6 = t.0;
+    _6
+}
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    /// The annotation rows of the test plan: wildcards are recorded on the annotated variable
+    /// (for a copy, the copied one), and any name is reported.
+    #[test]
+    fn wildcard_annotations_are_recorded() {
+        let src = "fn f(i32[_] x) -> i32[_] { let y: i32[_] = x; let z: i32[_:_] = add(x, x); y }";
+        let expected = "\
+fn f@0(i32[_] x) -> i32[_] {
+    z = add?(x, x);
+    x
+}
+// annotation: x: i32[_]
+// annotation: z: i32[_:_]
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    #[test]
+    fn named_annotations_are_reported() {
+        let src = "\
+fn f(i32[m] x) -> i32[m] {
+    let k = 1;
+    let c: i32[m] = x;
+    let e: i32[k] = x;
+    let g: i32[nope] = x;
+    x
+}";
+        assert_eq!(
+            errors(src, Phase::LOWER),
+            [
+                "pattern variable `m` in a body annotation: not supported yet",
+                "`k` in a body annotation: extents must be constants or wildcards",
+                "pattern variable `nope` in a body annotation: not supported yet",
+            ]
+        );
+    }
+
+    /// `m` is a local copy of the pattern variable `n`, so it is reported as a local.
+    #[test]
+    fn copy_of_a_pattern_variable_is_a_local_in_annotations() {
+        let src = "fn f(i32[n] a) -> i32[n] { let m = n; let z: i32[m] = a; a }";
+        assert_eq!(
+            errors(src, Phase::LOWER),
+            ["`m` in a body annotation: extents must be constants or wildcards"]
+        );
+    }
+
+    /// Reported at the second parameter (`i32 x`), not the first or the fundef.
+    #[test]
+    fn duplicate_parameters_are_reported() {
+        let src = "fn f(i32 x, i32 x) -> i32 { x }";
+        let diags = run_to(src, Phase::LOWER).expect_err("expected a duplicate parameter");
+        let messages: Vec<_> = diags.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, ["duplicate parameter `x`"]);
+        let lo = src.rfind("i32 x").unwrap() as u32;
+        assert_eq!((diags[0].span.lo, diags[0].span.hi), (lo, lo + 5));
+    }
+
+    /// Lowers `src` with or without `--debug-print`.
+    fn lowered_with_debug_print(src: &str, debug_print: bool) -> String {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.validate = true;
+        ctx.debug_print = debug_print;
+        match compile_next(&mut Driver::new(ctx, Some(Phase::LOWER)), src) {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed: None,
+            }) => text,
+            other => panic!("expected a clean breakpoint, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn debug_print_kept_or_dropped_by_the_flag() {
+        let src = "fn f(i32 x) -> i32 { debug_print(x); x }";
+        let with = "\
+fn f@0(i32 x) -> i32 {
+    debug_print(x);
+    x
+}
+";
+        let without = "\
+fn f@0(i32 x) -> i32 {
+    x
+}
+";
+        assert_eq!(lowered_with_debug_print(src, true), with);
+        assert_eq!(lowered_with_debug_print(src, false), without);
+    }
+
+    /// Also in a dropped `debug_print`, and an inner block's names are gone after it.
+    #[test]
+    fn unbound_names_are_reported() {
+        let src = "fn f(bool c) -> i32 { debug_print(p); let y = if c { let z = 1i32; z } else { 2i32 }; add(y, z) }";
+        assert_eq!(errors(src, Phase::LOWER), ["`p` is not defined", "`z` is not defined"]);
+    }
+
+    #[test]
+    fn families_group_by_name_and_base_types() {
+        use crate::common::{index_vec::Idx, ty::BaseType};
+
+        let src = "\
+fn f(i32 x) -> i32 { x }
+fn f(i32[5] x) -> i32[5] { x }
+fn f(usize x) -> usize { x }";
+        let mut d = Driver::new(Ctx::new("IMPtest"), None);
+        let ast = crate::scp::scanparse(src, &d.ctx).unwrap();
+        let p = d.run_into(Phase::LOWER, ast, super::lower).ok().unwrap();
+        let families: Vec<_> = (p.families.iter())
+            .map(|((name, sig), udfs)| (name.to_string(), sig.clone(), udfs.iter().map(|u| u.index()).collect()))
+            .collect();
+        let expected: Vec<(String, Vec<BaseType>, Vec<usize>)> = vec![
+            ("f".to_owned(), vec![BaseType::I32], vec![0, 1]),
+            ("f".to_owned(), vec![BaseType::Usize], vec![2]),
+        ];
+        assert_eq!(families, expected);
+    }
+
+    #[test]
+    fn imp_files_lower_and_validate() {
+        for src in [
+            include_str!("../../example/src/simple.imp"),
+            include_str!("../../stdlib/src/stdlib.imp"),
+        ] {
+            lowered(src);
+        }
+    }
+}

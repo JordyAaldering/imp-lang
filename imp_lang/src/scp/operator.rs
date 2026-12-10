@@ -1,11 +1,14 @@
-use super::{lexer::Token, parser::ParseError};
+use super::lexer::Token;
+
+/// Two non-associative operators in a row, such as `a < b < c`.
+pub(super) struct NonAssociative;
 
 pub(super) trait Operator: Copy {
     fn associativity(self) -> Associativity;
 
     fn precedence(self) -> usize;
 
-    fn precedes(self, other: impl Operator) -> Result<bool, ParseError>;
+    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative>;
 }
 
 #[derive(Clone, Copy)]
@@ -109,7 +112,7 @@ impl Operator for PrecedenceFloor {
         self.0
     }
 
-    fn precedes(self, other: impl Operator) -> Result<bool, ParseError> {
+    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative> {
         match other.associativity() {
             Associativity::RightToLeft => Ok(self.precedence() <= other.precedence()),
             _ => Ok(self.precedence() < other.precedence()),
@@ -135,9 +138,9 @@ impl Operator for Bop {
         }
     }
 
-    fn precedes(self, other: impl Operator) -> Result<bool, ParseError> {
+    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative> {
         match (self.associativity(), other.associativity()) {
-            (Associativity::NonAssoc, Associativity::NonAssoc) => Err(ParseError::NonAssociative),
+            (Associativity::NonAssoc, Associativity::NonAssoc) => Err(NonAssociative),
             (_, Associativity::RightToLeft) => Ok(self.precedence() <= other.precedence()),
             _ => Ok(self.precedence() < other.precedence()),
         }
@@ -155,7 +158,7 @@ impl Operator for Uop {
         Associativity::LeftToRight
     }
 
-    fn precedes(self, other: impl Operator) -> Result<bool, ParseError> {
+    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative> {
         match other.associativity() {
             Associativity::RightToLeft => Ok(self.precedence() <= other.precedence()),
             _ => Ok(self.precedence() < other.precedence()),

@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use crate::{Phase, ast::*};
+use crate::legacy::{Phase, ast::*};
 
 pub fn rename_fundefs(program: &mut Program<'_, TypedAst>) {
     RenameFundefs::default().trav_program(program);
@@ -102,7 +102,11 @@ impl<'ast> Traverse<'ast> for RenameFundefs {
         fundef.name.push_str("__");
         fundef.name.push_str(&arg_suffix);
 
-        debug_assert!(self.used_names.insert(fundef.name.clone()), "Name collision: {}", fundef.name);
+        debug_assert!(
+            self.used_names.insert(fundef.name.clone()),
+            "Name collision: {}",
+            fundef.name
+        );
     }
 
     fn trav_farg(&mut self, arg: &mut Farg) -> Self::DeclOut {

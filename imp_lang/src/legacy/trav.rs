@@ -1,4 +1,4 @@
-use crate::{Phase, ast::*};
+use crate::legacy::{Phase, ast::*};
 
 pub trait Traverse<'ast> {
     const PHASE: Phase;

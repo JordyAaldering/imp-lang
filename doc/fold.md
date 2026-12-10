@@ -1,7 +1,12 @@
 # Fold syntax
 
+TODO: previously, the third argument was required to be a tensor.
+I am not sure this is actually necessary.
+The reason was, I think, that we need to determine the shape of the neutral element: `expr(iv)`.
+However, since we require the neutral element of the same shape, I would think we can use that to determine how the third argument (array) is folded.
+
 ```imp
-x = fold(neutral, foldfun, { expr(iv) | 0*ub <= iv < ub });
+let x = fold(neutral, foldfun, { expr(iv) | 0*ub <= iv < ub });
 
 where
 
@@ -10,6 +15,10 @@ foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]
 expr(iv) :: T[d:shp]
 x :: T[d:shp]
 ```
+
+`TI` accepts an element `expr(iv)` whose type is less precise than the accumulator type, as
+long as it is not provably different (ast-refactor Q94). For example, `arr[iv]` of type
+`i32[_:_]` may be folded into an `i32[n]` accumulator.
 
 ```
 fn sum(i32[d:shp] arr) -> i32 {
@@ -44,7 +53,7 @@ fn frt(point p, point q, point u, point v) -> point {
 }
 
 fn farthest(point p, point q, point[n] ps) -> point {
-    neutral = p; // p has distance 0 so will never be the farthest
+    let neutral = p; // p has distance 0 so will never be the farthest
     return fold(neutral, frt(p, q, _, _), { ps[iv] | [0] <= iv < [n] });
 }
 ```

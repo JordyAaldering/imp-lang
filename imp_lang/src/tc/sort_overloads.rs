@@ -1,155 +1,121 @@
 //! # Sort overloads (`SO`)
 //!
-//! Overloads are sorted by how `precisely' they are defined. For example, int[5] is more
-//! precise than int[.], which is more precise than int[*].
+//! Sorts the UDFs of every family by how precisely their parameters are defined. For example,
+//! `i32[5]` is more precise than `i32[_]`, which is more precise than `i32[_:_]`. `TI` and the
+//! dispatch wrappers try a family's UDFs in this order, so the first match is the most precise.
 //!
-//! When a function has multiple arguments, two overloads can be fully disjoint. For example;
+//! **Runs:** after `VO`, before `TI`. **Input:** `IR<I>`, any invariant, so it can run again on
+//! `IR<Typed>`.
+//! **Establishes:** `Program::families` lists every family's UDFs most precise first.
+//!
+//! ## Example
+//!
+//! When a function has several parameters, two UDFs can be disjoint:
 //!
 //! ```imp
-//! foo(x: int, y: int[+]) -> int
-//!
-//! foo(x: int[+], y: int) -> int
+//! fn foo(i32 x, i32[d>0:shp] y) -> i32 { ... }
+//! fn foo(i32[d>0:shp] x, i32 y) -> i32 { ... }
 //! ```
 //!
-//! Here, the `x` argument of the first instance is more precise, but in `y` the second
-//! instance is more precise. In our mental model, this results in a directed acyclic graph (DAG).
-//! However, we don't have to implement an DAG, we can just sort overloads as a flat list, with
-//! an arbitrary order for such disjoint overloads.
+//! `x` of the first UDF is more precise, but `y` of the second is. Conceptually the order is a
+//! directed acyclic graph; it is kept as a flat list with an arbitrary order between disjoint
+//! UDFs, because two disjoint UDFs never both match.
 //!
-//! When finding which overload to use, we iterate through this sorted list in order, and then
-//! the first match we find is also the most precise match. When two overloads are fully disjoint,
-//! it can never be that both match, so it doesn't matter in which way we order them.
+//! ## Implementation
 //!
-//! TODO: The current implementation is only a mock implementation. It only works for statically
-//! known differences in rank, and doesn't take into account the shape of the arguments.
+//! A `sort_by` per family, comparing the parameters' `ShapeKnowledge` pairwise.
+//!
+//! ## Limitations
+//!
+//! - A mock: it only compares the shape knowledge of each parameter, not the actual extents or
+//!   repeated pattern variables, and the comparator is not a total order (TODO.md).
+//! - Panics when two UDFs have no clear ordering instead of reporting a diagnostic.
 
 use std::cmp::Ordering;
 
-use crate::{Phase, ast::*, phase::phase_log};
+use crate::{
+    diag::Diagnostic,
+    driver::Ctx,
+    ir::{Fundef, Inv, Param, Program},
+    phase::phase_log,
+};
 
-pub fn sort_overloads<'ast>(program: &mut Program<'ast, UntypedAst>) -> Result<(), String> {
-    let mut trav = SortOverloads::default();
-    trav.trav_program(program);
-    if trav.errors.is_empty() {
-        Ok(())
-    } else {
-        Err(trav.errors.join("\n"))
-    }
-}
-
-#[derive(Default)]
-struct SortOverloads {
-    errors: Vec<String>,
-}
-
-impl<'ast> Traverse<'ast> for SortOverloads {
-    const PHASE: Phase = Phase::SO;
-
-    type Ast = UntypedAst;
-
-    type DeclOut = ();
-
-    type ExprOut = ();
-
-    fn trav_program(&mut self, program: &mut Program<'ast, Self::Ast>) {
-        let fundefs = &program.fundefs;
-
-        for (name, signature, ids) in program.overloads.flatten_mut() {
-            if ids.len() <= 1 {
-                continue;
-            }
-
-            phase_log!("Sorting overloads for `{}` with signature {}", name, signature);
-            ids.sort_by(|a, b| compare(a, b, fundefs));
-
-            phase_log!(
-                "Sorted overloads for `{}` with signature {}:\n{}",
-                name,
-                signature,
-                ids.iter()
-                    .map(|id| { fundefs[*id].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", ") })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+pub fn sort_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
+    let Program { fundefs, families } = p;
+    for ((name, signature), udfs) in families.iter_mut() {
+        if udfs.len() <= 1 {
+            continue;
         }
+        phase_log!("sorting the UDFs of `{name}` with base signature {signature:?}");
+        udfs.sort_by(|a, b| compare(&fundefs[*a], &fundefs[*b]));
+        phase_log!(
+            "sorted:\n{}",
+            udfs.iter()
+                .map(|udf| show_params(&fundefs[*udf]))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
+    Ok(())
 }
 
-/// Less if at least one argument of `a` is more precise than the corresponding argument of `b`,
-/// and no argument of `b` is more precise than the corresponding argument of `a`.
-///
-/// Greater if at least one argument of `b` is more precise than the corresponding argument of `a`,
-/// and no argument of `a` is more precise than the corresponding argument of `b`.
-///
-/// Equal if `a` and `b` are disjoint.
-///
-/// TODO: currently panics on invalid definitions. Instead a human-readable error should be shown.
-fn compare<'ast>(
-    a: &id_arena::Id<Fundef<'ast, UntypedAst>>,
-    b: &id_arena::Id<Fundef<'ast, UntypedAst>>,
-    fundefs: &id_arena::Arena<Fundef<'ast, UntypedAst>>,
-) -> Ordering {
-    let a_args = &fundefs[*a].args;
-    let b_args = &fundefs[*b].args;
-
-    let ord = compare_args(a_args, b_args);
-
-    ord.expect(&format!(
-        "No clear ordering between `{}({})` and `{}({})`",
-        fundefs[*a].name,
-        fundefs[*a].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", "),
-        fundefs[*b].name,
-        fundefs[*b].args.iter().map(|arg| arg.ty.to_string()).collect::<Vec<_>>().join(", "),
-    ))
+/// `name(i32[n], i32)`, with pattern variables shown as `#<index>`.
+fn show_params<I: Inv>(f: &Fundef<I>) -> String {
+    let params: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| p.ty.map_vars(|v| format!("#{}", v.index())).to_string())
+        .collect();
+    format!("{}({})", f.name, params.join(", "))
 }
 
-fn compare_args(a_args: &[Farg], b_args: &[Farg]) -> Option<Ordering> {
-    debug_assert_eq!(a_args.len(), b_args.len());
+/// The order of two UDFs, see `compare_args`. Panics if there is no clear ordering.
+fn compare<I: Inv>(a: &Fundef<I>, b: &Fundef<I>) -> Ordering {
+    compare_args(&a.params, &b.params).unwrap_or_else(|| {
+        panic!(
+            "No clear ordering between `{}` and `{}`",
+            show_params(a),
+            show_params(b)
+        )
+    })
+}
+
+/// Less if at least one parameter of `a` is more precise than the corresponding parameter of
+/// `b`, and no parameter of `b` is more precise than the corresponding one of `a`.
+///
+/// Greater if at least one parameter of `b` is more precise than the corresponding parameter of
+/// `a`, and no parameter of `a` is more precise than the corresponding one of `b`.
+///
+/// Equal if `a` and `b` are disjoint. `None` if every parameter is equally precise.
+fn compare_args(a_params: &[Param], b_params: &[Param]) -> Option<Ordering> {
+    debug_assert_eq!(a_params.len(), b_params.len());
 
     let mut ord = None;
 
-    for (a_arg, b_arg) in a_args.iter().zip(b_args.iter()) {
-        let a_shape = &a_arg.ty.shape;
-        let b_shape = &b_arg.ty.shape;
+    for (a_param, b_param) in a_params.iter().zip(b_params.iter()) {
+        let a_shape = a_param.ty.shape.shape_knowledge();
+        let b_shape = b_param.ty.shape.shape_knowledge();
 
-        if a_shape.shape_knowledge() < b_shape.shape_knowledge() {
-            // `a` is more precise than `b` in this argument
-            match ord {
-                Some(Ordering::Greater) => {
-                    // A previous argument was more precise in the other direction, so these two overloads are disjoint.
-                    ord = Some(Ordering::Equal)
-                }
-                Some(Ordering::Less) => {
-                    // The function is already more precise in this direction, so we keep it like that.
-                }
-                Some(Ordering::Equal) => {
-                    // The functions are disjoint, so we keep it like that.
-                }
-                None => {
-                    // There was no ordering yet, so we define it now.
-                    ord = Some(Ordering::Less)
-                }
-            }
-        } else if b_shape.shape_knowledge() < a_shape.shape_knowledge() {
-            // `b` is more precise than `a` in this argument
-            match ord {
-                Some(Ordering::Greater) => {
-                    // The function is already more precise in this direction, so we keep it like that.
-                }
-                Some(Ordering::Less) => {
-                    // A previous argument was more precise in the other direction, so these two overloads are disjoint.
-                    ord = Some(Ordering::Equal)
-                }
-                Some(Ordering::Equal) => {
-                    // The functions are disjoint, so we keep it like that.
-                }
-                None => {
-                    // There was no ordering yet, so we define it now.
-                    ord = Some(Ordering::Greater)
-                }
-            }
+        if a_shape < b_shape {
+            // `a` is more precise than `b` in this parameter.
+            ord = match ord {
+                // A previous parameter was more precise in the other direction: disjoint.
+                Some(Ordering::Greater) => Some(Ordering::Equal),
+                // Already more precise in this direction, or already disjoint.
+                Some(o) => Some(o),
+                None => Some(Ordering::Less),
+            };
+        } else if b_shape < a_shape {
+            // `b` is more precise than `a` in this parameter.
+            ord = match ord {
+                // A previous parameter was more precise in the other direction: disjoint.
+                Some(Ordering::Less) => Some(Ordering::Equal),
+                // Already more precise in this direction, or already disjoint.
+                Some(o) => Some(o),
+                None => Some(Ordering::Greater),
+            };
         } else {
-            // The arguments are 'equally precise', so we don't change the ordering.
+            // Equally precise: the ordering does not change.
         }
     }
 
@@ -159,25 +125,48 @@ fn compare_args(a_args: &[Farg], b_args: &[Farg]) -> Option<Ordering> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::{
+        index_vec::{FundefId, Idx, VarId},
+        span::Span,
+        ty::{AxisPattern, BaseType, Extent, Type},
+    };
     use parameterized::parameterized;
 
-    #[parameterized(
-        p1 = { vec![AxisPattern::FixedDim { len: 1 }] },
-        p2 = { vec![AxisPattern::VarDim { len: None }] },
-    )]
-    fn test_sort_overload(p1: Vec<AxisPattern>, p2: Vec<AxisPattern>) {
-        let a_args = vec![Farg {
-            id: "x".to_string(),
-            ty: Type::new(BaseType::I32, p1),
-        }];
-        let b_args = vec![Farg {
-            id: "x".to_string(),
-            ty: Type::new(BaseType::I32, p2),
-        }];
+    fn param(axes: Vec<AxisPattern<VarId>>) -> Param {
+        Param {
+            var: VarId::new(0, FundefId::new(0)),
+            ty: Type::new(BaseType::I32, axes),
+            span: Span::new(0, 0),
+        }
+    }
 
-        let ord = compare_args(&a_args, &b_args);
+    #[parameterized(
+        p1 = { vec![AxisPattern::Extent(Extent::Const(1))] },
+        p2 = { vec![AxisPattern::Extent(Extent::Any)] },
+    )]
+    fn test_sort_overload(p1: Vec<AxisPattern<VarId>>, p2: Vec<AxisPattern<VarId>>) {
+        let a_params = vec![param(p1)];
+        let b_params = vec![param(p2)];
+
+        let ord = compare_args(&a_params, &b_params);
         assert_eq!(ord, Some(Ordering::Less));
-        let ord = compare_args(&b_args, &a_args);
+        let ord = compare_args(&b_params, &a_params);
         assert_eq!(ord, Some(Ordering::Greater));
+    }
+
+    #[test]
+    fn families_are_sorted_most_precise_first() {
+        let src = "\
+fn foo(i32[d:s] a) -> i32 { 0i32 }
+fn foo(i32[n] a) -> i32 { 0i32 }
+fn foo(i32[5] a) -> i32 { 0i32 }";
+        let ctx = Ctx::new("IMPtest");
+        let mut ast = crate::scp::scanparse(src, &ctx).unwrap();
+        crate::tp::validate_tp(&mut ast, &ctx).unwrap();
+        crate::tp::analyse_tp(&mut ast, &ctx).unwrap();
+        let mut p = crate::lower::lower(ast, &ctx).unwrap();
+        sort_overloads(&mut p, &ctx).unwrap();
+        let udfs: Vec<usize> = p.families[0].iter().map(|f| f.index()).collect();
+        assert_eq!(udfs, [2, 1, 0]);
     }
 }

@@ -38,7 +38,7 @@
 
 use std::{cell::RefCell, collections::HashMap, mem};
 
-use crate::{PhaseId, ast::*};
+use crate::legacy::{PhaseId, ast::*};
 
 pub fn to_ssa<'ast>(
     program: Program<'ast, ParsedAst>,
@@ -84,7 +84,7 @@ impl<'ast> ToSsa<'ast> {
     fn new(scope: &'ast Scope<'ast, UntypedAst>) -> Self {
         Self {
             scope,
-            trav_name: PhaseId::new(crate::Phase::SSA),
+            trav_name: PhaseId::new(crate::legacy::Phase::SSA),
             new_decs: Vec::new(),
             new_assigns: Vec::new(),
             env_stack: Vec::new(),
@@ -313,14 +313,20 @@ impl<'ast> ToSsa<'ast> {
     }
 
     fn trav_array(&mut self, array: Array<'ast, ParsedAst>) -> Array<'ast, UntypedAst> {
-        let elems = array.elems.into_iter().map(|value| self.unwrap_id_operand(value)).collect();
+        let elems = array
+            .elems
+            .into_iter()
+            .map(|value| self.unwrap_id_operand(value))
+            .collect();
         Array { elems }
     }
 
     fn trav_id(&mut self, id: Id<'ast, ParsedAst>) -> Id<'ast, UntypedAst> {
         match id {
             Id::Arg(i) => Id::Arg(i),
-            Id::Var(v) => self.lookup_env(&v).unwrap_or_else(|| panic!("could not resolve id {v}")),
+            Id::Var(v) => self
+                .lookup_env(&v)
+                .unwrap_or_else(|| panic!("could not resolve id {v}")),
         }
     }
 }

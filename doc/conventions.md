@@ -16,8 +16,8 @@ struct implementing `Traverse`. Every phase module begins with a `//!` header in
 //! ## Examples
 //!
 //! ```imp
-//! a = 1 + 2;      // before
-//! a = 3;          // after
+//! let a = 1 + 2;  // before
+//! let a = 3;      // after
 //! ```
 //!
 //! ## Edge cases

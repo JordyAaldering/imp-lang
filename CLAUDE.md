@@ -23,12 +23,14 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 
 ## Layout
 
-- `imp_lang/src/lib.rs`: the pipeline in `compile()`, one line per phase, in order.
+- During the AST refactor (doc/design/ast-refactor.md) the old compiler lives in
+  `imp_lang/src/legacy/`; `lib.rs` re-exports `legacy::compile`.
+- `imp_lang/src/legacy.rs`: the pipeline in `compile()`, one line per phase, in order.
 - `imp_lang/src/phase.rs`: `Phase` enum (CLI `-b <phase>` to break, `-d <phase>` to trace).
-- `imp_lang/src/trav.rs`: `Traverse` trait; phases override only the `trav_*` they need.
-- `imp_lang/src/ast.rs` and `ast/`: AST, generic over an `Invariant` (`ParsedAst` →
-  `UntypedAst` → `TypedAst`).
-- Phase groups: `scp/` scan-parse, `tp/` type patterns, `pre/` flatten + SSA,
+- `imp_lang/src/legacy/trav.rs`: `Traverse` trait; phases override only the `trav_*` they need.
+- `imp_lang/src/legacy/ast.rs` and `legacy/ast/`: AST, generic over an `Invariant`
+  (`ParsedAst` → `UntypedAst` → `TypedAst`).
+- Phase groups, under `legacy/`: `scp/` scan-parse, `tp/` type patterns, `pre/` flatten + SSA,
   `tc/` overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
 - `imp_core/`: Rust runtime (`ImpArray`) used by generated FFI. `stdlib/`, `example/`: IMP
   sources compiled by `build.rs`.
