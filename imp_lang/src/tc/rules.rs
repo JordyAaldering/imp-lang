@@ -266,6 +266,36 @@ pub fn iv_type(ub: &Type<VarId>) -> Type<VarId> {
     Type::new(ub.base.clone(), vec![AxisPattern::Extent(extent)])
 }
 
+/// The type of `t`'s upper bound, after checking that both bounds are arrays, that neither's
+/// rank provably differs from 1 (a known rank other than 1, or a minimum rank above 1), and that
+/// their lengths do not provably differ (two different constants, Q109).
+pub fn bounds<'a, I: Inv>(
+    t: &Tensor<I>,
+    ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
+) -> Result<&'a Type<VarId>, TypeError> {
+    let lb = t.lb.map(|lb| array(ty(lb))).transpose()?;
+    let ub = array(ty(t.ub))?;
+    for (name, bound) in [("lower", lb), ("upper", Some(ub))] {
+        let Some(bound) = bound else { continue };
+        let rank = match bound.rank() {
+            Some(r) if r != 1 => format!("{r}"),
+            None if bound.shape.min_rank() > 1 => format!("at least {}", bound.shape.min_rank()),
+            _ => continue,
+        };
+        return Err(invalid(format!("the {name} bound must be a vector, but its rank is {rank}")));
+    }
+    if let Some(lb) = lb
+        && let Some(AxisPattern::Extent(Extent::Const(m))) = lb.get_vector()
+        && let Some(AxisPattern::Extent(Extent::Const(n))) = ub.get_vector()
+        && m != n
+    {
+        return Err(invalid(format!(
+            "the lower bound has length {m}, but the upper bound has length {n}"
+        )));
+    }
+    Ok(ub)
+}
+
 /// The type of a comprehension: one axis per element of `ub` (when its length is a constant),
 /// followed by the body's axes; otherwise `_:_`. Each leading axis is `_`, unless `defs`
 /// shows `ub` is defined by an `Array`, whose elements then give the extents (Q90). A
@@ -275,10 +305,7 @@ pub fn tensor_type<'a, I: Inv>(
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
     defs: Option<&Defs>,
 ) -> Result<Type<VarId>, TypeError> {
-    if let Some(lb) = t.lb {
-        array(ty(lb))?;
-    }
-    let ub = array(ty(t.ub))?;
+    let ub = bounds(t, &ty)?;
     let body = match ty(t.body.ret) {
         Err(()) => return Err(TypeError::FromErrorOperand),
         Ok(ValueType::Tuple(_)) => return Err(invalid("a tuple-valued comprehension body is not supported yet")),

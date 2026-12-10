@@ -45,6 +45,15 @@
 //!   (`ub - lb` would wrap around as `size_t`); a per-axis loop `lb <= i < ub` never runs.
 //! - A comprehension's result has shape `ub`, also with a lower bound: it is zero-filled and the
 //!   element for `iv` is written at position `iv`, so the elements below `lb` stay zero.
+//! - Unless the types show that `lb` and `ub` have equal lengths (one constant or pattern
+//!   variable), the loop is preceded by a run-time check that prints the function name and both
+//!   lengths to `stderr` and calls `abort()` if they differ (Q109).
+//! - Unless the types show that a bound has rank 1, the loop is preceded by a run-time check
+//!   that prints the function name and the bound's rank to `stderr` and calls `abort()` if it
+//!   is not a vector. `TI` already rejects a bound whose rank provably differs from 1.
+//! - A comprehension whose index vector has static length 0 (`iv < []`) has one index: its
+//!   result is the body's value itself, scalar or array, as `TI` types it. Its `iv` is declared
+//!   as `size_t iv__data[0] = { };`, a GNU/C23 extension (TODO.md).
 //!
 //! ## Implementation
 //!
@@ -76,7 +85,7 @@ use crate::{
     common::{
         index_vec::{FamilyId, FundefId, Idx, VarId},
         prf::Prf,
-        ty::{BaseType, Type},
+        ty::{AxisPattern, BaseType, Extent, Type},
     },
     diag::Diagnostic,
     driver::Ctx,
@@ -207,6 +216,15 @@ impl Visit<Typed> for Reached {
 /// Whether C holds a value of type `ty` as a plain scalar (as in `Type::c_str`).
 fn scalar(ty: &Type<VarId>) -> bool {
     ty.is_array() == Some(false)
+}
+
+/// Whether vectors of types `a` and `b` surely have the same length: an equal constant or
+/// pattern variable as their one extent.
+fn same_length(a: &Type<VarId>, b: &Type<VarId>) -> bool {
+    match (a.get_vector(), b.get_vector()) {
+        (Some(AxisPattern::Extent(x)), Some(AxisPattern::Extent(y))) => x == y && *x != Extent::Any,
+        _ => false,
+    }
 }
 
 /// `expr`, of base type `base`, converted from a scalar or an array (`from_scalar`) to a
@@ -501,6 +519,14 @@ impl<'a> FunGen<'a> {
             ));
             return;
         };
+        if rank == 0 {
+            // One index, `[]`: the result is the body's value itself, as `TI` types it.
+            self.open_loops(t, &iv, len);
+            self.stmts(&t.body);
+            let ret = self.value(t.body.ret, ty);
+            self.line(format!("{} {x} = {ret};", ty.c_str()));
+            return;
+        }
         let extents: Vec<String> = (0..rank).map(|d| format!("{iv}__ub{d}")).collect();
         let product = |es: &[String]| if es.is_empty() { "1".to_string() } else { es.join(" * ") };
         self.line(format!("size_t {x}__len = {};", product(&extents)));
@@ -584,10 +610,27 @@ impl<'a> FunGen<'a> {
     /// Declares the bounds of `t`'s index space and returns `iv`'s C name and its length, if
     /// statically known. If it is, each axis `d` gets scalar bounds `<iv>__lb<d>` and
     /// `<iv>__ub<d>`. If not, `<iv>__n` is the number of axes, `<iv>__lb` and `<iv>__ub` point
-    /// at the bound vectors' elements, and `<iv>__count` is the number of indices.
+    /// at the bound vectors' elements, and `<iv>__count` is the number of indices. Unless the
+    /// types show that `lb` and `ub` have equal lengths, a run-time check aborts if they differ.
+    /// Before that, each bound whose type does not show rank 1 is checked to be a vector.
     fn bounds(&mut self, t: &Tensor<Typed>) -> (String, Option<usize>) {
         let iv = self.var(t.iv);
         let ub = self.var(t.ub);
+        if let Some(lb) = t.lb {
+            self.vector_check(lb, "lower");
+        }
+        self.vector_check(t.ub, "upper");
+        if let Some(lb) = t.lb
+            && !same_length(self.ty(lb), self.ty(t.ub))
+        {
+            let (lb, name) = (self.var(lb), self.f.name);
+            self.line(format!("if ({lb}.len != {ub}.len) {{"));
+            self.line(format!(
+                "    fprintf(stderr, \"bounds of different lengths in {name}: lower %zu, upper %zu\\n\", {lb}.len, {ub}.len);"
+            ));
+            self.line("    abort();");
+            self.line("}");
+        }
         let len = match self.ty(t.iv).shape.shape().as_deref() {
             Some(&[len]) => Some(len),
             _ => None,
@@ -614,6 +657,21 @@ impl<'a> FunGen<'a> {
             self.line(format!("size_t {iv}__ub{d} = ((size_t *){ub}.data)[{d}];"));
         }
         (iv, len)
+    }
+
+    /// Unless `b`'s type shows rank 1, a run-time check that prints the function name and
+    /// `b`'s rank to `stderr` and aborts if `b`, the `which` bound, is not a vector.
+    fn vector_check(&mut self, b: VarId, which: &str) {
+        if self.ty(b).rank() == Some(1) {
+            return;
+        }
+        let (b, name) = (self.var(b), self.f.name);
+        self.line(format!("if ({b}.dim != 1) {{"));
+        self.line(format!(
+            "    fprintf(stderr, \"{which} bound of rank %zu in {name}, expected rank 1\\n\", {b}.dim);"
+        ));
+        self.line("    abort();");
+        self.line("}");
     }
 
     /// The extent of axis `<iv>__k` of a flat index space (see `bounds`), as a C expression.
@@ -685,7 +743,12 @@ impl<'a> FunGen<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Phase, common::span::Span, test_util::run_to};
+    use crate::{
+        Phase, compile,
+        common::span::Span,
+        driver::{Ctx, Driver},
+        test_util::run_to,
+    };
 
     fn c(src: &str) -> String {
         run_to(src, Phase::CGC).unwrap_or_else(|diags| panic!("{diags:?}"))
@@ -999,6 +1062,103 @@ fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
         for line in flat {
             assert!(c.contains(line), "{line}\n{c}");
         }
+    }
+
+    /// Compiles `src` to C, links it with a C `main` whose body is `main`, runs it, and returns
+    /// its exit status and `stderr`. Needs a C compiler `cc` on the `PATH`.
+    fn run_c(test: &str, src: &str, main: &str) -> (std::process::ExitStatus, String) {
+        use std::{fs, process::Command};
+        let mut d = Driver::new(Ctx::new("IMPtest"), None);
+        let out = compile(&mut d, src).unwrap_or_else(|_| panic!("{src} does not compile"));
+        let dir = std::env::temp_dir().join(format!("imp_cgc_{}_{test}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("IMPtest.h"), &out.h).unwrap();
+        let main = format!("{}\nint main(void) {{\n{main}\n}}\n", out.c);
+        fs::write(dir.join("IMPtest.c"), main).unwrap();
+        let exe = dir.join("a.out");
+        let cc = (Command::new("cc").arg("-o").arg(&exe).arg(dir.join("IMPtest.c")).arg("-I").arg(&dir))
+            .output()
+            .expect("run cc");
+        assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+        let run = Command::new(&exe).output().expect("run the program");
+        fs::remove_dir_all(&dir).unwrap();
+        (run.status, String::from_utf8_lossy(&run.stderr).into_owned())
+    }
+
+    const BOUNDS: &str = "
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn count(usize[_] lb, usize[_] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }
+fn same(usize[k] lb, usize[k] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }
+fn fixed(usize[2] lb, usize[2] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }
+";
+
+    #[test]
+    fn bounds_not_known_equal_in_length_are_checked_at_run_time() {
+        let c = c(BOUNDS);
+        let check = "    if (lb_0.len != ub_1.len) {
+        fprintf(stderr, \"bounds of different lengths in count: lower %zu, upper %zu\\n\", lb_0.len, ub_1.len);
+        abort();
+    }
+";
+        assert!(c.contains(check), "{c}");
+        // `same` and `fixed` have bounds of one length by their types.
+        assert_eq!(c.matches("abort();\n    }").count(), 1, "{c}");
+    }
+
+    #[test]
+    fn bounds_of_different_lengths_abort_at_run_time() {
+        let main = "
+    size_t lb[2] = { 0, 0 }, lb_shp[1] = { 2 };
+    size_t ub[3] = { 1, 1, 1 }, ub_shp[1] = { 3 };
+    IMP_count__usize_X__usize_X(IMP_MK_ARRAY(2, 1, lb_shp, lb), IMP_MK_ARRAY(3, 1, ub_shp, ub));
+    return 0;";
+        let (status, stderr) = run_c("bounds", BOUNDS, main);
+        assert!(!status.success(), "{stderr}");
+        assert_eq!(stderr, "bounds of different lengths in count: lower 2, upper 3\n");
+    }
+
+    const RANKS: &str = "
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn count(usize[_:_] ub) -> usize { fold(0, add, { 1 | iv < ub }) }
+fn count2(usize[d:s] lb, usize[_] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }
+";
+
+    #[test]
+    fn bounds_not_known_to_be_vectors_are_checked_at_run_time() {
+        let c = c(RANKS);
+        let check = |b: &str, which: &str, f: &str| {
+            format!(
+                "    if ({b}.dim != 1) {{
+        fprintf(stderr, \"{which} bound of rank %zu in {f}, expected rank 1\\n\", {b}.dim);
+        abort();
+    }}
+"
+            )
+        };
+        assert!(c.contains(&check("ub_0", "upper", "count")), "{c}");
+        assert!(c.contains(&check("lb_0", "lower", "count2")), "{c}");
+        // `count2`'s `ub` is a vector by its type; its lengths are checked once.
+        assert!(!c.contains("upper bound of rank %zu in count2"), "{c}");
+    }
+
+    #[test]
+    fn bound_that_is_not_a_vector_aborts_at_run_time() {
+        let main = "
+    size_t ub[4] = { 1, 1, 1, 1 }, ub_shp[2] = { 2, 2 };
+    IMP_count__usize_X0_X(IMP_MK_ARRAY(4, 2, ub_shp, ub));
+    return 0;";
+        let (status, stderr) = run_c("ranks", RANKS, main);
+        assert!(!status.success(), "{stderr}");
+        assert_eq!(stderr, "upper bound of rank 2 in count, expected rank 1\n");
+    }
+
+    #[test]
+    fn empty_static_index_vector_gives_the_body_once() {
+        let src = "fn seven() -> usize { { 7 | iv < [] } }";
+        let c = c(src);
+        assert!(c.contains("    size_t _3 = _2;\n    return _3;\n"), "{c}");
+        let (status, stderr) = run_c("seven", src, "    return IMP_seven__void() == 7 ? 0 : 1;");
+        assert!(status.success(), "{stderr}");
     }
 
     #[test]

@@ -2,15 +2,17 @@
 
 ## Phase modules
 
-A phase is one compiler pass: one entry in `Phase`, one call in `lib.rs::compile`, usually one
-struct implementing `Traverse`. Every phase module begins with a `//!` header in this shape:
+A phase is one compiler pass: one entry in `Phase`, one line in `lib.rs::compile`, and one
+entry function of one of the driver's three shapes (in place, by value, or emit; see
+[architecture.md](architecture.md)). It may run several traversals, or none. Every phase
+module begins with a `//!` header in this shape:
 
 ```rust
 //! # Constant folding (`CF`)
 //!
 //! One paragraph: what the phase does and why it exists.
 //!
-//! **Runs:** after `DR`, before `DCR`. **Input:** `TypedAst`, flattened, SSA.
+//! **Runs:** after `DR`, before `DCR`. **Input:** `IR<Typed>`.
 //! **Establishes:** <invariants later phases may rely on>.
 //!
 //! ## Examples
@@ -26,8 +28,9 @@ struct implementing `Traverse`. Every phase module begins with a `//!` header in
 //!
 //! ## Implementation
 //!
-//! The general approach: traversal state, which `trav_*` methods are overridden, ordering
-//! concerns, and how errors are reported. Leave per-node details to the methods.
+//! The general approach: which traversal traits it uses (`Visit`, `VisitMut`, `Rebuild`),
+//! traversal state, ordering concerns, and how errors are reported. Leave per-node details to
+//! the methods.
 //!
 //! ## Limitations
 //!
@@ -37,22 +40,32 @@ struct implementing `Traverse`. Every phase module begins with a `//!` header in
 Keep the header to what a reader needs before opening the code, around 30 to 80 lines.
 `scripts/phase-docs.sh` prints all headers, so they are also the agents' map of the compiler.
 
-## Traversal methods
+## Traversals
 
-- Override only the `trav_*` methods whose default behaviour is wrong for the phase.
-- Each overridden method gets a `///` doc with node-level details: what is rewritten, which
-  state is read or written, and any invariant that is assumed.
-- Traversal state lives in the phase struct. Do not use globals or thread-locals.
-- Log with `phase_log!` so `-d <phase>` traces it.
+- Implement `Visit` (read-only), `VisitMut` (in place) or `Rebuild` (to another invariant),
+  all in `ir/`. Override only the methods whose default behaviour is wrong for the phase.
+- Each overridden `visit_*`, `rewrite_stmt` or `rebuild_*` method gets a `///` doc with
+  node-level details: what is rewritten, which state is read or written, and any invariant
+  that is assumed.
+- Per-fundef work goes through `each_fundef_mut`. Traversal state lives in the traversal
+  struct, made fresh per fundef. Do not use globals or thread-locals.
+- Per-variable data is a side table (`VarMap<T>`) inside the phase. Anything a later phase
+  needs is stored in the IR instead.
+- Log with `phase_log!` so `-d <phase>` traces it. The driver sets the current phase, so the
+  macro needs no phase argument.
 
 ## Errors
 
-Phases that can fail return `Result<_, E>`. User-facing errors carry a source span when one is
-available. `unwrap`/`panic!` are acceptable only for internal invariant violations, with a
-message naming the invariant.
+Phases return `Result<_, Vec<Diagnostic>>` (`diag.rs`). A user-facing error is a
+`Diagnostic` with a source span. Where possible, a phase collects all its diagnostics instead
+of stopping at the first one. `unwrap`/`panic!` are acceptable only for internal invariant violations, with a
+message naming the invariant. The validators panic in the same way.
 
 ## Tests
 
 - Unit tests live next to the code in `#[cfg(test)] mod tests`. Use `parameterized` for tables.
-- End-to-end behaviour is exercised through `example/` (and `stdlib/`), which compile `.imp`
-  files in `build.rs`.
+- `test_util::run_to(src, phase)` runs an IMP snippet through the pipeline with validation on
+  and returns the `-b` text of that phase, or the diagnostics. `test_util::errors(src, phase)`
+  returns only the diagnostic messages. Expected strings are written by hand.
+- `example/` and `stdlib/` compile `.imp` files in `build.rs`. End-to-end examples with
+  asserted results are a TODO.md item.

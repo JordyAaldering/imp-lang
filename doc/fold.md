@@ -2,7 +2,7 @@
 
 TODO: previously, the third argument was required to be a tensor.
 I am not sure this is actually necessary.
-The reason was, I think, that we need to determine the shape of the neutral element: `expr(iv)`.
+The reason was, I think, that we need to determine the shape of the element type: `expr(iv)`.
 However, since we require the neutral element of the same shape, I would think we can use that to determine how the third argument (array) is folded.
 
 ```imp
@@ -14,6 +14,12 @@ neutral :: T[d:shp]
 foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]
 expr(iv) :: T[d:shp]
 x :: T[d:shp]
+```
+
+To become, simply:
+
+```imp
+let x = fold(neutral, foldfun, arr);
 ```
 
 `TI` accepts an element `expr(iv)` whose type is less precise than the accumulator type, as

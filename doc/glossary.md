@@ -21,34 +21,36 @@ See [architecture.md](architecture.md) for how these fit together.
 
 - **Phase**: one compiler pass, listed in the `Phase` enum and called in `lib.rs::compile`.
   Identified by its abbreviation (`TI`, `DR`, ...).
-- **Traversal**: a struct implementing `Traverse` that walks the AST. Most phases are one
-  traversal. *(After ast-refactor: a struct implementing `Visit`, `VisitMut`, or `Rebuild`.)*
+- **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the IR. A
+  phase may run several traversals, or none.
 - **AST**: the tree representation from parsing up to `ATP`. Operands are nested expressions,
-  and variables are names. Not generic. *(Planned by ast-refactor. Today "AST" means every
-  representation.)*
+  and variables are names. Not generic.
 - **IR**: the flat SSA representation from lowering to codegen. Every operand is a `VarId`, and
   nested regions (comprehension, fold, and cond bodies) are blocks. Generic over an invariant.
-  *(Planned by ast-refactor.)*
 - **Codegen representation** *(proposed)*: a planned third representation, lowered from
   `IR<Typed>`, with fewer structural rules, made for code generation (explicit memory
-  operations, loop nests). Not designed yet. *(Planned by ast-refactor.)*
+  operations, loop nests). Not designed yet.
 - **Lowering**: a translation from one representation to the next. `LOWER` translates the AST
-  to the IR, replacing `FLT` and `SSA`. *(Planned by ast-refactor.)*
+  to the IR.
 - **Side table**: per-variable data that lives inside one phase, stored as a `VarMap<T>` beside
-  the IR instead of on `VarInfo`. Never passed between phases. *(Planned by ast-refactor.)*
+  the IR instead of on `VarInfo`. Never passed between phases.
 - **Phase driver** *(proposed)*: the part of `compile` that runs each phase and handles `-b`,
-  `-d`, validation, and diagnostics around it. *(Planned by ast-refactor.)*
-- **Invariant**: the type parameter that fixes what is known at a point in the pipeline. After
-  ast-refactor only the IR has one: `Untyped` and `Typed`. Today, on the AST: `ParsedAst` (names are strings, types optional), `UntypedAst` (SSA, variables
-  linked to `VarInfo`), `TypedAst` (every variable typed, every call dispatched to a `FundefId`).
-- **Flattening**: rewriting nested expressions so that every operand is an identifier (`FLT`).
-- **SSA**: every variable is assigned exactly once (`SSA` phase). The `ssa` link of a `VarInfo`
-  points to its defining expression.
-- **Shape prelude** *(code: `Fundef::shape_prelude`)*: the assignments that `ATP` generates at
-  the start of a function body to compute the values of pattern variables from the arguments,
-  such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`. It is not written by the user.
-  See the note under type patterns: today it computes each variable from its *first*
-  occurrence, which is not the intended semantics.
+  `-d`, validation, and diagnostics around it (`driver.rs`).
+- **Invariant**: the type parameter `I: Inv` of the IR, which fixes what is known at a point in
+  the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `LOWER` to `TI`,
+  and `Typed` (every variable typed, every call resolved to a UDF or a dispatch wrapper) from
+  `DR` on. The AST has no invariant.
+- **Flattening**: rewriting nested expressions so that every operand is a variable. Done by
+  `LOWER`.
+- **SSA**: every variable is defined exactly once. `LOWER` establishes it, and the IR validator
+  checks it.
+- **Shape prelude** *(code: `ast::Fundef::shape_prelude`)*: the assignments that `ATP` generates
+  at the start of a function body to compute the values of pattern variables from the
+  arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`. It is not
+  written by the user. `LOWER` turns it into ordinary `Let`s at the start of the IR body, and
+  `Fundef::pattern_vars` maps each pattern variable to its variable. See the note under type
+  patterns: today it computes each variable from its *first* occurrence, which is not the
+  intended semantics.
 
 ## Arrays and shapes
 
@@ -59,7 +61,7 @@ See [architecture.md](architecture.md) for how these fit together.
   match. Otherwise it calls the matching UDF's UDF wrapper.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
   tuple result (below).
-- **Tuple** *(proposed; planned by ast-refactor)*: a flat tuple of arrays, built by `(x, y)`
+- **Tuple** *(proposed)*: a flat tuple of arrays, built by `(x, y)`
   and taken apart by a projection `t.0` or by `let a, b = e;` (which the parser expands into
   projections). Used for the result of a function or conditional with several results. Not
   nested, not an array element, not an argument (rejected by `TI`, not the parser). The host
@@ -87,14 +89,14 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Type pattern**: the shape part of a type, made of comma-separated axis patterns, such as
   `i32[d>0:shp]`, `i32[o:oshp,i:ishp]`, or `usize[n]`.
 - **Axis pattern**: one component of a type pattern. There are two kinds:
-  - **Extent pattern** *(code: `FixedDim`, `VarDim`; renamed by ast-refactor)*: exactly one axis, either a
-    fixed extent (`5`) or an extent variable (`n`).
-  - **Segment pattern** *(code: `FixedShape`, `VarShape`; renamed by ast-refactor)*: a run of axes `d:shp`,
+  - **Extent pattern** *(code: `AxisPattern::Extent`)*: exactly one axis, either a fixed
+    extent (`5`), an extent variable (`n`), or a wildcard (`_`).
+  - **Segment pattern** *(code: `AxisPattern::Segment`)*: a run of axes `d:shp`,
     where `d` is the segment's rank (fixed, such as `3:shp`, or a variable with an optional
     lower bound, such as `d>0:shp`), and `shp` is the segment's shape. The bound is strict and
     only `>` exists: `d>k:shp` has at least k+1 axes, so a bounded segment is never a scalar.
 
-  Reason for the names: the code's `Dim` names mean "one axis", but everywhere else `dim` means *rank*
+  Reason for the names: the old code's `Dim` names meant "one axis", but everywhere else `dim` means *rank*
   (`@dimA`, `d`). "Extent" and "segment" avoid that clash.
 - **Pattern variable**: a name introduced by a type pattern, such as `n`, `d`, or `shp`. It
   is in scope in the function body. By kind: **extent variable** (`n` in `[n]`),
@@ -109,20 +111,20 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Ambiguous split** *(proposed)*: a type pattern with more than one segment whose ranks
   cannot all be derived, such as `foo(int[d1:shp1,d2:shp2] a)` alone. Such a pattern is
   rejected. *(code: counted as "unconstrained rank captures" in `CTP`.)*
-- **Shape facts** *(code: `ShapeFacts`)*: bindings and equalities between pattern variables
-  that `ATP` records. This code is due for cleanup. Do not build on it before then.
 
 ## Overloading and dispatch
 
 - **Overload set** *(proposed)*: all functions with the same name. They may differ in argument
   count, base types, and type patterns, as long as no two instances are ambiguous (see
   below).
-- **Family** *(code: `OverloadFamilies`, keyed by `BaseSignature`)*: the functions of one
-  overload set with the same **base signature**, which is the argument count plus the base type
-  of each argument. Families are decided statically. All members of a family have the same
-  return base type, but their return shapes may differ. Base types are checked at compile
-  time; shapes in general cannot be.
-- **UDF** *(user-defined function; planned by ast-refactor)*: one user-written definition in
+- **Family** *(code: `Program::families`, keyed by name and `BaseSignature`, indexed by
+  `FamilyId`)*: the functions of one overload set with the same **base signature**, which is
+  the argument count plus the base type of each argument. Families are decided statically.
+  All members of a family return the same number of results, with the same base type per
+  result (checked by `VO`), but their return shapes may differ. Base types are checked at
+  compile time; shapes in general cannot be. Arguments are never tuples, so tuples do not
+  affect which family a call reaches.
+- **UDF** *(user-defined function)*: one user-written definition in
   a family. A family is an ordered list (really a DAG, by precision) of UDFs. All overloads of a
   family are defined in the same file. Not to be confused with **UDT**.
 - **UDT** *(user-defined type; code: `BaseType::Udt`)*: a base type that the user names rather
@@ -141,7 +143,7 @@ See [architecture.md](architecture.md) for how these fit together.
   third instance covers exactly their overlap (here `foo(int[5] a, int[5] b)`).
 - **Dispatch**: choosing the instance a call refers to, trying more precise instances first.
   Static when shape knowledge decides it. Otherwise a **dispatch wrapper** (generated by `CGC`) checks rank
-  and shape at runtime, calls the UDF wrapper of the most precise matching UDF, and panics if
+  and shape at runtime, calls the UDF wrapper of the most precise matching UDF, and aborts if
   none match. At the host boundary, the host interface dispatches over the UDFs itself and
   returns `Err` if none match.
 
@@ -153,12 +155,12 @@ See [architecture.md](architecture.md) for how these fit together.
   that is not `>= lb` on every axis are zero.
 - **Fold**: `fold(neutral, foldfun, { expr | ... })`, a reduction over a comprehension range.
   See [fold.md](fold.md).
-- **Body annotation** *(proposed; planned by ast-refactor)*: a type on an assignment in a
+- **Body annotation** *(proposed)*: a type on an assignment in a
   body, `let y: T = e;`. It is a static assertion that the compiler proves or rejects with a compile
   error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its
   extents are constants and wildcards only. Introducing new pattern variables
   (`let y: i32[n] = x;`) is a planned follow-up.
-- **debug_print** *(code: `Printf`)*: a debug-only statement that prints a variable. It is not
+- **debug_print** *(code: `DebugPrint`)*: a debug-only statement that prints a variable. It is not
   part of IMP's semantics: release builds drop it, and when it runs is unspecified (it may be
   moved, and inside a comprehension the order is unspecified). Dead code removal treats it as
   a root.
@@ -178,6 +180,6 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Specialisation**: an instance generated by the compiler rather than written by the user.
   It belongs to exactly one UDF, and it is not part of the family's list of UDFs, so adding one
   never changes dispatch between UDFs.
-- **UDF wrapper** *(planned by ast-refactor)*: the generated function that selects between a UDF
+- **UDF wrapper**: the generated function that selects between a UDF
   and its specialisations. It always succeeds, because the UDF itself matches. Until
   specialisations exist, it is just the UDF.

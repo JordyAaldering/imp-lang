@@ -23,18 +23,18 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 
 ## Layout
 
-- During the AST refactor (doc/design/ast-refactor.md) the old compiler lives in
-  `imp_lang/src/legacy/`; `lib.rs` re-exports `legacy::compile`.
-- `imp_lang/src/legacy.rs`: the pipeline in `compile()`, one line per phase, in order.
+- `imp_lang/src/lib.rs`: the pipeline in `compile()`, one line per phase, in order.
+- `imp_lang/src/driver.rs`: phase driver (runs a phase, validates, `-b`/`-d`, diagnostics).
 - `imp_lang/src/phase.rs`: `Phase` enum (CLI `-b <phase>` to break, `-d <phase>` to trace).
-- `imp_lang/src/legacy/trav.rs`: `Traverse` trait; phases override only the `trav_*` they need.
-- `imp_lang/src/legacy/ast.rs` and `legacy/ast/`: AST, generic over an `Invariant`
-  (`ParsedAst` → `UntypedAst` → `TypedAst`).
-- Phase groups, under `legacy/`: `scp/` scan-parse, `tp/` type patterns, `pre/` flatten + SSA,
-  `tc/` overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
+- `imp_lang/src/ast.rs` and `ast/`: AST (parse up to `ATP`), not generic.
+- `imp_lang/src/ir.rs` and `ir/`: IR (flat SSA, `VO` to codegen), generic over an invariant
+  (`Untyped` → `Typed`); traversal traits `Visit`, `VisitMut`, `Rebuild`, and the validator.
+- `imp_lang/src/common/`: leaves shared by AST and IR (symbols, spans, types, `IndexVec`).
+- Phases: `scp/` scan-parse, `tp/` type patterns, `lower.rs` AST to IR, `tc/` overloads +
+  type inference + dispatch, `opt/` optimisations, `cg/` code generation.
 - `imp_core/`: Rust runtime (`ImpArray`) used by generated FFI. `stdlib/`, `example/`: IMP
   sources compiled by `build.rs`.
-- `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and traversal.
+- `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST, IR and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.
 - `tutorial/`: human-readable explanations, less detailed than `doc/`.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
@@ -68,7 +68,7 @@ the AST or traversal, or grows beyond about three files.
 ## Conventions
 
 - Every phase module starts with a `//!` header. Per-node details go in `///` docs on the
-  overridden `trav_*` methods. See [doc/conventions.md](doc/conventions.md).
+  overridden traversal methods (`visit_*`, `rebuild_*`). See [doc/conventions.md](doc/conventions.md).
 - Formatting: rustfmt defaults (`rustfmt.toml`). A hook formats edited files that are clean in HEAD.
 - Build/test: `scripts/test.sh`. Run a program to a phase: `scripts/run.sh <file> <phase>`.
 - Papers in `resources/` are PDFs and expensive to read. Read one only when a stage needs it,

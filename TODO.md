@@ -13,11 +13,6 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] `ATP` binds segment variables to the whole argument (`d = @dimA(a)`), reads extent
       variables at the wrong axis after a variable-rank segment, and declares shape variables
       as scalars.
-- [ ] `ShapeFacts` are recorded but never used: clean up or remove.
-- [ ] Naming: `AxisPattern::FixedDim`/`VarDim` versus "extent pattern", and
-      `FixedShape`/`VarShape` versus "segment pattern" (glossary proposal). The `VarDim` doc
-      comment is copied from `FixedDim`, and the `RankCapture` TODO above `AxisPattern` is
-      stale.
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
 
 ## Overloading and dispatch
@@ -33,19 +28,14 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       "more precise than" relation instead.
 - [ ] Accept an ambiguous pair when a third instance covers exactly their overlap (decided,
       see doc/overloading.md). Not implemented.
-- [ ] `TI::resolve_overload` is a stub: it takes the last candidate without checking shapes.
-- [ ] Dispatch wrappers in `CGC` and `CGRS` are incomplete (conditions and shape checks).
+- [ ] Symbolic segment bindings (ast-refactor Q52): a call's result type does not keep the
+      caller's segment pattern variables, so `a + b` with `a, b: usize[d:shp]` is typed
+      `usize[_:_]`, not `usize[d:shp]`. A segment binds only to a fully known shape. Belongs to
+      pattern-variable resolution.
 
 ## Phases
 
-- [ ] `DCR::trav_tensor` may drop uses of outer variables inside a comprehension. Write a
-      test.
 - [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
-- [ ] `FLT` leaves copy assignments (`y = flt7`). Add copy propagation?
-- [ ] `SSA` renames pattern variables, which makes `-b` output hard to read.
-- [ ] Generated code order is nondeterministic: the families are a `HashMap`, which
-      `SSA`, `DR`, `CGC` and `CGRS` iterate.
-- [ ] Errors: a mix of panics, `String`s and enums, and no source spans after parsing.
 - [ ] Generated C never frees memory.
 - [ ] `CGC` emits unused shape-prelude variables (`shp_2`, `d_1`, `n_5`, ...), so building
       `example`/`stdlib` gives dozens of gcc `-Wunused-variable` warnings. Either `CGC` skips
@@ -94,17 +84,35 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       condition and records what it reads (ast-refactor F32 check, finding 1).
 - [ ] `CGRS`: a position that is a scalar in every UDF still gets `let shp0: &[usize] = &[];`
       and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
+- [ ] `CGC` declares the index vector of a statically empty index space (`iv < []`) as
+      `size_t iv__data[0] = { };`. A zero-length array and an empty initialiser are a GNU/C23
+      extension, not C99/C11; gcc and clang accept it. Use a one-element array or `NULL` data
+      instead (ast-refactor F35 check, F36).
+- [ ] `CGC` repeats its bound checks: an always-false `if (lb_0.len != lb_0.len)` when `lb` and
+      `ub` are the same variable (`lb <= iv < lb`), both a "lower" and an "upper" `dim != 1`
+      check on that variable, and a rank check re-run on every iteration when a nested
+      comprehension or fold uses a bound already checked outside. Skip a rank/length check on a
+      variable already checked in an enclosing scope, or when `lb == ub` (ast-refactor F36
+      check, finding 3; F38 check, finding 1).
+- [ ] `CGC`'s `lb`/`ub` length-mismatch abort names the IMP function (`self.f.name`), not which
+      instance of an overloaded family failed. Use the mangled C name or the signature
+      (ast-refactor F36 check, finding 4).
+- [ ] The `CGC` test `empty_static_index_vector_gives_the_body_once` asserts on SSA names
+      (`size_t _3 = _2;`), so it breaks when numbering changes; the run test already covers the
+      behaviour (ast-refactor F36 check, finding 5). Likewise F38's `run_c` test calls the
+      mangled name `IMP_count__usize_X0_X` and breaks if the mangling changes (F38 check,
+      finding 2).
 
 ## Infrastructure
 
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
-- [ ] AST and traversal refactor: doc/design/ast-refactor.md.
-- [ ] `example/src/main.rs`: the `sumlast` call is disabled until the `ATP` segment-binding item
-      above is fixed; re-enable it then. It aborts with "runtime overload dispatch failed: add",
-      because `sel` binds `ishp` to the whole shape and so returns the wrong extent.
-- [ ] Release-mode tests do not compile: `legacy/cg/rename_fundefs.rs` reads the debug-only
-      field `used_names` inside `debug_assert!`. Goes away with `legacy/` (ast-refactor S21).
+- [ ] End-to-end examples with asserted results: IMP programs compiled and run with their
+      results checked, beyond the unit tests (deferred from ast-refactor). Re-enable the
+      `sumlast` call and the `sum2d` asserts in `example/src/main.rs` then: they wait for the
+      `ATP` segment-binding item above. `sumlast` aborts with "runtime overload dispatch failed:
+      add", because `sel` binds `ishp` to the whole shape and so returns the wrong extent, and
+      `sum2d` prints 3 and 6 for a 2x3 array whose sum is 21.
 - [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's
       "thread 'main' panicked at ..." and then "error: validator failed after ...". The driver's
       `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the

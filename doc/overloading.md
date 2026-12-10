@@ -8,6 +8,24 @@ If one defines a new overload in another module, that might change the behaviour
 
 Thus, we only allow overloading within a single module.
 
+## Families
+
+The functions of one name that take the same number of arguments with the same base types
+form a **family**. Families are decided statically, so every call reaches exactly one family.
+All instances of a family return the same number of results, with the same base type per
+result; only their return shapes may differ. `VO` checks this:
+
+```imp
+fn f(i32 x) -> i32;
+fn f(i32[n] x) -> bool;                    // rejected: a different result base type
+fn g(i32 x) -> (i32, i32);
+fn g(i32[n] x) -> i32;                     // rejected: two results and one result
+fn h(i32 x) -> (i32, bool);
+fn h(i32[n] x) -> (i32[n], bool);          // allowed: only the shapes differ
+```
+
+Arguments are never tuples, so tuples do not affect dispatch.
+
 ## Specificity
 
 The instances of a family may overlap, as long as one of every two overlapping instances is

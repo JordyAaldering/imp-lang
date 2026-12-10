@@ -31,6 +31,10 @@
 //! - A fold function takes exactly two placeholders: the first gets the accumulator, the
 //!   second the element (the selection body's type). A tuple-valued comprehension or fold body
 //!   is not supported yet (Q75). A fold checks its bounds before its body.
+//! - A comprehension's or fold's `lb` and `ub` whose lengths are two different constants are an
+//!   error (Q109). Lengths not known equal are checked at run time by `CGC`.
+//! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
+//!   above 1) is an error. A bound whose rank is not known is checked at run time by `CGC`.
 //! - The accumulator starts as the neutral element's type. An element or function result that
 //!   provably differs from it (base type, rank, a constant extent) is an error (Q93). A less
 //!   precise element is accepted as it is; a less precise result widens the accumulator to the
@@ -63,8 +67,8 @@ use indexmap::IndexMap;
 
 use super::{
     rules::{
-        Def, Defs, TypeError, array, erase_pattern_vars, iv_type, join_type, normal_form, provably_differs, resolve,
-        satisfies, type_of, type_of_call,
+        Def, Defs, TypeError, array, bounds, erase_pattern_vars, iv_type, join_type, normal_form, provably_differs,
+        resolve, satisfies, type_of, type_of_call,
     },
     signatures::{Signatures, signatures},
 };
@@ -240,10 +244,7 @@ impl TypeInfer<'_> {
         let neutral = array(self.ty(fold.neutral))?;
         // The bounds first: a tuple `ub` leaves the body `Error` without a diagnostic.
         let selection = &fold.selection;
-        if let Some(lb) = selection.lb {
-            array(self.ty(lb))?;
-        }
-        array(self.ty(selection.ub))?;
+        bounds(selection, |v| self.ty(v))?;
         let body = selection.body.ret;
         let elem = match self.ty(body) {
             Err(()) => return Err(TypeError::FromErrorOperand),
@@ -583,6 +584,53 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
         );
         // Erased to `i32[_:_]`, which the comprehension's `i32[_:_]` proves.
         typed("fn f(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] { { @addSxS(a, @selVxA(iv, b)) | iv < shp } }");
+    }
+
+    #[test]
+    fn bounds_of_provably_different_lengths_are_an_error() {
+        let msg = "the lower bound has length 2, but the upper bound has length 3";
+        assert_eq!(
+            errors(
+                "fn f(usize[2] lb) -> usize[4, 4, 4] { { 1 | lb <= iv < [4, 4, 4] } }",
+                Phase::TI
+            ),
+            [msg]
+        );
+        assert_eq!(
+            errors(
+                "fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }",
+                Phase::TI
+            ),
+            [msg]
+        );
+        // Not provably different: left to the run-time check in `CGC`.
+        typed("fn f(usize[k] lb, usize[3] ub) -> usize[_, _, _] { { 1 | lb <= iv < ub } }");
+    }
+
+    #[test]
+    fn bounds_of_a_rank_other_than_1_are_an_error() {
+        assert_eq!(
+            errors("fn f(usize lb) -> usize[_] { { 1 | lb <= iv < [4] } }", Phase::TI),
+            ["the lower bound must be a vector, but its rank is 0"]
+        );
+        assert_eq!(
+            errors(
+                "fn f(usize[2, 2] lb) -> usize[_, _] { { 1 | lb <= iv < [4, 4] } }",
+                Phase::TI
+            ),
+            ["the lower bound must be a vector, but its rank is 2"]
+        );
+        assert_eq!(
+            errors(
+                "fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
+                Phase::TI
+            ),
+            ["the upper bound must be a vector, but its rank is at least 2"]
+        );
+        // An unknown rank is not provably different from 1.
+        typed("fn f(usize[d:s] ub) -> usize[d:s] { { 1 | iv < ub } }");
     }
 
     #[test]
