@@ -132,6 +132,10 @@ if it serves the first two priorities.
 - Q105 [answered] (F33 check, finding 4) `example` prints `sum2d = 3` / `6` for arrays summing to 21. Cause (not ATP): `CGC` emits one loop per axis of a comprehension's index vector *type*, always one for `iv < shp` with a runtime rank, so only the first axis is iterated and its elements are read as scalars (TODO.md, ported in S19). The Plan's "Faithful ports" decision would allow leaving it documented. Fix it in the refactor? → (user, 2026-12-10) Yes, as F34: it makes stdlib `sum`/`prod` silently return wrong results for rank ≥ 2, and a "not yet supported" error would make them uncompilable. When the index vector's length is not statically known, `CGC` emits one flat loop from 0 to the product of the bound and unravels `iv` from the flat counter (div/mod). (asked in: implement)
 - Q106 [answered] (F34 check, finding 2) With a lower bound, what is a comprehension's result shape? The glossary ("elements below it are zero") and `TI` (Q90: extents from `ub`'s literal elements) say `ub`; `CGC` (legacy, and both the static and F34's flat path) builds `ub - lb`, so for `{ e | [2] <= iv < [5] }` `TI` says `[5]` and the C builds `[3]`, and static dispatch trusts the wrong shape. → (user, 2026-12-10) Shape `ub`, as the glossary and `TI` say (SaC genarray): `CGC` allocates the result with shape `ub`, zero-filled, and writes the element for `iv` at position `iv`, in both the static and the flat path. Folds are unaffected (they iterate `lb <= iv < ub`). (asked in: implement)
 - Q107 [answered] (F34 check, finding 3) F34 allocates the flat path's `iv` data once before the loop and reuses it, so a value that keeps `iv` past its iteration sees later indices (the static path's stack-scoped `iv` would dangle instead). Accepted? → (user, 2026-12-10) Yes. The `codegen_c.rs` header's Limitations say "`iv` must not outlive its iteration". (asked in: implement)
+- Q108 [answered] (F35 check, finding 4) F35 logged three deviations without a question: (1) the static path needs no explicit clamp (its extents are `ub`, and its `lb <= i < ub` loop never runs when `lb > ub`), although the Plan said "clamped in the flat and the static path"; (2) the result is zero-filled only when there is a lower bound; (3) a flat comprehension's length is always the product of `ub`. Accepted? → (user, 2026-12-10) Yes, all three; F35's Plan text is annotated. Also decided: after F36, further `CGC` edge cases go to TODO.md rather than new fix steps, unless they are silent miscompiles. (asked in: implement)
+- Q109 [answered] (F35 check, finding 2) A comprehension's or fold's `lb` and `ub` may have different lengths: `TI` does not relate them, nothing checks them at run time, and a shorter `lb` makes the generated loop read past it (silent memory corruption). → (user, 2026-12-10) `TI` reports an error when the lengths provably differ, and when they are not statically known equal the C checks `lb.len == ub.len` before the loop and, if not, prints the function name and the two lengths to `stderr` and aborts (like a failed dispatch wrapper). (asked in: implement)
+- Q110 [answered] (F36 check, finding 2) F36's `run_c` tests compile and run the generated C, so `cargo test -p imp_lang` now needs `cc` on the `PATH`; no question covered that. (F36's deviation (1), the run-time check on the static path, is already covered by Q109's "not statically known equal".) Accepted? → (user, 2026-12-10) Yes: building `stdlib` and the examples already needs a C compiler through the `cc` crate, so the tests add no new requirement. (asked in: implement)
+- Q111 [answered] (F37 check, finding 3) F37 logged two deviations without a question: (1) its test is in `type_infer.rs`, next to F36's bounds test and its `errors`/`typed` helpers, not in `rules.rs`; (2) the error message gives the bound's rank rather than its type, because `rules.rs` has no names to print a `Type<VarId>`. Accepted? → (user, 2026-12-10) Yes, both. (asked in: implement)
 
 ## Design
 
@@ -1904,8 +1908,31 @@ unit tests of the step named:
   the Limitations line. (4) Unit tests on the generated C for: `lb > ub` (clamped), `iv < []`,
   a zero extent, and a comprehension with `lb` (shape `ub`, write at `iv`). One more end-to-end
   assert that runs: a rank-3 `sum`, or a comprehension with a lower bound checking its shape
-  and leading zeros. Done when the tests pass and `scripts/test.sh` passes.
-- [ ] S22: Documentation. Files: `doc/architecture.md` (rewritten for AST/IR/driver),
+  and leading zeros. Done when the tests pass and `scripts/test.sh` passes. (Q108: the static path needs no explicit clamp.)
+- [x] F36: F35 check findings 1–2 (Q109). Files: `tc/rules.rs` and/or `tc/type_infer.rs`,
+  `cg/codegen_c.rs`, `TODO.md`. (1) Q109: `TI` reports an error when a comprehension's or fold's
+  `lb` and `ub` lengths provably differ (test: `usize[2]` vs `usize[3]`); when they are not
+  statically known equal, `CGC` emits a run-time `lb.len == ub.len` check that prints the
+  function name and both lengths to `stderr` and aborts (test on the generated C, and a run of
+  the generated C with mismatched lengths). (2) A comprehension whose index vector has static
+  length 0 (`{ 7 | iv < [] }`) evaluates the body once and assigns it as a scalar (or the body's
+  array), matching `TI`'s type; test that the C compiles and returns 7. (3) TODO.md: the empty
+  index vector's `size_t iv__data[0] = { };` is a GNU/C23 extension. Header Edge cases updated.
+  Done when the tests pass and `scripts/test.sh` passes.
+- [x] F37: F36 check finding 1. Files: `tc/rules.rs` (`bounds`), its tests. A comprehension's or
+  fold's `lb` and `ub` must be rank-1 vectors: `bounds` reports an error when a bound's rank
+  provably differs from 1 (a scalar `usize lb`, a matrix `usize[2,2] lb`), and the doc comment
+  says so. Tests for both. Done when the tests pass and `stdlib.imp` still compiles.
+- [x] F38: F37 check findings 1–2 (Q109 by analogy). Files: `cg/codegen_c.rs`,
+  `tc/type_infer.rs` (header). (1) When a comprehension's or fold's bound does not have a rank
+  statically known to be 1 (`usize[_:_]`, `usize[d:s]`), `CGC` emits a `dim == 1` check before
+  the loop that prints the function name and the bound's rank to `stderr` and aborts, like the
+  Q109 length check; header Edge cases updated. Test on the generated C, and a `run_c` test with
+  a rank-2 `ub` that expects the abort. (2) The `type_infer.rs` header says a bound whose rank
+  provably differs from 1 is a `TI` error, and an unknown rank is checked at run time by `CGC`.
+  Done when the tests pass and `scripts/test.sh` passes apart from the known `example` package
+  failure.
+- [x] S22: Documentation. Files: `doc/architecture.md` (rewritten for AST/IR/driver),
   `doc/conventions.md` (traits, `phase_log!`, test helper), `doc/overloading.md` and
   `doc/glossary.md` (family rule with tuples), `CLAUDE.md` layout, `scripts/phases.sh` if it
   lists `pre/`, `TODO.md` (close: nondeterminism, spans/errors, `DCR` comprehension, `SSA`
@@ -3195,6 +3222,73 @@ new `IMP_ALLOC_ZEROED` macro, only when the comprehension has a lower bound, so 
 without one keep their C unchanged. (3) The flat comprehension's length is now always the
 product of `ub` (was `<iv>__count`), so the F34 flat-loop test's expected C changed.
 
+### F36
+Files: `imp_lang/src/tc/rules.rs` (new `bounds`: both bounds are arrays, and two different
+constant lengths are an error; used by `tensor_type`), `imp_lang/src/tc/type_infer.rs` (`fold`
+uses `bounds`; header Edge cases; test `bounds_of_provably_different_lengths_are_an_error`),
+`imp_lang/src/cg/codegen_c.rs` (`bounds` emits a `lb.len != ub.len` check that prints the
+function name and both lengths and aborts, unless `same_length` shows one constant or pattern
+variable as both extents; `tensor` with static length 0 assigns the body's value, converted to
+the comprehension's type; header Edge cases; tests
+`bounds_not_known_equal_in_length_are_checked_at_run_time`,
+`bounds_of_different_lengths_abort_at_run_time` and
+`empty_static_index_vector_gives_the_body_once`, the last two compile the C with `cc` and run
+it through a new `run_c` helper), `TODO.md` (`size_t iv__data[0] = { };`).
+Tests: 364 unit tests pass, `cargo test -p stdlib` passes. `scripts/test.sh` fails only at
+`cargo run -p example`: `example` is not a workspace member since HEAD's "adjust example
+structure" commits (pre-existing; the new `examples/*` build scripts also fail to compile).
+Deviations: (1) The run-time check also applies on the static path (statically known `ub`
+length, unknown `lb` length), since that path reads `lb`'s first `rank` elements too.
+(2) The `CGC` run tests need `cc` on the `PATH`.
+
+### F37
+Files: `imp_lang/src/tc/rules.rs` (`bounds` reports "the lower/upper bound must be a vector,
+but its rank is R" when a bound's rank is known and not 1, or its minimum rank is above 1
+("at least M"); doc comment updated), `imp_lang/src/tc/type_infer.rs` (header Edge cases; test
+`bounds_of_a_rank_other_than_1_are_an_error`: scalar `usize lb`, `usize[2, 2] lb`, a fold over
+`usize[d>1:s] ub`, and `usize[d:s] ub` still accepted).
+Tests: 365 unit tests pass (including `stdlib_is_fully_typed_and_resolved`); `cargo build -p
+stdlib` passes. `scripts/test.sh` fails only at `cargo run -p example` (pre-existing, see F36).
+Deviations: (1) The new test sits in `type_infer.rs` next to F36's bounds test, where the
+`errors`/`typed` helpers are, not in `rules.rs`. (2) The message gives the rank, not the
+bound's type, since `rules.rs` has no names to print a `Type<VarId>`.
+
+### F38
+Files: `imp_lang/src/cg/codegen_c.rs` (new `FunGen::vector_check`, called by `bounds` for `lb`
+then `ub` before the Q109 length check: unless the bound's type has rank 1, emits
+`if (b.dim != 1)` that prints "lower/upper bound of rank R in f, expected rank 1" to `stderr`
+and aborts; header Edge cases; tests `bounds_not_known_to_be_vectors_are_checked_at_run_time`
+(`usize[_:_] ub`, `usize[d:s] lb`, no check for `usize[_] ub`) and
+`bound_that_is_not_a_vector_aborts_at_run_time` (`run_c`, rank-2 `ub`)),
+`imp_lang/src/tc/type_infer.rs` (header: the rank sentence split from the run-time length
+sentence, saying a provably wrong rank is a `TI` error and an unknown rank a `CGC` run-time
+check).
+Tests: 367 unit tests pass. `scripts/test.sh` fails only at `cargo run -p example`
+(pre-existing, package not in the workspace, see F36).
+Deviations: none.
+
+### S22
+Files: `doc/architecture.md` (rewritten: pipeline, AST and IR, phase driver, invariants,
+traversal traits, checklists), `doc/conventions.md` (phase shapes, `Visit`/`VisitMut`/`Rebuild`,
+`VarMap` side tables, `phase_log!`, `Diagnostic`s, `test_util::run_to`/`errors`),
+`doc/overloading.md` (new "Families" section with the tuple rule), `doc/glossary.md` (family
+rule with tuples; "planned by ast-refactor" markers dropped; Traversal, Invariant, Flattening,
+SSA, Shape prelude, Lowering, extent/segment code names, dispatch wrapper aborts, `DebugPrint`
+updated), `CLAUDE.md` (Layout), `TODO.md` (closed: nondeterminism, spans/errors, `DCR`
+comprehension, `SSA` renaming, `FLT` copies, naming, `TI::resolve_overload`, dispatch wrappers,
+AST refactor, release-mode tests; added: end-to-end examples with asserted results (with
+`sumlast` and `sum2d`, Q104 and F33 check finding 4), symbolic segment bindings (Q52)).
+`scripts/phases.sh` needed no change: it reads `lib.rs` and never listed `pre/`.
+Tests: 367 unit tests pass, `example: ok`. `scripts/phase-docs.sh` prints a header for all 13
+phase modules (`RD` is inline in `lib.rs`).
+Deviations: (1) TODO.md also closes "`ShapeFacts` are recorded but never used" (no
+`ShapeFacts` left in the code), and the glossary drops its "Shape facts" entry. (2) CLAUDE.md's
+Conventions line pointed to `trav_*` methods; it now names the traversal methods. (3) The
+release-mode-tests TODO item was closed as the F33 check (finding 3) asked. Not changed, outside
+the step's files: `.claude/agents/checker.md`, `.claude/agents/implementer.md`,
+`.claude/skills/refine/SKILL.md` and `.claude/skills/quick/SKILL.md` still mention `trav_*`,
+`Traverse` or `Invariant`, and `.claude/skills/design`/`refine` point to `ast.rs`/`trav.rs`.
+
 ## Check report
 
 ### S1 2026-12-08
@@ -4379,3 +4473,66 @@ Otherwise the step meets the Plan:
 - The glossary wording is sharpened.
 - All four requested unit tests exist and would fail if their feature broke.
 - The rank-3 `sum` assert (300) runs end to end in /home/jordy/Documents/imp-lang/example/src/main.rs.
+
+### F36 2026-12-10
+
+Verdict: pass (minor follow-ups)
+Tests: scripts/test.sh: 364 unit tests pass, including the 4 new ones. The `example` stage fails with "package `example` not found in workspace". That failure was already there before this step: the HEAD "adjust example structure" commits removed `example` from the workspace, and the implementation log records the same thing.
+
+I checked F36 against Q109 and the Plan's "Done when" criteria, and all three parts are met:
+- `TI` gives an error when the bounds are two different constants. This works in both comprehensions and folds, through `rules::bounds`.
+- `CGC` adds the run-time `lb.len != ub.len` check (prints to `stderr`, then calls `abort()`). It is skipped when both lengths are the same constant or the same pattern variable.
+- `iv < []` now evaluates the body once. This also works when the body is an array: I tried `{ [1,2,3] | lb <= iv < ub }` with `usize[0]` bounds and the generated C is correct.
+- The TODO.md entry and the header Edge cases were added.
+
+Skipping the check for a shared pattern variable (`usize[k] lb, usize[k] ub`) is safe. The Rust wrapper already tests `shp0[0] == shp1[0]` before calling the C.
+
+Findings (most severe first):
+1. [design] `imp_lang/src/tc/rules.rs:269` (`bounds`): the doc says it checks "that both bounds are arrays", but `array()` only rejects tuples. Scalars and higher-rank bounds get through:
+   - A scalar lower bound passes `TI` and then produces C that does not compile. `fn f(usize lb, usize[_] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }` emits `if (lb_0.len != ub_1.len)` on a `size_t lb_0`. The `.data` read had the same problem before F36, so it is not new, but F36's check now emits it on the static path too.
+   - A matrix bound is accepted silently. `usize[2,2] lb` with `usize[4] ub` gives a 4-axis `iv`, because `.len` counts elements, not axes.
+   - Fix: have `bounds` require rank-1 vectors (`get_vector().is_some()`, or rank not provably ≠ 1). Then "provably differ" covers rank mismatches as well. If this is out of scope for F36, add it to TODO.md.
+2. [docs] Implementation log, F36 "Deviations" (`doc/design/ast-refactor.md`, near line 3222):
+   - Deviation (1), the check on the static path, is not really a deviation. Q109 says "when they are not statically known equal", which already covers it.
+   - Deviation (2) has no matching answered question. The new `run_c` tests need `cc` on `PATH`, and `cargo test` now panics without a C compiler. Either ask and record a question, or mark these tests `#[ignore]` / skip them when `cc` is missing.
+3. [nit] `imp_lang/src/cg/codegen_c.rs:613-625`: when `lb` and `ub` are the same variable (`lb <= iv < lb`), `CGC` emits an always-false `if (lb_0.len != lb_0.len)`. Fix: also skip the check when `lb == t.ub`.
+4. [nit] `imp_lang/src/cg/codegen_c.rs:620`: the abort message prints the IMP base name (`self.f.name`). For an overloaded family it does not say which instance failed. Consider the mangled C name or the signature.
+5. [nit] `imp_lang/src/cg/codegen_c.rs` test `empty_static_index_vector_gives_the_body_once`: it asserts on SSA names (`size_t _3 = _2;`), so it breaks whenever variable numbering changes. The run test already covers the behaviour, so the exact-string assert could be loosened.
+
+The changes are in the working tree under /home/jordy/Documents/imp-lang: `imp_lang/src/tc/rules.rs`, `imp_lang/src/tc/type_infer.rs`, `imp_lang/src/cg/codegen_c.rs`, `TODO.md`, `doc/design/ast-refactor.md`.
+
+### F37 2026-12-10
+
+Verdict: changes needed (small: one doc sentence plus a decision on the run-time gap)
+Tests: scripts/test.sh: 365 unit tests passed, 0 failed. `example` FAILED because "package `example` not found in workspace". That failure was already there before this step (recent "adjust example structure" commits; the log records it since F36). stdlib/src/stdlib.imp still compiles through CGC.
+
+F37's changes are the rank check in `bounds`, its doc comment, one header line and one test. The rest of the diff is F36. The check does what the Plan asks. A scalar `lb`, a `usize[2,2]` `lb` and a `usize[d>1:s]` `ub` (fold path) are rejected. `usize[d:s]` is still accepted. The lower bound is checked before the upper bound, and the comprehension and fold paths share `bounds`.
+
+Findings (most severe first):
+1. [design] imp_lang/src/tc/rules.rs:269-287 and cg/codegen_c.rs: a bound whose rank is not provably 1 (`usize[_:_] ub`, `usize[d:s]`) passes TI, and nothing checks its rank at run time. I tried `fn f(usize[_:_] ub) -> usize { fold(0, add, { 1 | iv < ub }) }`. CGC emits `iv__n = ub_0.len; iv__ub = ub_0.data`, so a rank-2 `ub` such as [[2,2],[2,2]] is silently read as a length-4 vector. A scalar `ub` is read as `[n]`. This is the same "not statically known" case that Q109 covers with a run-time `lb.len == ub.len` check, but rank has no matching `dim == 1` check. Under Q32, an internal failure should abort rather than give a wrong result. Fix: have CGC emit `if (b.dim != 1) abort` with a message when a bound's rank is not known to be 1, or ask the user and add it to TODO.md. Today neither the header nor TODO.md mentions this.
+2. [docs] imp_lang/src/tc/type_infer.rs:34-36: the header says "Lengths not known equal are checked at run time by `CGC`. So is a bound whose rank provably differs from 1". "So is" refers back to "checked at run time by CGC", so the sentence says the rank error is a CGC run-time check. It is actually a TI compile error. Rewrite it as, for example: "A bound whose rank provably differs from 1 (…) is an error." If finding 1 is not fixed, also state that an unknown rank is not checked at run time.
+3. [docs] The Implementation log for F37 lists two deviations with no answered question: (1) the test is in type_infer.rs, not with `bounds` in rules.rs, and (2) the message gives the rank, not the bound's type. Both are minor and reasonable, but the workflow needs a matching question or a Plan annotation for each.
+4. [nit] imp_lang/src/tc/rules.rs:280: the minimum-rank check uses `min_rank() > 1`. A segment with a constant rank is already handled by `rank()`, so this branch only covers variable-rank segments, which is correct. The doc comment says "a minimum rank above 1", which matches the code. No change needed; I am noting that I checked it against `TypePattern::min_rank` in imp_lang/src/common/ty.rs:233.
+
+Files reviewed: /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs, /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs. The repro is in /tmp/claude-1000/s/156290792230/scratchpad/a.imp.
+
+### F38 2026-12-10
+
+Verdict: pass
+Tests: scripts/test.sh: 367 unit tests passed, 0 failed. `cargo run -p example` fails because the package is not in the workspace. That failure is pre-existing and known (F36).
+
+F38 meets its plan entry:
+- `vector_check` in `/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_c.rs` emits `if (b.dim != 1)` with a `stderr` message and `abort()`. It is skipped when the type has rank `Some(1)`.
+- The rank check comes before the Q109 length check, which matters: for a rank-2 array `.len` is the element count, not a vector length.
+- The header Edge cases are updated, and so is the `type_infer.rs` header.
+- There is a test on the generated C, and a `run_c` test with a rank-2 `ub` that expects the abort and the exact `stderr` text. Both would fail if the check were removed.
+- The log lists no deviations, and I found none that need a question.
+
+I also ran `usize[d>0:s]` bounds, and a fold nested inside a rank-generic comprehension. Both produce correct C. TI accepts min-rank 1 and CGC adds the run-time check.
+
+Findings:
+1. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_c.rs` (`bounds` / `vector_check`): the check is emitted every time a tensor uses a bound, so the same variable can be checked more than once.
+   - With `{ fold(0, add, { 1 | iv < ub }) | jv < ub }` and `usize[d:s] ub`, the `ub_0.dim != 1` check is emitted once outside the outer loop and again inside it, where it runs on every iteration.
+   - With `lb <= iv < lb`, the same variable gets both a "lower" and an "upper" rank check. This is like the existing TODO.md item about the always-false length check.
+   - It is harmless but wasteful. Suggested fix: add it to the TODO.md entry about the `lb == ub` length check, for example "skip a rank/length check on a variable already checked in an enclosing scope, or when `lb == ub`". It is not worth fixing in this step.
+2. [nit] The `run_c` test calls the mangled name `IMP_count__usize_X0_X`, so it breaks if the mangling changes. This is the same kind of brittleness TODO.md already records for the F36 test. Optional: mention it in that same TODO.md item.
