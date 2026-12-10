@@ -135,12 +135,12 @@ fn genarray(usize[n] shp, usize v) -> usize[n:shp] {
 //
 
 fn transpose(i32[d:shp] arr) -> i32[d:shp_t] {
-    shp_t = reverse(shp);
+    let shp_t = reverse(shp);
     { @selVxA(reverse(iv), arr) | iv < shp_t }
 }
 
 fn transpose(usize[d:shp] arr) -> usize[d:shp_t] {
-    shp_t = reverse(shp);
+    let shp_t = reverse(shp);
     { @selVxA(reverse(iv), arr) | iv < shp_t }
 }
 
@@ -169,8 +169,8 @@ fn prod(usize[d:shp] arr) -> usize {
 //
 
 fn reverse(usize[n] shp) -> usize[n] {
-    { i = @selVxA([0], iv);
-      idx = @subSxS(@subSxS(n, 1), i);
+    { let i = @selVxA([0], iv);
+      let idx = @subSxS(@subSxS(n, 1), i);
       @selVxA([idx], shp)
     | iv < [n] }
 }

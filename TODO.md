@@ -40,13 +40,47 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 - [ ] `DCR::trav_tensor` may drop uses of outer variables inside a comprehension. Write a
       test.
-- [ ] `CF` folds only `u32` arithmetic, and can overflow in the compiler.
+- [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
 - [ ] `FLT` leaves copy assignments (`y = flt7`). Add copy propagation?
 - [ ] `SSA` renames pattern variables, which makes `-b` output hard to read.
 - [ ] Generated code order is nondeterministic: the families are a `HashMap`, which
       `SSA`, `DR`, `CGC` and `CGRS` iterate.
 - [ ] Errors: a mix of panics, `String`s and enums, and no source spans after parsing.
 - [ ] Generated C never frees memory.
+- [ ] `CGC` emits one loop per axis of a comprehension's index vector *type* (its rank, so
+      always one), as legacy did: only the first axis of a multi-dimensional bound is iterated.
+      Needs the bound's length (static or a runtime loop over its elements; ast-refactor S19).
+- [ ] `SCP` overflow edge cases (deferred, ast-refactor Q72): a rank bound `d>k` with
+      `k = usize::MAX` panics on `k + 1`; an overflowing literal outside an expression (for
+      example an extent) shows the token's Debug name instead of "does not fit its type".
+- [ ] Dependent return extents (`fn iota(usize n) -> usize[n]`) are accepted by `CTP` but
+      lowered to `_`, so the dependency on the argument's value is lost (ast-refactor Q28, Q81).
+- [ ] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
+- [ ] Fresh names from `let a, b = e;` (`__scp1`, `__scp2`, ...) can clash with user names, and a
+      clash silently changes the program: `let __scp1 = x; let a, b = g(x); __scp1` returns the
+      tuple, not `x` (deferred, ast-refactor Q76; F10 check, finding 1).
+- [ ] Nothing can follow an array literal, conditional or comprehension: `[x].0` and `[x][0]`
+      give "expected RBrace, found Dot" (`parse_expr` does not call `parse_operators` after
+      them; F10 check).
+- [ ] `LOWER`: an unbound name in a body annotation (`let z: i32[nn] = a;`) gets "pattern
+      variable `nn` in a body annotation: not supported yet" instead of the unbound-name
+      diagnostic used everywhere else (`lower.rs`, `annotate`; ast-refactor F24 check).
+- [ ] `TI`: return-type and annotation checks ignore pattern variables (ast-refactor Q92):
+      `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` is accepted. Revisit with pattern-variable
+      resolution (Q32, Q52).
+- [ ] `TI` folds: the element is checked against the neutral's type, but each call result only
+      against the current (possibly widened) accumulator. So neutral `i32[5]`, a first result
+      `i32[_]`, then a result `i32[6]` is accepted: sound for dispatch, but looser than
+      doc/fold.md's same-type rule. The `type_infer.rs` header and `fold` doc should say which
+      type each is checked against (ast-refactor F27 check, finding 1).
+- [ ] `CGC`'s "not yet supported" diagnostic for a non-scalar array element repeats once per
+      occurrence: `[a, a]` reports the same error twice, both at the parameter (the IR has no
+      use-site spans). Dedupe by `VarId` within one literal (ast-refactor F31 check, finding 2).
+- [ ] The test `wildcard_index_vector_is_not_a_reserved_c_name` only checks `" __"`, so `(__2`
+      or `[__2` would pass. Check at an identifier boundary (ast-refactor F31 check, finding 3).
+- [ ] `CGC`'s `wrapper_prototype` still writes `()` for a family without parameters, unlike the
+      `(void)` UDF prototypes. Probably unreachable; reuse the `void` rule or add a comment
+      (ast-refactor F31 check, finding 4).
 
 ## Infrastructure
 
@@ -54,3 +88,10 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       refactor.
 - [ ] AST and traversal refactor: doc/design/ast-refactor.md.
 - [ ] `example/` does not build (dispatch wrappers).
+- [ ] Release-mode tests do not compile: `legacy/cg/rename_fundefs.rs` reads the debug-only
+      field `used_names` inside `debug_assert!`. Goes away with `legacy/` (ast-refactor S21).
+- [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's
+      "thread 'main' panicked at ..." and then "error: validator failed after ...". The driver's
+      `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the
+      hook is process-global, so it must not race with tests running in parallel (ast-refactor
+      S12 check, finding 6).

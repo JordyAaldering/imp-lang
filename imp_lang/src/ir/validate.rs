@@ -1,0 +1,691 @@
+//! The IR validator: checks the rules the IR's types cannot express, and `impl Repr` for both
+//! invariants, so the driver validates and shows the IR like any other representation.
+//!
+//! A broken rule is a compiler bug, never a user error: `validate` panics with a message that
+//! names the rule (`IR validator: rule `use in scope` broken in fn f@0: ...`). The rules, per
+//! fundef:
+//!
+//! - **VarId in range**: every `VarId` (defs, uses, parameters, `pattern_vars`, annotations,
+//!   `VarId`s inside types) indexes the fundef's `Vars`.
+//! - **VarId owned by its fundef**: `Vars::owner` is the fundef's id, and in debug builds every
+//!   `VarId`'s owner is too.
+//! - **defined at most once**: by a parameter, a `Let` or a comprehension's `iv`. A variable
+//!   without a definition is fine (`DCR` deletes `Let`s but keeps their `VarInfo`), unless it is
+//!   used.
+//! - **use in scope**: a use is defined earlier in the same block or an enclosing one; an `iv`
+//!   only inside its comprehension; a parameter everywhere. So every used variable is defined.
+//! - **pattern variable defined**: every `pattern_vars` entry keeps its definition (Q28), as a
+//!   parameter or a `Let` at the body's top level: it is in scope at the end of the body.
+//! - **types name only pattern variables**: every `VarId` in a parameter type, the return type
+//!   or a `VarInfo::ty` is a `pattern_vars` entry (Q28). A `VarId` in a type is not a use.
+//! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined (Q32).
+//! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `IR<Untyped>`
+//!   only for a `CallTarget` that `TI` has resolved.
+//! - **argument count** (`Typed`): a `Call` has, and a `Fold`'s function takes (placeholders
+//!   included), as many arguments as the UDF has parameters, or as the family's base signature
+//!   has types for a `Wrapper`. In `IR<Untyped>` a wrong count is a user error, which `TI`
+//!   reports.
+//!
+//! "Every `Call` and `Fold` is the rhs of exactly one `Let`" needs no check: an `Expr` occurs
+//! only as a `Let`'s rhs.
+//!
+//! The scope check is a `Visit` with a stack of variables in scope: `visit_block` and
+//! `visit_tensor` open a scope and close it after the walk, so an `iv` and a block's `Let`s go
+//! out of scope at the end of their region. The walk order (Q85: a `Let`'s rhs before its lhs)
+//! makes `x = f(x)` a use out of scope.
+
+use super::{
+    inv::{CallTarget, Callee, Inv, Typed, Untyped},
+    program::{Block, Expr, Fundef, Program, Tensor},
+    show::{ShowInv, show},
+    visit::{Visit, walk_block, walk_expr, walk_tensor},
+};
+use crate::{
+    common::{
+        index_vec::{FundefId, Idx, VarId, VarMap},
+        symbol::Symbol,
+    },
+    driver::Repr,
+};
+
+// TODO: might be nicer to use the `thiserror` crate instead.
+const RANGE: &str = "VarId in range";
+const OWNER: &str = "VarId owned by its fundef";
+const SINGLE: &str = "defined at most once";
+const SCOPE: &str = "use in scope";
+const PATTERN_DEFINED: &str = "pattern variable defined";
+const TYPE_VARS: &str = "types name only pattern variables";
+const ANNOTATION: &str = "annotation variable defined";
+const CALLEE: &str = "callee exists";
+const ARGS: &str = "argument count";
+
+/// What the validator checks per invariant.
+pub trait ValidateInv: ShowInv {
+    /// Checks a `Call` or `Fold` callee given `nargs` arguments. `Err` holds the broken rule
+    /// and the details.
+    fn check_callee(callee: &Self::Callee, nargs: usize, p: &Program<Self>) -> Result<(), (&'static str, String)>;
+}
+
+/// A callee is resolved only once `TI` writes `CallTarget::resolved`; then it must exist, so a
+/// bad id written by `TI` is reported right after `TI`. A wrong argument count is a user error
+/// for `TI`.
+impl ValidateInv for Untyped {
+    fn check_callee(callee: &CallTarget, _: usize, p: &Program<Self>) -> Result<(), (&'static str, String)> {
+        match &callee.resolved {
+            Some(callee) => callee_exists(callee, p).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+}
+
+impl ValidateInv for Typed {
+    fn check_callee(callee: &Callee, nargs: usize, p: &Program<Self>) -> Result<(), (&'static str, String)> {
+        let (name, expected) = callee_exists(callee, p)?;
+        if nargs != expected {
+            return Err((ARGS, format!("{nargs} arguments to `{name}`, which takes {expected}")));
+        }
+        Ok(())
+    }
+}
+
+/// The `callee exists` rule. Returns the family's name and the number of arguments the callee
+/// takes.
+fn callee_exists<I: Inv>(callee: &Callee, p: &Program<I>) -> Result<(Symbol, usize), (&'static str, String)> {
+    let (Callee::Udf { family, .. } | Callee::Wrapper(family)) = callee;
+    let Some(((name, sig), udfs)) = p.families.get_index(family.index()) else {
+        return Err((CALLEE, format!("no family {}", family.index())));
+    };
+    let expected = match callee {
+        Callee::Udf { udf, .. } => {
+            if udf.index() >= p.fundefs.len() || !udfs.contains(udf) {
+                return Err((CALLEE, format!("fundef {} is not a UDF of `{name}`", udf.index())));
+            }
+            p.fundefs[*udf].params.len()
+        }
+        Callee::Wrapper(_) => sig.len(),
+    };
+    Ok((*name, expected))
+}
+
+impl Repr for Program<Untyped> {
+    fn validate(&self) {
+        validate(self)
+    }
+
+    fn show(&self) -> String {
+        show(self)
+    }
+}
+
+impl Repr for Program<Typed> {
+    fn validate(&self) {
+        validate(self)
+    }
+
+    fn show(&self) -> String {
+        show(self)
+    }
+}
+
+/// Panics, naming the broken rule, if `p` breaks one of the rules in the module header.
+pub fn validate<I: ValidateInv>(p: &Program<I>) {
+    for (id, f) in p.fundefs.iter_enumerated() {
+        Validator {
+            p,
+            id,
+            f,
+            defined: VarMap::default(),
+            in_scope: VarMap::default(),
+            stack: Vec::new(),
+            scopes: Vec::new(),
+        }
+        .fundef();
+    }
+}
+
+/// Validates one fundef.
+struct Validator<'a, I: ValidateInv> {
+    p: &'a Program<I>,
+    id: FundefId,
+    f: &'a Fundef<I>,
+    defined: VarMap<bool>,
+    in_scope: VarMap<bool>,
+    /// The variables in scope, in definition order.
+    stack: Vec<VarId>,
+    /// For each open scope, the length of `stack` when it opened.
+    scopes: Vec<usize>,
+}
+
+impl<I: ValidateInv> Validator<'_, I> {
+    fn fail(&self, rule: &str, detail: String) -> ! {
+        panic!(
+            "IR validator: rule `{rule}` broken in fn {}@{}: {detail}",
+            self.f.name,
+            self.id.index()
+        )
+    }
+
+    fn fundef(&mut self) {
+        let Fundef {
+            name: _,
+            params,
+            ret,
+            ret_span: _,
+            vars,
+            pattern_vars,
+            annotations,
+            body,
+            span: _,
+        } = self.f;
+        if vars.owner() != self.id {
+            self.fail(OWNER, format!("its `Vars` belong to fundef {}", vars.owner().index()));
+        }
+        for param in params {
+            self.visit_def(param.var);
+            param.ty.map_vars(|v| self.type_var(*v));
+        }
+        ret.map_vars(|v| self.type_var(*v));
+        for (_, info) in vars.iter_enumerated() {
+            I::map_var_type(&info.ty, |v| {
+                self.type_var(v);
+                v
+            });
+        }
+        // Not `visit_block`: the pattern variables are checked before the body's scope closes.
+        self.open();
+        walk_block(self, body);
+        for (name, &v) in pattern_vars {
+            self.check_var(v);
+            if !self.in_scope[v] {
+                self.fail(
+                    PATTERN_DEFINED,
+                    format!(
+                        "`{name}` is v{}, which is not in scope at the end of the body",
+                        v.index()
+                    ),
+                );
+            }
+        }
+        self.close();
+        for a in I::annotations(annotations) {
+            self.check_var(a.var);
+            if !self.defined[a.var] {
+                self.fail(ANNOTATION, format!("v{} has no definition", a.var.index()));
+            }
+        }
+    }
+
+    /// The range and owner rules, for every `VarId` the validator meets.
+    fn check_var(&self, v: VarId) {
+        if v.index() >= self.f.vars.len() {
+            self.fail(RANGE, format!("v{} of {}", v.index(), self.f.vars.len()));
+        }
+        // `VarId::owner()` exists only in debug builds.
+        #[cfg(debug_assertions)]
+        if v.owner() != self.id {
+            self.fail(OWNER, format!("v{} belongs to fundef {}", v.index(), v.owner().index()));
+        }
+    }
+
+    /// A `VarId` inside a type.
+    fn type_var(&self, v: VarId) {
+        self.check_var(v);
+        if !self.f.pattern_vars.values().any(|&p| p == v) {
+            self.fail(TYPE_VARS, format!("v{} is not in `pattern_vars`", v.index()));
+        }
+    }
+
+    fn open(&mut self) {
+        self.scopes.push(self.stack.len());
+    }
+
+    fn close(&mut self) {
+        let start = self.scopes.pop().expect("validator: close without open");
+        for v in self.stack.drain(start..) {
+            self.in_scope[v] = false;
+        }
+    }
+}
+
+impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
+    /// A block's `Let`s are in scope until its end.
+    fn visit_block(&mut self, b: &Block<I>) {
+        self.open();
+        walk_block(self, b);
+        self.close();
+    }
+
+    /// The `iv` is in scope only inside the comprehension. `lb` and `ub` are checked inside the
+    /// new scope too, which is harmless: it holds nothing yet when they are visited.
+    fn visit_tensor(&mut self, t: &Tensor<I>) {
+        self.open();
+        walk_tensor(self, t);
+        self.close();
+    }
+
+    /// Checks a `Call`'s or `Fold`'s callee (`ValidateInv::check_callee`), then walks.
+    fn visit_expr(&mut self, e: &Expr<I>) {
+        let callee = match e {
+            Expr::Call { callee, args } => Some((callee, args.len())),
+            Expr::Fold(fold) => Some((&fold.fun.callee, fold.fun.args.len())),
+            _ => None,
+        };
+        if let Some((callee, nargs)) = callee
+            && let Err((rule, detail)) = I::check_callee(callee, nargs, self.p)
+        {
+            self.fail(rule, detail);
+        }
+        walk_expr(self, e);
+    }
+
+    fn visit_use(&mut self, v: VarId) {
+        self.check_var(v);
+        if !self.in_scope[v] {
+            self.fail(SCOPE, format!("v{} is used where it is not defined", v.index()));
+        }
+    }
+
+    /// Also used for parameters, which `fundef` defines before the body's scope opens.
+    fn visit_def(&mut self, v: VarId) {
+        self.check_var(v);
+        if self.defined[v] {
+            self.fail(SINGLE, format!("v{} is defined again", v.index()));
+        }
+        self.defined[v] = true;
+        self.in_scope[v] = true;
+        self.stack.push(v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indexmap::IndexMap;
+
+    use super::*;
+    use crate::{
+        common::{
+            index_vec::{FamilyId, IndexVec},
+            span::Span,
+            symbol::Symbol,
+            ty::{AxisPattern, BaseType, Extent, Type, ValueType},
+        },
+        driver::{Ctx, Driver, Stop},
+        ir::{Fold, FoldFun, Param, Stmt, TypeState, VarKind, Vars, show::tests::sample},
+        phase::Phase,
+    };
+
+    fn f0(p: &mut Program<Untyped>) -> &mut Fundef<Untyped> {
+        &mut p.fundefs[FundefId::new(0)]
+    }
+
+    /// `f@0`'s variables: v=0, n=4, iv=6, x#2=8, w=9, a=12.
+    fn var(idx: usize) -> VarId {
+        VarId::new(idx, FundefId::new(0))
+    }
+
+    #[test]
+    fn s9_fixture_and_typed_fixture_pass() {
+        validate(&sample());
+        validate(&typed(
+            Callee::Udf {
+                family: FamilyId::new(0),
+                udf: FundefId::new(0),
+            },
+            1,
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `VarId in range` broken in fn f@0: v99")]
+    fn out_of_range_var() {
+        let mut p = sample();
+        f0(&mut p).body.ret = var(99);
+        validate(&p);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "rule `VarId owned by its fundef` broken in fn f@0: v0 belongs to fundef 1")]
+    fn var_of_another_fundef() {
+        let mut p = sample();
+        f0(&mut p).body.ret = VarId::new(0, FundefId::new(1));
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `VarId owned by its fundef` broken in fn f@0: its `Vars` belong to fundef 1")]
+    fn vars_of_another_fundef() {
+        let mut p = sample();
+        // As many variables as `f@0`'s own, so its `VarId`s stay in range.
+        let mut other = Vars::<Untyped>::new(FundefId::new(1));
+        for _ in 0..f0(&mut p).vars.len() {
+            other.fresh(None, VarKind::Local, Span::default());
+        }
+        f0(&mut p).vars = other;
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `defined at most once` broken in fn f@0: v12")]
+    fn defined_twice() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        let rhs = Expr::Tuple(vec![var(9), var(9)]);
+        f.body.stmts.push(Stmt::Let {
+            lhs: var(12),
+            rhs,
+            span: Span::default(),
+        });
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `use in scope` broken in fn f@0")]
+    fn use_without_definition() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        f.body.ret = f.vars.fresh(None, VarKind::Local, Span::default());
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `use in scope` broken in fn f@0: v6")]
+    fn index_var_outside_its_comprehension() {
+        let mut p = sample();
+        f0(&mut p).body.ret = var(6);
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `use in scope` broken in fn f@0: v8")]
+    fn let_outside_its_block() {
+        let mut p = sample();
+        f0(&mut p).body.ret = var(8);
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `use in scope` broken in fn f@0: v12")]
+    fn use_before_definition() {
+        let mut p = sample();
+        // `a = t.0` becomes `a = a.0`.
+        let Some(Stmt::Let { rhs, .. }) = f0(&mut p).body.stmts.last_mut() else {
+            panic!("f@0 ends with `a = t.0`");
+        };
+        *rhs = Expr::Proj {
+            tuple: var(12),
+            index: 0,
+        };
+        validate(&p);
+    }
+
+    /// `fn f(usize n) -> usize { n }` whose `pattern_vars` maps `n` to the parameter: a
+    /// parameter is in scope at the end of the body.
+    #[test]
+    fn pattern_variable_is_a_parameter() {
+        let usize_ = || Type::scalar(BaseType::Usize);
+        let n_sym = Symbol::intern("n");
+        let mut vars = Vars::<Untyped>::new(FundefId::new(0));
+        let n = vars.fresh(Some(n_sym), VarKind::Param(0), Span::default());
+        let mut fundefs = IndexVec::new();
+        let id = fundefs.push(Fundef {
+            name: Symbol::intern("f"),
+            params: vec![Param {
+                var: n,
+                ty: usize_(),
+                span: Span::default(),
+            }],
+            ret: ValueType::Array(usize_()),
+            ret_span: Span::default(),
+            vars,
+            pattern_vars: IndexMap::from([(n_sym, n)]),
+            annotations: vec![],
+            body: Block { stmts: vec![], ret: n },
+            span: Span::default(),
+        });
+        let families = IndexMap::from([((Symbol::intern("f"), vec![BaseType::Usize]), vec![id])]);
+        validate(&Program { fundefs, families });
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `pattern variable defined` broken in fn f@0: `m`")]
+    fn pattern_variable_without_definition() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        let m = f.vars.fresh(None, VarKind::Local, Span::default());
+        f.pattern_vars.insert(Symbol::intern("m"), m);
+        validate(&p);
+    }
+
+    /// `n`'s `Let` moves into the comprehension body; `ub = [n]` becomes `ub = [0]`, so no use
+    /// of `n` goes out of scope. `n` is still defined, but not at the body's top level.
+    #[test]
+    #[should_panic(expected = "rule `pattern variable defined` broken in fn f@0: `n` is v4")]
+    fn pattern_variable_defined_in_a_comprehension() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        let lhs_is = |s: &Stmt<Untyped>, v: VarId| matches!(s, Stmt::Let { lhs, .. } if *lhs == v);
+        let at = f.body.stmts.iter().position(|s| lhs_is(s, var(4))).expect("n = ..");
+        let def_n = f.body.stmts.remove(at);
+        for s in &mut f.body.stmts {
+            match s {
+                Stmt::Let {
+                    lhs,
+                    rhs: Expr::Array(elems),
+                    ..
+                } if *lhs == var(5) => *elems = vec![var(1)],
+                Stmt::Let {
+                    rhs: Expr::Tensor(t), ..
+                } => t.body.stmts.insert(0, def_n.clone()),
+                _ => {}
+            }
+        }
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `types name only pattern variables` broken in fn f@0: v0")]
+    fn type_names_a_parameter() {
+        let mut p = sample();
+        let ty = Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Var(var(0)))]);
+        f0(&mut p).params[0].ty = ty;
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `types name only pattern variables` broken in fn f@0: v9")]
+    fn var_type_names_a_local() {
+        let mut p = sample();
+        let ty = Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Var(var(9)))]);
+        f0(&mut p).vars[var(12)].ty = TypeState::Known(ValueType::Array(ty));
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `annotation variable defined` broken in fn f@0")]
+    fn annotation_without_definition() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        f.annotations[0].var = f.vars.fresh(None, VarKind::Local, Span::default());
+        validate(&p);
+    }
+
+    /// `fn g@0(i32 x) -> i32 { r = <callee>(x, ..); r }` with `nargs` copies of `x`, in the
+    /// family `g(i32)`.
+    fn typed(callee: Callee, nargs: usize) -> Program<Typed> {
+        let i32_ = || ValueType::Array(Type::scalar(BaseType::I32));
+        let mut vars = Vars::<Typed>::new(FundefId::new(0));
+        let x = vars.fresh_typed(None, VarKind::Param(0), Span::default(), i32_());
+        let r = vars.fresh_typed(None, VarKind::Local, Span::default(), i32_());
+        let body = Block {
+            stmts: vec![Stmt::Let {
+                lhs: r,
+                rhs: Expr::Call {
+                    callee,
+                    args: vec![x; nargs],
+                },
+                span: Span::default(),
+            }],
+            ret: r,
+        };
+        let mut fundefs = IndexVec::new();
+        let id = fundefs.push(Fundef {
+            name: Symbol::intern("g"),
+            params: vec![Param {
+                var: x,
+                ty: Type::scalar(BaseType::I32),
+                span: Span::default(),
+            }],
+            ret: i32_(),
+            ret_span: Span::default(),
+            vars,
+            pattern_vars: IndexMap::new(),
+            annotations: (),
+            body,
+            span: Span::default(),
+        });
+        let families = IndexMap::from([((Symbol::intern("g"), vec![BaseType::I32]), vec![id])]);
+        Program { fundefs, families }
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn g@0: no family 3")]
+    fn missing_family() {
+        validate(&typed(Callee::Wrapper(FamilyId::new(3)), 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn g@0: fundef 4 is not a UDF of `g`")]
+    fn udf_outside_its_family() {
+        let callee = Callee::Udf {
+            family: FamilyId::new(0),
+            udf: FundefId::new(4),
+        };
+        validate(&typed(callee, 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1")]
+    fn wrong_argument_count() {
+        validate(&typed(Callee::Wrapper(FamilyId::new(0)), 2));
+    }
+
+    /// A `Typed` fold whose function takes the wrong number of arguments:
+    /// `r = fold(x, g(_, _), iv < x { x })`, while `g` takes 1.
+    #[test]
+    #[should_panic(expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1")]
+    fn typed_fold_wrong_argument_count() {
+        let mut p = typed(Callee::Wrapper(FamilyId::new(0)), 1);
+        let f = &mut p.fundefs[FundefId::new(0)];
+        let x = f.params[0].var;
+        let iv = f.vars.fresh_typed(
+            None,
+            VarKind::IndexVar,
+            Span::default(),
+            ValueType::Array(Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Const(1))])),
+        );
+        let Stmt::Let { rhs, .. } = &mut f.body.stmts[0] else {
+            panic!("g@0's statement is `r = ..`");
+        };
+        *rhs = Expr::Fold(Fold {
+            neutral: x,
+            fun: FoldFun {
+                callee: Callee::Wrapper(FamilyId::new(0)),
+                args: vec![None, None],
+            },
+            selection: Tensor {
+                iv,
+                lb: None,
+                ub: x,
+                body: Block { stmts: vec![], ret: x },
+            },
+        });
+        validate(&p);
+    }
+
+    /// The `Let` in `f@0` that calls `sum`, with its `CallTarget::resolved` set to `resolved`.
+    fn resolve_sum_call(p: &mut Program<Untyped>, resolved: Callee) {
+        for s in &mut f0(p).body.stmts {
+            if let Stmt::Let {
+                rhs: Expr::Call { callee, .. },
+                ..
+            } = s
+            {
+                callee.resolved = Some(resolved);
+                return;
+            }
+        }
+        panic!("f@0 calls `sum`");
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn f@0: no family 7")]
+    fn untyped_resolved_to_a_missing_family() {
+        let mut p = sample();
+        resolve_sum_call(&mut p, Callee::Wrapper(FamilyId::new(7)));
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn f@0: fundef 2 is not a UDF of `sum`")]
+    fn untyped_resolved_to_a_udf_outside_its_family() {
+        let mut p = sample();
+        let callee = Callee::Udf {
+            family: FamilyId::new(0),
+            udf: FundefId::new(2),
+        };
+        resolve_sum_call(&mut p, callee);
+        validate(&p);
+    }
+
+    /// The first fold at the top level of `sum@1`'s body.
+    fn sum_fold(p: &mut Program<Untyped>) -> &mut Fold<Untyped> {
+        let stmts = &mut p.fundefs[FundefId::new(1)].body.stmts;
+        stmts
+            .iter_mut()
+            .find_map(|s| match s {
+                Stmt::Let {
+                    rhs: Expr::Fold(fold), ..
+                } => Some(fold),
+                _ => None,
+            })
+            .expect("sum@1 has a fold")
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn sum@1: no family 5")]
+    fn untyped_fold_resolved_to_a_missing_family() {
+        let mut p = sample();
+        sum_fold(&mut p).fun.callee.resolved = Some(Callee::Wrapper(FamilyId::new(5)));
+        validate(&p);
+    }
+
+    /// Through the driver, as `-b LOWER` would: the `show` text plus the failure, which
+    /// `main.rs` prints to stderr before exiting 1.
+    #[test]
+    fn breakpoint_reports_the_broken_rule() {
+        let mut p = sample();
+        f0(&mut p).body.ret = var(6);
+        let expected_text = show(&p);
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::LOWER));
+        d.ctx.validate = true;
+        match d.run_into(Phase::LOWER, p, |p, _| Ok(p)) {
+            Err(Stop::Breakpoint { text, validator_failed }) => {
+                assert_eq!(text, expected_text);
+                let msg = validator_failed.expect("validator failure");
+                assert!(msg.contains("after LOWER"), "{msg}");
+                assert!(msg.contains("rule `use in scope` broken in fn f@0: v6"), "{msg}");
+            }
+            Err(Stop::Errors(_)) => panic!("expected a breakpoint, got errors"),
+            Ok(_) => panic!("expected a breakpoint"),
+        }
+    }
+
+    /// In `IR<Untyped>` a wrong count is a user error, for `TI`.
+    #[test]
+    fn untyped_argument_count_is_not_checked() {
+        let mut p = sample();
+        sum_fold(&mut p).fun.args.push(None);
+        validate(&p);
+    }
+}

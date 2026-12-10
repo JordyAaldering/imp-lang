@@ -1,140 +1,209 @@
 //! # Dead code removal (`DCR`)
 //!
-//! Removes assignments whose variable is never used, in function bodies, nested bodies, and the
-//! shape prelude.
+//! Removes `Let`s whose variable is never used, in function bodies and in every nested block
+//! (conditionals, comprehensions, folds).
 //!
-//! **Runs:** after `CF`, before `RNF`. **Input:** `TypedAst` (flat, SSA).
-//! **Establishes:** every remaining assignment is used by the return value or by a `Printf`.
+//! **Runs:** after `CF`. **Input:** `IR<Typed>`.
+//! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a
+//! `DebugPrint` (Q12), or it defines a pattern variable (Q28). Every `DebugPrint` is kept.
+//!
+//! ## Examples
+//!
+//! ```imp
+//! a = 1u32;  b = 2u32;  c = 3u32;  return c;   // before
+//! c = 3u32;  return c;                         // after
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - A dead `Let` whose comprehension or conditional contains a `debug_print` is kept, with
+//!   the print; dead `Let`s inside it are still removed (Q12).
+//! - A use inside a nested block keeps the outer definition alive: `VarId`s are unique per
+//!   fundef, so one `used` table serves every block.
+//! - A tuple is one value: it is live if any projection of it is live.
+//! - Runtime failures are not roots: dead code that would fail is removed, as in SaC (Q22).
+//! - A deleted `Let` keeps its `VarInfo` in `vars` (never compacted).
 //!
 //! ## Implementation
 //!
-//! Walks each body backwards, starting from its return operand. An assignment is kept, and its
-//! operands marked used, only if its variable was already marked. `Printf` statements are always
-//! kept. The shape prelude is processed after the body, because the body uses its variables.
-//! Variables are identified by `VarInfo` address.
+//! Per fundef, a `Visit` (`HasPrint`) first records, per `Let`, whether its rhs contains a
+//! `DebugPrint`, in one bottom-up pass. Then a `VisitMut` (`DeadCode`) walks each block
+//! backwards from its result, keeping a statement if it is live and only then marking its
+//! operands used. A kept `Let`'s nested blocks are walked in turn, so uses in them are marked
+//! before the outer block continues backwards.
 //!
 //! ## Limitations
 //!
-//! - Possible bug: `trav_tensor` restores the outer `used` set after visiting the body, which
-//!   discards uses of outer variables inside the comprehension. An assignment used only inside
-//!   a comprehension may then be removed.
-//! - Unused variables stay in `Fundef::decs`.
+//! - Unused variables stay in `vars`.
 
-use std::{collections::HashSet, mem};
+use std::mem;
 
-use crate::{Phase, ast::*};
+use crate::{
+    common::index_vec::{VarId, VarMap},
+    diag::Diagnostic,
+    driver::Ctx,
+    ir::{Block, Program, Stmt, Typed, Visit, VisitMut, each_fundef_mut, walk_stmt, walk_stmt_mut},
+};
 
-pub fn dead_code_removal<'ast>(program: &mut Program<'ast, TypedAst>) {
-    DeadCodeRemoval::new().trav_program(program);
+pub fn dead_code_removal(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
+    each_fundef_mut(p, |f| {
+        let mut has_print = HasPrint::default();
+        has_print.visit_block(f.body);
+        DeadCode {
+            used: VarMap::default(),
+            has_print: has_print.lets,
+            pattern: f.pattern_vars.values().map(|&v| (v, true)).collect(),
+        }
+        .visit_block_mut(f.body);
+    });
+    Ok(())
 }
 
-struct DeadCodeRemoval {
-    used: HashSet<*const ()>,
+/// Which `Let`s have a `DebugPrint` somewhere in their rhs.
+#[derive(Default)]
+struct HasPrint {
+    lets: VarMap<bool>,
+    /// Whether a print was seen since the innermost enclosing `Let` started.
+    seen: bool,
 }
 
-impl DeadCodeRemoval {
-    fn new() -> Self {
-        Self { used: HashSet::new() }
-    }
-
-    fn ptr<'ast>(var: &VarInfo<'ast, TypedAst>) -> *const () {
-        var as *const _ as *const ()
+impl Visit<Typed> for HasPrint {
+    /// Records `seen` for a `Let`'s rhs, then passes it on to the enclosing `Let`.
+    fn visit_stmt(&mut self, s: &Stmt<Typed>) {
+        match s {
+            Stmt::Let { lhs, .. } => {
+                let outer = mem::replace(&mut self.seen, false);
+                walk_stmt(self, s);
+                self.lets[*lhs] = self.seen;
+                self.seen |= outer;
+            }
+            Stmt::DebugPrint { .. } => {
+                self.seen = true;
+                walk_stmt(self, s);
+            }
+        }
     }
 }
 
-impl<'ast> Traverse<'ast> for DeadCodeRemoval {
-    const PHASE: Phase = Phase::DCR;
+struct DeadCode {
+    used: VarMap<bool>,
+    has_print: VarMap<bool>,
+    pattern: VarMap<bool>,
+}
 
-    type Ast = TypedAst;
-
-    type DeclOut = ();
-
-    type ExprOut = ();
-
-    fn trav_fundef(&mut self, fundef: &mut Fundef<'ast, Self::Ast>) {
-        self.used.clear();
-        self.trav_body(&mut fundef.body);
-
-        let mut kept_rev = Vec::with_capacity(fundef.shape_prelude.len());
-        for mut assign in mem::take(&mut fundef.shape_prelude).into_iter().rev() {
-            if self.used.contains(&Self::ptr(assign.lhs)) {
-                self.trav_assign(&mut assign);
-                kept_rev.push(assign);
+impl VisitMut<Typed> for DeadCode {
+    /// Walks the statements backwards, after marking the result used, and drops each dead
+    /// `Let`. A kept statement is walked, which marks its operands used.
+    fn visit_block_mut(&mut self, b: &mut Block<Typed>) {
+        self.used[b.ret] = true;
+        let mut kept = Vec::with_capacity(b.stmts.len());
+        for mut s in mem::take(&mut b.stmts).into_iter().rev() {
+            let live = match &s {
+                Stmt::Let { lhs, .. } => self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs],
+                Stmt::DebugPrint { .. } => true,
+            };
+            if live {
+                walk_stmt_mut(self, &mut s);
+                kept.push(s);
             }
         }
-
-        kept_rev.reverse();
-        fundef.shape_prelude = kept_rev;
+        kept.reverse();
+        b.stmts = kept;
     }
 
-    fn trav_assign(&mut self, assign: &mut Assign<'ast, Self::Ast>) {
-        self.trav_expr(assign.expr);
+    /// Marks the operand used.
+    fn visit_use_mut(&mut self, v: &mut VarId) {
+        self.used[*v] = true;
     }
+}
 
-    fn trav_body(&mut self, body: &mut Body<'ast, Self::Ast>) {
-        self.trav_id(&mut body.ret);
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Phase, compile_next,
+        driver::{Ctx, Driver, Stop},
+    };
 
-        let mut kept_rev = Vec::with_capacity(body.stmts.len());
-        for stmt in mem::take(&mut body.stmts).into_iter().rev() {
-            match stmt {
-                Stmt::Assign(mut assign) => {
-                    if self.used.contains(&Self::ptr(assign.lhs)) {
-                        self.trav_assign(&mut assign);
-                        kept_rev.push(Stmt::Assign(assign));
-                    }
-                }
-                Stmt::Printf(mut printf) => {
-                    self.trav_printf(&mut printf);
-                    kept_rev.push(Stmt::Printf(printf));
-                }
-            }
-        }
-
-        kept_rev.reverse();
-        body.stmts = kept_rev;
-    }
-
-    fn trav_tensor(&mut self, tensor: &mut Tensor<'ast, Self::Ast>) {
-        let outer_used = mem::take(&mut self.used);
-
-        if let Some(lb) = &mut tensor.lb {
-            self.trav_id(lb);
-        }
-        self.trav_id(&mut tensor.ub);
-        self.used.insert(Self::ptr(tensor.iv));
-
-        self.trav_body(&mut tensor.body);
-
-        self.used = outer_used;
-        if let Some(lb) = &mut tensor.lb {
-            self.trav_id(lb);
-        }
-        self.trav_id(&mut tensor.ub);
-    }
-
-    fn trav_fold(&mut self, fold: &mut Fold<'ast, Self::Ast>) {
-        self.trav_id(&mut fold.neutral);
-
-        if let FoldFun::Apply { args, .. } = &mut fold.foldfun {
-            for arg in args {
-                if let FoldFunArg::Bound(bound) = arg {
-                    self.trav_id(bound);
-                }
-            }
-        }
-
-        self.trav_tensor(&mut fold.selection);
-    }
-
-    fn trav_array(&mut self, array: &mut Array<'ast, Self::Ast>) {
-        for value in &mut array.elems {
-            self.trav_id(value);
+    /// The program after `DCR`, with validation on.
+    fn run(src: &str, debug_print: bool) -> String {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.validate = true;
+        ctx.debug_print = debug_print;
+        match compile_next(&mut Driver::new(ctx, Some(Phase::DCR)), src) {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed: None,
+            }) => text,
+            other => panic!("expected a clean breakpoint, got {other:?}"),
         }
     }
 
-    fn trav_id(&mut self, id: &mut Id<'ast, Self::Ast>) {
-        if let Id::Var(v) = id {
-            self.used.insert(Self::ptr(*v));
+    #[test]
+    fn dead_lets_are_removed() {
+        let out = run("fn f(u32 x) -> u32 { let a = 1u32; let b = @addSxS(x, a); x }", false);
+        assert!(!out.contains("1u32"), "{out}");
+        assert!(!out.contains("@addSxS"), "{out}");
+    }
+
+    #[test]
+    fn folded_operands_are_removed() {
+        let out = run(
+            "fn shouldbefolded() -> u32 {\n    @addSxS(4u32, @addSxS(2u32, 3u32))\n}",
+            false,
+        );
+        for gone in ["4u32", "2u32", "3u32", "5u32"] {
+            assert!(!out.contains(gone), "{gone} survived:\n{out}");
         }
+        assert!(out.contains("= 9u32;"), "{out}");
+    }
+
+    #[test]
+    fn outer_use_in_comprehension_is_kept() {
+        let src = "\
+fn f(u32 x, usize n) -> u32[_] {
+    let a = @addSxS(x, x);
+    { let dead = @subSxS(a, x); a | iv < [n] }
+}";
+        let out = run(src, false);
+        assert!(out.contains("@addSxS"), "{out}");
+        assert!(!out.contains("@subSxS"), "{out}");
+    }
+
+    #[test]
+    fn debug_print_is_a_root() {
+        let src = "\
+fn f(u32 x, usize n) -> u32 {
+    let a = @addSxS(x, x);
+    debug_print(a);
+    let w = { let b = @mulSxS(x, x); debug_print(b); let dead = @subSxS(x, x); x | iv < [n] };
+    x
+}";
+        let with = run(src, true);
+        assert!(with.contains("debug_print(a)"), "{with}");
+        assert!(with.contains("@addSxS"), "{with}");
+        assert!(with.contains("debug_print(b)"), "{with}");
+        assert!(with.contains("@mulSxS"), "{with}");
+        assert!(!with.contains("@subSxS"), "{with}");
+        let without = run(src, false);
+        for gone in ["debug_print", "@addSxS", "@mulSxS", "@subSxS"] {
+            assert!(!without.contains(gone), "{gone} survived:\n{without}");
+        }
+    }
+
+    #[test]
+    fn tuple_is_live_if_one_projection_is() {
+        let src = "\
+fn f(i32 y) -> (i32, i32) { (y, y) }
+fn g(i32 y) -> i32 { let a, b = f(y); a }";
+        let out = run(src, false);
+        assert!(out.contains("= f@0(y);"), "{out}");
+        assert!(out.contains(".0;"), "{out}");
+        assert!(!out.contains(".1;"), "{out}");
+    }
+
+    #[test]
+    fn pattern_variable_definitions_survive() {
+        let out = run("fn f(i32[n] a) -> i32 { 1i32 }", false);
+        assert!(out.contains("n: usize = @selVxA("), "{out}");
     }
 }

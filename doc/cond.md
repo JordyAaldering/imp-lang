@@ -3,12 +3,22 @@
 We support an extended conditional expression.
 
 ```imp
-res = if cond {
-    b = a + a;
-    c = b - 1;
+let res = if cond {
+    let b = a + a;
+    let c = b - 1;
     c
 } else {
     5
+};
+```
+
+```imp
+let x, y = if cond {
+    let b = a + a;
+    let c = b - 1;
+    (c, c)
+} else {
+    (5, 5)
 };
 ```
 
@@ -22,21 +32,24 @@ Or more generally, any variables defined in either conditional scope must be uni
 
 As a really simple starting point, we can just allow only:
 ```imp
-res = if cond { expr } else { expr };
+let res = if cond { expr } else { expr };
 ```
 (So no local statements)
 
 ## Allowing 'side effects' (future work)
 
 In the future, it is possible to allow this with relatively simply rewrite rules.
-Say `b` would be a variable in the outer scope, then we can rewrite the conditional as:
+Say `b` would be a variable in the outer scope of the first example, then we can rewrite the conditional internally as:
 
 ```imp
-res, b = if cond {
-    b2 = a + a;
-    c = b2 - 1;
+let res, b = if cond {
+    let b2 = a + a;
+    let c = b2 - 1;
     (c, b2)
 } else {
     (5, b)
 };
 ```
+
+This is syntactic sugar, so I save it for in the future.
+We need to get the language in a somewhat stable state first.

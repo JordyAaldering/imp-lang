@@ -1,4 +1,6 @@
-use super::span::Span;
+use std::str::FromStr;
+
+use crate::common::{span::Span, symbol::Symbol};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Token {
@@ -30,7 +32,8 @@ pub enum Token {
     Fold,
     If,
     Else,
-    Printf,
+    Let,
+    DebugPrint,
     // Operators
     Add,
     Sub,
@@ -49,17 +52,23 @@ pub enum Token {
     UsizeValue(usize),
     U32Value(u32),
     U64Value(u64),
-    I32Value(i32),
-    I64Value(i64),
+    /// The magnitude of a signed literal. The parser checks the range once it knows the sign,
+    /// so `-2147483648i32` fits.
+    I32Value(u32),
+    /// The magnitude of a signed literal, like `I32Value`.
+    I64Value(u64),
     RealValue(f32),
     F32Value(f32),
     F64Value(f64),
     /// `@` is used as a prefix for primitive function calls
     Prf(String),
-    Identifier(String),
+    Identifier(Symbol),
     /// Error: natural number specifier on a real numbered value
     /// Example: `42.0i32`, `3.14usize`
     NotANaturalNumber(String),
+    /// Error: integer literal that does not fit its type
+    /// Example: `99999999999i32`
+    IntegerOverflow(String),
     /// Error: unexpected token during lexing
     UnexpectedCharacter(char),
 }
@@ -68,12 +77,8 @@ pub enum Token {
 pub struct Lexer<'src> {
     /// The input program as a string.
     src: &'src str,
-    /// Index of the current character in the source string.
+    /// Byte offset of the current character in the source string.
     current: usize,
-    /// Line number of the current character.
-    line: usize,
-    /// Column number of the current character.
-    col: usize,
 }
 
 impl<'src> Lexer<'src> {
@@ -81,38 +86,31 @@ impl<'src> Lexer<'src> {
         Self {
             src: source,
             current: 0,
-            line: 1,
-            col: 1,
         }
     }
 
     /// Get the next character without consuming it.
     fn peek_char(&self) -> Option<char> {
-        self.src.chars().nth(self.current)
+        self.src[self.current..].chars().next()
     }
 
-    /// Get the next character without consuming it.
+    /// Get the character after the next one without consuming it.
     fn peek_next_char(&self) -> Option<char> {
-        self.src.chars().nth(self.current + 1)
+        self.src[self.current..].chars().nth(1)
     }
 
     /// Get the next character and consume it.
     fn next_char(&mut self) -> Option<char> {
-        if let Some(c) = self.src.chars().nth(self.current) {
-            self.current += 1;
-            self.col += 1;
-            Some(c)
-        } else {
-            None
-        }
+        let c = self.peek_char()?;
+        self.current += c.len_utf8();
+        Some(c)
     }
 
     /// Check whether the next character is equal to the expected character.
     /// Consumes the next character iff it matches.
     fn match_char(&mut self, expected: char) -> bool {
-        if self.peek_char().is_some_and(|c| c == expected) {
-            self.current += 1;
-            self.col += 1;
+        if self.peek_char() == Some(expected) {
+            self.current += expected.len_utf8();
             true
         } else {
             false
@@ -124,10 +122,16 @@ impl<'src> Lexer<'src> {
     fn match_str(&mut self, expected: &str) -> bool {
         if self.src[self.current..].starts_with(expected) {
             self.current += expected.len();
-            self.col += expected.len();
             true
         } else {
             false
+        }
+    }
+
+    /// Consumes characters while `pred` holds.
+    fn skip_while(&mut self, pred: impl Fn(char) -> bool) {
+        while self.peek_char().is_some_and(&pred) {
+            self.next_char();
         }
     }
 
@@ -135,29 +139,55 @@ impl<'src> Lexer<'src> {
         while let Some(c) = self.peek_char() {
             match c {
                 // Whitespace
-                ' ' | '\t' | '\r' => {
+                ' ' | '\t' | '\r' | '\n' => {
                     self.current += 1;
-                    self.col += 1;
                 }
                 // Single-line comment
                 '/' if self.peek_next_char() == Some('/') => {
-                    self.current += 2;
-                    self.col += 2;
-                    while self.peek_char() != Some('\n') && self.peek_char().is_some() {
-                        self.current += 1;
-                        self.col += 1;
-                    }
-                }
-                // Newline
-                '\n' => {
-                    self.current += 1;
-                    self.line += 1;
-                    self.col = 1;
+                    self.skip_while(|c| c != '\n');
                 }
                 // Done
                 _ => break,
             }
         }
+    }
+}
+
+/// A whole word: a keyword, a type name, a boolean, or else an identifier.
+/// Reading the word first keeps names such as `iffy` and `boolean` whole.
+fn keyword_or_identifier(word: &str) -> Token {
+    use Token::*;
+
+    match word {
+        "true" => BoolValue(true),
+        "false" => BoolValue(false),
+        "bool" => BoolType,
+        "usize" => UsizeType,
+        "u32" => U32Type,
+        "u64" => U64Type,
+        "i32" => I32Type,
+        "i64" => I64Type,
+        "f32" => F32Type,
+        "f64" => F64Type,
+        "fn" => Fn,
+        "fold" => Fold,
+        "if" => If,
+        "else" => Else,
+        "let" => Let,
+        "debug_print" => DebugPrint,
+        _ => Identifier(Symbol::intern(word)),
+    }
+}
+
+/// A natural-number literal of type `T`, or an error token when `digits` is real or does
+/// not fit `T`. `literal` is the whole literal, suffix included, for the error.
+fn natural<T: FromStr>(digits: &str, is_real: bool, literal: &str, make: impl FnOnce(T) -> Token) -> Token {
+    if is_real {
+        Token::NotANaturalNumber(digits.to_string())
+    } else {
+        digits
+            .parse()
+            .map_or_else(|_| Token::IntegerOverflow(literal.to_string()), make)
     }
 }
 
@@ -170,154 +200,101 @@ impl<'source> Iterator for Lexer<'source> {
         self.skip_whitespace();
 
         let start_idx = self.current;
-        let start_col = self.col;
 
-        // Keywords
-        let token = if self.match_str("true") {
-            BoolValue(true)
-        } else if self.match_str("false") {
-            BoolValue(false)
-        } else if self.match_str("bool") {
-            BoolType
-        } else if self.match_str("usize") {
-            UsizeType
-        } else if self.match_str("u32") {
-            U32Type
-        } else if self.match_str("u64") {
-            U64Type
-        } else if self.match_str("i32") {
-            I32Type
-        } else if self.match_str("i64") {
-            I64Type
-        } else if self.match_str("f32") {
-            F32Type
-        } else if self.match_str("f64") {
-            F64Type
-        } else if self.match_str("fn") {
-            Fn
-        } else if self.match_str("fold") {
-            Fold
-        } else if self.match_str("if") {
-            If
-        } else if self.match_str("else") {
-            Else
-        } else if self.match_str("debug_print") {
-            Printf
-        } else {
-            match self.next_char()? {
-                // Symbols
-                '-' if self.match_char('>') => Arrow,
-                '{' => LBrace,
-                '}' => RBrace,
-                '(' => LParen,
-                ')' => RParen,
-                '[' => LSquare,
-                ']' => RSquare,
-                '|' => Bar,
-                '.' => Dot,
-                ',' => Comma,
-                ':' => Colon,
-                ';' => Semicolon,
-                // Operators
-                '+' => Add,
-                '-' => Sub,
-                '*' => Mul,
-                '/' => Div,
-                '<' if self.match_char('=') => Le,
-                '<' => Lt,
-                '>' if self.match_char('=') => Ge,
-                '>' => Gt,
-                '=' if self.match_char('=') => Eq,
-                '!' if self.match_char('=') => Ne,
-                '!' => Not,
-                '=' => Assign,
-                // Primitive function call
-                '@' => {
-                    while self.peek_char().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
-                        self.current += 1;
-                        self.col += 1;
-                    }
-
-                    let end_idx = self.current;
-                    Prf(self.src[start_idx + 1..end_idx].to_string())
-                }
-                // Literals
-                c if c.is_ascii_digit() => {
-                    while self.peek_char().is_some_and(|c| c.is_ascii_digit()) {
-                        self.current += 1;
-                        self.col += 1;
-                    }
-
-                    let mut is_real = false;
-                    if self.match_char('.') {
-                        while self.peek_char().is_some_and(|c| c.is_ascii_digit()) {
-                            self.current += 1;
-                            self.col += 1;
-                        }
-                        is_real = true
-                    };
-
-                    let end_idx = self.current;
-                    let s = &self.src[start_idx..end_idx];
-
-                    if self.match_str("usize") {
-                        if is_real {
-                            NotANaturalNumber(s.to_string())
-                        } else {
-                            UsizeValue(s.parse().unwrap())
-                        }
-                    } else if self.match_str("u32") {
-                        if is_real {
-                            NotANaturalNumber(s.to_string())
-                        } else {
-                            U32Value(s.parse().unwrap())
-                        }
-                    } else if self.match_str("u64") {
-                        if is_real {
-                            NotANaturalNumber(s.to_string())
-                        } else {
-                            U64Value(s.parse().unwrap())
-                        }
-                    } else if self.match_str("i32") {
-                        if is_real {
-                            NotANaturalNumber(s.to_string())
-                        } else {
-                            I32Value(s.parse().unwrap())
-                        }
-                    } else if self.match_str("i64") {
-                        if is_real {
-                            NotANaturalNumber(s.to_string())
-                        } else {
-                            I64Value(s.parse().unwrap())
-                        }
-                    } else if self.match_str("f32") {
-                        F32Value(s.parse().unwrap())
-                    } else if self.match_str("f64") {
-                        F64Value(s.parse().unwrap())
-                    } else {
-                        if is_real {
-                            RealValue(s.parse().unwrap())
-                        } else {
-                            NatValue(s.parse().unwrap())
-                        }
-                    }
-                }
-                c if c.is_ascii_alphabetic() || c == '_' => {
-                    while self.peek_char().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
-                        self.current += 1;
-                        self.col += 1;
-                    }
-
-                    let end_idx = self.current;
-                    Identifier(self.src[start_idx..end_idx].to_string())
-                }
-                // Error
-                c => UnexpectedCharacter(c),
+        let token = match self.next_char()? {
+            // Symbols
+            '-' if self.match_char('>') => Arrow,
+            '{' => LBrace,
+            '}' => RBrace,
+            '(' => LParen,
+            ')' => RParen,
+            '[' => LSquare,
+            ']' => RSquare,
+            '|' => Bar,
+            '.' => Dot,
+            ',' => Comma,
+            ':' => Colon,
+            ';' => Semicolon,
+            // Operators
+            '+' => Add,
+            '-' => Sub,
+            '*' => Mul,
+            '/' => Div,
+            '<' if self.match_char('=') => Le,
+            '<' => Lt,
+            '>' if self.match_char('=') => Ge,
+            '>' => Gt,
+            '=' if self.match_char('=') => Eq,
+            '!' if self.match_char('=') => Ne,
+            '!' => Not,
+            '=' => Assign,
+            // Primitive function call
+            '@' => {
+                self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');
+                Prf(self.src[start_idx + 1..self.current].to_string())
             }
+            // Literals
+            c if c.is_ascii_digit() => {
+                self.skip_while(|c| c.is_ascii_digit());
+
+                let mut is_real = false;
+                if self.match_char('.') {
+                    self.skip_while(|c| c.is_ascii_digit());
+                    is_real = true
+                };
+
+                let src = self.src;
+                let digits = &src[start_idx..self.current];
+                let literal = |lexer: &Self| &src[start_idx..lexer.current];
+
+                if self.match_str("usize") {
+                    natural(digits, is_real, literal(self), UsizeValue)
+                } else if self.match_str("u32") {
+                    natural(digits, is_real, literal(self), U32Value)
+                } else if self.match_str("u64") {
+                    natural(digits, is_real, literal(self), U64Value)
+                } else if self.match_str("i32") {
+                    natural(digits, is_real, literal(self), I32Value)
+                } else if self.match_str("i64") {
+                    natural(digits, is_real, literal(self), I64Value)
+                } else if self.match_str("f32") {
+                    F32Value(digits.parse().unwrap())
+                } else if self.match_str("f64") {
+                    F64Value(digits.parse().unwrap())
+                } else if is_real {
+                    RealValue(digits.parse().unwrap())
+                } else {
+                    natural(digits, false, digits, NatValue)
+                }
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => {
+                self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');
+                keyword_or_identifier(&self.src[start_idx..self.current])
+            }
+            // Error
+            c => UnexpectedCharacter(c),
         };
 
-        let end_col = self.col;
-        let span = Span::new(self.line, start_col, end_col);
+        let span = Span::new(start_idx as u32, self.current as u32);
         Some((token, span))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spans_are_byte_offsets() {
+        let tokens: Vec<_> = Lexer::new("é x // c\n  @addSxS 3i32").collect();
+        assert_eq!(
+            tokens,
+            vec![
+                (Token::UnexpectedCharacter('é'), Span::new(0, 2)),
+                (Token::Identifier(Symbol::intern("x")), Span::new(3, 4)),
+                (Token::Prf("addSxS".to_string()), Span::new(12, 19)),
+                (Token::I32Value(3), Span::new(20, 24)),
+            ]
+        );
     }
 }

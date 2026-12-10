@@ -1,0 +1,1498 @@
+//! The typing and dispatch rules, independent of the IR invariant, so a later phase can apply
+//! them again on `IR<Typed>` (Q23).
+//!
+//! - `type_of` types every expression except `Call` and `Fold`, from its operands' types.
+//! - `bind` matches a UDF's parameter patterns against argument types and binds the UDF's
+//!   pattern variables to what the caller knows. `can_match` and `surely_matches` read the
+//!   result. `resolve` picks a `Callee` from a family with them, and `type_of_call` types the
+//!   call by substituting the bindings into the UDF's return type (Q25).
+//! - `join` is the least precise common type, used for conditionals, dispatch wrappers and a
+//!   fold's accumulator; `provably_differs` tells when two types cannot be one (Q91).
+//! - `satisfies` proves a body annotation (Q32), and a declared return type after
+//!   `erase_pattern_vars` (Q92).
+//!
+//! ## Binding
+//!
+//! Parameters are bound left to right, and bindings found so far fix the length of a later
+//! segment whose rank variable is already bound to a constant. Within one parameter, axes are
+//! matched from the left until a segment of unknown length (or an argument segment of unknown
+//! rank), then from the right. What remains in the middle is matched exactly only when it is a
+//! single segment; otherwise every variable there binds to "unknown". A variable bound by
+//! several occurrences reads as the most precise of them, converting between kinds where it is
+//! used both as a rank and as an extent (Q52).
+//!
+//! `surely_matches` (Q34) requires every rank and constant extent proven, and every repeated
+//! variable proven equal: by equal constants, the same caller extent variable, or the same
+//! axes of the same argument `VarId` (`foo(a, a)`) bound as the same kind (an extent and a rank
+//! read from one axis are not proven equal). Segments are not tracked symbolically (Q52): a
+//! caller's own segment variables never reach a binding. In a substituted return type, a
+//! segment of known rank `k` and unknown shape becomes `k` `_` axes, so a type has one normal
+//! form. `normal_form` puts the declared parameter types and the annotations in that form too.
+//!
+//! ## Comprehensions
+//!
+//! The leading axes of a comprehension come from its upper bound: one `_` per element when the
+//! bound's type has a constant length. Given `Defs` (Q90), a bound defined by an `Array` gives
+//! each element's value instead: a `usize` constant, or a pattern variable, so
+//! `{ .. | iv < [n] }` is `[n]`; any other element stays `_`.
+//!
+//! ## Limitations
+//!
+//! - Proofs are syntactic (Q34). An ambiguous split binds nothing precise.
+//! - `@shapeA` gives `usize[k]` only when the rank is known.
+
+use indexmap::IndexMap;
+
+use super::signatures::{Signature, Signatures};
+use crate::{
+    common::{
+        constval::Const,
+        index_vec::{FamilyId, FundefId, VarId, VarMap},
+        prf::Prf,
+        span::Span,
+        symbol::Symbol,
+        ty::{AxisPattern, BaseType, Extent, Never, Rank, Type, TypePattern, ValueType},
+    },
+    diag::Diagnostic,
+    ir::{Callee, Expr, Inv, Tensor},
+};
+
+/// Why an expression could not be typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TypeError {
+    /// An operand's typing already failed and was reported: report nothing more.
+    FromErrorOperand,
+    Invalid(String),
+}
+
+impl TypeError {
+    /// The diagnostic for this error at `span`. Panics on `FromErrorOperand`, which was
+    /// already reported.
+    pub fn at(self, span: Span) -> Diagnostic {
+        match self {
+            TypeError::FromErrorOperand => panic!("TypeError::FromErrorOperand was already reported"),
+            TypeError::Invalid(message) => Diagnostic::error(span, message),
+        }
+    }
+}
+
+fn invalid(message: impl Into<String>) -> TypeError {
+    TypeError::Invalid(message.into())
+}
+
+/// An operand that must be an array.
+pub fn array(ty: Result<&ValueType, ()>) -> Result<&Type<VarId>, TypeError> {
+    match ty {
+        Err(()) => Err(TypeError::FromErrorOperand),
+        Ok(ValueType::Array(ty)) => Ok(ty),
+        Ok(ValueType::Tuple(_)) => Err(invalid("a tuple cannot be an operand; take it apart first (`t.0`)")),
+    }
+}
+
+/// What `Defs` needs to know of one definition.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Def {
+    /// A `usize` constant.
+    Usize(usize),
+    /// An array literal of these elements.
+    Array(Vec<VarId>),
+    /// Any other expression, a parameter, an index vector, or not defined yet.
+    #[default]
+    Other,
+}
+
+impl Def {
+    /// What `Defs` keeps of `e`.
+    pub fn of<I: Inv>(e: &Expr<I>) -> Def {
+        match e {
+            Expr::Const(Const::Usize(k)) => Def::Usize(*k),
+            Expr::Array(elems) => Def::Array(elems.clone()),
+            _ => Def::Other,
+        }
+    }
+}
+
+/// What a fundef's variables are defined as, for the leading axes of a comprehension (Q90).
+/// A mutating phase fills `defs` as it passes each `Let`, so it never borrows the body.
+pub struct Defs<'a> {
+    pub defs: VarMap<Def>,
+    /// The fundef's pattern variables: only these may appear in a type.
+    pub pattern_vars: &'a IndexMap<Symbol, VarId>,
+}
+
+impl Defs<'_> {
+    /// The value of `v` as an extent: a `usize` constant, a pattern variable, or `_`.
+    fn extent(&self, v: VarId) -> Extent<VarId> {
+        match self.defs[v] {
+            Def::Usize(k) => Extent::Const(k),
+            _ if self.pattern_vars.values().any(|&p| p == v) => Extent::Var(v),
+            _ => Extent::Any,
+        }
+    }
+}
+
+/// The type of `e`, given its operands' types. `ty` returns `Err(())` for an operand whose
+/// typing already failed. `defs` refines a comprehension's leading axes (see `tensor_type`).
+/// Panics on `Call` and `Fold`: their callee is opaque here, so they are typed by
+/// `type_of_call` once resolved.
+pub fn type_of<'a, I: Inv>(
+    e: &Expr<I>,
+    ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
+    defs: Option<&Defs>,
+) -> Result<ValueType, TypeError> {
+    let arr = |v: VarId| array(ty(v));
+    let ty = match e {
+        Expr::Cond { cond, then, els } => {
+            let c = arr(*cond)?;
+            if !(c.base == BaseType::Bool && c.is_definitely_scalar()) {
+                return Err(invalid("a condition must be a `bool` scalar"));
+            }
+            let then = ty(then.ret).map_err(|()| TypeError::FromErrorOperand)?;
+            let els = ty(els.ret).map_err(|()| TypeError::FromErrorOperand)?;
+            return join(then, els)
+                .ok_or_else(|| invalid("the branches of a conditional differ in base type or tuple arity"));
+        }
+        Expr::Call { .. } | Expr::Fold(_) => panic!("type_of: a Call or Fold is typed by type_of_call"),
+        Expr::Prf(prf) => prf_type(prf, arr)?,
+        Expr::Tensor(t) => tensor_type(t, &ty, defs)?,
+        Expr::Array(elems) => array_type(elems, arr)?,
+        Expr::Const(c) => Type::scalar(const_base(c)),
+        Expr::Tuple(elems) => {
+            let types = elems
+                .iter()
+                .map(|v| match ty(*v) {
+                    Err(()) => Err(TypeError::FromErrorOperand),
+                    Ok(ValueType::Array(t)) => Ok(t.clone()),
+                    Ok(ValueType::Tuple(_)) => Err(invalid("a tuple element cannot be a tuple")),
+                })
+                .collect::<Result<_, _>>()?;
+            return Ok(ValueType::Tuple(types));
+        }
+        Expr::Proj { tuple, index } => match ty(*tuple) {
+            Err(()) => return Err(TypeError::FromErrorOperand),
+            Ok(ValueType::Array(_)) => return Err(invalid("only a tuple can be projected")),
+            Ok(ValueType::Tuple(types)) => match types.get(*index) {
+                Some(t) => t.clone(),
+                None => {
+                    return Err(invalid(format!(
+                        "tuple index {index} is out of range for a tuple of {} elements",
+                        types.len()
+                    )));
+                }
+            },
+        },
+    };
+    Ok(ValueType::Array(ty))
+}
+
+fn const_base(c: &Const) -> BaseType {
+    match c {
+        Const::Bool(_) => BaseType::Bool,
+        Const::Usize(_) => BaseType::Usize,
+        Const::U32(_) => BaseType::U32,
+        Const::U64(_) => BaseType::U64,
+        Const::I32(_) => BaseType::I32,
+        Const::I64(_) => BaseType::I64,
+        Const::F32(_) => BaseType::F32,
+        Const::F64(_) => BaseType::F64,
+    }
+}
+
+fn prf_type<'a>(
+    prf: &Prf<VarId>,
+    arr: impl Fn(VarId) -> Result<&'a Type<VarId>, TypeError>,
+) -> Result<Type<VarId>, TypeError> {
+    let ops = prf.operands().map(|v| arr(*v)).collect::<Result<Vec<_>, _>>()?;
+    let a = ops[0];
+    use Prf::*;
+    Ok(match prf {
+        DimA(_) => {
+            if a.is_definitely_scalar() {
+                return Err(invalid("`@dimA` expects an array, not a scalar"));
+            }
+            Type::scalar(BaseType::Usize)
+        }
+        ShapeA(_) => {
+            let extent = a.rank().map_or(Extent::Any, Extent::Const);
+            Type::new(BaseType::Usize, vec![AxisPattern::Extent(extent)])
+        }
+        SelVxA(_, _) => Type::scalar(ops[1].base.clone()),
+        AddSxS(_, _) | SubSxS(_, _) | MulSxS(_, _) | DivSxS(_, _) | NegS(_) => Type::scalar(a.base.clone()),
+        LtSxS(_, _) | LeSxS(_, _) | GtSxS(_, _) | GeSxS(_, _) | EqSxS(_, _) | NeSxS(_, _) | NotS(_) => {
+            Type::scalar(BaseType::Bool)
+        }
+    })
+}
+
+/// `[x, y, ..]`: one more leading axis on the join of the elements, which must have the same
+/// base type and (where known) rank. `[]` is `usize[0]` (Q54).
+fn array_type<'a>(
+    elems: &[VarId],
+    arr: impl Fn(VarId) -> Result<&'a Type<VarId>, TypeError>,
+) -> Result<Type<VarId>, TypeError> {
+    let Some((first, rest)) = elems.split_first() else {
+        return Ok(Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Const(0))]));
+    };
+    let first = arr(*first)?;
+    let mut elem = first.clone();
+    for (i, v) in rest.iter().enumerate() {
+        let t = arr(*v)?;
+        let same_rank = match (first.rank(), t.rank()) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        match join_type(&elem, t) {
+            Some(joined) if same_rank => elem = joined,
+            _ => {
+                return Err(invalid(format!(
+                    "array element {} differs from element 0 in base type or rank",
+                    i + 1
+                )));
+            }
+        }
+    }
+    let mut axes = vec![AxisPattern::Extent(Extent::Const(elems.len()))];
+    axes.extend(elem.shape.0);
+    Ok(Type::new(elem.base, axes))
+}
+
+/// The type of the index vector of a comprehension with upper bound `ub`: a vector with `ub`'s
+/// extent and base type.
+pub fn iv_type(ub: &Type<VarId>) -> Type<VarId> {
+    let extent = match ub.get_vector() {
+        Some(AxisPattern::Extent(e)) => e.clone(),
+        _ => Extent::Any,
+    };
+    Type::new(ub.base.clone(), vec![AxisPattern::Extent(extent)])
+}
+
+/// The type of a comprehension: one axis per element of `ub` (when its length is a constant),
+/// followed by the body's axes; otherwise `_:_`. Each leading axis is `_`, unless `defs`
+/// shows `ub` is defined by an `Array`, whose elements then give the extents (Q90). A
+/// tuple-valued body is not supported yet (Q75).
+pub fn tensor_type<'a, I: Inv>(
+    t: &Tensor<I>,
+    ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
+    defs: Option<&Defs>,
+) -> Result<Type<VarId>, TypeError> {
+    if let Some(lb) = t.lb {
+        array(ty(lb))?;
+    }
+    let ub = array(ty(t.ub))?;
+    let body = match ty(t.body.ret) {
+        Err(()) => return Err(TypeError::FromErrorOperand),
+        Ok(ValueType::Tuple(_)) => return Err(invalid("a tuple-valued comprehension body is not supported yet")),
+        Ok(ValueType::Array(body)) => body,
+    };
+    Ok(match ub.get_vector() {
+        Some(AxisPattern::Extent(Extent::Const(k))) => {
+            let mut axes = match defs.map(|d| (d, &d.defs[t.ub])) {
+                Some((d, Def::Array(elems))) => elems.iter().map(|&v| AxisPattern::Extent(d.extent(v))).collect(),
+                _ => vec![AxisPattern::Extent(Extent::Any); *k],
+            };
+            axes.extend(body.shape.0.iter().cloned());
+            Type::new(body.base.clone(), axes)
+        }
+        _ => Type::new_aud(body.base.clone()),
+    })
+}
+
+/// The least precise common type of `a` and `b`; `None` when their base types or tuple arity
+/// differ.
+pub fn join(a: &ValueType, b: &ValueType) -> Option<ValueType> {
+    match (a, b) {
+        (ValueType::Array(a), ValueType::Array(b)) => join_type(a, b).map(ValueType::Array),
+        (ValueType::Tuple(a), ValueType::Tuple(b)) if a.len() == b.len() => a
+            .iter()
+            .zip(b)
+            .map(|(a, b)| join_type(a, b))
+            .collect::<Option<_>>()
+            .map(ValueType::Tuple),
+        _ => None,
+    }
+}
+
+/// Identical patterns stay; equal known ranks keep the equal extents and make the others `_`;
+/// anything else is `_:_`.
+pub fn join_type(a: &Type<VarId>, b: &Type<VarId>) -> Option<Type<VarId>> {
+    if a.base != b.base {
+        return None;
+    }
+    if a == b {
+        return Some(a.clone());
+    }
+    let axes = match (axes_of(a), axes_of(b)) {
+        (Some(x), Some(y)) if x.len() == y.len() => x
+            .into_iter()
+            .zip(y)
+            .map(|(x, y)| AxisPattern::Extent(if x == y { x } else { Extent::Any }))
+            .collect(),
+        _ => TypePattern::aud().0,
+    };
+    Some(Type::new(a.base.clone(), axes))
+}
+
+/// Whether `a` and `b` provably differ: in base type, in rank where both are known, or in two
+/// constant extents of one axis (Q91).
+pub fn provably_differs(a: &Type<VarId>, b: &Type<VarId>) -> bool {
+    if a.base != b.base {
+        return true;
+    }
+    match (axes_of(a), axes_of(b)) {
+        (Some(x), Some(y)) => {
+            x.len() != y.len()
+                || (x.iter().zip(&y)).any(|axes| matches!(axes, (Extent::Const(i), Extent::Const(j)) if i != j))
+        }
+        _ => false,
+    }
+}
+
+/// The extent of every axis of `ty`, a constant-rank segment giving `_` axes; `None` when the
+/// rank is not known.
+fn axes_of(ty: &Type<VarId>) -> Option<Vec<Extent<VarId>>> {
+    let mut axes = Vec::new();
+    for axis in &ty.shape.0 {
+        match axis {
+            AxisPattern::Extent(e) => axes.push(e.clone()),
+            AxisPattern::Segment {
+                rank: Rank::Const(k), ..
+            } => axes.extend(std::iter::repeat_n(Extent::Any, *k)),
+            AxisPattern::Segment {
+                rank: Rank::Var { .. }, ..
+            } => return None,
+        }
+    }
+    Some(axes)
+}
+
+/// `ty` in the normal form of a substituted type: a segment of constant rank `k` without a
+/// shape variable becomes `k` `_` axes (`i32[2:_]` is `i32[_,_]`), so `join` and `satisfies`
+/// never compare two spellings of one type.
+pub fn normal_form<N: Clone>(ty: &Type<N>) -> Type<N> {
+    let mut axes = Vec::new();
+    for axis in &ty.shape.0 {
+        match axis {
+            AxisPattern::Segment {
+                rank: Rank::Const(k),
+                shp: None,
+            } => axes.extend(std::iter::repeat_n(AxisPattern::Extent(Extent::Any), *k)),
+            axis => axes.push(axis.clone()),
+        }
+    }
+    Type::new(ty.base.clone(), axes)
+}
+
+/// A declared return type as an annotation, for checking a body's type (Q92): a pattern
+/// variable extent becomes `_`, a segment of variable rank becomes `_:_` (its bound dropped),
+/// and a segment of constant rank loses its shape variable. Only the base type, constant ranks
+/// and constant extents are left to prove.
+pub fn erase_pattern_vars(ty: &Type<VarId>) -> Type<Never> {
+    let axes = (ty.shape.0.iter())
+        .map(|axis| match axis {
+            AxisPattern::Extent(Extent::Const(k)) => AxisPattern::Extent(Extent::Const(*k)),
+            AxisPattern::Extent(Extent::Var(_) | Extent::Any) => AxisPattern::Extent(Extent::Any),
+            AxisPattern::Segment {
+                rank: Rank::Const(k), ..
+            } => AxisPattern::Segment {
+                rank: Rank::Const(*k),
+                shp: None,
+            },
+            AxisPattern::Segment {
+                rank: Rank::Var { .. }, ..
+            } => AxisPattern::Segment {
+                rank: Rank::Var { name: None, min: 0 },
+                shp: None,
+            },
+        })
+        .collect();
+    Type::new(ty.base.clone(), axes)
+}
+
+/// Whether `ty` is proven to be at least as precise as the annotation `ann`: same base type,
+/// rank proven to fit, and every constant extent of `ann` a constant extent of `ty`.
+pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
+    let pattern = ann.map_vars(|never| match *never {});
+    let mut m = Match::new();
+    m.match_param(&pattern, None, ty);
+    m.surely_matches()
+}
+
+/// What a callee pattern variable is bound to, in the caller's `VarId` space.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Extent(Extent<VarId>),
+    Rank(Option<usize>),
+    Shape(Option<Vec<Extent<VarId>>>),
+}
+
+impl Binding {
+    /// The value as a number, if it is a constant extent or a known rank.
+    fn number(&self) -> Option<usize> {
+        match self {
+            Binding::Extent(Extent::Const(k)) | Binding::Rank(Some(k)) => Some(*k),
+            _ => None,
+        }
+    }
+
+    fn as_extent(&self) -> Extent<VarId> {
+        match self {
+            Binding::Extent(e) => e.clone(),
+            Binding::Rank(Some(k)) => Extent::Const(*k),
+            Binding::Rank(None) | Binding::Shape(_) => Extent::Any,
+        }
+    }
+
+    fn as_rank(&self) -> Option<usize> {
+        match self {
+            Binding::Extent(_) | Binding::Rank(_) => self.number(),
+            Binding::Shape(_) => None,
+        }
+    }
+
+    fn as_shape(&self) -> Option<&Vec<Extent<VarId>>> {
+        match self {
+            Binding::Shape(shape) => shape.as_ref(),
+            Binding::Extent(_) | Binding::Rank(_) => None,
+        }
+    }
+}
+
+/// Whether extent `a` is strictly more precise than `b`: a constant over a variable over `_`.
+fn more_precise(a: &Extent<VarId>, b: &Extent<VarId>) -> bool {
+    matches!(
+        (a, b),
+        (Extent::Const(_), Extent::Var(_) | Extent::Any) | (Extent::Var(_), Extent::Any)
+    )
+}
+
+/// An axis boundary of an argument, counted from the front of its shape or from its back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AxisRef {
+    Front(usize),
+    Back(usize),
+}
+
+/// The axes `start..end` of the argument `arg` that a binding was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Origin {
+    arg: VarId,
+    start: AxisRef,
+    end: AxisRef,
+}
+
+#[derive(Clone, Debug)]
+struct Occurrence {
+    binding: Binding,
+    /// `None` when the axes are not known, as in an ambiguous split.
+    origin: Option<Origin>,
+}
+
+/// One element of an argument's shape: a known axis, or a run of axes of unknown length.
+enum ArgElem {
+    Axis(Extent<VarId>),
+    Run { min: usize },
+}
+
+fn arg_elems(ty: &Type<VarId>) -> Vec<ArgElem> {
+    let mut elems = Vec::new();
+    for axis in &ty.shape.0 {
+        match axis {
+            AxisPattern::Extent(e) => elems.push(ArgElem::Axis(e.clone())),
+            AxisPattern::Segment {
+                rank: Rank::Const(k), ..
+            } => elems.extend((0..*k).map(|_| ArgElem::Axis(Extent::Any))),
+            AxisPattern::Segment {
+                rank: Rank::Var { min, .. },
+                ..
+            } => elems.push(ArgElem::Run { min: *min }),
+        }
+    }
+    elems
+}
+
+/// The extents of `elems`, if every one is a known axis.
+fn known_axes(elems: &[ArgElem]) -> Option<Vec<Extent<VarId>>> {
+    elems
+        .iter()
+        .map(|e| match e {
+            ArgElem::Axis(e) => Some(e.clone()),
+            ArgElem::Run { .. } => None,
+        })
+        .collect()
+}
+
+/// The result of binding a callee's parameters against argument types.
+#[derive(Clone, Debug)]
+pub struct Match {
+    /// Every binding of each callee pattern variable, in the order found.
+    occurrences: IndexMap<VarId, Vec<Occurrence>>,
+    /// No rank or constant extent is proven to differ.
+    possible: bool,
+    /// Every rank and constant extent is proven.
+    proven: bool,
+}
+
+/// Binds the callee pattern variables of `sig` against the arguments, left to right.
+pub fn bind(sig: &Signature, args: &[(VarId, &Type<VarId>)]) -> Match {
+    let mut m = Match::new();
+    if sig.params.len() != args.len() {
+        m.possible = false;
+        return m;
+    }
+    for (param, (arg, ty)) in sig.params.iter().zip(args) {
+        m.match_param(param, Some(*arg), ty);
+    }
+    m
+}
+
+impl Match {
+    fn new() -> Self {
+        Match {
+            occurrences: IndexMap::new(),
+            possible: true,
+            proven: true,
+        }
+    }
+
+    /// No contradiction is provable.
+    pub fn can_match(&self) -> bool {
+        self.possible && !self.occurrences.values().any(|occs| has_contradiction(occs))
+    }
+
+    /// The match is proven (Q34).
+    pub fn surely_matches(&self) -> bool {
+        self.can_match()
+            && self.proven
+            && self.occurrences.values().all(|occs| {
+                // Every occurrence equals an earlier one, so all are equal.
+                (1..occs.len()).all(|i| occs[..i].iter().any(|earlier| proven_equal(earlier, &occs[i])))
+            })
+    }
+
+    /// `v`'s binding, read as the kind of its first occurrence; `None` if `v` is unbound.
+    pub fn binding(&self, v: VarId) -> Option<Binding> {
+        Some(match &self.occurrences.get(&v)?.first()?.binding {
+            Binding::Extent(_) => Binding::Extent(self.extent(v)),
+            Binding::Rank(_) => Binding::Rank(self.rank(v)),
+            Binding::Shape(_) => Binding::Shape(self.shape(v)),
+        })
+    }
+
+    /// `v` read as an extent: the most precise of its occurrences, `_` if unbound.
+    pub fn extent(&self, v: VarId) -> Extent<VarId> {
+        let mut best = Extent::Any;
+        for occ in self.occurrences(v) {
+            let e = occ.binding.as_extent();
+            if more_precise(&e, &best) {
+                best = e;
+            }
+        }
+        best
+    }
+
+    /// `v` read as a rank, if any occurrence knows it.
+    pub fn rank(&self, v: VarId) -> Option<usize> {
+        self.occurrences(v).find_map(|occ| occ.binding.as_rank())
+    }
+
+    /// `v` read as a segment's shape, if any occurrence knows its length. Each extent is the most
+    /// precise among the occurrences of that length.
+    pub fn shape(&self, v: VarId) -> Option<Vec<Extent<VarId>>> {
+        let mut shapes = self.occurrences(v).filter_map(|occ| occ.binding.as_shape());
+        let mut best = shapes.next()?.clone();
+        let len = best.len();
+        for shape in shapes.filter(|s| s.len() == len) {
+            for (b, e) in best.iter_mut().zip(shape) {
+                if more_precise(e, b) {
+                    *b = e.clone();
+                }
+            }
+        }
+        Some(best)
+    }
+
+    fn occurrences(&self, v: VarId) -> impl Iterator<Item = &Occurrence> {
+        self.occurrences.get(&v).into_iter().flatten()
+    }
+
+    fn record(&mut self, v: VarId, binding: Binding, origin: Option<Origin>) {
+        self.occurrences
+            .entry(v)
+            .or_default()
+            .push(Occurrence { binding, origin });
+    }
+
+    /// The number of axes `item` covers, if known: a segment's rank variable may be bound by
+    /// an earlier parameter.
+    fn len_of(&self, item: &AxisPattern<VarId>) -> Option<usize> {
+        match item {
+            AxisPattern::Extent(_) => Some(1),
+            AxisPattern::Segment {
+                rank: Rank::Const(k), ..
+            } => Some(*k),
+            AxisPattern::Segment {
+                rank: Rank::Var { name, .. },
+                ..
+            } => name.and_then(|r| self.rank(r)),
+        }
+    }
+
+    /// Matches one parameter pattern against an argument type. `arg` is `None` for an
+    /// annotation, which has no pattern variables.
+    fn match_param(&mut self, pattern: &Type<VarId>, arg: Option<VarId>, ty: &Type<VarId>) {
+        if pattern.base != ty.base {
+            self.possible = false;
+        }
+        let items = &pattern.shape.0;
+        let elems = arg_elems(ty);
+        let n = elems.len();
+        let rank_known = elems.iter().all(|e| matches!(e, ArgElem::Axis(_)));
+        let origin = |start: AxisRef, end: AxisRef| {
+            // With a known rank every position is counted from the front, so equal axes compare
+            // equal.
+            let norm = |r| match r {
+                AxisRef::Back(k) if rank_known => AxisRef::Front(n - k),
+                r => r,
+            };
+            arg.map(|arg| Origin {
+                arg,
+                start: norm(start),
+                end: norm(end),
+            })
+        };
+        let (mut ci, mut cj) = (0, items.len());
+        let (mut ai, mut aj) = (0, n);
+        // From the left.
+        while ci < cj {
+            let Some(len) = self.len_of(&items[ci]) else {
+                break;
+            };
+            if aj - ai < len {
+                break;
+            }
+            let Some(axes) = known_axes(&elems[ai..ai + len]) else {
+                break;
+            };
+            self.match_item(&items[ci], axes, origin(AxisRef::Front(ai), AxisRef::Front(ai + len)));
+            ci += 1;
+            ai += len;
+        }
+        // From the right.
+        while ci < cj {
+            let Some(len) = self.len_of(&items[cj - 1]) else {
+                break;
+            };
+            if aj - ai < len {
+                break;
+            }
+            let Some(axes) = known_axes(&elems[aj - len..aj]) else {
+                break;
+            };
+            let end = n - aj;
+            self.match_item(
+                &items[cj - 1],
+                axes,
+                origin(AxisRef::Back(end + len), AxisRef::Back(end)),
+            );
+            cj -= 1;
+            aj -= len;
+        }
+        self.match_middle(
+            &items[ci..cj],
+            &elems[ai..aj],
+            origin(AxisRef::Front(ai), AxisRef::Back(n - aj)),
+        );
+    }
+
+    /// Matches one pattern item against exactly the axes it covers.
+    fn match_item(&mut self, item: &AxisPattern<VarId>, axes: Vec<Extent<VarId>>, origin: Option<Origin>) {
+        match item {
+            AxisPattern::Extent(Extent::Const(k)) => match axes[0] {
+                Extent::Const(a) if a == *k => {}
+                Extent::Const(_) => self.possible = false,
+                Extent::Var(_) | Extent::Any => self.proven = false,
+            },
+            AxisPattern::Extent(Extent::Var(v)) => self.record(*v, Binding::Extent(axes[0].clone()), origin),
+            AxisPattern::Extent(Extent::Any) => {}
+            AxisPattern::Segment { rank, shp } => {
+                if let Rank::Var { name, min } = rank {
+                    if axes.len() < *min {
+                        self.possible = false;
+                    }
+                    if let Some(r) = name {
+                        self.record(*r, Binding::Rank(Some(axes.len())), origin);
+                    }
+                }
+                if let Some(s) = shp {
+                    self.record(*s, Binding::Shape(Some(axes)), origin);
+                }
+            }
+        }
+    }
+
+    /// Matches what neither end could: exactly when it is one segment of unknown length,
+    /// otherwise by rank bounds only, binding every variable there to "unknown".
+    fn match_middle(&mut self, items: &[AxisPattern<VarId>], elems: &[ArgElem], origin: Option<Origin>) {
+        let known = elems.iter().filter(|e| matches!(e, ArgElem::Axis(_))).count();
+        let run_min: usize = (elems.iter())
+            .map(|e| match e {
+                ArgElem::Axis(_) => 0,
+                ArgElem::Run { min } => *min,
+            })
+            .sum();
+        let has_run = known < elems.len();
+        let (arg_min, arg_max) = (known + run_min, if has_run { None } else { Some(known) });
+
+        if let [
+            seg @ AxisPattern::Segment {
+                rank: Rank::Var { name, min },
+                shp,
+            },
+        ] = items
+            && self.len_of(seg).is_none()
+        {
+            if let Some(axes) = known_axes(elems) {
+                self.match_item(seg, axes, origin);
+            } else {
+                if arg_min < *min {
+                    self.proven = false;
+                }
+                if let Some(r) = name {
+                    self.record(*r, Binding::Rank(None), origin);
+                }
+                if let Some(s) = shp {
+                    self.record(*s, Binding::Shape(None), origin);
+                }
+            }
+            return;
+        }
+
+        let (mut pat_min, mut pat_max) = (0, Some(0));
+        for item in items {
+            let len = self.len_of(item);
+            match (len, item) {
+                (Some(k), _) => {
+                    pat_min += k;
+                    pat_max = pat_max.map(|m| m + k);
+                }
+                (
+                    None,
+                    AxisPattern::Segment {
+                        rank: Rank::Var { min, .. },
+                        ..
+                    },
+                ) => {
+                    pat_min += min;
+                    pat_max = None;
+                }
+                (None, _) => unreachable!("only a segment of variable rank has an unknown length"),
+            }
+            match item {
+                AxisPattern::Extent(Extent::Const(_)) => self.proven = false,
+                AxisPattern::Extent(Extent::Var(v)) => self.record(*v, Binding::Extent(Extent::Any), None),
+                AxisPattern::Extent(Extent::Any) => {}
+                AxisPattern::Segment { rank, shp } => {
+                    if let (Rank::Var { name: Some(r), .. }, None) = (rank, len) {
+                        self.record(*r, Binding::Rank(None), None);
+                    }
+                    if let Some(s) = shp {
+                        self.record(*s, Binding::Shape(None), None);
+                    }
+                }
+            }
+        }
+        if pat_max.is_some_and(|m| arg_min > m) || arg_max.is_some_and(|m| pat_min > m) {
+            self.possible = false;
+        }
+        if arg_min < pat_min || pat_max.is_some_and(|p| arg_max.is_none_or(|a| a > p)) {
+            self.proven = false;
+        }
+    }
+}
+
+/// Two occurrences provably differ: two different numbers, or two known shapes of different
+/// lengths or with different constants on one axis.
+fn has_contradiction(occs: &[Occurrence]) -> bool {
+    occs.iter().enumerate().any(|(i, a)| {
+        occs[i + 1..].iter().any(|b| match (&a.binding, &b.binding) {
+            (Binding::Shape(Some(x)), Binding::Shape(Some(y))) => {
+                x.len() != y.len()
+                    || x.iter()
+                        .zip(y)
+                        .any(|pair| matches!(pair, (Extent::Const(p), Extent::Const(q)) if p != q))
+            }
+            (a, b) => matches!((a.number(), b.number()), (Some(p), Some(q)) if p != q),
+        })
+    })
+}
+
+/// Two occurrences provably bind the same value: equal constants, the same caller extent
+/// variable, or the same axes of the same argument bound as the same kind. An extent and a rank
+/// read from one axis differ unless the axis has extent 1, so that is not proven.
+fn proven_equal(a: &Occurrence, b: &Occurrence) -> bool {
+    let all_const = |s: &[Extent<VarId>]| s.iter().all(|e| matches!(e, Extent::Const(_)));
+    let same_kind = std::mem::discriminant(&a.binding) == std::mem::discriminant(&b.binding);
+    (same_kind && a.origin.is_some() && a.origin == b.origin)
+        || matches!((a.binding.number(), b.binding.number()), (Some(p), Some(q)) if p == q)
+        || matches!((&a.binding, &b.binding), (Binding::Extent(Extent::Var(x)), Binding::Extent(Extent::Var(y))) if x == y)
+        || matches!((&a.binding, &b.binding), (Binding::Shape(Some(x)), Binding::Shape(Some(y))) if x == y && all_const(x))
+}
+
+/// The family's UDFs that can match, in order, up to the first that surely matches (the
+/// selectable set of Q45); and whether that one was found.
+fn selectable(family: FamilyId, sigs: &Signatures, args: &[(VarId, &Type<VarId>)]) -> (Vec<FundefId>, bool) {
+    let mut udfs = Vec::new();
+    for &udf in &sigs.families[family] {
+        let m = bind(&sigs.fundefs[udf], args);
+        if m.can_match() {
+            udfs.push(udf);
+            if m.surely_matches() {
+                return (udfs, true);
+            }
+        }
+    }
+    (udfs, false)
+}
+
+/// The callee of a call to `family`: `None` when no UDF can match, `Udf` when exactly one is
+/// selectable and it surely matches (Q34), otherwise the family's dispatch wrapper.
+pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[(VarId, &Type<VarId>)]) -> Option<Callee> {
+    match selectable(family, sigs, args) {
+        (udfs, _) if udfs.is_empty() => None,
+        (udfs, true) if udfs.len() == 1 => Some(Callee::Udf { family, udf: udfs[0] }),
+        _ => Some(Callee::Wrapper(family)),
+    }
+}
+
+/// The type of a call to `target`: the UDF's return type with its bindings substituted (Q25),
+/// or for a dispatch wrapper the join of the selectable UDFs' (Q45). Panics on a wrapper with
+/// no selectable UDF, which `resolve` never returns.
+pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[(VarId, &Type<VarId>)]) -> ValueType {
+    let ret = |udf: FundefId| {
+        let sig = &sigs.fundefs[udf];
+        substitute(&sig.ret, &bind(sig, args))
+    };
+    match *target {
+        Callee::Udf { udf, .. } => ret(udf),
+        Callee::Wrapper(family) => selectable(family, sigs, args)
+            .0
+            .into_iter()
+            .map(ret)
+            .reduce(|a, b| join(&a, &b).expect("VO: a family's UDFs have the same result base types and arity"))
+            .expect("type_of_call: a dispatch wrapper call has a selectable UDF"),
+    }
+}
+
+/// `ret` in the caller's space (Q25): each pattern variable becomes its binding, or unknown.
+fn substitute(ret: &ValueType, m: &Match) -> ValueType {
+    match ret {
+        ValueType::Array(ty) => ValueType::Array(substitute_type(ty, m)),
+        ValueType::Tuple(types) => ValueType::Tuple(types.iter().map(|ty| substitute_type(ty, m)).collect()),
+    }
+}
+
+fn substitute_type(ty: &Type<VarId>, m: &Match) -> Type<VarId> {
+    let mut axes = Vec::new();
+    for axis in &ty.shape.0 {
+        match axis {
+            AxisPattern::Extent(Extent::Var(v)) => axes.push(AxisPattern::Extent(m.extent(*v))),
+            AxisPattern::Extent(e) => axes.push(AxisPattern::Extent(e.clone())),
+            AxisPattern::Segment { rank, shp } => {
+                if let Some(shape) = shp.and_then(|s| m.shape(s)) {
+                    axes.extend(shape.into_iter().map(AxisPattern::Extent));
+                    continue;
+                }
+                // A known rank with an unknown shape is that many `_` axes: one normal form.
+                let any_axes = |k| std::iter::repeat_n(AxisPattern::Extent(Extent::Any), k);
+                match rank {
+                    Rank::Const(k) => axes.extend(any_axes(*k)),
+                    Rank::Var { name, min } => match name.and_then(|r| m.rank(r)) {
+                        Some(k) => axes.extend(any_axes(k)),
+                        None => axes.push(AxisPattern::Segment {
+                            rank: Rank::Var { name: None, min: *min },
+                            shp: None,
+                        }),
+                    },
+                }
+            }
+        }
+    }
+    Type::new(ty.base.clone(), axes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        common::index_vec::Idx,
+        driver::Ctx,
+        ir::{Block, Fundef, Program, Untyped},
+        lower, scp,
+        tc::signatures::signatures,
+        tp,
+    };
+
+    // Hand-built expressions for `type_of`, `join` and `satisfies`.
+
+    fn var(i: usize) -> VarId {
+        VarId::new(i, FundefId::new(0))
+    }
+
+    /// A type with one axis per extent: `Some(k)` is `k`, `None` is `_`.
+    fn ty(base: BaseType, extents: &[Option<usize>]) -> Type<VarId> {
+        let axes = extents
+            .iter()
+            .map(|e| AxisPattern::Extent(e.map_or(Extent::Any, Extent::Const)))
+            .collect();
+        Type::new(base, axes)
+    }
+
+    fn arr(base: BaseType, extents: &[Option<usize>]) -> Option<ValueType> {
+        Some(ValueType::Array(ty(base, extents)))
+    }
+
+    fn aud(base: BaseType) -> Option<ValueType> {
+        Some(ValueType::Array(Type::new_aud(base)))
+    }
+
+    /// `i32[d:s]`, with `d` and `s` the variables 8 and 9.
+    fn segment() -> Type<VarId> {
+        Type::new(
+            BaseType::I32,
+            vec![AxisPattern::Segment {
+                rank: Rank::Var {
+                    name: Some(var(8)),
+                    min: 0,
+                },
+                shp: Some(var(9)),
+            }],
+        )
+    }
+
+    fn show_with(ty: &ValueType, name: impl Fn(&VarId) -> String) -> String {
+        match ty {
+            ValueType::Array(t) => t.map_vars(&name).to_string(),
+            ValueType::Tuple(ts) => {
+                let ts: Vec<_> = ts.iter().map(|t| t.map_vars(&name).to_string()).collect();
+                format!("({})", ts.join(", "))
+            }
+        }
+    }
+
+    /// Types `e` where `var(i)` has type `env[i]`; `None` is a variable whose typing failed.
+    /// The result is shown with variables as `v<i>`.
+    fn type_in(e: Expr<Untyped>, env: &[Option<ValueType>]) -> Result<String, TypeError> {
+        let ty = type_of(&e, |v| env[v.index()].as_ref().ok_or(()), None)?;
+        Ok(show_with(&ty, |v| format!("v{}", v.index())))
+    }
+
+    fn message(r: Result<String, TypeError>) -> String {
+        match r {
+            Err(TypeError::Invalid(m)) => m,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    use BaseType::{Bool, F64, I32, Usize};
+
+    #[test]
+    fn type_of_const() {
+        assert_eq!(type_in(Expr::Const(Const::I32(1)), &[]).unwrap(), "i32");
+        assert_eq!(type_in(Expr::Const(Const::Bool(true)), &[]).unwrap(), "bool");
+    }
+
+    #[test]
+    fn type_of_array() {
+        let env = [
+            arr(I32, &[]),
+            arr(I32, &[]),
+            arr(I32, &[Some(3)]),
+            arr(I32, &[None]),
+            arr(F64, &[]),
+        ];
+        assert_eq!(type_in(Expr::Array(vec![]), &env).unwrap(), "usize[0]");
+        assert_eq!(type_in(Expr::Array(vec![var(0), var(1)]), &env).unwrap(), "i32[2]");
+        assert_eq!(type_in(Expr::Array(vec![var(2), var(3)]), &env).unwrap(), "i32[2,_]");
+        assert_eq!(
+            message(type_in(Expr::Array(vec![var(0), var(4)]), &env)),
+            "array element 1 differs from element 0 in base type or rank"
+        );
+        assert!(type_in(Expr::Array(vec![var(0), var(2)]), &env).is_err());
+    }
+
+    #[test]
+    fn type_of_prf() {
+        let env = [
+            arr(I32, &[]),
+            arr(I32, &[Some(3), None]),
+            aud(I32),
+            arr(Usize, &[Some(2)]),
+            arr(F64, &[None, None]),
+            arr(Bool, &[]),
+        ];
+        let prf = |p: Prf<usize>| type_in(Expr::Prf(p.map(var)), &env);
+        assert_eq!(prf(Prf::DimA(1)).unwrap(), "usize");
+        assert_eq!(message(prf(Prf::DimA(0))), "`@dimA` expects an array, not a scalar");
+        assert_eq!(prf(Prf::ShapeA(1)).unwrap(), "usize[2]");
+        assert_eq!(prf(Prf::ShapeA(2)).unwrap(), "usize[_]");
+        assert_eq!(prf(Prf::SelVxA(3, 4)).unwrap(), "f64");
+        assert_eq!(prf(Prf::AddSxS(0, 0)).unwrap(), "i32");
+        assert_eq!(prf(Prf::LtSxS(0, 0)).unwrap(), "bool");
+        assert_eq!(prf(Prf::NegS(0)).unwrap(), "i32");
+        assert_eq!(prf(Prf::NotS(5)).unwrap(), "bool");
+    }
+
+    fn cond(c: usize, then: usize, els: usize) -> Expr<Untyped> {
+        Expr::Cond {
+            cond: var(c),
+            then: Block {
+                stmts: vec![],
+                ret: var(then),
+            },
+            els: Block {
+                stmts: vec![],
+                ret: var(els),
+            },
+        }
+    }
+
+    #[test]
+    fn type_of_cond_joins_its_branches() {
+        let tuple = |n| Some(ValueType::Tuple(vec![ty(I32, &[Some(n)]), ty(I32, &[])]));
+        let env = [
+            arr(Bool, &[]),
+            arr(I32, &[Some(5)]),
+            arr(I32, &[None]),
+            arr(F64, &[Some(5)]),
+            tuple(5),
+            tuple(3),
+            arr(I32, &[]),
+            None,
+        ];
+        assert_eq!(type_in(cond(0, 1, 2), &env).unwrap(), "i32[_]");
+        assert_eq!(type_in(cond(0, 4, 5), &env).unwrap(), "(i32[_], i32)");
+        assert_eq!(
+            message(type_in(cond(6, 1, 2), &env)),
+            "a condition must be a `bool` scalar"
+        );
+        // The condition is checked before a branch whose typing failed.
+        assert_eq!(
+            message(type_in(cond(6, 1, 7), &env)),
+            "a condition must be a `bool` scalar"
+        );
+        assert_eq!(
+            message(type_in(cond(0, 1, 3), &env)),
+            "the branches of a conditional differ in base type or tuple arity"
+        );
+        assert!(type_in(cond(0, 1, 4), &env).is_err());
+    }
+
+    fn tensor(ub: usize, body: usize) -> Expr<Untyped> {
+        Expr::Tensor(Tensor {
+            iv: var(9),
+            lb: None,
+            ub: var(ub),
+            body: Block {
+                stmts: vec![],
+                ret: var(body),
+            },
+        })
+    }
+
+    #[test]
+    fn type_of_tensor_from_its_upper_bound() {
+        let pair = Some(ValueType::Tuple(vec![ty(I32, &[]), ty(I32, &[])]));
+        let env = [arr(Usize, &[Some(2)]), arr(Usize, &[None]), arr(I32, &[Some(4)]), pair];
+        assert_eq!(type_in(tensor(0, 2), &env).unwrap(), "i32[_,_,4]");
+        assert_eq!(type_in(tensor(1, 2), &env).unwrap(), "i32[_:_]");
+        assert_eq!(
+            message(type_in(tensor(0, 3), &env)),
+            "a tuple-valued comprehension body is not supported yet"
+        );
+        assert_eq!(iv_type(&ty(Usize, &[Some(2)])), ty(Usize, &[Some(2)]));
+        assert_eq!(iv_type(&Type::new_aud(Usize)), ty(Usize, &[None]));
+    }
+
+    #[test]
+    fn type_of_tensor_reads_an_array_upper_bound() {
+        // `ub = [n, 3, m]`, with `n` (v5) a pattern variable, v6 the constant 3 and `m` (v7) a
+        // local; the body is `i32[4]` (v2).
+        let elems = Expr::<Untyped>::Array(vec![var(5), var(6), var(7)]);
+        let three = Expr::<Untyped>::Const(Const::Usize(3));
+        let m = Expr::<Untyped>::Const(Const::I32(3));
+        let mut map = VarMap::default();
+        map[var(0)] = Def::of(&elems);
+        map[var(6)] = Def::of(&three);
+        map[var(7)] = Def::of(&m);
+        let pattern_vars = IndexMap::from([(Symbol::intern("n"), var(5))]);
+        let defs = Defs {
+            defs: map,
+            pattern_vars: &pattern_vars,
+        };
+        let env = [arr(Usize, &[Some(3)]), arr(Usize, &[Some(1)]), arr(I32, &[Some(4)])];
+        let typed = |defs| type_of(&tensor(0, 2), |v| env[v.index()].as_ref().ok_or(()), defs);
+        let shown = |t: ValueType| show_with(&t, |v| format!("v{}", v.index()));
+        assert_eq!(shown(typed(Some(&defs)).unwrap()), "i32[v5,3,_,4]");
+        assert_eq!(shown(typed(None).unwrap()), "i32[_,_,_,4]");
+        // A bound not defined by an `Array` keeps `_` axes.
+        assert_eq!(
+            shown(type_of(&tensor(1, 2), |v| env[v.index()].as_ref().ok_or(()), Some(&defs)).unwrap()),
+            "i32[_,4]"
+        );
+    }
+
+    #[test]
+    fn type_of_tuple_and_proj() {
+        let pair = Some(ValueType::Tuple(vec![ty(I32, &[]), ty(F64, &[Some(3)])]));
+        let env = [arr(I32, &[]), arr(F64, &[Some(3)]), pair];
+        let proj = |tuple, index| Expr::Proj {
+            tuple: var(tuple),
+            index,
+        };
+        assert_eq!(
+            type_in(Expr::Tuple(vec![var(0), var(1)]), &env).unwrap(),
+            "(i32, f64[3])"
+        );
+        assert_eq!(
+            message(type_in(Expr::Tuple(vec![var(0), var(2)]), &env)),
+            "a tuple element cannot be a tuple"
+        );
+        assert_eq!(type_in(proj(2, 1), &env).unwrap(), "f64[3]");
+        assert_eq!(
+            message(type_in(proj(2, 2), &env)),
+            "tuple index 2 is out of range for a tuple of 2 elements"
+        );
+        assert_eq!(message(type_in(proj(0, 0), &env)), "only a tuple can be projected");
+        assert_eq!(
+            message(type_in(Expr::Prf(Prf::AddSxS(var(2), var(0))), &env)),
+            "a tuple cannot be an operand; take it apart first (`t.0`)"
+        );
+    }
+
+    #[test]
+    fn a_failed_operand_reports_nothing_more() {
+        let env = [None, arr(Bool, &[])];
+        let failed = |e| type_in(e, &env).unwrap_err();
+        assert_eq!(failed(Expr::Prf(Prf::NegS(var(0)))), TypeError::FromErrorOperand);
+        assert_eq!(failed(Expr::Array(vec![var(1), var(0)])), TypeError::FromErrorOperand);
+        assert_eq!(failed(Expr::Tuple(vec![var(1), var(0)])), TypeError::FromErrorOperand);
+        assert_eq!(
+            failed(Expr::Proj {
+                tuple: var(0),
+                index: 0
+            }),
+            TypeError::FromErrorOperand
+        );
+        assert_eq!(failed(cond(1, 0, 1)), TypeError::FromErrorOperand);
+    }
+
+    #[test]
+    #[should_panic(expected = "typed by type_of_call")]
+    fn type_of_a_call_panics() {
+        let call = Expr::<Untyped>::Call {
+            callee: crate::ir::CallTarget {
+                name: crate::common::symbol::Symbol::intern("f"),
+                resolved: None,
+            },
+            args: vec![],
+        };
+        let _ = type_in(call, &[]);
+    }
+
+    #[test]
+    fn join_types() {
+        let v = |t: Option<Type<VarId>>| t.map(|t| t.map_vars(|v| format!("v{}", v.index())).to_string());
+        let n = Type::new(I32, vec![AxisPattern::Extent(Extent::Var(var(7)))]);
+        assert_eq!(v(join_type(&ty(I32, &[Some(5)]), &n)).unwrap(), "i32[_]");
+        assert_eq!(v(join_type(&segment(), &segment())).unwrap(), "i32[v8:v9]");
+        assert_eq!(v(join_type(&segment(), &ty(I32, &[Some(3)]))).unwrap(), "i32[_:_]");
+        assert_eq!(
+            v(join_type(&ty(I32, &[Some(3)]), &ty(I32, &[Some(3), None]))).unwrap(),
+            "i32[_:_]"
+        );
+        let two = Type::new(
+            I32,
+            vec![AxisPattern::Segment {
+                rank: Rank::Const(2),
+                shp: None,
+            }],
+        );
+        assert_eq!(v(join_type(&two, &ty(I32, &[Some(2), Some(3)]))).unwrap(), "i32[_,_]");
+        assert_eq!(join_type(&ty(I32, &[]), &ty(F64, &[])), None);
+        let pair = ValueType::Tuple(vec![ty(I32, &[]), ty(I32, &[])]);
+        let triple = ValueType::Tuple(vec![ty(I32, &[]), ty(I32, &[]), ty(I32, &[])]);
+        assert_eq!(join(&pair, &triple), None);
+        assert_eq!(join(&pair, &ValueType::Array(ty(I32, &[]))), None);
+    }
+
+    #[test]
+    fn provably_differs_on_base_rank_or_constant_extent() {
+        let n = Type::new(I32, vec![AxisPattern::Extent(Extent::Var(var(3)))]);
+        assert!(provably_differs(&ty(I32, &[Some(5)]), &ty(I32, &[Some(6)])));
+        assert!(provably_differs(&ty(I32, &[Some(5)]), &ty(Usize, &[Some(5)])));
+        assert!(provably_differs(&ty(I32, &[None]), &ty(I32, &[None, None])));
+        assert!(!provably_differs(&ty(I32, &[Some(5)]), &ty(I32, &[None])));
+        assert!(!provably_differs(&ty(I32, &[Some(5)]), &n));
+        assert!(!provably_differs(&ty(I32, &[Some(5)]), &segment()));
+        assert!(!provably_differs(&Type::new_aud(I32), &ty(I32, &[])));
+    }
+
+    #[test]
+    fn erase_pattern_vars_keeps_only_constants() {
+        let ty = Type::new(
+            I32,
+            vec![
+                AxisPattern::Extent(Extent::Var(var(3))),
+                AxisPattern::Extent(Extent::Const(7)),
+                AxisPattern::Segment {
+                    rank: Rank::Const(2),
+                    shp: Some(var(4)),
+                },
+                AxisPattern::Segment {
+                    rank: Rank::Var {
+                        name: Some(var(5)),
+                        min: 1,
+                    },
+                    shp: Some(var(6)),
+                },
+            ],
+        );
+        assert_eq!(erase_pattern_vars(&ty).to_string(), "i32[_,7,2:_,_:_]");
+    }
+
+    #[test]
+    fn satisfies_annotations() {
+        let ann = |extents: &[Option<usize>]| ty(I32, extents).map_vars(|_| -> Never { unreachable!() });
+        let x = ty(I32, &[None]);
+        let v = Type::new_aud(I32);
+        assert!(satisfies(&x, &ann(&[None])));
+        assert!(satisfies(&v, &Type::new_aud(I32)));
+        assert!(!satisfies(&x, &ann(&[Some(5)])));
+        assert!(!satisfies(&v, &ann(&[None])));
+        assert!(satisfies(&ty(I32, &[Some(5)]), &ann(&[Some(5)])));
+        assert!(!satisfies(&ty(F64, &[None]), &ann(&[None])));
+    }
+
+    // Signatures from source, called with a caller's parameters as arguments.
+
+    fn program(src: &str) -> Program<Untyped> {
+        let ctx = Ctx::new("IMPtest");
+        let mut ast = scp::scanparse(src, &ctx).unwrap();
+        tp::validate_tp(&mut ast, &ctx).unwrap();
+        tp::analyse_tp(&mut ast, &ctx).unwrap();
+        lower::lower(ast, &ctx).unwrap()
+    }
+
+    fn fundef<'p>(p: &'p Program<Untyped>, name: &str) -> &'p Fundef<Untyped> {
+        p.fundefs.iter().find(|f| f.name.as_str() == name).unwrap()
+    }
+
+    fn family(p: &Program<Untyped>, name: &str) -> FamilyId {
+        FamilyId::new(p.families.keys().position(|(n, _)| n.as_str() == name).unwrap())
+    }
+
+    /// The `i`th UDF of `name`'s family.
+    fn udf(p: &Program<Untyped>, name: &str, i: usize) -> Callee {
+        let family = family(p, name);
+        Callee::Udf {
+            family,
+            udf: p.families[family.index()][i],
+        }
+    }
+
+    /// The parameters of `caller` at `positions`, as call arguments.
+    fn args<'f>(caller: &'f Fundef<Untyped>, positions: &[usize]) -> Vec<(VarId, &'f Type<VarId>)> {
+        positions
+            .iter()
+            .map(|&i| (caller.params[i].var, &caller.params[i].ty))
+            .collect()
+    }
+
+    /// `ty` with the caller's variable names.
+    fn shown(caller: &Fundef<Untyped>, ty: &ValueType) -> String {
+        show_with(ty, |v| caller.vars[*v].name.map_or("?".to_owned(), |s| s.to_string()))
+    }
+
+    fn pattern_var(f: &Fundef<Untyped>, name: &str) -> VarId {
+        f.pattern_vars[&crate::common::symbol::Symbol::intern(name)]
+    }
+
+    #[test]
+    fn resolve_selects_the_reachable_udfs() {
+        let p = program(
+            "\
+fn foo(i32[5] a) -> i32[5] { a }
+fn foo(i32[n] a) -> i32[n] { a }
+fn foo(i32[d:s] a) -> i32[d:s] { a }
+fn g(i32[_] x, i32[_,_] y, i32[5] z) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let (foo, g) = (family(&p, "foo"), fundef(&p, "g"));
+        let call = |pos| {
+            let a = args(g, &[pos]);
+            let callee = resolve(foo, &sigs, &a).unwrap();
+            (callee, shown(g, &type_of_call(&callee, &sigs, &a)))
+        };
+        // Q45: `foo(i32[5])` may match, `foo(i32[n])` surely does and shadows `foo(i32[d:s])`
+        // (the test plan's `foo(i32[_:_])`; `CTP` rejects `_:_` in a return type).
+        assert_eq!(call(0), (Callee::Wrapper(foo), "i32[_]".to_owned()));
+        assert_eq!(call(1), (udf(&p, "foo", 2), "i32[_,_]".to_owned()));
+        assert_eq!(call(2), (udf(&p, "foo", 0), "i32[5]".to_owned()));
+    }
+
+    #[test]
+    fn rank_mismatch_matches_no_udf() {
+        let p = program(
+            "\
+fn foo(i32[n] a) -> i32[n] { a }
+fn g(i32[_,_] y) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        assert_eq!(resolve(family(&p, "foo"), &sigs, &args(fundef(&p, "g"), &[0])), None);
+    }
+
+    #[test]
+    fn repeated_pattern_variable_needs_a_proof() {
+        let p = program(
+            "\
+fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
+fn g(i32[_] a, i32[_] b, i32[k] c, i32[5] d, i32[3] e) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let (foo, g) = (family(&p, "foo"), fundef(&p, "g"));
+        let call = |pos: &[usize]| resolve(foo, &sigs, &args(g, pos));
+        assert_eq!(call(&[0, 0]), Some(udf(&p, "foo", 0)));
+        assert_eq!(call(&[0, 1]), Some(Callee::Wrapper(foo)));
+        assert_eq!(call(&[3, 3]), Some(udf(&p, "foo", 0)));
+        assert_eq!(call(&[3, 4]), None);
+        // Q25: `n` becomes the caller's `k`.
+        let a = args(g, &[2, 2]);
+        let callee = resolve(foo, &sigs, &a).unwrap();
+        assert_eq!(callee, udf(&p, "foo", 0));
+        assert_eq!(shown(g, &type_of_call(&callee, &sigs, &a)), "i32[k]");
+    }
+
+    #[test]
+    fn repeated_variable_on_different_axes_of_one_argument_is_not_proven() {
+        let p = program(
+            "\
+fn foo(i32[n,n] a) -> i32 { 0i32 }
+fn g(i32[_,_] x) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let m = bind(&sigs.fundefs[FundefId::new(0)], &args(fundef(&p, "g"), &[0]));
+        assert!(m.can_match());
+        assert!(!m.surely_matches());
+    }
+
+    #[test]
+    fn repeated_variable_as_extent_and_rank_of_one_axis_is_not_proven() {
+        // `n` is bound as `x`'s extent and as the rank of `x`'s one axis: equal only if it is 1.
+        let p = program(
+            "\
+fn foo(i32[n] a, i32[n:s] b) -> i32 { 0i32 }
+fn g(i32[_] x) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let (foo, g) = (family(&p, "foo"), fundef(&p, "g"));
+        let a = args(g, &[0, 0]);
+        let m = bind(&sigs.fundefs[FundefId::new(0)], &a);
+        assert!(m.can_match());
+        assert!(!m.surely_matches());
+        assert_eq!(resolve(foo, &sigs, &a), Some(Callee::Wrapper(foo)));
+    }
+
+    #[test]
+    fn bind_splits_segments_once_the_rank_is_bound() {
+        let p = program(
+            "\
+fn take(usize[o] sv, i32[o:oshp,i:ishp] arr) -> i32[o:sv,i:ishp] { arr }
+fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] { arr }
+fn g(usize[2] idx, i32[5,6,7] arr, i32[_:_] any) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let g = fundef(&p, "g");
+        let take = fundef(&p, "take");
+        let var = |name| pattern_var(take, name);
+        let c = |k| Extent::Const(k);
+
+        let a = args(g, &[0, 1]);
+        let m = bind(&sigs.fundefs[FundefId::new(0)], &a);
+        assert!(m.surely_matches());
+        assert_eq!(m.binding(var("o")), Some(Binding::Extent(c(2))));
+        assert_eq!(m.rank(var("o")), Some(2));
+        assert_eq!(m.binding(var("oshp")), Some(Binding::Shape(Some(vec![c(5), c(6)]))));
+        assert_eq!(m.binding(var("i")), Some(Binding::Rank(Some(1))));
+        assert_eq!(m.binding(var("ishp")), Some(Binding::Shape(Some(vec![c(7)]))));
+        let ty = |name, i| shown(g, &type_of_call(&udf(&p, name, i), &sigs, &a));
+        assert_eq!(ty("take", 0), "i32[_,_,7]");
+        assert_eq!(ty("sel", 0), "i32[7]");
+
+        // An argument of unknown rank cannot be split.
+        let m = bind(&sigs.fundefs[FundefId::new(1)], &args(g, &[0, 2]));
+        assert!(m.can_match());
+        assert!(!m.surely_matches());
+        assert_eq!(m.shape(var("oshp")), None);
+        assert_eq!(m.rank(var("i")), None);
+    }
+
+    #[test]
+    fn rank_variable_used_as_an_extent() {
+        let p = program(
+            "\
+fn sel(usize[n] idx, usize[n:shp] arr) -> usize { @selVxA(idx, arr) }
+fn g(usize[d] iv, usize[r:s] a, usize[2] two, usize[4,5] b, usize[4,5,6] c) -> usize { 0 }",
+        );
+        let sigs = signatures(&p);
+        let (sel, g) = (fundef(&p, "sel"), fundef(&p, "g"));
+        let n = pattern_var(sel, "n");
+        let shp = pattern_var(sel, "shp");
+        let sig = &sigs.fundefs[FundefId::new(0)];
+
+        let m = bind(sig, &args(g, &[0, 1]));
+        assert_eq!(m.binding(n), Some(Binding::Extent(Extent::Var(pattern_var(g, "d")))));
+        assert_eq!(m.rank(n), None);
+        assert!(m.can_match());
+        assert!(!m.surely_matches());
+
+        let m = bind(sig, &args(g, &[2, 3]));
+        assert!(m.surely_matches());
+        let shape = Some(vec![Extent::Const(4), Extent::Const(5)]);
+        assert_eq!(m.binding(shp), Some(Binding::Shape(shape)));
+
+        assert!(!bind(sig, &args(g, &[2, 4])).can_match());
+    }
+
+    #[test]
+    fn segment_variables_of_the_caller_are_not_carried() {
+        let p = program(
+            "\
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn add(usize a, usize[d>0:shp] b) -> usize[d>0:shp] { b }
+fn add(usize[d>0:shp] a, usize b) -> usize[d>0:shp] { a }
+fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { a }
+fn g(usize[d:shp] a, usize[d:shp] b) -> usize { 0 }",
+        );
+        let sigs = signatures(&p);
+        let (add, g) = (family(&p, "add"), fundef(&p, "g"));
+        let a = args(g, &[0, 1]);
+        let callee = resolve(add, &sigs, &a).unwrap();
+        assert_eq!(callee, Callee::Wrapper(add));
+        assert_eq!(shown(g, &type_of_call(&callee, &sigs, &a)), "usize[_:_]");
+    }
+
+    #[test]
+    fn type_of_call_substitutes_tuple_results() {
+        let p = program(
+            "\
+fn pair(i32[n] a) -> (i32[n], i32) { (a, 0i32) }
+fn g(i32[k] c) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let g = fundef(&p, "g");
+        let a = args(g, &[0]);
+        let callee = resolve(family(&p, "pair"), &sigs, &a).unwrap();
+        assert_eq!(callee, udf(&p, "pair", 0));
+        assert_eq!(shown(g, &type_of_call(&callee, &sigs, &a)), "(i32[k], i32)");
+    }
+}

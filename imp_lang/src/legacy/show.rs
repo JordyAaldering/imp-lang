@@ -1,4 +1,4 @@
-use crate::{Phase, ast::*};
+use crate::legacy::{Phase, ast::*};
 
 pub fn show<'ast, Ast: Invariant + 'ast>(program: &mut Program<'ast, Ast>) -> String {
     let mut show: Show<'ast, Ast> = Show::new(program.fundef_names());

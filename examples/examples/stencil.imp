@@ -1,0 +1,34 @@
+fn mul(f64 a, f64 b) -> f64 {
+    @mulSxS(a, b)
+}
+
+fn div(f64 a, f64 b) -> f64 {
+    @divSxS(a, b)
+}
+
+fn div(f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
+    { a[iv] / b | iv < shp }
+}
+
+fn sum(f64[d:shp] arr) -> f64 {
+    fold(0f64, +, arr)
+}
+
+fn normalize(f64[d:shp] arr) -> f64[d:shp] {
+    arr / sum(arr)
+}
+
+fn iota(usize n) -> usize[n] {
+    { iv[[0]] | iv < [n] }
+}
+
+fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
+    @reshapeVxA(shp, arr)
+}
+
+fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
+    { sum({
+            w[ov] * arr[(iv + ov - n / 2) % shp]
+        | ov < [n,n] })
+    | iv < shp }
+}

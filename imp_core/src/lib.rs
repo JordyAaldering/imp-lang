@@ -1,4 +1,4 @@
-use std::{ffi::c_void, mem, slice};
+use std::{ffi::c_void, fmt, mem, slice};
 
 #[derive(Clone, Debug)]
 pub struct ImpArray<T>
@@ -30,7 +30,11 @@ where
     ///
     /// The length of the data must match the product of the shape dimensions.
     pub fn new(shp: Vec<usize>, data: Vec<T>) -> Self {
-        debug_assert_eq!(shp.iter().product::<usize>(), data.len(), "Shape and data length mismatch");
+        debug_assert_eq!(
+            shp.iter().product::<usize>(),
+            data.len(),
+            "Shape and data length mismatch"
+        );
         Self { shp, data }
     }
 
@@ -118,3 +122,22 @@ where
         Self { shp, data }
     }
 }
+
+/// An error returned by a generated Rust wrapper of an IMP function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImpError {
+    /// No UDF of the function's family accepts the shapes of the arguments.
+    NoMatchingUdf { function: &'static str },
+}
+
+impl fmt::Display for ImpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ImpError::NoMatchingUdf { function } => {
+                write!(f, "no UDF of `{function}` accepts the shapes of these arguments")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ImpError {}

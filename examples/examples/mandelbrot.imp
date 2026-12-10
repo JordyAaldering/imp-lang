@@ -1,0 +1,46 @@
+/// The real component
+fn real(f64[2] c) -> f64 {
+    @selVxA([0], c)
+}
+
+/// The imaginary component
+fn imag(f64[2] c) -> f64 {
+    @selVxA([1], c)
+}
+
+fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yres,xres,2] {
+    let dr = real(cmax) - real(cmin);
+    let di = imag(cmax) - imag(cmin);
+
+    { [y,x] -> cmin + toc((tod(x) / tod(xres)) * dr,
+                          (tod(y) / tod(yres)) * di)
+    | [y,x] < [yres,xres] }
+}
+
+/// Initial idea for loops: treat them as 'fixpoint' operations,
+/// accumulating over a fixed set of variables (the LHS).
+/// Like in the conditional 'expression', we use this to encode the SSA
+/// Phi operation into the AST/control flow.
+fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
+    let t = 0;
+    let v = c;
+    let t, v = while t < depth && norm_sq(v) <= 4f64 {
+        v = v * v + c;
+        t += 1;
+    }
+
+    (t, v)
+}
+
+fn escape_time_and_value(f64[2:shp,2] arr, usize depth) -> (usize[2:shp], f64[2:shp,2]) {
+    { escape_time_and_value(arr[iv], depth) | iv < shp }
+}
+
+fn normalize_values(usize[2:shp] ts, f64[2:shp,2] vs) -> f64[2:shp,2] {
+    { if norm_sq(vs[iv]) <= 4f64 {
+            [0f64, 0f64]
+        } else {
+            @tof64(ts[iv] + 1) - log2(log2(norm(vs[iv])))
+        }
+    | iv < shp }
+}

@@ -1,4 +1,7 @@
-//! # Optimisation cycle (`opt`)
+//! # Optimisations (`opt`)
+//!
+//! The phases `CF` (`constant_fold`) and `DCR` (`dead_code_removal`) on `IR<Typed>`.
+
 mod constant_fold;
 mod dead_code_removal;
 

@@ -1,13 +1,488 @@
-//! # Scanning-parsing (`scp`)
+//! # Scanning and parsing (`SCP`)
+//!
+//! Turns the source text into the AST. The lexer produces tokens with byte-offset spans and
+//! interns every identifier as a `Symbol`; a recursive-descent parser with operator precedence
+//! builds the `ast::Program`, giving every expression, statement, parameter and fundef a span.
+//!
+//! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
+//! **Output:** `ast::Program`, with an empty `shape_prelude` in every fundef.
+//! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
+//! every `Assign` has one name: `let a, b = e;` is expanded (Q76).
+//!
+//! ## Examples
+//!
+//! ```imp
+//! let y = a + b * c;           // add(a, mul(b, c))
+//! let x = arr[iv];             // sel(iv, arr)
+//! let s = fold(0, +, { .. });  // the bare fold function `+` is add(_, _)
+//! fn f(i32[d>0:shp] a)         // Rank::Var { name: d, min: 1 }: at least one axis
+//! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
+//! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
+//! let a: i32, b = g(x);        // let __scp1 = g(x); let a: i32 = __scp1.0; let b = __scp1.1; (Q76)
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - Binary and unary operators and selection are sugar for calls (`add`, `neg`, `sel`).
+//!   Comparisons do not chain: `a < b < c` is an error.
+//! - `d>k:shp` stores `min: k + 1` (Q68). `d>=k:shp` is an error.
+//! - `_` is a wildcard in a type pattern and a placeholder in a fold function's arguments;
+//!   elsewhere it is an ordinary name (for example an unused index variable).
+//! - `(e)` is grouping; its span covers the parentheses. `(a, b)` is a tuple, an ordinary
+//!   expression to the parser: `(x, y) + 1` and `g((x, y))` parse, and `TI` rejects them (Q76).
+//!   `-> (T)` is an error.
+//! - `t.N` with an unsuffixed integer `N` is a projection, binding as tightly as selection.
+//!   `t.0.1` is an error, because the lexer reads `0.1` as a real; `(t.0).1` is not. An index
+//!   with a leading zero (`t.01`) is an error, as in Rust.
+//! - Every assignment starts with `let` (Q74); a type annotation follows the name
+//!   (`let y: myty[_] = x;`). A result followed by `=`, `,` or `:` (`y = x;`, `a, b = g(x);`,
+//!   `y: i32 = x;`) is reported as a missing `let` at the result; before `,` the message adds
+//!   that a tuple result needs parentheses, since `{ a, b }` is likelier a missing `(`. `let` is
+//!   a keyword.
+//! - `let a, b = e;` with two or more names expands into a `let` of a fresh tuple variable
+//!   (`__scp1`, `__scp2`, ... from a `PhaseId`, one counter per parse) and one projection per name,
+//!   carrying its annotation. All its statements have the span of the whole `let`, and each
+//!   projection the span of its name. A fresh name may clash with a user's `__scp1` (Q76).
+//! - The lexer reads a whole word before deciding whether it is a keyword, so `iffy`,
+//!   `fold_sum` and `boolean` are names.
+//! - `-` in prefix position whose next token is a signed integer or real literal is part of the
+//!   constant (Q73), so `-2147483648i32` is `i32::MIN`. `x - 1i32` stays a subtraction, and
+//!   `-x` and `-(1i32)` stay `neg` calls.
+//! - `-` in prefix position whose next token is an unsigned literal (`-1u32`, and a bare `-1`,
+//!   which is `usize`) is an error (Q73). `x - 1u32` and `x - 1` stay subtractions.
+//! - An integer literal that does not fit its type, after its sign, is an error.
+//!
+//! ## Implementation
+//!
+//! `lexer.rs` scans on demand; `parser.rs` peeks one token and never backtracks. An item of a
+//! body is a statement iff it starts with `let` or `debug_print`; otherwise it is the result.
+//! After a `(`, the first expression is parsed once: a `,` makes it a tuple, a `)` a grouping;
+//! either then continues as the left operand of any operators after it. `operator.rs` holds the
+//! precedence table.
+//! Parsing stops at the first error, which is returned as one diagnostic.
+//!
+//! ## Limitations
+//!
+//! - A fold function cannot be a primitive function.
+
 mod lexer;
 mod operator;
 mod parser;
-mod span;
 
-use crate::ast::*;
+use crate::{ast::Program, diag::Diagnostic, driver::Ctx};
 
-pub fn scanparse<'ast>(src: &str, scope: &'ast Scope<'ast, ParsedAst>) -> Result<Program<'ast, ParsedAst>, String> {
-    let lexer = lexer::Lexer::new(src);
-    let mut parser = parser::Parser::new(lexer, scope);
-    parser.parse_program().map_err(|e| format!("{:?}", e))
+pub fn scanparse(src: &str, _ctx: &Ctx) -> Result<Program, Vec<Diagnostic>> {
+    parser::Parser::new(src).parse_program().map_err(|d| vec![d])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        lexer::{Lexer, Token},
+        *,
+    };
+    use crate::{
+        Phase,
+        ast::{Expr, ExprKind, Stmt},
+        common::{
+            constval::Const,
+            symbol::Symbol,
+            ty::{AxisPattern, Rank},
+        },
+        diag::render,
+        test_util::{errors, run_to},
+    };
+    use parameterized::parameterized;
+
+    fn parse(src: &str) -> Program {
+        scanparse(src, &Ctx::new("IMPtest")).unwrap()
+    }
+
+    /// Each snippet is already in `show` format, so it parses and prints back unchanged.
+    #[parameterized(src = {
+        "fn f(i32[n] v, usize[d>0:shp] a, f64[5,_,2:s,_:_] b, bool c, myty[_>2:_] u) -> i32[n] {\n    v\n}\n",
+        "fn f() -> u64 {\n    7u64\n}\n\nfn g(i64 x) -> i64 {\n    x\n}\n",
+        "fn f(i32 a) -> i32 {\n    debug_print(a);\n    let x = a;\n    x\n}\n",
+        "fn f(i32 a) -> i32 {\n    g(a, @addSxS(a, 1i32), @dimA(a))\n}\n",
+        "fn f() -> usize[7] {\n    [1, 2u32, 3i64, 4u64, 2.5f32, 1.5f64, true]\n}\n",
+        "fn f(bool c, i32 a) -> i32 {\n    if c { a } else {\n        let y = neg(a);\n        y\n    }\n}\n",
+        "fn f(usize n) -> usize[n] {\n    { 0 | _ < [n] }\n}\n",
+        "fn f(usize n) -> usize[n] {\n    {\n        let x = add(iv, 1);\n        x\n    | [1] <= iv < [n] }\n}\n",
+        "fn f(i32[n] v) -> i32 {\n    fold(0i32, add(_, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
+        "fn f(i32[n] v) -> i32 {\n    fold(0i32, g(1i32, _, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
+        "fn f(boolean b) -> boolean {\n    b\n}\n",
+        "fn f(i32 x, i32[_] y) -> (i32, i32[_]) {\n    (x, y)\n}\n",
+        "fn f(bool c, i32 x, i32 y) -> (i32, i32) {\n    if c { (x, y) } else { (y, x) }\n}\n",
+        "fn f(i32[_] x) -> i32[_] {\n    let y: i32[_] = x;\n    y\n}\n",
+        "fn f(myty x) -> myty {\n    let y: myty = x;\n    let z: myty[_] = y;\n    z\n}\n",
+        "fn f(usize n) -> usize[n] {\n    {\n        let j: usize[1] = add(iv, 1);\n        j\n    | iv < [n] }\n}\n",
+        "fn f(usize n) -> usize[n] {\n    { (iv, iv) | iv < [n] }\n}\n",
+        "fn f(i32 x) -> i32 {\n    let t = (x, [x]);\n    add(t.0, g((x, x)).1)\n}\n",
+        "fn f(i32 x) -> i32 {\n    sel(0, add((x, x), 1)).0\n}\n",
+    })]
+    fn round_trip(src: &str) {
+        assert_eq!(run_to(src, Phase::SCP).unwrap(), src);
+    }
+
+    #[parameterized(body_and_expected = {
+        ("a + b * c - d", "sub(add(a, mul(b, c)), d)"),
+        ("(a + b) * c", "mul(add(a, b), c)"),
+        ("-a[i] + !c", "add(neg(sel(i, a)), not(c))"),
+        ("a[i][j]", "sel(j, sel(i, a))"),
+        ("a == b + c", "eq(a, add(b, c))"),
+        ("fold(0, +, { a | iv < n })", "fold(0, add(_, _), { a | iv < n })"),
+    })]
+    fn operators_are_calls(body_and_expected: (&str, &str)) {
+        let (body, expected) = body_and_expected;
+        let text = run_to(&format!("fn f() -> i32 {{ {body} }}"), Phase::SCP).unwrap();
+        assert_eq!(text, format!("fn f() -> i32 {{\n    {expected}\n}}\n"));
+    }
+
+    #[test]
+    fn rank_bound_is_minimum_axis_count() {
+        let program = parse("fn f(i32[d>2:shp] a, i32[_>0:_] b) -> i32 { 1i32 }");
+        let params = &program.fundefs[0].params;
+        let rank = |i: usize| match &params[i].ty.shape.0[..] {
+            [AxisPattern::Segment { rank, .. }] => rank.clone(),
+            other => panic!("expected one segment, got {other:?}"),
+        };
+        assert!(matches!(rank(0), Rank::Var { name: Some(d), min: 3 } if d.as_str() == "d"));
+        assert!(matches!(rank(1), Rank::Var { name: None, min: 1 }));
+        assert_eq!(params[0].ty.to_string(), "i32[d>2:shp]");
+        assert_eq!(params[1].ty.to_string(), "i32[_>0:_]");
+    }
+
+    #[test]
+    fn expression_spans_cover_the_source() {
+        let src = "fn f(i32 a) -> i32 { g(a) + 1i32 }";
+        let program = parse(src);
+        let fundef = &program.fundefs[0];
+        let ret = &fundef.body.ret;
+        assert_eq!(&src[ret.span.range()], "g(a) + 1i32");
+        let ExprKind::Call { args, .. } = &ret.kind else {
+            panic!("expected a call")
+        };
+        assert_eq!(&src[args[0].span.range()], "g(a)");
+        assert_eq!(&src[fundef.params[0].span.range()], "i32 a");
+        assert_eq!(&src[fundef.span.range()], src);
+    }
+
+    /// A parenthesised operand's span includes its `(`, so the operator's span starts there.
+    #[parameterized(body = { "(a + b) * c", "(x)[0]", "(a)" })]
+    fn grouped_spans_start_at_the_paren(body: &str) {
+        let src = format!("fn f() -> i32 {{ {body} }}");
+        let ret = &parse(&src).fundefs[0].body.ret;
+        assert_eq!(&src[ret.span.range()], body);
+    }
+
+    /// `(x)` is grouping, not a one-element tuple.
+    #[test]
+    fn one_element_parens_are_grouping() {
+        let ret = &parse("fn f(i32 x) -> i32 { (x) }").fundefs[0].body.ret;
+        assert!(matches!(ret.kind, ExprKind::Var(x) if x.as_str() == "x"), "{ret:?}");
+    }
+
+    /// A tuple is an ordinary expression: as a result, as an operand, and nested in a call.
+    #[parameterized(body_and_expected = {
+        ("(x, y)", "(x, y)"),
+        ("(x, y) + 1", "add((x, y), 1)"),
+        ("1 + (x, y)", "add(1, (x, y))"),
+        ("(x, y)[0]", "sel(0, (x, y))"),
+        ("g((x, y), h((x, (y, z))))", "g((x, y), h((x, (y, z))))"),
+    })]
+    fn tuples_are_expressions(body_and_expected: (&str, &str)) {
+        let (body, expected) = body_and_expected;
+        let text = run_to(&format!("fn f() -> i32 {{ {body} }}"), Phase::SCP).unwrap();
+        assert_eq!(text, format!("fn f() -> i32 {{\n    {expected}\n}}\n"));
+    }
+
+    #[test]
+    fn tuple_span_covers_the_parentheses() {
+        let src = "fn f() -> i32 { g((x, y)) }";
+        let ret = &parse(src).fundefs[0].body.ret;
+        let args = call_args(ret, "g");
+        assert!(matches!(&args[0].kind, ExprKind::Tuple(elems) if elems.len() == 2));
+        assert_eq!(&src[args[0].span.range()], "(x, y)");
+    }
+
+    #[test]
+    fn ret_span_covers_the_return_type() {
+        let src = "fn f(i32 x) -> (i32, i32[_]) { (x, [x]) } fn g() -> i32[5] { [1i32] }";
+        let program = parse(src);
+        assert_eq!(&src[program.fundefs[0].ret_span.range()], "(i32, i32[_])");
+        assert_eq!(&src[program.fundefs[1].ret_span.range()], "i32[5]");
+    }
+
+    /// `t.0` and `f(x).1` are projections spanning their operand and index; `-t.0` negates the
+    /// projection, and `a[i].0` projects the selection.
+    #[parameterized(body_and_expected = {
+        ("t.0", "t.0"),
+        ("f(x).1", "f(x).1"),
+        ("-t.0", "neg(t.0)"),
+        ("a[i].0", "sel(i, a).0"),
+        ("(t.0).1", "(t.0).1"),
+        ("(x, y).1", "(x, y).1"),
+        ("t.10", "t.10"),
+    })]
+    fn projections(body_and_expected: (&str, &str)) {
+        let (body, expected) = body_and_expected;
+        let src = format!("fn f() -> i32 {{ {body} }}");
+        let text = run_to(&src, Phase::SCP).unwrap();
+        assert_eq!(text, format!("fn f() -> i32 {{\n    {expected}\n}}\n"));
+        assert_eq!(&src[parse(&src).fundefs[0].body.ret.span.range()], body);
+    }
+
+    /// `let a, b = e;` expands into a fresh tuple variable and one projection per name, with
+    /// each annotation on its projection; the fresh names count up within one parse.
+    #[test]
+    fn let_with_several_names_expands() {
+        let src = "fn f(i32 x) -> i32 {\n    let a, b = f(x);\n    let c: i32, d: i32[_] = f(x);\n    a\n}\n";
+        let expected = "\
+fn f(i32 x) -> i32 {
+    let __scp1 = f(x);
+    let a = __scp1.0;
+    let b = __scp1.1;
+    let __scp2 = f(x);
+    let c: i32 = __scp2.0;
+    let d: i32[_] = __scp2.1;
+    a
+}
+";
+        let text = run_to(src, Phase::SCP).unwrap();
+        assert_eq!(text, expected);
+        assert_eq!(run_to(&text, Phase::SCP).unwrap(), expected);
+    }
+
+    /// Every statement of an expansion has the span of the whole `let`; a projection that of
+    /// its name.
+    #[test]
+    fn let_expansion_spans() {
+        let src = "fn f(i32 x) -> i32 { let a, bb: i32 = f(x); a }";
+        let stmts = &parse(src).fundefs[0].body.stmts;
+        assert_eq!(stmts.len(), 3);
+        for (stmt, name) in stmts.iter().zip(["f(x)", "a", "bb"]) {
+            let Stmt::Assign(assign) = stmt else {
+                panic!("expected an assignment, got {stmt:?}")
+            };
+            assert_eq!(&src[assign.span.range()], "let a, bb: i32 = f(x);");
+            assert_eq!(&src[assign.rhs.span.range()], name);
+        }
+    }
+
+    #[parameterized(src_and_expected = {
+        ("iffy", Token::Identifier(Symbol::intern("iffy"))),
+        ("fnord", Token::Identifier(Symbol::intern("fnord"))),
+        ("fold_sum", Token::Identifier(Symbol::intern("fold_sum"))),
+        ("boolean", Token::Identifier(Symbol::intern("boolean"))),
+        ("letter", Token::Identifier(Symbol::intern("letter"))),
+        ("if", Token::If),
+        ("let", Token::Let),
+        ("fold", Token::Fold),
+        ("bool", Token::BoolType),
+    })]
+    fn keywords_are_whole_words(src_and_expected: (&str, Token)) {
+        let (src, expected) = src_and_expected;
+        let tokens: Vec<_> = Lexer::new(src).map(|(token, _)| token).collect();
+        assert_eq!(tokens, [expected]);
+    }
+
+    #[test]
+    fn integer_overflow_is_a_diagnostic() {
+        let src = "fn f() -> i32 { 99999999999i32 }";
+        let diags = run_to(src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].message,
+            "integer literal `99999999999i32` does not fit its type"
+        );
+        assert_eq!(&src[diags[0].span.range()], "99999999999i32");
+    }
+
+    /// The result expression of `fn f(i32 x) -> i32 { body }`.
+    fn parse_body(body: &str) -> Expr {
+        let mut program = parse(&format!("fn f(i32 x) -> i32 {{ {body} }}"));
+        *program.fundefs.remove(0).body.ret
+    }
+
+    #[parameterized(body_and_expected = {
+        ("-5i32", Const::I32(-5)),
+        ("-2147483648i32", Const::I32(i32::MIN)),
+        ("-9223372036854775808i64", Const::I64(i64::MIN)),
+        ("-2.5", Const::F32(-2.5)),
+        ("-2.5f64", Const::F64(-2.5)),
+    })]
+    fn negative_literals_are_constants(body_and_expected: (&str, Const)) {
+        let (body, expected) = body_and_expected;
+        let ret = parse_body(body);
+        assert!(matches!(&ret.kind, ExprKind::Const(c) if *c == expected), "{ret:?}");
+        assert_eq!(ret.span.range().len(), body.len());
+    }
+
+    /// A call to `name` and its arguments.
+    fn call_args<'a>(e: &'a Expr, name: &str) -> &'a [Expr] {
+        match &e.kind {
+            ExprKind::Call { name: n, args } if n.as_str() == name => args,
+            other => panic!("expected a call to {name}, got {other:?}"),
+        }
+    }
+
+    #[parameterized(body_and_rhs = { ("x - 1i32", 1), ("x - -1i32", -1) })]
+    fn binary_minus_is_subtraction(body_and_rhs: (&str, i32)) {
+        let (body, rhs) = body_and_rhs;
+        let ret = parse_body(body);
+        let args = call_args(&ret, "sub");
+        assert!(matches!(args[0].kind, ExprKind::Var(x) if x.as_str() == "x"));
+        assert!(matches!(args[1].kind, ExprKind::Const(Const::I32(v)) if v == rhs));
+    }
+
+    #[parameterized(body = { "-x", "-(1i32)" })]
+    fn other_prefix_minus_is_negation(body: &str) {
+        let ret = parse_body(body);
+        assert_eq!(call_args(&ret, "neg").len(), 1);
+    }
+
+    #[parameterized(body = { "-1u32", "-1", "- 1usize", "-7u64" })]
+    fn negated_unsigned_literal_is_a_diagnostic(body: &str) {
+        let src = format!("fn f() -> u32 {{ {body} }}");
+        let diags = run_to(&src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].message,
+            format!("an unsigned literal cannot be negative: `{body}`")
+        );
+        assert_eq!(&src[diags[0].span.range()], body);
+    }
+
+    #[parameterized(body_and_rhs = { ("x - 1u32", Const::U32(1)), ("x - 1", Const::Usize(1)) })]
+    fn binary_minus_unsigned_is_subtraction(body_and_rhs: (&str, Const)) {
+        let (body, rhs) = body_and_rhs;
+        let ret = parse_body(body);
+        let args = call_args(&ret, "sub");
+        assert!(matches!(args[0].kind, ExprKind::Var(x) if x.as_str() == "x"));
+        assert!(matches!(&args[1].kind, ExprKind::Const(c) if *c == rhs));
+    }
+
+    #[parameterized(body = { "2147483648i32", "-2147483649i32", "9223372036854775808i64" })]
+    fn signed_literal_out_of_range_is_a_diagnostic(body: &str) {
+        let src = format!("fn f() -> i32 {{ {body} }}");
+        let diags = run_to(&src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].message,
+            format!("integer literal `{body}` does not fit its type")
+        );
+        assert_eq!(&src[diags[0].span.range()], body);
+    }
+
+    #[parameterized(src_and_message = {
+        ("fn f(i32[d>=0:shp] a) -> i32 { a }", "a rank bound is written `d>k` (at least k+1 axes); `>=` is not allowed"),
+        ("fn f() -> i32 { a < b < c }", "comparison operators do not chain; add parentheses"),
+        ("fn f() -> i32 { @foo(a) }", "unknown primitive `@foo` with 1 argument(s)"),
+        ("fn f() -> i32 { @addSxS(a) }", "unknown primitive `@addSxS` with 1 argument(s)"),
+        ("fn f() -> i32 { fold(0, add, a) }", "the selection of a fold must be a tensor comprehension"),
+        ("fn f() -> i32 { { a | [0] < n } }", "expected an index variable before `<`"),
+        ("fn f() -> i32 { a", "unexpected end of input"),
+        ("x = 1;", "expected a function definition, found Identifier(\"x\")"),
+        ("fn f() -> (i32) { a }", "a tuple type has at least two elements"),
+        ("fn f() -> i32 { t.0.1 }", "expected a tuple index, found RealValue(0.1)"),
+        ("fn f() -> i32 { t.0u32 }", "expected a tuple index, found U32Value(0)"),
+        ("fn f() -> i32 { t.x }", "expected a tuple index, found Identifier(\"x\")"),
+        ("fn f() -> i32 { let a: i32[>] = x; a }", "expected an axis pattern, found Gt"),
+        ("fn f() -> i32 { let i32 a = x; a }", "expected an identifier, found I32Type"),
+        ("fn f() -> i32 { let let = x; x }", "expected an identifier, found Let"),
+    })]
+    fn syntax_errors(src_and_message: (&str, &str)) {
+        let (src, message) = src_and_message;
+        assert_eq!(errors(src, Phase::SCP), [message]);
+    }
+
+    /// An assignment without `let` is reported at its left-hand side. Before `,` the message
+    /// also hints at a tuple result without parentheses.
+    #[parameterized(body_and_lhs = {
+        ("y = x; y", "y"),
+        ("let a = x; b = a; b", "b"),
+        ("y: i32 = x; y", "y"),
+    })]
+    fn missing_let_is_a_diagnostic(body_and_lhs: (&str, &str)) {
+        let (body, lhs) = body_and_lhs;
+        let src = format!("fn f(i32 x) -> i32 {{ {body} }}");
+        let diags = run_to(&src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].message, "an assignment starts with `let`");
+        assert_eq!(&src[diags[0].span.range()], lhs);
+    }
+
+    /// A result followed by `,` may be a tuple result without parentheses (`{ a, b }`) or an
+    /// assignment without `let`; the message names both.
+    #[parameterized(body_and_lhs = {
+        ("a, b", "a"),
+        ("a, b = g(x); a", "a"),
+    })]
+    fn result_before_comma_hints_at_tuple(body_and_lhs: (&str, &str)) {
+        let (body, lhs) = body_and_lhs;
+        let src = format!("fn f(i32 x) -> i32 {{ {body} }}");
+        let diags = run_to(&src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].message,
+            "an assignment starts with `let`; a tuple result needs parentheses, `(a, b)`"
+        );
+        assert_eq!(&src[diags[0].span.range()], lhs);
+    }
+
+    /// A tuple index with a leading zero is an error at the index, as in Rust.
+    #[parameterized(body_and_index = {
+        ("t.01", "01"),
+        ("t.00", "00"),
+    })]
+    fn tuple_index_with_leading_zero_is_a_diagnostic(body_and_index: (&str, &str)) {
+        let (body, index) = body_and_index;
+        let src = format!("fn f() -> i32 {{ {body} }}");
+        let diags = run_to(&src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(
+            diags[0].message,
+            format!("a tuple index has no leading zeros: `{index}`")
+        );
+        assert_eq!(&src[diags[0].span.range()], index);
+    }
+
+    /// A result starting with `(` is parsed once, so deep nesting of grouped conditionals
+    /// (exponential when the S7 parser re-parsed each group) stays fast.
+    #[test]
+    fn nested_parentheses_parse_in_one_pass() {
+        let depth = 30;
+        let mut body = "c".to_string();
+        for _ in 0..depth {
+            body = format!("(if c {{ ({body}) }} else {{ c }})");
+        }
+        let src = format!("fn f(bool c) -> bool {{ {body} }}");
+        let start = std::time::Instant::now();
+        parse(&src);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn syntax_error_renders_with_span() {
+        let src = "fn f() -> i32 {\n    let x = ;\n    x\n}\n";
+        let diags = run_to(src, Phase::SCP).unwrap_err();
+        let out = render(&diags, "t.imp", src);
+        assert!(out.contains("error: expected an expression, found Semicolon"), "{out}");
+        assert!(out.contains("t.imp:2:13"), "{out}");
+    }
+
+    /// The example and the stdlib parse, and printing is a fixpoint: printing the parse of the
+    /// printed program gives the same text.
+    #[parameterized(src = {
+        include_str!("../../example/src/simple.imp"),
+        include_str!("../../stdlib/src/stdlib.imp"),
+    })]
+    fn imp_files_parse(src: &str) {
+        let text = run_to(src, Phase::SCP).unwrap();
+        assert_eq!(run_to(&text, Phase::SCP).unwrap(), text);
+    }
 }

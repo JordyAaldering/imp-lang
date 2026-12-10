@@ -1,0 +1,222 @@
+//! Primitive functions, generic over the operand: `Prf<Box<ast::Expr>>` in the AST,
+//! `Prf<VarId>` in the IR.
+
+/// Primitive function call
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Prf<Op> {
+    /// @dimA
+    ///
+    /// Rank (dimension count) of an array.
+    DimA(Op),
+    /// @shapeA
+    ///
+    /// Shape vector of an array.
+    ShapeA(Op),
+    /// @selVxA
+    ///
+    /// Selection of a vector in an array, where the
+    /// length of the vector must match the array's rank.
+    /// I.e., the result is a scalar.
+    ///
+    /// `A[V]`
+    SelVxA(Op, Op),
+    // /// @reshapeVxA
+    // ///
+    // /// Changes the shape of an array to a new shape, given as a vector.
+    // /// Only changes the internal shape representation, does not move any data.
+    // /// The number of elements must remain the same ($prod(shape) == prod(shape(arr))$).
+    // ReshapeVxA(Op, Op),
+    /// @addSxS
+    ///
+    /// `S + S`
+    AddSxS(Op, Op),
+    /// @subSxS
+    ///
+    /// `S - S`
+    SubSxS(Op, Op),
+    /// @mulSxS
+    ///
+    /// `S * S`
+    MulSxS(Op, Op),
+    /// @divSxS
+    ///
+    /// `S / S`
+    DivSxS(Op, Op),
+    /// @ltSxS
+    ///
+    /// `S < S`
+    LtSxS(Op, Op),
+    /// @leSxS
+    ///
+    /// `S <= S`
+    LeSxS(Op, Op),
+    /// @gtSxS
+    ///
+    /// `S > S`
+    GtSxS(Op, Op),
+    /// @geSxS
+    ///
+    /// `S >= S`
+    GeSxS(Op, Op),
+    /// @eqSxS
+    ///
+    /// `S == S`
+    EqSxS(Op, Op),
+    /// @neSxS
+    ///
+    /// `S != S`
+    NeSxS(Op, Op),
+    /// @negS
+    ///
+    /// Unary negation
+    ///
+    /// `-S`
+    NegS(Op),
+    /// @notS
+    ///
+    /// Logical negation
+    ///
+    /// `!S`
+    NotS(Op),
+}
+
+impl<Op> Prf<Op> {
+    pub fn nameof(&self) -> &'static str {
+        use Prf::*;
+        match self {
+            DimA(_) => "@dimA",
+            ShapeA(_) => "@shapeA",
+            SelVxA(_, _) => "@selVxA",
+            AddSxS(_, _) => "@addSxS",
+            SubSxS(_, _) => "@subSxS",
+            MulSxS(_, _) => "@mulSxS",
+            DivSxS(_, _) => "@divSxS",
+            LtSxS(_, _) => "@ltSxS",
+            LeSxS(_, _) => "@leSxS",
+            GtSxS(_, _) => "@gtSxS",
+            GeSxS(_, _) => "@geSxS",
+            EqSxS(_, _) => "@eqSxS",
+            NeSxS(_, _) => "@neSxS",
+            NegS(_) => "@negS",
+            NotS(_) => "@notS",
+        }
+    }
+
+    /// The same primitive with every operand converted by `f`, in operand order.
+    pub fn map<M>(self, mut f: impl FnMut(Op) -> M) -> Prf<M> {
+        match self.try_map(|op| Ok::<M, std::convert::Infallible>(f(op))) {
+            Ok(prf) => prf,
+            Err(never) => match never {},
+        }
+    }
+
+    /// The same primitive with every operand converted by `f`, in operand order, stopping at
+    /// the first error.
+    pub fn try_map<M, E>(self, mut f: impl FnMut(Op) -> Result<M, E>) -> Result<Prf<M>, E> {
+        use Prf::*;
+        Ok(match self {
+            DimA(a) => DimA(f(a)?),
+            ShapeA(a) => ShapeA(f(a)?),
+            SelVxA(a, b) => SelVxA(f(a)?, f(b)?),
+            AddSxS(a, b) => AddSxS(f(a)?, f(b)?),
+            SubSxS(a, b) => SubSxS(f(a)?, f(b)?),
+            MulSxS(a, b) => MulSxS(f(a)?, f(b)?),
+            DivSxS(a, b) => DivSxS(f(a)?, f(b)?),
+            LtSxS(a, b) => LtSxS(f(a)?, f(b)?),
+            LeSxS(a, b) => LeSxS(f(a)?, f(b)?),
+            GtSxS(a, b) => GtSxS(f(a)?, f(b)?),
+            GeSxS(a, b) => GeSxS(f(a)?, f(b)?),
+            EqSxS(a, b) => EqSxS(f(a)?, f(b)?),
+            NeSxS(a, b) => NeSxS(f(a)?, f(b)?),
+            NegS(a) => NegS(f(a)?),
+            NotS(a) => NotS(f(a)?),
+        })
+    }
+
+    /// The operands, in order.
+    pub fn operands(&self) -> impl Iterator<Item = &Op> {
+        let (a, b) = self.split();
+        std::iter::once(a).chain(b)
+    }
+
+    /// The operands, in order, mutably.
+    pub fn operands_mut(&mut self) -> impl Iterator<Item = &mut Op> {
+        use Prf::*;
+        let (a, b) = match self {
+            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
+            SelVxA(a, b)
+            | AddSxS(a, b)
+            | SubSxS(a, b)
+            | MulSxS(a, b)
+            | DivSxS(a, b)
+            | LtSxS(a, b)
+            | LeSxS(a, b)
+            | GtSxS(a, b)
+            | GeSxS(a, b)
+            | EqSxS(a, b)
+            | NeSxS(a, b) => (a, Some(b)),
+        };
+        std::iter::once(a).chain(b)
+    }
+
+    /// The first operand, and the second one for binary primitives.
+    fn split(&self) -> (&Op, Option<&Op>) {
+        use Prf::*;
+        match self {
+            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
+            SelVxA(a, b)
+            | AddSxS(a, b)
+            | SubSxS(a, b)
+            | MulSxS(a, b)
+            | DivSxS(a, b)
+            | LtSxS(a, b)
+            | LeSxS(a, b)
+            | GtSxS(a, b)
+            | GeSxS(a, b)
+            | EqSxS(a, b)
+            | NeSxS(a, b) => (a, Some(b)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_keeps_the_variant_and_operand_order() {
+        let mut seen = Vec::new();
+        let prf = Prf::SubSxS(1, 2).map(|x| {
+            seen.push(x);
+            x * 10
+        });
+        assert_eq!(prf, Prf::SubSxS(10, 20));
+        assert_eq!(seen, [1, 2]);
+        assert_eq!(Prf::NegS(3).map(|x| x.to_string()), Prf::NegS("3".to_string()));
+    }
+
+    #[test]
+    fn try_map_stops_at_the_first_error() {
+        let mut calls = 0;
+        let result = Prf::AddSxS(1, 2).try_map(|x| {
+            calls += 1;
+            if x == 1 { Err("bad") } else { Ok(x) }
+        });
+        assert_eq!(result, Err("bad"));
+        assert_eq!(calls, 1);
+        assert_eq!(Prf::DimA(4).try_map(Ok::<_, ()>), Ok(Prf::DimA(4)));
+    }
+
+    #[test]
+    fn operands_in_order() {
+        assert_eq!(Prf::SelVxA(1, 2).operands().collect::<Vec<_>>(), [&1, &2]);
+        assert_eq!(Prf::NotS(7).operands().collect::<Vec<_>>(), [&7]);
+
+        let mut prf = Prf::LtSxS(1, 2);
+        for op in prf.operands_mut() {
+            *op += 1;
+        }
+        assert_eq!(prf, Prf::LtSxS(2, 3));
+        assert_eq!(prf.nameof(), "@ltSxS");
+    }
+}

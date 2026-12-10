@@ -1,0 +1,31 @@
+This will be filled with a bunch of nice examples.
+Just a rough idea right now, none of the code will compile.
+The syntax is even wrong in some cases.
+
+# Examples
+
+- `Matmul` a canonical matrix multiplication example; can't do without one :D.
+- `Mandelbrot` generates a Mandelbrot set with _imp_ and visualizes the output through Rust.
+- `Stencil` a simple nine-point stencil computation. Reads an image through Rust, applies the stencil with _imp_, and outputs the result through Rust.
+
+Others to add:
+
+- `N-body` simulation of gravitational forces.
+- `Blocked matmul` a blocked matrix multiplication, based on the SaC implementation by Thomas Koopman.
+- `Game of Life`; obviously!
+
+The following have implementations in SaC in the IntegrationTests project (`sac-inttest-copy`):
+- fft.sac
+- flash.sac
+- fmg.sac
+- mandelbrot.sac
+- matmul.sac
+- nbody.sac
+- quickhull.sac
+- stencil.sac
+
+I've been working on a synthesizer. I think there might be some stuff in there that could work well in _imp_.
+
+Any other cool things we might want???
+- Some sort of simulation might be cool
+- In Green Software some students worked on a Cell Simulation, that might be a good fit.
