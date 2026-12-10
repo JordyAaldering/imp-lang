@@ -393,7 +393,10 @@ fn g() -> usize[5] {
 }";
         let diags = run_to(src, Phase::TI).unwrap_err();
         assert_eq!(diags.len(), 1, "{diags:?}");
-        assert_eq!(diags[0].message, "no matching instance of `add` for (usize[4], usize[5])");
+        assert_eq!(
+            diags[0].message,
+            "no matching instance of `add` for (usize[4], usize[5])"
+        );
         assert_eq!(&src[diags[0].span.range()], "four + five");
     }
 
