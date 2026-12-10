@@ -12,7 +12,7 @@ mod tests {
         val = { -37, 0, 42 },
     )]
     fn test_genarray_i32(shp: Vec<usize>, val: i32) {
-        let imp_shp = ImpArray::vector(shp.len(), shp.clone());
+        let imp_shp = ImpArray::vector(shp.clone());
         let arr = genarray_usize_i32(imp_shp, val).unwrap();
         assert_eq!(arr.shape(), shp);
         assert_eq!(arr.data(), vec![val; arr.len()]);
@@ -23,7 +23,7 @@ mod tests {
         val = { 37, 0, 42 },
     )]
     fn test_genarray_usize(shp: Vec<usize>, val: usize) {
-        let imp_shp = ImpArray::vector(shp.len(), shp.clone());
+        let imp_shp = ImpArray::vector(shp.clone());
         let arr = genarray_usize_usize(imp_shp, val).unwrap();
         assert_eq!(arr.shape(), shp);
         assert_eq!(arr.data(), vec![val; arr.len()]);

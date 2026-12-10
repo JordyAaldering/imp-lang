@@ -7,6 +7,9 @@ fn mul(f64[n] a, f64[n] b) -> f64[n] {
 }
 
 fn sum(f64[d:shp] arr) -> f64 {
+    // TODO: the 3rd argument should not need to be a tensor comprehension,
+    // we should be able to just give arr I think
+    /// (We can derive the iteration space from the default value)
     fold(0f64, +, arr)
 }
 

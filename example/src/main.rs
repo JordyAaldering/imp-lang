@@ -11,7 +11,7 @@ fn main() {
     let cat = cat(iota(3).unwrap(), iota(4).unwrap()).unwrap();
     println!("cat = {:?}", cat.data());
 
-    let fold_input = ImpArray::vector(4, vec![1i32, 2, 3, 4]);
+    let fold_input = ImpArray::vector(vec![1i32, 2, 3, 4]);
     let fold_sum = sum(fold_input).unwrap();
     assert_eq!(fold_sum, 10);
     println!("sum = {}", fold_sum);
