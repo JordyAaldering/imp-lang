@@ -1,0 +1,36 @@
+fn mul(f64 a, f64 b) -> f64 {
+    @mulSxS(a, b)
+}
+
+fn mul(f64[n] a, f64[n] b) -> f64[n] {
+    { a[iv] * b[iv] | iv < shp }
+}
+
+fn sum(f64[d:shp] arr) -> f64 {
+    fold(0f64, +, arr)
+}
+
+fn iota(usize n) -> usize[n] {
+    { iv[[0]] | iv < [n] }
+}
+
+fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
+    @reshapeVxA(shp, arr)
+}
+
+fn reverse(usize[n] shp) -> usize[n] {
+    { let i = @selVxA([0], iv);
+      let idx = @subSxS(@subSxS(n, 1), i);
+      @selVxA([idx], shp)
+    | iv < [n] }
+}
+
+fn transpose(f64[d:shp] arr) -> f64[d:shp_t] {
+    let shp_t = reverse(shp);
+    { @selVxA(reverse(iv), arr) | iv < shp_t }
+}
+
+fn matmul(f64[p,q] a, f64[q,r] b) -> f64[p,r] {
+    let bt = transpose(b);
+    { [i,j] -> sum(a[[i]] * bt[[j]]) | [i,j] < [p,r] }
+}

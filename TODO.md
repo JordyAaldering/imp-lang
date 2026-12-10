@@ -47,9 +47,13 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       `SSA`, `DR`, `CGC` and `CGRS` iterate.
 - [ ] Errors: a mix of panics, `String`s and enums, and no source spans after parsing.
 - [ ] Generated C never frees memory.
-- [ ] `CGC` emits one loop per axis of a comprehension's index vector *type* (its rank, so
-      always one), as legacy did: only the first axis of a multi-dimensional bound is iterated.
-      Needs the bound's length (static or a runtime loop over its elements; ast-refactor S19).
+- [ ] `CGC` emits unused shape-prelude variables (`shp_2`, `d_1`, `n_5`, ...), so building
+      `example`/`stdlib` gives dozens of gcc `-Wunused-variable` warnings. Either `CGC` skips
+      unread prelude variables or `DCR` drops unused prelude statements (ast-refactor F33
+      check, finding 1).
+- [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
+      `Type` in `ir/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
+      the cfg'd tests (ast-refactor F33 check, finding 2).
 - [ ] `SCP` overflow edge cases (deferred, ast-refactor Q72): a rank bound `d>k` with
       `k = usize::MAX` panics on `k + 1`; an overflowing literal outside an expression (for
       example an extent) shows the token's Debug name instead of "does not fit its type".
@@ -81,13 +85,24 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] `CGC`'s `wrapper_prototype` still writes `()` for a family without parameters, unlike the
       `(void)` UDF prototypes. Probably unreachable; reuse the `void` rule or add a comment
       (ast-refactor F31 check, finding 4).
+- [ ] `CGRS` does not check generated Rust function names for clashes (`foo_i32` from
+      overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98
+      solved for C names (ast-refactor S20, listed under Limitations in `codegen_ffi.rs`).
+- [ ] `CGRS`: `test_reads`/`len_reads`/`axis_reads`/`measure_reads` repeat by hand which
+      arguments `test`/`len`/`pos`/`num` read. If a new `Test` variant updates only one side, the
+      host gets "cannot find value `shpN`". Merge them into one function that renders the
+      condition and records what it reads (ast-refactor F32 check, finding 1).
+- [ ] `CGRS`: a position that is a scalar in every UDF still gets `let shp0: &[usize] = &[];`
+      and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
 
 ## Infrastructure
 
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
 - [ ] AST and traversal refactor: doc/design/ast-refactor.md.
-- [ ] `example/` does not build (dispatch wrappers).
+- [ ] `example/src/main.rs`: the `sumlast` call is disabled until the `ATP` segment-binding item
+      above is fixed; re-enable it then. It aborts with "runtime overload dispatch failed: add",
+      because `sel` binds `ishp` to the whole shape and so returns the wrong extent.
 - [ ] Release-mode tests do not compile: `legacy/cg/rename_fundefs.rs` reads the debug-only
       field `used_names` inside `debug_assert!`. Goes away with `legacy/` (ast-refactor S21).
 - [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's

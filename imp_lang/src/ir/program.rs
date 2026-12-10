@@ -54,6 +54,7 @@ pub struct Fundef<I: Inv> {
 pub struct Param {
     pub var: VarId,
     pub ty: Type<VarId>,
+    #[allow(dead_code)] // for diagnostics about a parameter; none needs it yet
     pub span: Span,
 }
 

@@ -2,7 +2,7 @@ include!(concat!(env!("OUT_DIR"), "/IMPmandelbrot.rs"));
 
 use imp_core::*;
 
-fn mandelbrot() {
+fn main() {
     let xres = 1280;
     let yres = 720;
     let arr = gen_complex_array(xres, yres, [-2.2, 1.0], [0.8, -1.0]);

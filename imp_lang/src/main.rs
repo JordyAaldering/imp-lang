@@ -21,15 +21,11 @@ pub struct Options {
     #[arg(short('o'), long("out"))]
     pub outdir: Option<PathBuf>,
 
-    /// Use the new pipeline (temporary, until it replaces the old one).
-    #[arg(long("next"))]
-    pub next: bool,
-
-    /// Keep `debug_print` statements in the generated code (new pipeline only).
+    /// Keep `debug_print` statements in the generated code.
     #[arg(long("debug-print"))]
     pub debug_print: bool,
 
-    /// Validate the program after every phase, also in a release build (new pipeline only).
+    /// Validate the program after every phase, also in a release build.
     #[arg(long("validate"))]
     pub validate: bool,
 
@@ -53,18 +49,10 @@ fn main() -> ExitCode {
 
     log::debug!("Hello, world");
 
-    if options.next {
-        return compile_next(&options);
-    }
-
-    let cpath = imp_lang::compile(options.b, &options.infile, options.outdir.as_ref());
-    if let Some(cpath) = cpath {
-        println!("Output written to: {}", cpath.display());
-    }
-    ExitCode::SUCCESS
+    compile(&options)
 }
 
-fn compile_next(options: &Options) -> ExitCode {
+fn compile(options: &Options) -> ExitCode {
     let file_name = options.infile.display().to_string();
     let src = match fs::read_to_string(&options.infile) {
         Ok(src) => src,
@@ -79,7 +67,7 @@ fn compile_next(options: &Options) -> ExitCode {
     ctx.validate = options.validate;
     let mut d = Driver::new(ctx, options.b);
 
-    match imp_lang::compile_next(&mut d, &src) {
+    match imp_lang::compile(&mut d, &src) {
         Ok(out) => {
             if let Some(dir) = &options.outdir {
                 if let Err(e) = imp_lang::driver::write_output(&out, dir, &d.ctx.module_name) {

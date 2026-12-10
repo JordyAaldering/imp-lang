@@ -33,7 +33,6 @@ macro_rules! newtype_index {
         }
     };
 }
-pub(crate) use newtype_index;
 
 newtype_index! {
     /// A function definition in `ir::Program::fundefs`.
@@ -112,10 +111,6 @@ impl<I: Idx, T> IndexVec<I, T> {
 
     pub fn len(&self) -> usize {
         self.raw.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.raw.is_empty()
     }
 
     pub fn iter(&self) -> std::slice::Iter<'_, T> {

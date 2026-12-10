@@ -17,7 +17,6 @@ use crate::common::{
 
 /// One fundef, split into what a phase reads and what it may change.
 pub struct FundefMut<'a, I: Inv> {
-    pub id: FundefId,
     pub name: Symbol,
     pub params: &'a [Param],
     pub ret: &'a ValueType,
@@ -38,7 +37,6 @@ pub fn each_fundef_mut<I: Inv, R>(
         let id = FundefId::new(i);
         let fundef = &mut p.fundefs[id];
         results.push(f(FundefMut {
-            id,
             name: fundef.name,
             params: &fundef.params,
             ret: &fundef.ret,
