@@ -31,6 +31,7 @@ pub(super) enum Bop {
     Sub,
     Mul,
     Div,
+    Mod,
     Lt,
     Le,
     Gt,
@@ -52,6 +53,7 @@ impl Bop {
             Bop::Sub => "sub",
             Bop::Mul => "mul",
             Bop::Div => "div",
+            Bop::Mod => "mod",
             Bop::Lt => "lt",
             Bop::Le => "le",
             Bop::Gt => "gt",
@@ -80,6 +82,7 @@ impl TryInto<Bop> for &Token {
             Token::Sub => Ok(Bop::Sub),
             Token::Mul => Ok(Bop::Mul),
             Token::Div => Ok(Bop::Div),
+            Token::Mod => Ok(Bop::Mod),
             Token::Lt => Ok(Bop::Lt),
             Token::Le => Ok(Bop::Le),
             Token::Gt => Ok(Bop::Gt),
@@ -124,7 +127,7 @@ impl Operator for Bop {
     fn associativity(self) -> Associativity {
         use Bop::*;
         match self {
-            Add | Sub | Mul | Div => Associativity::LeftToRight,
+            Add | Sub | Mul | Div | Mod => Associativity::LeftToRight,
             Lt | Le | Gt | Ge | Eq | Ne => Associativity::NonAssoc,
         }
     }
@@ -134,7 +137,8 @@ impl Operator for Bop {
         match self {
             Lt | Le | Gt | Ge | Eq | Ne => 2,
             Add | Sub => 4,
-            Mul | Div => 5,
+            Mod => 5,
+            Mul | Div => 6,
         }
     }
 

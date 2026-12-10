@@ -10,6 +10,10 @@ fn sub(usize a, usize b) -> usize {
     @subSxS(a, b)
 }
 
+// fn mod(usize a, usize b) -> usize {
+//     @modSxS(a, b)
+// }
+
 fn mul(f64 a, f64 b) -> f64 {
     @mulSxS(a, b)
 }
@@ -53,10 +57,13 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
 }
 
 /// Weighted 2D stencil; neighbours outside the image are clamped to the border.
-fn stencil(f64[h,w] arr, f64[k,k] wts) -> f64[h,w] {
-    let r = k / 2;
+fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
+    let r = n / 2;
     { sum({
-            wts[ov] * arr[[clamp_shift(iv[[0]], ov[[0]], r, h), clamp_shift(iv[[1]], ov[[1]], r, w)]]
-        | ov < [k,k] })
-    | iv < [h,w] }
+            w[ov] * arr[[
+                @modSxS(iv[[0]] + ov[[0]] - r, shp[[0]]),
+                @modSxS(iv[[1]] + ov[[1]] - r, shp[[1]])
+            ]]
+        | ov < [n,n] })
+    | iv < shp }
 }
