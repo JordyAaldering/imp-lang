@@ -2,7 +2,7 @@
 # Usage: scripts/fn-doc.sh <function-name> [<file-or-directory>]
 # Prints the `///` docs and the signature line of every function with this name, with its
 # location. Searches imp_lang/src by default. Useful for the per-node details of a phase,
-# e.g. `scripts/fn-doc.sh trav_tensor imp_lang/src/opt`.
+# e.g. `scripts/fn-doc.sh rebuild_callee imp_lang/src/tc`.
 source "$(dirname "$0")/lib.sh"
 
 name="${1:?usage: fn-doc.sh <function-name> [<file-or-directory>]}"

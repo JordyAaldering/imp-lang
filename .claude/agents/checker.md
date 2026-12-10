@@ -41,10 +41,11 @@ programs, write `.imp` files under `$TMPDIR` only and run them with
 - Semantics: does the code do what the Design says, including its edge cases? Look at rank 0,
   empty arrays, AUD/AKD inputs, overloads, and how a failure reaches the host.
 - Plan: are all of the step's files and "Done when" criteria met? Is anything unplanned changed?
-- `//!` headers and `///` trav docs match doc/conventions.md and match the code.
+- `//!` headers and `///` method docs match doc/conventions.md and match the code.
 - Tests cover the edge cases, and would fail if the feature broke.
-- Traversal design: are `trav_*` overrides minimal? Is state reset per fundef? Are Invariant
-  assumptions stated? Are aliased `ExprCell`s handled?
+- Traversal design: are `visit_*`/`rewrite_stmt`/`rebuild_*` overrides minimal? Is state reset
+  per fundef? Are the IR invariant's (`Untyped`/`Typed`) assumptions stated? Is the IR still
+  SSA (one `Let` per `VarId`) after a rewrite?
 - Design-level problems you notice: name them, even if the code faithfully implements them.
 
 ## Report

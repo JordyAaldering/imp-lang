@@ -109,10 +109,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       refactor.
 - [ ] End-to-end examples with asserted results: IMP programs compiled and run with their
       results checked, beyond the unit tests (deferred from ast-refactor). Re-enable the
-      `sumlast` call and the `sum2d` asserts in `example/src/main.rs` then: they wait for the
-      `ATP` segment-binding item above. `sumlast` aborts with "runtime overload dispatch failed:
-      add", because `sel` binds `ishp` to the whole shape and so returns the wrong extent, and
-      `sum2d` prints 3 and 6 for a 2x3 array whose sum is 21.
+      `sumlast` call in `example/src/main.rs` then: it waits for the `ATP` segment-binding item
+      above. `sumlast` aborts with "runtime overload dispatch failed: add", because `sel` binds
+      `ishp` to the whole shape and so returns the wrong extent.
 - [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's
       "thread 'main' panicked at ..." and then "error: validator failed after ...". The driver's
       `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the

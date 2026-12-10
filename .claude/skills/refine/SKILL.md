@@ -18,8 +18,8 @@ If this session already contains another stage's work, ask the user to `/clear` 
 1. `scripts/section.sh $ARGUMENTS Design` and `scripts/section.sh $ARGUMENTS Questions`.
 2. `scripts/phases.sh` for the pipeline, then `scripts/phase-docs.sh <PHASE>...` for the
    phases the feature touches.
-3. The source you need to make concrete decisions: usually `ast.rs` and the relevant `ast/`
-   nodes, `trav.rs`, and the touched phases. Prefer Grep and line ranges to whole files.
+3. The source you need to make concrete decisions: usually `doc/architecture.md`, the relevant
+   `ast/` or `ir/` nodes and traversal traits, and the touched phases. Prefer Grep and line ranges to whole files.
 
 ## Review the design first
 
@@ -31,11 +31,12 @@ written, say so. Add `[open]` questions, and if the design must change, run
 
 Raise every compiler-level choice that has real alternatives, with a recommendation:
 
-- AST shape: new node, or an extension of an existing one? Which `Invariant` carries the new
-  information? Does a new associated type pay for itself?
+- AST shape: new node, or an extension of an existing one? Which IR invariant (`Inv` slot) carries
+  the new information? Does a new associated type pay for itself?
 - Phase placement: a new phase, or an extension of an existing one? Name and abbreviation,
   position, input and output invariants, and what it establishes for later phases.
-- Traversal: which `trav_*` methods to override, what state to keep, and what it returns.
+- Traversal: which trait (`Visit`, `VisitMut`, `Rebuild`) and which `visit_*`/`rebuild_*`
+  methods to override, what state to keep, and what it returns.
 - Runtime and host interface: changes to `imp_core`, generated C, and generated Rust FFI.
   Keep a later LLVM backend in mind: flag decisions that tie the design to C.
 
