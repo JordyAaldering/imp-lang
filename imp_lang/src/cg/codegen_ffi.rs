@@ -390,7 +390,10 @@ mod tests {
     #[test]
     fn one_udf_family() {
         let out = rs("fn inc(i32[n] a) -> i32[n] { a }");
-        assert!(out.contains("    fn IMP_inc__i32_n(arg0: ImpArrayRaw) -> ImpArrayRaw;\n"), "{out}");
+        assert!(
+            out.contains("    fn IMP_inc__i32_n(arg0: ImpArrayRaw) -> ImpArrayRaw;\n"),
+            "{out}"
+        );
         assert!(
             out.contains(
                 "pub fn inc(arg0: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {
@@ -419,8 +422,14 @@ fn foo(i32[d:s] a, i32[d:s] b) -> usize { 4 }
         let i5 = out.find("if shp0.len() == 1 && shp0[0] == 5 {").expect(&out);
         let n = out.find("IMP_foo__i32_n(arg0.into_raw())").expect(&out);
         assert!(i5 < n, "{out}");
-        assert!(out.contains("shp0.len() == 1 && shp1.len() == 1 && shp0[0] == shp1[0]"), "{out}");
-        assert!(out.contains("shp0[0..(shp0.len() - 0)] == shp1[0..shp0.len()]"), "{out}");
+        assert!(
+            out.contains("shp0.len() == 1 && shp1.len() == 1 && shp0[0] == shp1[0]"),
+            "{out}"
+        );
+        assert!(
+            out.contains("shp0[0..(shp0.len() - 0)] == shp1[0..shp0.len()]"),
+            "{out}"
+        );
         // A rank test that always holds is left out.
         assert!(!out.contains(">= 0"), "{out}");
         assert!(out.contains("pub fn foo_i32("), "{out}");
@@ -442,10 +451,16 @@ fn bar(i32 a, i32 b) -> i32 { b }
             "{out}"
         );
         assert!(out.contains("    let shp0: &[usize] = &[];\n"), "{out}");
-        assert!(out.contains("IMP_bar__i32_0__i32_0(arg0, arg1.unwrap_scalar())"), "{out}");
+        assert!(
+            out.contains("IMP_bar__i32_0__i32_0(arg0, arg1.unwrap_scalar())"),
+            "{out}"
+        );
         assert!(out.contains("return Ok(ImpArray::scalar(r));"), "{out}");
         assert!(out.contains("IMP_bar__i32_0__i32_n(arg0, arg1.into_raw())"), "{out}");
-        assert!(out.contains("    fn IMP_bar__i32_0__i32_0(arg0: i32, arg1: i32) -> i32;\n"), "{out}");
+        assert!(
+            out.contains("    fn IMP_bar__i32_0__i32_0(arg0: i32, arg1: i32) -> i32;\n"),
+            "{out}"
+        );
     }
 
     /// A plan whose only test is the dropped `RankGe(0, 0)` binds no shape.
