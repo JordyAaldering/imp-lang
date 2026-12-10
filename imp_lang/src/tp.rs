@@ -74,7 +74,7 @@ mod tests {
         assert_eq!(at, expected_at);
     }
 
-    /// A parameter name does not bind a rank variable: legacy `CTP` accepted `-> i32[d:s]` here.
+    /// A parameter name does not bind a rank variable, so `-> i32[d:s]` with a parameter `d` is an error.
     #[test]
     fn ctp_param_names_are_not_bound_pattern_variables() {
         let msgs = errors("fn f(usize d, i32[d:s] a) -> i32 { 1i32 }", Phase::CTP);

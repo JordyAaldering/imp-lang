@@ -1,6 +1,6 @@
 # ast-refactor
 
-**Stage:** implement
+**Stage:** done
 
 ## Summary
 
@@ -136,6 +136,9 @@ if it serves the first two priorities.
 - Q109 [answered] (F35 check, finding 2) A comprehension's or fold's `lb` and `ub` may have different lengths: `TI` does not relate them, nothing checks them at run time, and a shorter `lb` makes the generated loop read past it (silent memory corruption). → (user, 2026-12-10) `TI` reports an error when the lengths provably differ, and when they are not statically known equal the C checks `lb.len == ub.len` before the loop and, if not, prints the function name and the two lengths to `stderr` and aborts (like a failed dispatch wrapper). (asked in: implement)
 - Q110 [answered] (F36 check, finding 2) F36's `run_c` tests compile and run the generated C, so `cargo test -p imp_lang` now needs `cc` on the `PATH`; no question covered that. (F36's deviation (1), the run-time check on the static path, is already covered by Q109's "not statically known equal".) Accepted? → (user, 2026-12-10) Yes: building `stdlib` and the examples already needs a C compiler through the `cc` crate, so the tests add no new requirement. (asked in: implement)
 - Q111 [answered] (F37 check, finding 3) F37 logged two deviations without a question: (1) its test is in `type_infer.rs`, next to F36's bounds test and its `errors`/`typed` helpers, not in `rules.rs`; (2) the error message gives the bound's rank rather than its type, because `rules.rs` has no names to print a `Type<VarId>`. Accepted? → (user, 2026-12-10) Yes, both. (asked in: implement)
+- Q112 [answered] (S22 check, finding 4, deviation 1) S22 also closed the TODO.md item "`ShapeFacts` are recorded but never used" and dropped the glossary's "Shape facts" entry, because `ShapeFacts` no longer exists in the code. Accepted? → (user, 2026-12-10) Yes. (asked in: implement)
+- Q113 [answered] (S22 check, finding 4, deviation 2) S22 changed CLAUDE.md's Conventions line from `trav_*` methods to `visit_*`/`rebuild_*`. Accepted? → (user, 2026-12-10) Yes. (asked in: implement)
+- Q114 [answered] (S22 check, finding 4, deviation 3) S22 closed the release-mode-tests TODO.md item, as the F33 check (finding 3) asked. Accepted? → (user, 2026-12-10) Yes. (asked in: implement)
 
 ## Design
 
@@ -1940,6 +1943,16 @@ unit tests of the step named:
   wrappers, AST refactor; add: end-to-end examples with asserted results, symbolic segment
   bindings (Q52)). Done when `scripts/phase-docs.sh` lists every phase with its new
   header and no doc mentions `Traverse`, `FLT`, `SSA` or `RNF` as current.
+- [x] F39: S22 check findings 1–3, plus the agent configuration. Files: `TODO.md` (the
+  "End-to-end examples" item keeps only the `sumlast`/ATP segment-binding part; `sum2d` was
+  fixed by F34), `doc/design/_template.md` (`visit_*`/`rebuild_*` instead of `trav_*`),
+  `scripts/fn-doc.sh` (usage example with a current method name), `doc/glossary.md` (drop
+  *(proposed)* from **Phase driver**), `.claude/agents/{checker,implementer}.md` and
+  `.claude/skills/{design,quick,refine}/SKILL.md` (no `Traverse`, `trav_*`, `Invariant`,
+  `ast.rs`/`trav.rs` or `legacy/` as current; point at the new layout in CLAUDE.md and
+  `doc/architecture.md`). Done when `grep -rn 'trav_\|Traverse\|Invariant\|trav\.rs\|legacy/'`
+  over `.claude/`, `doc/` (except `doc/design/ast-refactor.md`) and `scripts/` finds nothing
+  that describes current code, and `scripts/test.sh` passes.
 
 ## Reviews
 
@@ -3289,6 +3302,20 @@ the step's files: `.claude/agents/checker.md`, `.claude/agents/implementer.md`,
 `.claude/skills/refine/SKILL.md` and `.claude/skills/quick/SKILL.md` still mention `trav_*`,
 `Traverse` or `Invariant`, and `.claude/skills/design`/`refine` point to `ast.rs`/`trav.rs`.
 
+### F39
+Files: `TODO.md` ("End-to-end examples" keeps only `sumlast` and the `ATP` segment-binding
+cause), `doc/design/_template.md` (Plan comment: IR invariant, `visit_*`/`rebuild_*`),
+`scripts/fn-doc.sh` (example `rebuild_callee imp_lang/src/tc`, checked to work),
+`doc/glossary.md` (**Phase driver** no longer *(proposed)*), `.claude/agents/implementer.md`
+and `checker.md` (`visit_*`/`rewrite_stmt`/`rebuild_*`, IR invariants `Untyped`/`Typed`),
+`.claude/skills/refine/SKILL.md` (read `doc/architecture.md` and `ast/`/`ir/`; `Inv` slot;
+`Visit`/`VisitMut`/`Rebuild`), `.claude/skills/quick/SKILL.md` (AST or IR, `Inv`, traversal
+traits), `.claude/skills/design/SKILL.md` (`ast/`, `ir/` instead of `ast.rs`/`trav.rs`).
+Tests: 367 unit tests pass, `example: ok`. The Done-when grep finds only the glossary's
+**Invariant** entry and architecture.md's "Invariants" section, which describe the current IR.
+Deviations: (1) `checker.md`'s "Are aliased `ExprCell`s handled?" (no `ExprCell` in the new
+code) is replaced by "Is the IR still SSA (one `Let` per `VarId`) after a rewrite?".
+
 ## Check report
 
 ### S1 2026-12-08
@@ -4536,3 +4563,59 @@ Findings:
    - With `lb <= iv < lb`, the same variable gets both a "lower" and an "upper" rank check. This is like the existing TODO.md item about the always-false length check.
    - It is harmless but wasteful. Suggested fix: add it to the TODO.md entry about the `lb == ub` length check, for example "skip a rank/length check on a variable already checked in an enclosing scope, or when `lb == ub`". It is not worth fixing in this step.
 2. [nit] The `run_c` test calls the mangled name `IMP_count__usize_X0_X`, so it breaks if the mangling changes. This is the same kind of brittleness TODO.md already records for the F36 test. Optional: mention it in that same TODO.md item.
+
+### S22 2026-12-10
+
+Verdict: changes needed (small, docs only)
+Tests: scripts/test.sh: 367 unit tests passed, 0 failed; example: ok. `cargo run -p example` prints sum2d = 21 (twice) and sum3d = 300, and all asserts pass. scripts/phases.sh and scripts/phase-docs.sh list all 13 phase modules with their new headers (RD is inline in lib.rs).
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/TODO.md (Infrastructure, the new "End-to-end examples" item): this item is wrong. It says to "Re-enable ... the `sum2d` asserts" and that "`sum2d` prints 3 and 6 for a 2x3 array whose sum is 21". F34 already fixed that (Q105), and the asserts are enabled in example/src/main.rs:20-27 and pass. As written, the item sends a future reader after a bug that no longer exists. Fix: drop the sum2d text and keep only the `sumlast`/ATP segment-binding part.
+2. [docs] /home/jordy/Documents/imp-lang/doc/design/_template.md:26 still says "which trav_* methods change", and /home/jordy/Documents/imp-lang/scripts/fn-doc.sh:5 uses `trav_tensor` as its usage example. Neither method exists any more. The Done-when says no doc should mention `Traverse` as current, and the template is a doc that seeds every new design. The implementation log names only the `.claude/` files as left unchanged, not these two. Fix: say `visit_*`/`rebuild_*` and use a current method name in the example. The `.claude/agents/{checker,implementer}.md` and `.claude/skills/{refine,quick}/SKILL.md` files also still say `trav_*`, `Traverse` and `Invariant`, so reviewers and implementers keep getting outdated instructions. The log calls these out of scope; they need a short-track follow-up or a TODO.md entry.
+3. [docs] /home/jordy/Documents/imp-lang/doc/glossary.md:37: **Phase driver** is still marked *(proposed)*, but driver.rs exists and the same entry now points to it. Drop the marker.
+4. [process] Implementation log, S22 Deviations (1)–(3): there is no matching answered question for any of them. (1) TODO.md closes the ShapeFacts item and the glossary drops its "Shape facts" entry. (2) CLAUDE.md's Conventions line was changed. (3) The release-mode-tests TODO item was closed. I checked the substance and each is fine: no `ShapeFacts` or `used_names` is left in imp_lang/src, and the edits match the code. But the rule says every deviation needs an answered question, so record them as questions.
+5. [nit] /home/jordy/Documents/imp-lang/Cargo.toml and /home/jordy/Documents/imp-lang/Cargo.lock: `example` was added as a workspace member, uncommitted. No step's log covers this (F36's log still calls example "not a workspace member"). It is outside S22's files. If the user made this change, ignore this; otherwise it should be logged.
+
+Checked and accurate: architecture.md against driver.rs (show before validate, catch_unwind, the validate rule `cfg!(debug_assertions) || ctx.validate`, the Ctx fields), the Rebuild required methods, VisitMut's `rewrite_stmt`/`visit_use_mut`, `each_fundef_mut`/`FundefMut`, `defs`/`clone_block_fresh`, the rules.rs function names, `dispatch_plan`/`c_names`, and the RD phase. Also checked: conventions.md against the `test_util` helpers, the glossary's `AxisPattern::Extent`/`Segment` (the `_` wildcard exists), and overloading.md's Families section against VO's header and code. Every TODO close and add listed in the Plan is present, and DCR has `outer_use_in_comprehension_is_kept`. The diffs in codegen_c.rs, rules.rs and type_infer.rs belong to F36–F38, which were already reviewed, so I did not review them here.
+
+### F39 2026-12-10
+
+Verdict: pass. The one fix needed is a one-line contradiction in the glossary (finding 1).
+Tests: `scripts/test.sh` reported 367 unit tests passed, 0 failed, and `example: ok`. No failures, so nothing pre-existing to mark.
+
+The Done-when grep over `.claude/`, `doc/` (without ast-refactor.md) and `scripts/` finds only two hits: the glossary's **Invariant** entry and architecture.md's "### Invariants". Both describe the current `I: Inv` IR, as the log says. CLAUDE.md has no `legacy/` or `trav` left either.
+
+I checked the new names against the code and they exist: `Visit`/`VisitMut`/`Rebuild`, `rewrite_stmt`, `visit_*_mut`, `rebuild_*`, `Inv`, `Untyped`/`Typed`. `scripts/fn-doc.sh rebuild_callee imp_lang/src/tc` works and finds `resolve_dispatch.rs:66`. The `sum2d` asserts are active in `/home/jordy/Documents/imp-lang/example/src/main.rs:21,26`, so the TODO entry that now keeps only the `sumlast` part is correct.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/glossary.md:81-85: the plan did not include this edit and the F39 log does not mention it. It expands the AKV/AKS/AKD/AUDGN/AUD abbreviations. The AUDGN line now contradicts itself: "rank unknown but at least N (Array of Unknown Dimensionality Greater than N)". `AUDGN(1)` means rank ≥ 1 (`d>0:shp`), and an earlier F4 deviation deliberately reworded the `ShapeKnowledge::AUDGN` doc to "at least N". The glossary is the terminology authority, so this off-by-one will spread. Fix: either drop the expansion or make the two halves agree (for example "rank unknown but at least N"). Then either record the change in the F39 log or leave it out of this step.
+2. [nit] doc/design/ast-refactor.md, F39 log: the deviation that replaces "aliased `ExprCell`s" with the SSA check in `checker.md` cites no question. It is harmless and well reasoned, but it should cite one, or the plan text should cover it.
+3. [nit] /home/jordy/Documents/imp-lang/.claude/skills/design/SKILL.md:27-28 and /home/jordy/Documents/imp-lang/.claude/skills/refine/SKILL.md:22: the rewrapped lines are uneven, some long and some short. Rewrap them to the file's line width.
+
+### Feature 2026-12-10
+
+Verdict: changes needed (small; the feature as a whole matches the Design)
+
+Tests: scripts/test.sh: 367 unit tests passed, 0 failed; `example: ok`. No pre-existing failures.
+
+I ran the Design's examples. They behave as specified:
+- Body annotations: `i32[_]`/`i32[_:_]` are accepted. `i32[5]` and rank 1 are rejected with "cannot prove". A pattern variable gives the Q43 message. An annotation on a tuple is rejected.
+- `let p, q, r = pair(..)` is rejected at `r`'s projection.
+- `foo(x, x)` against `foo(i32[n], i32[n])` dispatches statically. `i32[3]` with `i32[_]` goes through `foo@wrapper`. `i32[3]` with `i32[4]` gives "no matching instance".
+- CF folds `Proj` of a `Tuple`. DCR drops dead code and the unused projection, and keeps pattern-variable definitions (Q28).
+- The Rust and C wrappers test ranks the same way: rank 0, `[n]`, `d>1`, and the repeated-extent test.
+- Tuple results hit the documented Q47 `todo!` in CGH.
+
+Every question Q1–Q114 is answered.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/tc/rules.rs:201-224 (`prf_type`): TI does not check the operands of primitive functions, so it accepts ill-typed programs and CGC emits C that does not compile. This breaks Q13's rule that user errors are diagnostics and panics are only for compiler bugs. Three cases:
+   - `fn f(i32[3] a) -> i32 { @addSxS(a, a) }` reaches C as `int32_t _1 = a_0 + a_0;`, adding two structs.
+   - `fn f(i32[3] a, i32 i) -> i32 { @selVxA(i, a) }` passes a scalar where `imp_flat_index` expects an index vector.
+   - `@addSxS(i32, u32)` and `@ltSxS(i32, f64)` type without error; the result takes the left operand's base type.
+   This is ported from the legacy rule, but it is not in TODO.md or in the TI/rules Limitations. Fix: `SxS`/`S` operands must be scalars with equal base types, and `SelVxA` needs a `usize` rank-1 index. Add `type_infer` error-row tests for these. At minimum, record the gap in TODO.md and the header.
+2. [test] imp_core/src/lib.rs:129, example/src/main.rs: the `Err(ImpError::NoMatchingUdf)` path is checked only as generated text (codegen_ffi.rs:405, 438). Q32/Q48 make it the only way a failure reaches the host, but no host program calls an exported function with non-matching arguments and checks the `Err`. Fix: add one such call to `example/src/main.rs` or `stdlib/src/lib.rs`, for example a rank-2 array passed to a rank-1 UDF, asserting `matches!(.., Err(ImpError::NoMatchingUdf { .. }))`.
+3. [design] imp_lang/src/tc/sort_overloads.rs:72-80: SO does not use repeated pattern variables when it orders UDFs. The family `foo(i32[n] a, i32[n] b)` plus `foo(i32[_] a, i32[_] b)` panics with "No clear ordering", although the first is strictly more precise. This sits beside the TODO.md:21/26 items, which do not name this case. The Design (Q34) makes repeated variables part of the static-match proof, so SO and `resolve` disagree on what "more precise" means. Fix: add this example to the TODO.md SO item.
+4. [docs] doc/design/ast-refactor.md, Implementation log F39: its deviation (1), which replaced checker.md's `ExprCell` question with the SSA question, has no answered question. Q114 is the last one. Fix: add Q115, or note that the change was accepted.
+5. [nit] b.imp, c.imp (repo root): deleted in the working tree, but no step or log entry mentions them. They look like committed scratch files, and b.imp now correctly gives the fold element-type error. Fix: record the deletion in the F39 log line, or leave it to the user.
+6. [nit] codegen_ffi output for a family whose only UDF has no tests (`pub fn t` in my probe) emits `if true { ...; return Ok(r); } Err(..)`, which leaves unreachable code in the host crate. This is harmless if warnings are allowed there. Otherwise emit the call directly when the plan's first test is trivially true.

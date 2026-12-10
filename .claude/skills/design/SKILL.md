@@ -24,8 +24,8 @@ If this session already contains another stage's work, ask the user to `/clear` 
 **Compiler-internal features** (the Summary says so, as for `ast-refactor`): here the design
 *is* the compiler's internal API. Rust sketches of types, traits, and a few example phases
 written against the proposed API are the equivalent of `imp` examples. Read
-doc/architecture.md and the relevant source (`ast.rs`, `trav.rs`, and two or three phases of
-different kinds), and compare alternatives by writing the same small phase in each. Leave the
+doc/architecture.md and the relevant source (`ast/`, `ir/` with its traversal traits, and two or three
+phases of different kinds), and compare alternatives by writing the same small phase in each. Leave the
 step-by-step migration to refine.
 
 ## Conversation

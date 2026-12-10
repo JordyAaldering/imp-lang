@@ -7,7 +7,7 @@ edition = "2024"
 imp_core = { path = "../imp_core" }
 
 [build-dependencies]
-cc = "1.4.4"
+cc = "1.13"
 imp_lang = { path = "../imp_lang" }
 
 [dev-dependencies]

@@ -31,8 +31,8 @@ Your prompt gives a feature name and a step id (`S3`, or a fix step such as `F1`
 - When you are given a solution recorded in Questions, apply it. Log it under Deviations with
   a reference to the question (`see Qn`).
 - Follow doc/conventions.md: a `//!` header on every new phase module, and an update to the
-  header of any phase whose behaviour you change. Add `///` docs on overridden `trav_*`
-  methods. Add unit tests for the step's edge cases.
+  header of any phase whose behaviour you change. Add `///` docs on overridden `visit_*`,
+  `rewrite_stmt` and `rebuild_*` methods. Add unit tests for the step's edge cases.
 - Use doc/glossary.md terms. Never use git commands that write, and never commit.
 - A hook formats and `cargo check`s each edited `.rs` file. Fix the errors it reports.
 - Finish with `scripts/test.sh`. Failures that already happened before your change are not

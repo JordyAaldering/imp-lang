@@ -34,7 +34,7 @@ See [architecture.md](architecture.md) for how these fit together.
   to the IR.
 - **Side table**: per-variable data that lives inside one phase, stored as a `VarMap<T>` beside
   the IR instead of on `VarInfo`. Never passed between phases.
-- **Phase driver** *(proposed)*: the part of `compile` that runs each phase and handles `-b`,
+- **Phase driver**: the part of `compile` that runs each phase and handles `-b`,
   `-d`, validation, and diagnostics around it (`driver.rs`).
 - **Invariant**: the type parameter `I: Inv` of the IR, which fixes what is known at a point in
   the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `LOWER` to `TI`,
@@ -78,11 +78,11 @@ See [architecture.md](architecture.md) for how these fit together.
   or buffer sizes.
 - **Shape knowledge**: how much of an array's shape is statically known, ordered from most to
   least precise:
-  - `AKV`: value known
-  - `AKS`: shape known
-  - `AKD`: rank known
-  - `AUDGN`: rank unknown but at least N
-  - `AUD`: nothing known
+  - `AKV`: value known (Array of Known Value)
+  - `AKS`: shape known (Array of Known Shape)
+  - `AKD`: rank known (Array of Known Dimensionality)
+  - `AUDGN`: rank unknown but at least N (Array of Unknown Dimensionality Greater than N)
+  - `AUD`: nothing known (Array of Unknown Dimensionality)
 
 ## Type patterns
 
