@@ -20,12 +20,13 @@ pub enum Prf<Op> {
     ///
     /// `A[V]`
     SelVxA(Op, Op),
-    // /// @reshapeVxA
-    // ///
-    // /// Changes the shape of an array to a new shape, given as a vector.
-    // /// Only changes the internal shape representation, does not move any data.
-    // /// The number of elements must remain the same ($prod(shape) == prod(shape(arr))$).
-    // ReshapeVxA(Op, Op),
+    /// @reshapeVxA
+    ///
+    /// Changes the shape of an array to a new shape, given as a vector.
+    /// Only changes the internal shape representation, does not move any data.
+    /// The number of elements must remain the same ($prod(shape) == prod(shape(arr))$);
+    /// this is assumed, not checked.
+    ReshapeVxA(Op, Op),
     /// @addSxS
     ///
     /// `S + S`
@@ -42,6 +43,13 @@ pub enum Prf<Op> {
     ///
     /// `S / S`
     DivSxS(Op, Op),
+    /// @modSxS
+    ///
+    /// Floored modulo of integers: the result has the sign of the divisor (or is zero), so
+    /// `@modSxS(-7, 3)` is `2` and `@modSxS(7, -3)` is `-2`. A zero divisor is undefined.
+    ///
+    /// `S mod S`
+    ModSxS(Op, Op),
     /// @ltSxS
     ///
     /// `S < S`
@@ -87,10 +95,12 @@ impl<Op> Prf<Op> {
             DimA(_) => "@dimA",
             ShapeA(_) => "@shapeA",
             SelVxA(_, _) => "@selVxA",
+            ReshapeVxA(_, _) => "@reshapeVxA",
             AddSxS(_, _) => "@addSxS",
             SubSxS(_, _) => "@subSxS",
             MulSxS(_, _) => "@mulSxS",
             DivSxS(_, _) => "@divSxS",
+            ModSxS(_, _) => "@modSxS",
             LtSxS(_, _) => "@ltSxS",
             LeSxS(_, _) => "@leSxS",
             GtSxS(_, _) => "@gtSxS",
@@ -118,10 +128,12 @@ impl<Op> Prf<Op> {
             DimA(a) => DimA(f(a)?),
             ShapeA(a) => ShapeA(f(a)?),
             SelVxA(a, b) => SelVxA(f(a)?, f(b)?),
+            ReshapeVxA(a, b) => ReshapeVxA(f(a)?, f(b)?),
             AddSxS(a, b) => AddSxS(f(a)?, f(b)?),
             SubSxS(a, b) => SubSxS(f(a)?, f(b)?),
             MulSxS(a, b) => MulSxS(f(a)?, f(b)?),
             DivSxS(a, b) => DivSxS(f(a)?, f(b)?),
+            ModSxS(a, b) => ModSxS(f(a)?, f(b)?),
             LtSxS(a, b) => LtSxS(f(a)?, f(b)?),
             LeSxS(a, b) => LeSxS(f(a)?, f(b)?),
             GtSxS(a, b) => GtSxS(f(a)?, f(b)?),
@@ -145,10 +157,12 @@ impl<Op> Prf<Op> {
         let (a, b) = match self {
             DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
             SelVxA(a, b)
+            | ReshapeVxA(a, b)
             | AddSxS(a, b)
             | SubSxS(a, b)
             | MulSxS(a, b)
             | DivSxS(a, b)
+            | ModSxS(a, b)
             | LtSxS(a, b)
             | LeSxS(a, b)
             | GtSxS(a, b)
@@ -165,10 +179,12 @@ impl<Op> Prf<Op> {
         match self {
             DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
             SelVxA(a, b)
+            | ReshapeVxA(a, b)
             | AddSxS(a, b)
             | SubSxS(a, b)
             | MulSxS(a, b)
             | DivSxS(a, b)
+            | ModSxS(a, b)
             | LtSxS(a, b)
             | LeSxS(a, b)
             | GtSxS(a, b)

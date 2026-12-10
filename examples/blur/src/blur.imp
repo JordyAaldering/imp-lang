@@ -1,5 +1,21 @@
+fn add(usize a, usize b) -> usize {
+    @addSxS(a, b)
+}
+
+fn add(f64 a, f64 b) -> f64 {
+    @addSxS(a, b)
+}
+
+fn sub(usize a, usize b) -> usize {
+    @subSxS(a, b)
+}
+
 fn mul(f64 a, f64 b) -> f64 {
     @mulSxS(a, b)
+}
+
+fn div(usize a, usize b) -> usize {
+    @divSxS(a, b)
 }
 
 fn div(f64 a, f64 b) -> f64 {
@@ -10,25 +26,37 @@ fn div(f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
     { a[iv] / b | iv < shp }
 }
 
+fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
+    @selVxA(idx, arr)
+}
+
+fn sel(usize[n] idx, f64[n:shp] arr) -> f64 {
+    @selVxA(idx, arr)
+}
+
+/// Clamps `i + o - r` to `[0, n)`, without going below zero in `usize`.
+fn clamp_shift(usize i, usize o, usize r, usize n) -> usize {
+    let j = i + o;
+    if @ltSxS(j, r) {
+        0
+    } else {
+        if @ltSxS(j - r, n) { j - r } else { n - 1 }
+    }
+}
+
 fn sum(f64[d:shp] arr) -> f64 {
-    fold(0f64, +, arr)
+    fold(0f64, +, { arr[iv] | iv < shp })
 }
 
 fn normalize(f64[d:shp] arr) -> f64[d:shp] {
     arr / sum(arr)
 }
 
-fn iota(usize n) -> usize[n] {
-    { iv[[0]] | iv < [n] }
-}
-
-fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
-    @reshapeVxA(shp, arr)
-}
-
-fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
+/// Weighted 2D stencil; neighbours outside the image are clamped to the border.
+fn stencil(f64[h,w] arr, f64[k,k] wts) -> f64[h,w] {
+    let r = k / 2;
     { sum({
-            w[ov] * arr[(iv + ov - n / 2) % shp]
-        | ov < [n,n] })
-    | iv < shp }
+            wts[ov] * arr[[clamp_shift(iv[[0]], ov[[0]], r, h), clamp_shift(iv[[1]], ov[[1]], r, w)]]
+        | ov < [k,k] })
+    | iv < [h,w] }
 }

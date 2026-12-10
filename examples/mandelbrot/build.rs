@@ -1,15 +1,30 @@
-use std::{env, path::PathBuf};
+use std::{env, fs, path::PathBuf};
+
+use imp_lang::driver::{Ctx, Driver, Stop, write_output};
 
 fn main() {
     let infile = "src/mandelbrot.imp";
+    let module_name = "IMPmandelbrot";
 
     let outdir = env::var("OUT_DIR").unwrap();
     let outdir = PathBuf::from(&outdir);
 
-    let cpath = imp_lang::compile(None, &infile.into(), Some(&outdir)).unwrap();
-    let opath = cpath.file_stem().unwrap().to_str().unwrap();
+    let src = fs::read_to_string(infile).unwrap();
+    let mut ctx = Ctx::new(module_name);
+    ctx.debug_print = env::var("PROFILE").unwrap() == "debug";
+    let mut d = Driver::new(ctx, None);
 
-    cc::Build::new().file(&cpath).include(&outdir).compile(opath);
+    let out = match imp_lang::compile(&mut d, &src) {
+        Ok(out) => out,
+        Err(Stop::Errors(diags)) => panic!("{}", imp_lang::diag::render(&diags, infile, &src)),
+        Err(Stop::Breakpoint { .. }) => unreachable!("no breakpoint is set"),
+    };
+    write_output(&out, &outdir, module_name).unwrap();
+
+    cc::Build::new()
+        .file(outdir.join(format!("{module_name}.c")))
+        .include(&outdir)
+        .compile(module_name);
 
     println!("cargo:rerun-if-changed={infile}");
 }

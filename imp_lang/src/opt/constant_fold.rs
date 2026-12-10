@@ -17,7 +17,7 @@
 //!
 //! ## Edge cases
 //!
-//! - Division by a constant zero is not folded.
+//! - Division and modulo by a constant zero are not folded.
 //! - `add`, `sub` and `mul` wrap on overflow, like C's `uint32_t`: `@subSxS(2u32, 3u32)` folds
 //!   to `4294967295u32`.
 //! - A projection's `Let` is deleted, but its `VarInfo` stays in `vars` (never compacted).
@@ -31,7 +31,7 @@
 //!
 //! ## Limitations
 //!
-//! - Only `u32`, and only `add`, `sub`, `mul`, `div`. No other base types, comparisons,
+//! - Only `u32`, and only `add`, `sub`, `mul`, `div`, `mod`. No other base types, comparisons,
 //!   arrays, or calls.
 
 use crate::{
@@ -101,7 +101,7 @@ impl VisitMut<Typed> for ConstantFold {
 }
 
 /// The result of `p` when its operands are `u32` constants and it is `add`, `sub`, `mul`, or
-/// `div` by a non-zero value. Overflow wraps, as in C's `uint32_t`.
+/// `div` or `mod` by a non-zero value. Overflow wraps, as in C's `uint32_t`.
 fn fold_prf(p: &Prf<VarId>, known: &VarMap<Option<Const>>) -> Option<Const> {
     let u32_of = |v: &VarId| match known[*v] {
         Some(Const::U32(x)) => Some(x),
@@ -117,6 +117,13 @@ fn fold_prf(p: &Prf<VarId>, known: &VarMap<Option<Const>>) -> Option<Const> {
                 return None;
             }
             l / r
+        }
+        Prf::ModSxS(l, r) => {
+            let (l, r) = (u32_of(l)?, u32_of(r)?);
+            if r == 0 {
+                return None;
+            }
+            l % r
         }
         _ => return None,
     };
@@ -146,6 +153,15 @@ mod tests {
     fn division_by_zero_is_not_folded() {
         let out = run("fn f() -> u32 { @divSxS(4u32, 0u32) }");
         assert!(out.contains("@divSxS"), "{out}");
+    }
+
+    #[test]
+    fn modulo_folds_unless_by_zero() {
+        let out = run("fn f() -> u32 { @modSxS(7u32, 3u32) }");
+        assert!(out.contains("= 1u32;"), "{out}");
+        assert!(!out.contains("@modSxS"), "{out}");
+        let out = run("fn f() -> u32 { @modSxS(7u32, 0u32) }");
+        assert!(out.contains("@modSxS"), "{out}");
     }
 
     #[test]

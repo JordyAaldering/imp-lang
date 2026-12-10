@@ -105,6 +105,10 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Infrastructure
 
+- [ ] `examples/blur` and `examples/matmul` do not build: `blur/build.rs` reads
+      `src/matmul.imp`, and both `.imp` files use `fold(0f64, +, arr)` on a plain array, which
+      the parser now rejects (the selection must be a tensor comprehension).
+
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
 - [ ] End-to-end examples with asserted results: IMP programs compiled and run with their

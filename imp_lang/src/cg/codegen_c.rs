@@ -431,6 +431,10 @@ impl<'a> FunGen<'a> {
                 let a = self.var(*a);
                 return self.shape(x, &a);
             }
+            Prf::ReshapeVxA(shp, arr) => {
+                let (shp, arr) = (self.var(*shp), self.var(*arr));
+                return self.reshape(x, &shp, &arr);
+            }
             Prf::SelVxA(idx, arr) => {
                 let (idx, base, arr) = (self.var(*idx), self.ty(*arr).base.c_str(), self.var(*arr));
                 format!("(({base} *){arr}.data)[imp_flat_index({arr}, {idx})]")
@@ -439,6 +443,10 @@ impl<'a> FunGen<'a> {
             Prf::SubSxS(a, b) => bin("-", a, b),
             Prf::MulSxS(a, b) => bin("*", a, b),
             Prf::DivSxS(a, b) => bin("/", a, b),
+            Prf::ModSxS(a, b) => {
+                let (a, b) = (*a, *b);
+                return self.modulo(x, ty, a, b);
+            }
             Prf::LtSxS(a, b) => bin("<", a, b),
             Prf::LeSxS(a, b) => bin("<=", a, b),
             Prf::GtSxS(a, b) => bin(">", a, b),
@@ -451,6 +459,17 @@ impl<'a> FunGen<'a> {
         self.line(format!("{} {x} = {rhs};", ty.c_str()));
     }
 
+    /// `x = @modSxS(a, b)`: floored modulo. C's `%` truncates, so a signed non-zero remainder
+    /// whose sign differs from `b`'s is moved into `b`'s range by adding `b`. Unsigned
+    /// remainders are already floored.
+    fn modulo(&mut self, x: &str, ty: &Type<VarId>, a: VarId, b: VarId) {
+        let (a, b) = (self.var(a), self.var(b));
+        self.line(format!("{} {x} = {a} % {b};", ty.c_str()));
+        if matches!(ty.base, BaseType::I32 | BaseType::I64) {
+            self.line(format!("if ({x} != 0 && (({x} < 0) != ({b} < 0))) {{ {x} += {b}; }}"));
+        }
+    }
+
     /// `x = @shapeA(a)`: a new vector holding `a`'s shape.
     fn shape(&mut self, x: &str, a: &str) {
         self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC(1);"));
@@ -461,6 +480,16 @@ impl<'a> FunGen<'a> {
         ));
         self.line(format!(
             "ImpArrayRaw {x} = IMP_MK_ARRAY({a}.dim, 1, {x}__shp, {x}__data);"
+        ));
+    }
+
+    /// `x = @reshapeVxA(shp, a)`: `a`'s data under a copy of `shp` as its shape. The data is
+    /// shared, not copied; `prod(shp) == a.len` is assumed, not checked.
+    fn reshape(&mut self, x: &str, shp: &str, a: &str) {
+        self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({shp}.len);"));
+        self.line(format!("memcpy({x}__shp, {shp}.data, {shp}.len * sizeof(size_t));"));
+        self.line(format!(
+            "ImpArrayRaw {x} = IMP_MK_ARRAY({a}.len, {shp}.len, {x}__shp, {a}.data);"
         ));
     }
 
@@ -744,8 +773,9 @@ impl<'a> FunGen<'a> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Phase, compile,
+        Phase,
         common::span::Span,
+        compile,
         driver::{Ctx, Driver},
         test_util::run_to,
     };
@@ -831,6 +861,19 @@ fn f(i32[d:s] n, i32[k] arr) -> i32[d:s] { fold(n, +, { @selVxA(iv, arr) | iv < 
         let errors = errors_at("fn f(i32 x, usize n) -> i32[n,2] { { [x, x] | _ < [n] } }");
         let msg = "comprehension elements that are not surely scalars are not yet supported";
         assert_eq!(errors, vec![(msg.to_string(), "[x, x]")]);
+    }
+
+    #[test]
+    fn reshape_shares_data_and_copies_the_shape() {
+        let c = c("fn r(usize[n] shp, f64[d:ashp] a) -> f64[n:shp] { @reshapeVxA(shp, a) }");
+        assert!(
+            c.contains("memcpy(_8__shp, shp_0.data, shp_0.len * sizeof(size_t));\n"),
+            "{c}"
+        );
+        assert!(
+            c.contains("ImpArrayRaw _8 = IMP_MK_ARRAY(a_1.len, shp_0.len, _8__shp, a_1.data);\n"),
+            "{c}"
+        );
     }
 
     #[test]
@@ -1076,9 +1119,14 @@ fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
         let main = format!("{}\nint main(void) {{\n{main}\n}}\n", out.c);
         fs::write(dir.join("IMPtest.c"), main).unwrap();
         let exe = dir.join("a.out");
-        let cc = (Command::new("cc").arg("-o").arg(&exe).arg(dir.join("IMPtest.c")).arg("-I").arg(&dir))
-            .output()
-            .expect("run cc");
+        let cc = (Command::new("cc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(dir.join("IMPtest.c"))
+            .arg("-I")
+            .arg(&dir))
+        .output()
+        .expect("run cc");
         assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
         let run = Command::new(&exe).output().expect("run the program");
         fs::remove_dir_all(&dir).unwrap();
@@ -1158,6 +1206,25 @@ fn count2(usize[d:s] lb, usize[_] ub) -> usize { fold(0, add, { 1 | lb <= iv < u
         let c = c(src);
         assert!(c.contains("    size_t _3 = _2;\n    return _3;\n"), "{c}");
         let (status, stderr) = run_c("seven", src, "    return IMP_seven__void() == 7 ? 0 : 1;");
+        assert!(status.success(), "{stderr}");
+    }
+
+    #[test]
+    fn modulo_is_floored() {
+        let src = "
+fn smod(i32 a, i32 b) -> i32 { @modSxS(a, b) }
+fn umod(u32 a, u32 b) -> u32 { @modSxS(a, b) }
+";
+        let c = c(src);
+        // Only the signed `smod` needs the fix-up.
+        assert_eq!(c.matches(" < 0))) {").count(), 1, "{c}");
+        let main = "
+    int32_t s[6][3] = { { 7, 3, 1 }, { -7, 3, 2 }, { 7, -3, -2 }, { -7, -3, -1 }, { 6, 3, 0 }, { -6, 3, 0 } };
+    for (int k = 0; k < 6; k++) {
+        if (IMP_smod__i32_0__i32_0(s[k][0], s[k][1]) != s[k][2]) { fprintf(stderr, \"case %d\\n\", k); return 1; }
+    }
+    return IMP_umod__u32_0__u32_0(7, 3) == 1 ? 0 : 2;";
+        let (status, stderr) = run_c("mod", src, main);
         assert!(status.success(), "{stderr}");
     }
 

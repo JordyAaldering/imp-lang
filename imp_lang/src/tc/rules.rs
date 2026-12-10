@@ -40,6 +40,11 @@
 //!
 //! - Proofs are syntactic (Q34). An ambiguous split binds nothing precise.
 //! - `@shapeA` gives `usize[k]` only when the rank is known.
+//! - `@modSxS` checks only the first operand's base type, like the other arithmetic
+//!   primitives; it must be an integer type.
+//! - `@reshapeVxA(shp, a)` gives `k` axes of `_` only when the length `k` of `shp` is a
+//!   constant, and `_:_` otherwise; the extents are never known. The element counts are
+//!   assumed, not checked, to agree.
 
 use indexmap::IndexMap;
 
@@ -217,7 +222,26 @@ fn prf_type<'a>(
             Type::new(BaseType::Usize, vec![AxisPattern::Extent(extent)])
         }
         SelVxA(_, _) => Type::scalar(ops[1].base.clone()),
+        ReshapeVxA(_, _) => {
+            if a.rank().is_some_and(|r| r != 1) {
+                return Err(invalid("`@reshapeVxA` expects a vector as its shape"));
+            }
+            let base = ops[1].base.clone();
+            match a.get_vector() {
+                Some(AxisPattern::Extent(Extent::Const(k))) => {
+                    Type::new(base, vec![AxisPattern::Extent(Extent::Any); *k])
+                }
+                _ => Type::new_aud(base),
+            }
+        }
         AddSxS(_, _) | SubSxS(_, _) | MulSxS(_, _) | DivSxS(_, _) | NegS(_) => Type::scalar(a.base.clone()),
+        ModSxS(_, _) => {
+            use BaseType::{I32, I64, U32, U64, Usize};
+            if !matches!(a.base, Usize | U32 | U64 | I32 | I64) {
+                return Err(invalid("`@modSxS` expects integers"));
+            }
+            Type::scalar(a.base.clone())
+        }
         LtSxS(_, _) | LeSxS(_, _) | GtSxS(_, _) | GeSxS(_, _) | EqSxS(_, _) | NeSxS(_, _) | NotS(_) => {
             Type::scalar(BaseType::Bool)
         }
@@ -276,13 +300,17 @@ pub fn bounds<'a, I: Inv>(
     let lb = t.lb.map(|lb| array(ty(lb))).transpose()?;
     let ub = array(ty(t.ub))?;
     for (name, bound) in [("lower", lb), ("upper", Some(ub))] {
-        let Some(bound) = bound else { continue };
+        let Some(bound) = bound else {
+            continue;
+        };
         let rank = match bound.rank() {
             Some(r) if r != 1 => format!("{r}"),
             None if bound.shape.min_rank() > 1 => format!("at least {}", bound.shape.min_rank()),
             _ => continue,
         };
-        return Err(invalid(format!("the {name} bound must be a vector, but its rank is {rank}")));
+        return Err(invalid(format!(
+            "the {name} bound must be a vector, but its rank is {rank}"
+        )));
     }
     if let Some(lb) = lb
         && let Some(AxisPattern::Extent(Extent::Const(m))) = lb.get_vector()
@@ -1063,7 +1091,16 @@ mod tests {
         assert_eq!(prf(Prf::ShapeA(1)).unwrap(), "usize[2]");
         assert_eq!(prf(Prf::ShapeA(2)).unwrap(), "usize[_]");
         assert_eq!(prf(Prf::SelVxA(3, 4)).unwrap(), "f64");
+        assert_eq!(prf(Prf::ReshapeVxA(3, 4)).unwrap(), "f64[_,_]");
+        assert_eq!(prf(Prf::ReshapeVxA(2, 1)).unwrap(), "i32[_:_]");
+        assert_eq!(
+            message(prf(Prf::ReshapeVxA(1, 4))),
+            "`@reshapeVxA` expects a vector as its shape"
+        );
         assert_eq!(prf(Prf::AddSxS(0, 0)).unwrap(), "i32");
+        assert_eq!(prf(Prf::ModSxS(0, 0)).unwrap(), "i32");
+        assert_eq!(message(prf(Prf::ModSxS(4, 4))), "`@modSxS` expects integers");
+        assert_eq!(message(prf(Prf::ModSxS(5, 5))), "`@modSxS` expects integers");
         assert_eq!(prf(Prf::LtSxS(0, 0)).unwrap(), "bool");
         assert_eq!(prf(Prf::NegS(0)).unwrap(), "i32");
         assert_eq!(prf(Prf::NotS(5)).unwrap(), "bool");
