@@ -37,6 +37,14 @@
 //!   whose function is called through `Callee::Wrapper` reaches that family too.
 //! - An array literal or comprehension element that is not surely a scalar is reported as not
 //!   yet supported, at the element's span (for a bare variable, the span of its definition).
+//! - A flat loop over an empty bound (`iv < []` at run time) runs once, with an empty `iv`;
+//!   one over a bound with a zero extent never runs. Its `iv` data is allocated once, before
+//!   the loop, and overwritten by each iteration.
+//! - An axis with `lb > ub` has extent 0, so the index space is empty: a fold returns its
+//!   neutral element and a comprehension writes nothing. The flat loop clamps each extent to 0
+//!   (`ub - lb` would wrap around as `size_t`); a per-axis loop `lb <= i < ub` never runs.
+//! - A comprehension's result has shape `ub`, also with a lower bound: it is zero-filled and the
+//!   element for `iv` is written at position `iv`, so the elements below `lb` stay zero.
 //!
 //! ## Implementation
 //!
@@ -45,16 +53,18 @@
 //! `Visit`, finds the families called through a wrapper. `FunGen` emits one UDF: each `Let`
 //! declares its lhs as a C variable named by `c_var`; helper variables are named after the
 //! variable they belong to (`x_3__data`, `iv_5__ub0`), so they cannot clash. Comprehensions
-//! and folds become loop nests over the index space, with the result allocated up front.
+//! and folds become loops over the index space, with the result allocated up front. If the
+//! index vector's length is statically known, that is one loop per axis; otherwise it is one
+//! flat loop over the number of indices (the product of the extents), and `iv` is unravelled
+//! from the flat counter in row-major order, so any rank is iterated in full.
 //!
 //! ## Limitations
 //!
-//! - A comprehension gets one loop per axis of its index vector's *type* (its rank, so one),
-//!   as before the AST refactor, not one per element of the bound: only the first axis of a
-//!   multi-dimensional bound is iterated.
 //! - Array literal and comprehension elements must be surely scalars (see Edge cases).
 //! - `debug_print(x)` prints `Hello, x`, not the value, as before.
 //! - Memory is never freed.
+//! - `iv` must not outlive its iteration: a value that keeps it sees later indices (flat loop)
+//!   or a dangling pointer (per-axis loops).
 //! - `Tuple`, `Proj` and tuple results are `todo!("tuples in C (Q47)")`.
 
 use crate::{
@@ -79,8 +89,10 @@ const HEADER: &str = r#"#include <stdio.h>
 // Allocate memory for an array's shape vector, for the given dimension.
 #define IMP_ALLOC_SHAPE_VEC(DIM) ((size_t *)malloc((DIM) * sizeof(size_t)))
 
-// Allocate memory to hold the array's data, for the given element type and number of elements.
+// Allocate memory to hold the array's data, for the given element type and number of elements,
+// uninitialised or zero-filled.
 #define IMP_ALLOC_DATA(TYPE, LEN) ((TYPE *)malloc((LEN) * sizeof(TYPE)))
+#define IMP_ALLOC_ZEROED(TYPE, LEN) ((TYPE *)calloc((LEN), sizeof(TYPE)))
 
 #define IMP_MK_ARRAY(LEN, DIM, SHP, DATA) ((ImpArrayRaw){ .len=(LEN), .dim=(DIM), .shp=(SHP), .data=(void *)(DATA) })
 
@@ -450,33 +462,56 @@ impl<'a> FunGen<'a> {
         ));
     }
 
-    /// A comprehension: the result is allocated up front, then filled in a loop nest at the
-    /// row-major position of each index.
+    /// A comprehension: the result, of shape `ub`, is allocated up front (zero-filled if there
+    /// is a lower bound), then filled in a loop nest at the row-major position of each `iv`.
+    /// With a single flat loop (see `bounds`) and no lower bound, that position is the loop
+    /// counter itself.
     fn tensor(&mut self, x: &str, ty: &Type<VarId>, t: &Tensor<Typed>) {
         let base = ty.base.c_str();
-        let (iv, rank) = self.bounds(t);
-        let extents: Vec<String> = (0..rank)
-            .map(|d| match t.lb {
-                Some(_) => format!("({iv}__ub{d} - {iv}__lb{d})"),
-                None => format!("{iv}__ub{d}"),
-            })
-            .collect();
+        let alloc = match t.lb {
+            Some(_) => "IMP_ALLOC_ZEROED",
+            None => "IMP_ALLOC_DATA",
+        };
+        let (iv, len) = self.bounds(t);
+        let Some(rank) = len else {
+            self.line(format!("size_t {x}__len = 1;"));
+            self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({iv}__n);"));
+            self.line(format!(
+                "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {x}__shp[{iv}__k] = {iv}__ub[{iv}__k]; {x}__len *= {iv}__ub[{iv}__k]; }}"
+            ));
+            self.line(format!("{base} *{x}__data = {alloc}({base}, {x}__len);"));
+            self.open_loops(t, &iv, len);
+            let pos = match t.lb {
+                Some(_) => {
+                    self.line(format!("size_t {iv}__pos = 0;"));
+                    self.line(format!(
+                        "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {iv}__pos = {iv}__pos * {iv}__ub[{iv}__k] + {iv}__data[{iv}__k]; }}"
+                    ));
+                    format!("{iv}__pos")
+                }
+                None => format!("{iv}__flat"),
+            };
+            self.stmts(&t.body);
+            self.require_scalar(t.body.ret, "comprehension");
+            let ret = self.var(t.body.ret);
+            self.line(format!("{x}__data[{pos}] = {ret};"));
+            self.close_loops(len);
+            self.line(format!(
+                "ImpArrayRaw {x} = IMP_MK_ARRAY({x}__len, {iv}__n, {x}__shp, {x}__data);"
+            ));
+            return;
+        };
+        let extents: Vec<String> = (0..rank).map(|d| format!("{iv}__ub{d}")).collect();
         let product = |es: &[String]| if es.is_empty() { "1".to_string() } else { es.join(" * ") };
         self.line(format!("size_t {x}__len = {};", product(&extents)));
         self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({rank});"));
         for (d, e) in extents.iter().enumerate() {
             self.line(format!("{x}__shp[{d}] = {e};"));
         }
-        self.line(format!("{base} *{x}__data = IMP_ALLOC_DATA({base}, {x}__len);"));
-        self.open_loops(t, &iv, rank);
+        self.line(format!("{base} *{x}__data = {alloc}({base}, {x}__len);"));
+        self.open_loops(t, &iv, len);
         let terms: Vec<String> = (0..rank)
-            .map(|d| {
-                let i = match t.lb {
-                    Some(_) => format!("({iv}__i{d} - {iv}__lb{d})"),
-                    None => format!("{iv}__i{d}"),
-                };
-                format!("{i} * {}", product(&extents[d + 1..]))
-            })
+            .map(|d| format!("{iv}__i{d} * {}", product(&extents[d + 1..])))
             .collect();
         let flat = if terms.is_empty() {
             "0".to_string()
@@ -488,7 +523,7 @@ impl<'a> FunGen<'a> {
         self.require_scalar(t.body.ret, "comprehension");
         let ret = self.var(t.body.ret);
         self.line(format!("{x}__data[{iv}__flat] = {ret};"));
-        self.close_loops(rank);
+        self.close_loops(len);
         self.line(format!(
             "ImpArrayRaw {x} = IMP_MK_ARRAY({x}__len, {rank}, {x}__shp, {x}__data);"
         ));
@@ -501,8 +536,8 @@ impl<'a> FunGen<'a> {
         let neutral = self.value(f.neutral, ty);
         self.line(format!("{} {x} = {neutral};", ty.c_str()));
         let t = &f.selection;
-        let (iv, rank) = self.bounds(t);
-        self.open_loops(t, &iv, rank);
+        let (iv, len) = self.bounds(t);
+        self.open_loops(t, &iv, len);
         self.stmts(&t.body);
         let mut holes = 0;
         let args: Vec<(String, &Type<VarId>)> = (f.fun.args.iter())
@@ -520,7 +555,7 @@ impl<'a> FunGen<'a> {
             .collect();
         let call = self.call(f.fun.callee, &args, ty);
         self.line(format!("{x} = {call};"));
-        self.close_loops(rank);
+        self.close_loops(len);
     }
 
     fn cond(&mut self, x: &str, ty: &Type<VarId>, cond: VarId, then: &Block<Typed>, els: &Block<Typed>) {
@@ -546,24 +581,81 @@ impl<'a> FunGen<'a> {
         self.indent -= 1;
     }
 
-    /// Declares the scalar bounds `<iv>__lb<d>` and `<iv>__ub<d>` of each axis of `t`'s index
-    /// space. Returns `iv`'s C name and the number of axes (see Limitations).
-    fn bounds(&mut self, t: &Tensor<Typed>) -> (String, usize) {
+    /// Declares the bounds of `t`'s index space and returns `iv`'s C name and its length, if
+    /// statically known. If it is, each axis `d` gets scalar bounds `<iv>__lb<d>` and
+    /// `<iv>__ub<d>`. If not, `<iv>__n` is the number of axes, `<iv>__lb` and `<iv>__ub` point
+    /// at the bound vectors' elements, and `<iv>__count` is the number of indices.
+    fn bounds(&mut self, t: &Tensor<Typed>) -> (String, Option<usize>) {
         let iv = self.var(t.iv);
-        let rank = (self.ty(t.iv).rank()).expect("a comprehension's index vector has a known rank");
+        let ub = self.var(t.ub);
+        let len = match self.ty(t.iv).shape.shape().as_deref() {
+            Some(&[len]) => Some(len),
+            _ => None,
+        };
+        let Some(rank) = len else {
+            self.line(format!("size_t {iv}__n = {ub}.len;"));
+            if let Some(lb) = t.lb {
+                let lb = self.var(lb);
+                self.line(format!("size_t *{iv}__lb = (size_t *){lb}.data;"));
+            }
+            self.line(format!("size_t *{iv}__ub = (size_t *){ub}.data;"));
+            self.line(format!("size_t {iv}__count = 1;"));
+            let e = self.flat_extent(t, &iv);
+            self.line(format!(
+                "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {iv}__count *= {e}; }}"
+            ));
+            return (iv, None);
+        };
         for d in 0..rank {
             if let Some(lb) = t.lb {
                 let lb = self.var(lb);
                 self.line(format!("size_t {iv}__lb{d} = ((size_t *){lb}.data)[{d}];"));
             }
-            let ub = self.var(t.ub);
             self.line(format!("size_t {iv}__ub{d} = ((size_t *){ub}.data)[{d}];"));
         }
-        (iv, rank)
+        (iv, len)
     }
 
-    /// Opens one loop per axis, with counters `<iv>__i<d>`, and builds `iv` from them.
-    fn open_loops(&mut self, t: &Tensor<Typed>, iv: &str, rank: usize) {
+    /// The extent of axis `<iv>__k` of a flat index space (see `bounds`), as a C expression.
+    /// With a lower bound it is clamped to 0 when `lb > ub`, where `ub - lb` would wrap around.
+    fn flat_extent(&self, t: &Tensor<Typed>, iv: &str) -> String {
+        match t.lb {
+            Some(_) => format!("({iv}__ub[{iv}__k] > {iv}__lb[{iv}__k] ? {iv}__ub[{iv}__k] - {iv}__lb[{iv}__k] : 0)"),
+            None => format!("{iv}__ub[{iv}__k]"),
+        }
+    }
+
+    /// Opens the loops over `t`'s index space and builds `iv` in the innermost one. With a
+    /// statically known length (see `bounds`), one loop per axis with counter `<iv>__i<d>`;
+    /// otherwise one flat loop with counter `<iv>__flat`, whose value is unravelled into `iv`
+    /// in row-major order (the last axis varies fastest).
+    fn open_loops(&mut self, t: &Tensor<Typed>, iv: &str, len: Option<usize>) {
+        let elem = self.ty(t.iv).base.c_str();
+        let Some(rank) = len else {
+            self.line(format!("{elem} *{iv}__data = IMP_ALLOC_DATA({elem}, {iv}__n);"));
+            self.line(format!("size_t {iv}__shp[1] = {{ {iv}__n }};"));
+            self.line(format!(
+                "for (size_t {iv}__flat = 0; {iv}__flat < {iv}__count; {iv}__flat++) {{"
+            ));
+            self.indent += 1;
+            self.line(format!("size_t {iv}__rest = {iv}__flat;"));
+            self.line(format!("for (size_t {iv}__k = {iv}__n; {iv}__k-- > 0;) {{"));
+            self.indent += 1;
+            let e = self.flat_extent(t, iv);
+            self.line(format!("size_t {iv}__e = {e};"));
+            let start = match t.lb {
+                Some(_) => format!("{iv}__lb[{iv}__k] + "),
+                None => String::new(),
+            };
+            self.line(format!("{iv}__data[{iv}__k] = ({elem})({start}{iv}__rest % {iv}__e);"));
+            self.line(format!("{iv}__rest /= {iv}__e;"));
+            self.indent -= 1;
+            self.line("}");
+            self.line(format!(
+                "ImpArrayRaw {iv} = IMP_MK_ARRAY({iv}__n, 1, {iv}__shp, {iv}__data);"
+            ));
+            return;
+        };
         for d in 0..rank {
             let start = match t.lb {
                 Some(_) => format!("{iv}__lb{d}"),
@@ -574,7 +666,6 @@ impl<'a> FunGen<'a> {
             ));
             self.indent += 1;
         }
-        let elem = self.ty(t.iv).base.c_str();
         let comps: Vec<String> = (0..rank).map(|d| format!("({elem}){iv}__i{d}")).collect();
         self.line(format!("{elem} {iv}__data[{rank}] = {{ {} }};", comps.join(", ")));
         self.line(format!("size_t {iv}__shp[1] = {{ {rank} }};"));
@@ -583,8 +674,9 @@ impl<'a> FunGen<'a> {
         ));
     }
 
-    fn close_loops(&mut self, rank: usize) {
-        for _ in 0..rank {
+    /// Closes the loops that `open_loops` opened.
+    fn close_loops(&mut self, len: Option<usize>) {
+        for _ in 0..len.unwrap_or(1) {
             self.indent -= 1;
             self.line("}");
         }
@@ -774,6 +866,142 @@ fn g(i32[_:_] x) -> i32 { foo(x) }
     }
 
     #[test]
+    fn comprehension_of_unknown_length_is_one_flat_loop() {
+        let c = c("fn copy(i32[d:shp] arr) -> i32[d:shp] { { @selVxA(iv, arr) | iv < shp } }");
+        let start = c.find("    size_t iv_3__n").expect("number of axes");
+        assert_eq!(
+            &c[start..],
+            "    size_t iv_3__n = shp_2.len;
+    size_t *iv_3__ub = (size_t *)shp_2.data;
+    size_t iv_3__count = 1;
+    for (size_t iv_3__k = 0; iv_3__k < iv_3__n; iv_3__k++) { iv_3__count *= iv_3__ub[iv_3__k]; }
+    size_t _5__len = 1;
+    size_t *_5__shp = IMP_ALLOC_SHAPE_VEC(iv_3__n);
+    for (size_t iv_3__k = 0; iv_3__k < iv_3__n; iv_3__k++) { _5__shp[iv_3__k] = iv_3__ub[iv_3__k]; _5__len *= iv_3__ub[iv_3__k]; }
+    int32_t *_5__data = IMP_ALLOC_DATA(int32_t, _5__len);
+    size_t *iv_3__data = IMP_ALLOC_DATA(size_t, iv_3__n);
+    size_t iv_3__shp[1] = { iv_3__n };
+    for (size_t iv_3__flat = 0; iv_3__flat < iv_3__count; iv_3__flat++) {
+        size_t iv_3__rest = iv_3__flat;
+        for (size_t iv_3__k = iv_3__n; iv_3__k-- > 0;) {
+            size_t iv_3__e = iv_3__ub[iv_3__k];
+            iv_3__data[iv_3__k] = (size_t)(iv_3__rest % iv_3__e);
+            iv_3__rest /= iv_3__e;
+        }
+        ImpArrayRaw iv_3 = IMP_MK_ARRAY(iv_3__n, 1, iv_3__shp, iv_3__data);
+        int32_t _4 = ((int32_t *)arr_0.data)[imp_flat_index(arr_0, iv_3)];
+        _5__data[iv_3__flat] = _4;
+    }
+    ImpArrayRaw _5 = IMP_MK_ARRAY(_5__len, iv_3__n, _5__shp, _5__data);
+    return _5;
+}
+"
+        );
+    }
+
+    #[test]
+    fn flat_loop_starts_at_the_lower_bound() {
+        let c = c("
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn f(usize[k] lb, usize[k] ub) -> usize { fold(0, +, { @selVxA([0], iv) | lb <= iv < ub }) }
+");
+        let e = "(iv_7__ub[iv_7__k] > iv_7__lb[iv_7__k] ? iv_7__ub[iv_7__k] - iv_7__lb[iv_7__k] : 0)";
+        assert!(c.contains("    size_t *iv_7__lb = (size_t *)lb_0.data;\n"), "{c}");
+        assert!(c.contains(&format!("{{ iv_7__count *= {e}; }}\n")), "{c}");
+        assert!(c.contains(&format!("size_t iv_7__e = {e};\n")), "{c}");
+        assert!(
+            c.contains("iv_7__data[iv_7__k] = (size_t)(iv_7__lb[iv_7__k] + iv_7__rest % iv_7__e);\n"),
+            "{c}"
+        );
+    }
+
+    #[test]
+    fn inverted_axis_has_extent_zero() {
+        let c = c("
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn s(usize[1] lb, usize[1] ub) -> usize { fold(0, +, { 1 | lb <= iv < ub }) }
+fn f(usize[k] lb, usize[k] ub) -> usize { fold(0, +, { 1 | lb <= iv < ub }) }
+");
+        // Per-axis loop: `lb > ub` fails the condition before the first iteration.
+        let static_loop = "for (size_t iv_3__i0 = iv_3__lb0; iv_3__i0 < iv_3__ub0; iv_3__i0++) {\n";
+        assert!(c.contains(static_loop), "{c}");
+        // Flat loop: the extent is clamped, so the count is 0 rather than wrapping around.
+        let e = "(iv_7__ub[iv_7__k] > iv_7__lb[iv_7__k] ? iv_7__ub[iv_7__k] - iv_7__lb[iv_7__k] : 0)";
+        assert!(c.contains(&format!("{{ iv_7__count *= {e}; }}\n")), "{c}");
+    }
+
+    #[test]
+    fn empty_index_vector_runs_the_body_once() {
+        let c = c("
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn e() -> usize { fold(0, +, { 1 | iv < [] }) }
+");
+        let start = c.find("size_t IMP_e__void(void) {").expect("e");
+        let body = &c[start..];
+        assert!(!body.contains("for ("), "{body}");
+        assert!(body.contains("    size_t iv_2__shp[1] = { 0 };\n"), "{body}");
+        assert!(body.contains("    _4 = IMP_add__usize_0__usize_0(_4, _3);\n"), "{body}");
+    }
+
+    #[test]
+    fn zero_extent_gives_an_empty_index_space() {
+        let c = c("
+fn z(usize n) -> usize[n, 0] { { 1 | iv < [n, 0] } }
+fn f(usize[d:shp] arr) -> usize[d:shp] { { 1 | iv < shp } }
+");
+        // Per-axis: the inner loop `i1 < 0` never runs, and the result has length 0.
+        assert!(c.contains("    size_t _5__len = iv_3__ub0 * iv_3__ub1;\n"), "{c}");
+        assert!(
+            c.contains("for (size_t iv_3__i1 = 0; iv_3__i1 < iv_3__ub1; iv_3__i1++) {\n"),
+            "{c}"
+        );
+        // Flat: the count is the product of the extents, so a zero extent makes it 0.
+        assert!(c.contains("{ iv_3__count *= iv_3__ub[iv_3__k]; }\n"), "{c}");
+        assert!(
+            c.contains("for (size_t iv_3__flat = 0; iv_3__flat < iv_3__count; iv_3__flat++) {\n"),
+            "{c}"
+        );
+    }
+
+    #[test]
+    fn comprehension_with_lower_bound_has_shape_ub() {
+        let c = c("
+fn c(usize[2] lb) -> usize[4, 3] { { 1 | lb <= iv < [4, 3] } }
+fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
+");
+        let start = c.find("    size_t _6__len = iv_4__ub0").expect("static length");
+        let end = start + c[start..].find("    ImpArrayRaw _6").expect("static result");
+        assert_eq!(
+            &c[start..end],
+            "    size_t _6__len = iv_4__ub0 * iv_4__ub1;
+    size_t *_6__shp = IMP_ALLOC_SHAPE_VEC(2);
+    _6__shp[0] = iv_4__ub0;
+    _6__shp[1] = iv_4__ub1;
+    size_t *_6__data = IMP_ALLOC_ZEROED(size_t, _6__len);
+    for (size_t iv_4__i0 = iv_4__lb0; iv_4__i0 < iv_4__ub0; iv_4__i0++) {
+        for (size_t iv_4__i1 = iv_4__lb1; iv_4__i1 < iv_4__ub1; iv_4__i1++) {
+            size_t iv_4__data[2] = { (size_t)iv_4__i0, (size_t)iv_4__i1 };
+            size_t iv_4__shp[1] = { 2 };
+            ImpArrayRaw iv_4 = IMP_MK_ARRAY(2, 1, iv_4__shp, iv_4__data);
+            size_t iv_4__flat = iv_4__i0 * iv_4__ub1 + iv_4__i1 * 1;
+            size_t _5 = 1;
+            _6__data[iv_4__flat] = _5;
+        }
+    }
+"
+        );
+        let flat = [
+            "{ _6__shp[iv_4__k] = iv_4__ub[iv_4__k]; _6__len *= iv_4__ub[iv_4__k]; }\n",
+            "    size_t *_6__data = IMP_ALLOC_ZEROED(size_t, _6__len);\n",
+            "{ iv_4__pos = iv_4__pos * iv_4__ub[iv_4__k] + iv_4__data[iv_4__k]; }\n",
+            "        _6__data[iv_4__pos] = _5;\n",
+        ];
+        for line in flat {
+            assert!(c.contains(line), "{line}\n{c}");
+        }
+    }
+
+    #[test]
     fn fold_calls_its_function_on_the_accumulator_and_the_element() {
         let c = c("
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
@@ -784,11 +1012,20 @@ fn sum(usize[d:shp] arr) -> usize { fold(0, +, { @selVxA(iv, arr) | iv < shp }) 
             &c[start..],
             "    size_t _3 = 0;
     size_t _6 = _3;
-    size_t iv_4__ub0 = ((size_t *)shp_2.data)[0];
-    for (size_t iv_4__i0 = 0; iv_4__i0 < iv_4__ub0; iv_4__i0++) {
-        size_t iv_4__data[1] = { (size_t)iv_4__i0 };
-        size_t iv_4__shp[1] = { 1 };
-        ImpArrayRaw iv_4 = IMP_MK_ARRAY(1, 1, iv_4__shp, iv_4__data);
+    size_t iv_4__n = shp_2.len;
+    size_t *iv_4__ub = (size_t *)shp_2.data;
+    size_t iv_4__count = 1;
+    for (size_t iv_4__k = 0; iv_4__k < iv_4__n; iv_4__k++) { iv_4__count *= iv_4__ub[iv_4__k]; }
+    size_t *iv_4__data = IMP_ALLOC_DATA(size_t, iv_4__n);
+    size_t iv_4__shp[1] = { iv_4__n };
+    for (size_t iv_4__flat = 0; iv_4__flat < iv_4__count; iv_4__flat++) {
+        size_t iv_4__rest = iv_4__flat;
+        for (size_t iv_4__k = iv_4__n; iv_4__k-- > 0;) {
+            size_t iv_4__e = iv_4__ub[iv_4__k];
+            iv_4__data[iv_4__k] = (size_t)(iv_4__rest % iv_4__e);
+            iv_4__rest /= iv_4__e;
+        }
+        ImpArrayRaw iv_4 = IMP_MK_ARRAY(iv_4__n, 1, iv_4__shp, iv_4__data);
         size_t _5 = ((size_t *)arr_0.data)[imp_flat_index(arr_0, iv_4)];
         _6 = IMP_add__usize_0__usize_0(_6, _5);
     }

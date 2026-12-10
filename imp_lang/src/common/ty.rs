@@ -138,14 +138,6 @@ impl<N> Type<N> {
         }
     }
 
-    pub fn type_pattern(&self) -> Option<&Vec<AxisPattern<N>>> {
-        if self.shape.0.is_empty() {
-            None
-        } else {
-            Some(&self.shape.0)
-        }
-    }
-
     pub fn c_str(&self) -> String {
         if self.is_array().is_none_or(|x| x) {
             "ImpArrayRaw".to_string()
@@ -176,10 +168,6 @@ impl<N> Type<N> {
         self.shape.is_array()
     }
 
-    pub fn is_maybe_array(&self) -> bool {
-        self.is_array().unwrap_or(true)
-    }
-
     /// The rank of this type, if it is fixed. Returns None if the rank is variable.
     pub fn rank(&self) -> Option<usize> {
         self.shape.rank()
@@ -197,11 +185,6 @@ impl<N> ValueType<N> {
 }
 
 impl<N> TypePattern<N> {
-    pub fn new(axes: Vec<AxisPattern<N>>) -> Self {
-        debug_assert!(!axes.is_empty());
-        Self(axes)
-    }
-
     pub const fn scalar() -> Self {
         Self(Vec::new())
     }
@@ -522,7 +505,7 @@ mod tests {
         let aud: Type<Never> = Type::new_aud(BaseType::I32);
         assert_eq!(aud.is_scalar(), None);
         assert_eq!(aud.shape.shape_knowledge(), ShapeKnowledge::AUD);
-        assert!(aud.is_maybe_array());
+        assert_eq!(aud.is_array(), None);
     }
 
     #[test]

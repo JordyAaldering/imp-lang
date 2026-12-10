@@ -49,10 +49,6 @@ impl<I: Inv> Vars<I> {
         self.raw.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.raw.is_empty()
-    }
-
     pub fn iter_enumerated(&self) -> impl Iterator<Item = (VarId, &VarInfo<I>)> {
         self.raw
             .iter()
@@ -112,6 +108,7 @@ impl Vars<Untyped> {
 
 impl Vars<Typed> {
     /// A new variable of type `ty`.
+    #[allow(dead_code)] // no `Typed` phase creates variables yet; the IR tests do
     pub fn fresh_typed(&mut self, name: Option<Symbol>, kind: VarKind, span: Span, ty: ValueType) -> VarId {
         self.push(VarInfo { name, ty, kind, span })
     }

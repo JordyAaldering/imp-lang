@@ -108,12 +108,6 @@ fn overload_demo(usize[n] a, usize[n] b) -> usize[n] {
     a + b
 }
 
-fn we_could_statically_figure_this_error_out() -> usize[5] {
-    let four = [0, 1, 2, 3];
-    let five = [0, 1, 2, 3, 4];
-    four + five
-}
-
 fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
     @selVxA(idx, arr)
 }

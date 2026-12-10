@@ -343,7 +343,7 @@ pub(crate) mod tests {
             symbol::Symbol,
             ty::{AxisPattern, BaseType, Extent, Type},
         },
-        ir::{Fold, FoldFun, FundefMut, Param, VarKind, each_fundef_mut},
+        ir::{Fold, FoldFun, Param, VarKind, each_fundef_mut, fundef_mut::FundefMut},
     };
 
     fn sym(s: &str) -> Symbol {

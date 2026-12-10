@@ -1,13 +1,10 @@
 mod ast;
 #[allow(unused_imports)] // `DispatchPlan` and `TupleField` are used only by tests
 mod cg;
-#[allow(dead_code, unused_imports)] // used by the new pipeline from S3 on
 mod common;
 pub mod diag;
 pub mod driver;
-#[allow(dead_code, unused_imports)] // used by the new pipeline from S12 on
 mod ir;
-mod legacy;
 mod lower;
 mod opt;
 mod phase;
@@ -20,11 +17,10 @@ mod tp;
 
 use driver::{Driver, Output, Stop};
 
-pub use legacy::compile;
 pub use phase::Phase;
 
-/// The new pipeline, run by `--next` until it replaces [`compile`] (ast-refactor S21).
-pub fn compile_next(d: &mut Driver, src: &str) -> Result<Output, Stop> {
+/// Compiles `src` to C, its header and the Rust FFI wrapper, one phase per line, in order.
+pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let src = d.run_into(Phase::RD, src, |src: &str, _| Ok(src.to_owned()))?;
     let mut ast = d.run_into(Phase::SCP, src.as_str(), scp::scanparse)?;
     d.run(Phase::CTP, &mut ast, tp::validate_tp)?;
@@ -48,9 +44,9 @@ mod tests {
     use driver::Ctx;
 
     #[test]
-    fn compile_next_stops_at_rd_with_source() {
+    fn compile_stops_at_rd_with_source() {
         let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::RD));
-        match compile_next(&mut d, "fn f() {}\n") {
+        match compile(&mut d, "fn f() {}\n") {
             Err(Stop::Breakpoint { text, validator_failed }) => {
                 assert_eq!(text, "fn f() {}\n");
                 assert_eq!(validator_failed, None);

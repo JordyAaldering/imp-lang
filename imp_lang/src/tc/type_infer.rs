@@ -379,6 +379,24 @@ fn g(i32[_,_] y) -> i32[_] { foo(y) }";
         assert_eq!(errors(src, Phase::TI), ["no matching instance of `foo` for (i32[_,_])"]);
     }
 
+    /// Q53: two constant vectors of different lengths match no `add`, even though the
+    /// rank-polymorphic instances accept each operand on its own.
+    #[test]
+    fn known_shape_mismatch_is_no_matching_instance() {
+        let src = "\
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { { @selVxA(iv, a) + @selVxA(iv, b) | iv < shp } }
+fn g() -> usize[5] {
+    let four = [0, 1, 2, 3];
+    let five = [0, 1, 2, 3, 4];
+    four + five
+}";
+        let diags = run_to(src, Phase::TI).unwrap_err();
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].message, "no matching instance of `add` for (usize[4], usize[5])");
+        assert_eq!(&src[diags[0].span.range()], "four + five");
+    }
+
     #[test]
     fn missing_family_is_reported() {
         let src = "\
@@ -578,19 +596,8 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
     }
 
     #[test]
-    fn simple_imp_has_exactly_the_q53_diagnostic() {
-        let src = include_str!("../../../example/src/simple.imp");
-        let diags = run_to(src, Phase::TI).unwrap_err();
-        assert_eq!(diags.len(), 1, "{diags:?}");
-        let at = diags[0].span.range();
-        assert_eq!(&src[at.clone()], "four + five");
-        let bad = src.find("fn we_could_statically_figure_this_error_out").unwrap();
-        assert!(at.start > bad && !src[bad..at.start].contains("\n}\n"));
-
-        // Without it, `add_demo`'s `four + five` goes through the dispatch wrapper.
-        let end = bad + src[bad..].find("\n}\n").unwrap() + 3;
-        let rest = format!("{}{}", &src[..bad], &src[end..]);
-        let text = typed(&rest);
+    fn simple_imp_is_typed_and_add_demo_goes_through_the_wrapper() {
+        let text = typed(include_str!("../../../example/src/simple.imp"));
         let add_demo = &text[text.find("fn add_demo").unwrap()..];
         let add_demo = &add_demo[..add_demo.find("\n}\n").unwrap()];
         assert!(add_demo.contains("add@wrapper(four, five)"), "{add_demo}");

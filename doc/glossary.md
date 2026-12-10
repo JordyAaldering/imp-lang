@@ -149,7 +149,8 @@ See [architecture.md](architecture.md) for how these fit together.
 
 - **Tensor comprehension** *(code: `Tensor`)*: `{ expr | lb <= iv < ub }`, which builds an
   array by evaluating `expr` at every index vector `iv` in the range. It plays the role of SaC's
-  genarray with-loop. `lb` is optional, and elements below it are zero.
+  genarray with-loop. The result has shape `ub`. `lb` is optional, and elements at an `iv`
+  that is not `>= lb` on every axis are zero.
 - **Fold**: `fold(neutral, foldfun, { expr | ... })`, a reduction over a comprehension range.
   See [fold.md](fold.md).
 - **Body annotation** *(proposed; planned by ast-refactor)*: a type on an assignment in a

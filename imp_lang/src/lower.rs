@@ -335,7 +335,7 @@ fn unresolved(name: Symbol) -> CallTarget {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Phase, compile_next,
+        Phase, compile,
         driver::{Ctx, Driver, Stop},
         test_util::{errors, run_to},
     };
@@ -553,7 +553,7 @@ fn f(i32[m] x) -> i32[m] {
         let mut ctx = Ctx::new("IMPtest");
         ctx.validate = true;
         ctx.debug_print = debug_print;
-        match compile_next(&mut Driver::new(ctx, Some(Phase::LOWER)), src) {
+        match compile(&mut Driver::new(ctx, Some(Phase::LOWER)), src) {
             Err(Stop::Breakpoint {
                 text,
                 validator_failed: None,

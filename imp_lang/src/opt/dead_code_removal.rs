@@ -120,7 +120,7 @@ impl VisitMut<Typed> for DeadCode {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Phase, compile_next,
+        Phase, compile,
         driver::{Ctx, Driver, Stop},
     };
 
@@ -129,7 +129,7 @@ mod tests {
         let mut ctx = Ctx::new("IMPtest");
         ctx.validate = true;
         ctx.debug_print = debug_print;
-        match compile_next(&mut Driver::new(ctx, Some(Phase::DCR)), src) {
+        match compile(&mut Driver::new(ctx, Some(Phase::DCR)), src) {
             Err(Stop::Breakpoint {
                 text,
                 validator_failed: None,

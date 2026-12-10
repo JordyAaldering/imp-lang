@@ -12,10 +12,6 @@ pub enum Phase {
     CTP,
     /// Analyse type pattern
     ATP,
-    /// Flatten
-    FLT,
-    /// Convert to SSA
-    SSA,
     /// Lower the AST to the IR
     LOWER,
     /// Validate overloads
@@ -30,8 +26,6 @@ pub enum Phase {
     CF,
     /// Dead code removal
     DCR,
-    /// Rename fundefs
-    RNF,
     /// C header code generation
     CGH,
     /// C code generation
@@ -50,8 +44,6 @@ impl Phase {
             Self::SCP => "scp",
             Self::CTP => "ctp",
             Self::ATP => "atp",
-            Self::FLT => "flt",
-            Self::SSA => "ssa",
             Self::LOWER => "lower",
             Self::VO => "vo",
             Self::SO => "so",
@@ -59,7 +51,6 @@ impl Phase {
             Self::DR => "dr",
             Self::CF => "cf",
             Self::DCR => "dcr",
-            Self::RNF => "rnf",
             Self::CGC => "cgc",
             Self::CGH => "cgh",
             Self::CGRS => "cgrs",
@@ -73,8 +64,6 @@ impl Phase {
             Self::SCP => "imp_lang::phase::scp",
             Self::CTP => "imp_lang::phase::ctp",
             Self::ATP => "imp_lang::phase::atp",
-            Self::FLT => "imp_lang::phase::flt",
-            Self::SSA => "imp_lang::phase::ssa",
             Self::LOWER => "imp_lang::phase::lower",
             Self::VO => "imp_lang::phase::vo",
             Self::SO => "imp_lang::phase::so",
@@ -82,7 +71,6 @@ impl Phase {
             Self::DR => "imp_lang::phase::dr",
             Self::CF => "imp_lang::phase::cf",
             Self::DCR => "imp_lang::phase::dcr",
-            Self::RNF => "imp_lang::phase::rnf",
             Self::CGC => "imp_lang::phase::cgc",
             Self::CGH => "imp_lang::phase::cgh",
             Self::CGRS => "imp_lang::phase::cgrs",
@@ -126,11 +114,6 @@ impl PhaseId {
     pub fn next(&mut self) -> String {
         self.id += 1;
         format!("__{}{}", self.phase.name(), self.id)
-    }
-
-    pub fn next_s(&mut self, s: &str) -> String {
-        self.id += 1;
-        format!("__{}{}{}", self.phase.name(), self.id, s)
     }
 }
 

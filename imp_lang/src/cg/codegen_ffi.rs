@@ -31,15 +31,23 @@
 //!   `T`, any other as `ImpArray<T>`; a scalar UDF parameter receives `unwrap_scalar()`, which
 //!   the plan's rank test has proven safe. The array result works the same way, and a scalar
 //!   UDF result is wrapped with `ImpArray::scalar`.
+//! - Every family dispatches, also one with a single UDF: a shape its UDF does not accept
+//!   gives `Err(ImpError::NoMatchingUdf)` rather than reaching C unchecked (Q101).
+//! - Parameters are named `arg0`, `arg1`, ..., since the UDFs of one family may name them
+//!   differently.
+//! - A UDF whose plan has no tests (such as `g(i32[_:_] a)`, or no parameters) is tested with
+//!   `if true`.
 //! - A tuple result is a Rust tuple. The C function returns the family's `#[repr(C)]` tuple
 //!   struct (fields `f0`, `f1`, ..., laid out as in `c_names`), and each `ImpArrayRaw` field
 //!   is converted with `ImpArray::from_raw`.
 //!
 //! ## Implementation
 //!
-//! Families in family order, UDFs in `FundefId` order. Each argument's shape is bound once as
-//! `shp<i>` (`&[]` for a scalar position), and the tests become a short-circuit `&&` chain on
-//! these slices; every branch ends in `return`, so moving an argument there is fine.
+//! Families in family order. The `extern "C"` block declares the UDFs in `FundefId` order; a
+//! family function tests them in `dispatch_plan` order. Each argument's shape that some test of
+//! the plan reads is bound once as `shp<i>` (`&[]` for a scalar position); an unread shape is not
+//! bound, so the generated Rust has no unused variable. The tests become a short-circuit `&&`
+//! chain on these slices; every branch ends in `return`, so moving an argument there is fine.
 //!
 //! ## Limitations
 //!
@@ -180,7 +188,24 @@ fn family_fn(p: &Program<Typed>, names: &CNames, fam: FamilyId, fn_name: &str) -
         "pub fn {fn_name}({}) -> Result<{ret_ty}, ImpError> {{\n",
         params.join(", ")
     );
+    // `RankGe(_, 0)` always holds, and rustc warns about the useless comparison.
+    let plan: Vec<_> = (dispatch_plan(p, fam).into_iter())
+        .map(|(udf, tests)| {
+            let tests: Vec<Test> = (tests.into_iter())
+                .filter(|t| !matches!(t, Test::RankGe(_, l) if l.axes == 0 && l.plus.is_empty()))
+                .collect();
+            (udf, tests)
+        })
+        .collect();
+    // Bind only the shapes some test reads, so the generated Rust has no unused variable.
+    let mut read = HashSet::new();
+    for t in plan.iter().flat_map(|(_, tests)| tests) {
+        test_reads(t, &mut read);
+    }
     for (i, &s) in scalar_args.iter().enumerate() {
+        if !read.contains(&i) {
+            continue;
+        }
         let shp = if s {
             "&[]".to_string()
         } else {
@@ -188,12 +213,8 @@ fn family_fn(p: &Program<Typed>, names: &CNames, fam: FamilyId, fn_name: &str) -
         };
         out.push_str(&format!("    let shp{i}: &[usize] = {shp};\n"));
     }
-    for (udf, tests) in dispatch_plan(p, fam) {
-        // `RankGe(_, 0)` always holds, and rustc warns about the useless comparison.
-        let cond: Vec<String> = (tests.iter())
-            .filter(|t| !matches!(t, Test::RankGe(_, l) if l.axes == 0 && l.plus.is_empty()))
-            .map(test)
-            .collect();
+    for (udf, tests) in plan {
+        let cond: Vec<String> = tests.iter().map(test).collect();
         let cond = if cond.is_empty() {
             "true".to_string()
         } else {
@@ -278,6 +299,54 @@ fn test(t: &Test) -> String {
     }
 }
 
+/// Adds every argument whose `shp<i>` the Rust condition of `t` reads to `read`.
+fn test_reads(t: &Test, read: &mut HashSet<usize>) {
+    match t {
+        Test::RankEq(arg, l) | Test::RankGe(arg, l) => {
+            read.insert(*arg);
+            len_reads(l, read);
+        }
+        Test::LenGe(l, _) => len_reads(l, read),
+        Test::ExtentEq { arg, axis, .. } => {
+            read.insert(*arg);
+            axis_reads(axis, read);
+        }
+        Test::Equal(x, y) => {
+            measure_reads(x, read);
+            measure_reads(y, read);
+        }
+    }
+}
+
+fn len_reads(l: &Len, read: &mut HashSet<usize>) {
+    for m in &l.plus {
+        measure_reads(m, read);
+    }
+}
+
+fn axis_reads(r: &AxisRef, read: &mut HashSet<usize>) {
+    match r {
+        AxisRef::Front(l) | AxisRef::Back(l) => len_reads(l, read),
+    }
+}
+
+fn measure_reads(m: &Measure, read: &mut HashSet<usize>) {
+    match m {
+        Measure::Rank(arg) => {
+            read.insert(*arg);
+        }
+        Measure::Extent(arg, r) => {
+            read.insert(*arg);
+            axis_reads(r, read);
+        }
+        Measure::Segment { arg, start, end } => {
+            read.insert(*arg);
+            axis_reads(start, read);
+            axis_reads(end, read);
+        }
+    }
+}
+
 /// A `Len` as a Rust expression: its constant plus its measures, parenthesised if a sum.
 fn len(l: &Len) -> String {
     let mut parts = Vec::new();
@@ -306,5 +375,139 @@ fn num(m: &Measure) -> String {
         Measure::Rank(arg) => format!("shp{arg}.len()"),
         Measure::Extent(arg, r) => format!("shp{arg}[{}]", pos(*arg, r)),
         Measure::Segment { arg, start, end } => format!("({} - {})", pos(*arg, end), pos(*arg, start)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Phase, cg::test_util::typed, test_util::run_to};
+
+    fn rs(src: &str) -> String {
+        run_to(src, Phase::CGRS).unwrap()
+    }
+
+    #[test]
+    fn one_udf_family() {
+        let out = rs("fn inc(i32[n] a) -> i32[n] { a }");
+        assert!(out.contains("    fn IMP_inc__i32_n(arg0: ImpArrayRaw) -> ImpArrayRaw;\n"), "{out}");
+        assert!(
+            out.contains(
+                "pub fn inc(arg0: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {
+    let shp0: &[usize] = arg0.shape();
+    if shp0.len() == 1 {
+        let r = unsafe { IMP_inc__i32_n(arg0.into_raw()) };
+        return Ok(unsafe { ImpArray::<i32>::from_raw(r) });
+    }
+    Err(ImpError::NoMatchingUdf { function: \"inc\" })
+}
+"
+            ),
+            "{out}"
+        );
+    }
+
+    /// The UDFs are tested in plan order, and a shape no UDF accepts gives `Err`.
+    #[test]
+    fn multi_udf_family() {
+        let out = rs("
+fn foo(i32[5] a) -> usize { 1 }
+fn foo(i32[n] a) -> usize { 2 }
+fn foo(i32[n] a, i32[n] b) -> usize { 3 }
+fn foo(i32[d:s] a, i32[d:s] b) -> usize { 4 }
+");
+        let i5 = out.find("if shp0.len() == 1 && shp0[0] == 5 {").expect(&out);
+        let n = out.find("IMP_foo__i32_n(arg0.into_raw())").expect(&out);
+        assert!(i5 < n, "{out}");
+        assert!(out.contains("shp0.len() == 1 && shp1.len() == 1 && shp0[0] == shp1[0]"), "{out}");
+        assert!(out.contains("shp0[0..(shp0.len() - 0)] == shp1[0..shp0.len()]"), "{out}");
+        // A rank test that always holds is left out.
+        assert!(!out.contains(">= 0"), "{out}");
+        assert!(out.contains("pub fn foo_i32("), "{out}");
+        assert!(out.contains("pub fn foo_i32_i32("), "{out}");
+        assert!(
+            out.contains("    Err(ImpError::NoMatchingUdf { function: \"foo\" })\n}\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn scalar_and_array_positions() {
+        let out = rs("
+fn bar(i32 a, i32[n] b) -> i32[n] { b }
+fn bar(i32 a, i32 b) -> i32 { b }
+");
+        assert!(
+            out.contains("pub fn bar(arg0: i32, arg1: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {"),
+            "{out}"
+        );
+        assert!(out.contains("    let shp0: &[usize] = &[];\n"), "{out}");
+        assert!(out.contains("IMP_bar__i32_0__i32_0(arg0, arg1.unwrap_scalar())"), "{out}");
+        assert!(out.contains("return Ok(ImpArray::scalar(r));"), "{out}");
+        assert!(out.contains("IMP_bar__i32_0__i32_n(arg0, arg1.into_raw())"), "{out}");
+        assert!(out.contains("    fn IMP_bar__i32_0__i32_0(arg0: i32, arg1: i32) -> i32;\n"), "{out}");
+    }
+
+    /// A plan whose only test is the dropped `RankGe(0, 0)` binds no shape.
+    #[test]
+    fn any_rank_binds_no_shape() {
+        let out = rs("fn g(i32[_:_] a) -> usize { 1 }");
+        assert!(
+            out.contains(
+                "pub fn g(arg0: ImpArray<i32>) -> Result<usize, ImpError> {
+    if true {
+        let r = unsafe { IMP_g__i32_X0_X(arg0.into_raw()) };"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("shp"), "{out}");
+    }
+
+    #[test]
+    fn zero_parameters() {
+        let out = rs("fn z() -> i32 { 1i32 }");
+        assert!(
+            out.contains(
+                "pub fn z() -> Result<i32, ImpError> {
+    if true {
+        let r = unsafe { IMP_z__void() };
+        return Ok(r);
+    }
+"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("shp"), "{out}");
+    }
+
+    /// Run on the IR directly: `CGH` does not generate tuples yet (Q47).
+    #[test]
+    fn tuple_result() {
+        let p = typed("fn f(i32[n] x, i32 y) -> (i32[n], i32) { (x, y) }");
+        let out = codegen_ffi(&p, &Ctx::new("IMPtest")).unwrap();
+        assert!(
+            out.contains(
+                "#[repr(C)]
+#[allow(non_camel_case_types)]
+struct IMP_tuple__i32_arr__i32 {
+    f0: ImpArrayRaw,
+    f1: i32,
+}
+"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("    fn IMP_f__i32_n__i32_0(arg0: ImpArrayRaw, arg1: i32) -> IMP_tuple__i32_arr__i32;\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("pub fn f(arg0: ImpArray<i32>, arg1: i32) -> Result<(ImpArray<i32>, i32), ImpError> {"),
+            "{out}"
+        );
+        assert!(
+            out.contains("return Ok((unsafe { ImpArray::<i32>::from_raw(r.f0) }, r.f1));"),
+            "{out}"
+        );
     }
 }

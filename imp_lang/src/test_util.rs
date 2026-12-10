@@ -1,7 +1,7 @@
-//! Test helpers: run an IMP snippet through the new pipeline up to a phase.
+//! Test helpers: run an IMP snippet through the pipeline up to a phase.
 
 use crate::{
-    Phase, compile_next,
+    Phase, compile,
     diag::Diagnostic,
     driver::{Ctx, Driver, Stop},
 };
@@ -12,7 +12,7 @@ pub fn run_to(src: &str, phase: Phase) -> Result<String, Vec<Diagnostic>> {
     let mut ctx = Ctx::new("IMPtest");
     ctx.validate = true;
     let mut d = Driver::new(ctx, Some(phase));
-    match compile_next(&mut d, src) {
+    match compile(&mut d, src) {
         Err(Stop::Breakpoint {
             text,
             validator_failed: None,

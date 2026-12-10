@@ -125,6 +125,13 @@ if it serves the first two priorities.
 - Q98 [answered] (S18 check, findings 3–4) `c_names` can give two definitions one C name: `foo(i32[n_5])` and `foo(i32[n, 5])` both mangle to `IMP_foo__i32_n_5`; `d1` and `d>9:s` both give `d10_…`; a UDF named `tuple` can match a tuple struct name; a zero-parameter family's wrapper and UDF are both `IMP_f__void`. How are C names made unique? Also: is the segment minimum in the mangled name (`d1_shp`, legacy wrote `d0`) accepted? → (user, 2026-12-10) Keep the readable mangling, and make `c_names` check uniqueness across all names it produces (UDFs, wrappers, tuple structs): on a clash, later names get a deterministic suffix `_2`, `_3`, … (UDFs in `FundefId` order, then wrappers, then tuple structs). The minimum in the mangled name is accepted. (asked in: implement)
 - Q99 [answered] (S19 check, finding 1) S19 logged three deviations without a question: (1) where caller and callee disagree on scalar vs array (calls, function results, a fold's neutral and accumulator, `Cond` branches), CGC boxes a scalar into a rank-0 `ImpArrayRaw` (new `imp_box_<T>` helpers) or unboxes an array with `*(T *)x.data`, while dispatch wrappers keep taking and returning `ImpArrayRaw`; (2) a new `imp_shape_eq` helper for the dispatch test comparing two segments; (3) C variables are named `<name>_<index>` or `_<index>`, helpers `<var>__<what>`, replacing legacy's counters and `cond_ret`. Accepted? → (user, 2026-12-10) Yes, all three. (1) is semantically right, since a scalar is a rank-0 array, and fixes the mismatched C legacy emitted; (2) and (3) are implementation details. (asked in: implement)
 - Q100 [answered] (F31 check, finding 1) F31 logged three deviations without a question: (1) a variable named `_` maps to `_<index>` (as an unnamed variable) rather than a new stem; (2) the legacy CGC special case that stored `iv[0]` when a rank-1 comprehension's body returned its index vector is removed, so `{ iv | iv < [n] }` now gets the "not yet supported" diagnostic; (3) for a bare-variable element the diagnostic points at the variable's definition, since the IR has no use-site span. Accepted? → (user, 2026-12-10) Yes, all three. (2) is a fix, not a loss: `TI` types `{ iv | iv < [n] }` as `usize[n,1]`, but the special case built a rank-1 array of shape `[n]` (right data, wrong shape); rejecting it is better than wrong output, and the only use in the repo is commented out (stdlib.imp:114). The F31 check's nits 2–4 went to TODO.md. (asked in: implement)
+- Q101 [answered] (S20 check, finding 2) S20 logged five deviations without a question: (1) generated Rust wrapper parameters are `arg<i>`, since UDFs in one family name their parameters differently (legacy used source names; the Plan said "arguments as today"); (2) `RankGe(_, 0)` is left out of the condition (rustc warns `len() >= 0` is always true); (3) a zero-parameter family is named `<name>_void` when its name has several families; (4) every family dispatches, including one with a single UDF, so a wrong shape gives `Err(NoMatchingUdf)` (legacy's direct wrapper had no `Err` path); (5) `cg.rs` was edited outside the step's file list. Accepted? → (user, 2026-12-10) Yes, all five. (4) is required for type safety: without it a wrong shape passed to a single-UDF family reaches C unchecked. (1) only changes IDE hints, since Rust calls are positional. (asked in: implement)
+- Q102 [answered] (S21 check, finding 5) S21 logged two deviations without a question: (1) `scripts/lib.sh` and `scripts/phases.sh` were changed outside the step's file list, because `phases.sh` stopped working once `legacy.rs` was gone (`file_of_phase` now reads only the `d.run*`/`d.emit` lines in `lib.rs`); (2) the tests calling `compile_next` (`test_util.rs`, `lower.rs`, `opt/dead_code_removal.rs`) follow the rename, and `imp_lang/tests/cli.rs` no longer passes `--next`. Accepted? → (user, 2026-12-10) Yes, both: the step forced them. (asked in: implement)
+- Q103 [answered] (S21 check, finding 2) `example/src/simple.imp`'s `we_could_statically_figure_this_error_out` fails to compile on purpose (Q53), so `example` can never build and `scripts/test.sh` can never pass while it stays there. Keep it, or move it? → (user, 2026-12-10) Move it out of `simple.imp` into a unit test in `tc/` that asserts the Q53 diagnostic ("no matching instance of `add` for (usize[4], usize[5])"), so `example` builds and runs end to end. (asked in: implement)
+- Q104 [answered] (F33) With `we_could_statically_figure_this_error_out` gone and `overload_demo` renamed, `example` builds and every call in `main.rs` runs except `sumlast`, which aborts with "runtime overload dispatch failed: add". Cause: the known `ATP` bug (TODO.md, "binds segment variables to the whole argument"): in `sel(usize[o] idx, i32[o:oshp,i:ishp] arr)` `ishp` is the whole shape of `arr`, so `sel` returns `i32[2]` for a `[2,3]` argument and the fold adds it to an `i32[3]` neutral. F33's "Done when `cargo run -p example` runs" cannot hold without either (a) commenting out the `sumlast` block in `main.rs` until `ATP` is fixed (TODO.md already notes it), or (b) fixing `ATP`'s segment bindings, which is a separate step. Which? (asked in: implement) → (a): comment out the `sumlast` block in `example/src/main.rs` with a one-line comment pointing at the TODO.md ATP segment-binding item, keep `sumlast` and `sel` in `simple.imp` (they still compile and serve as the reproduction), and reword the TODO.md example item to say the call is disabled until the ATP item is fixed. (b) is ruled out by the Plan's "Faithful ports" decision: `CTP`/`ATP` keep their known bugs, and their TODO.md items stay open. Not a regression: legacy's `example` never built (Q103). S22's TODO.md addition "end-to-end examples with asserted results" should mention re-enabling `sumlast`. (decided by fixer, asked in: implement)
+- Q105 [answered] (F33 check, finding 4) `example` prints `sum2d = 3` / `6` for arrays summing to 21. Cause (not ATP): `CGC` emits one loop per axis of a comprehension's index vector *type*, always one for `iv < shp` with a runtime rank, so only the first axis is iterated and its elements are read as scalars (TODO.md, ported in S19). The Plan's "Faithful ports" decision would allow leaving it documented. Fix it in the refactor? → (user, 2026-12-10) Yes, as F34: it makes stdlib `sum`/`prod` silently return wrong results for rank ≥ 2, and a "not yet supported" error would make them uncompilable. When the index vector's length is not statically known, `CGC` emits one flat loop from 0 to the product of the bound and unravels `iv` from the flat counter (div/mod). (asked in: implement)
+- Q106 [answered] (F34 check, finding 2) With a lower bound, what is a comprehension's result shape? The glossary ("elements below it are zero") and `TI` (Q90: extents from `ub`'s literal elements) say `ub`; `CGC` (legacy, and both the static and F34's flat path) builds `ub - lb`, so for `{ e | [2] <= iv < [5] }` `TI` says `[5]` and the C builds `[3]`, and static dispatch trusts the wrong shape. → (user, 2026-12-10) Shape `ub`, as the glossary and `TI` say (SaC genarray): `CGC` allocates the result with shape `ub`, zero-filled, and writes the element for `iv` at position `iv`, in both the static and the flat path. Folds are unaffected (they iterate `lb <= iv < ub`). (asked in: implement)
+- Q107 [answered] (F34 check, finding 3) F34 allocates the flat path's `iv` data once before the loop and reuses it, so a value that keeps `iv` past its iteration sees later indices (the static path's stack-scoped `iv` would dangle instead). Accepted? → (user, 2026-12-10) Yes. The `codegen_c.rs` header's Limitations say "`iv` must not outlive its iteration". (asked in: implement)
 
 ## Design
 
@@ -1851,16 +1858,53 @@ unit tests of the step named:
   documented. (4) A source variable named `_` maps to a C name that does not start with `__`.
   (5) Zero-parameter prototypes and definitions are written `(void)`. Done when the tests pass
   and the C for `stdlib.imp` still compiles with `gcc -std=c11 -Wall -c`.
-- [ ] S20: `ImpError` and `CGRS`. Files: `imp_core/src/lib.rs`, `cg/codegen_ffi.rs`, `lib.rs`.
+- [x] S20: `ImpError` and `CGRS`. Files: `imp_core/src/lib.rs`, `cg/codegen_ffi.rs`, `lib.rs`.
   Done when unit tests check the generated text for a one-UDF family, a multi-UDF family, a
   scalar/array argument position, and a tuple result (`Result<(ImpArray<i32>, i32), ImpError>`,
   with its `#[repr(C)]` struct and `extern "C"` declaration).
-- [ ] S21: Switch to the new pipeline. Files: `lib.rs` (`compile` = new pipeline, `--next`
+- [x] F32: S20 check findings 1, 3–5 (Q101). Files: `cg/codegen_ffi.rs`. (1) A wrapper emits
+  `let shp<i> = arg<i>.shape();` only when some test of its plan reads that shape, so the
+  generated Rust gives no unused-variable warning. (3) The header says UDFs are declared in
+  `FundefId` order but tested in `dispatch_plan` (SO) order. (4) The header's Edge cases list the
+  host-visible behaviour: a single-UDF family also dispatches and can return `Err`, parameters
+  are `arg<i>`, a plan with no tests gives `if true`. (5) Tests for a family whose only UDF is
+  `fn g(i32[_:_] a)` and for a zero-parameter family: no unused `shp` binding. Done when the tests
+  pass.
+- [x] S21: Switch to the new pipeline. Files: `lib.rs` (`compile` = new pipeline, `--next`
   removed), `main.rs`, `phase.rs` (remove `FLT`, `SSA`, `RNF`), `example/{build.rs,src/main.rs}`,
   `stdlib/{build.rs,src/lib.rs}` (use `write_output`, pass `--debug-print` when `PROFILE` is
   `debug` (Q16), handle `Result`), `scripts/run.sh` (drop `--next`), `imp_lang/Cargo.toml` (drop `id-arena`, `typed-arena`,
   `interner`), delete `imp_lang/src/legacy/`. Done when `cargo check -p imp_lang -p imp_core` passes and the
   `imp_lang` unit tests pass. `example` and `stdlib` need not build or run (user, 2026-12-08).
+- [x] F33: S21 check findings 1–4 (Q102, Q103). Files: `example/src/simple.imp`,
+  `example/src/main.rs`, a `tc/` test module, `imp_lang/src/lib.rs`, `imp_lang/src/phase.rs`,
+  `TODO.md`, plus any file whose dead code the narrowed `#[allow]`s reveal. (1) Move
+  `we_could_statically_figure_this_error_out` from `simple.imp` into a `tc` unit test that
+  asserts the Q53 diagnostic (Q103). (2) `main.rs` calls `overload_demo`, the name `CGRS` emits,
+  and any other call that no longer matches the generated Rust. (3) Remove the
+  `#[allow(dead_code, unused_imports)]` attributes on `common` and `ir` in `lib.rs` (or narrow
+  them with a current reason) and delete the dead code that shows up. (4) Delete
+  `PhaseId::next_s`. (5) TODO.md: reword or close "`example/` does not build (dispatch
+  wrappers)". Done when `cargo run -p example` runs, `scripts/test.sh` passes, and
+  `cargo check` gives no warnings.
+- [x] F34: Rank-generic comprehension loops (Q105). Files: `cg/codegen_c.rs`, `example/src/main.rs`,
+  `TODO.md`. When a comprehension's index vector length is not statically known, `CGC` emits one
+  flat loop over the product of the bound's elements and computes `iv` from the flat counter
+  (row-major div/mod); a statically known length keeps the current per-axis nest. Unit tests: the
+  generated C for `{ arr[iv] | iv < shp }` with `i32[d:shp] arr` has the flat loop; a statically
+  rank-1 comprehension is unchanged. Re-enable the two `sum2d` asserts in `main.rs` (both 21) and
+  close the TODO.md "one loop per axis" item. Done when `cargo run -p example` runs with those
+  asserts, `cargo test -p stdlib` passes, and `scripts/test.sh` passes.
+- [x] F35: F34 check findings 1–4 (Q106, Q107). Files: `cg/codegen_c.rs`, `example/src/main.rs`
+  or `stdlib/src/lib.rs` for the end-to-end assert, `doc/glossary.md` only if its wording needs
+  sharpening. (1) Each axis's iteration extent is clamped to 0 when `lb > ub`, in the flat and
+  the static path, so a fold over an empty-by-inversion range returns its neutral and nothing is
+  written out of bounds; the header's Edge cases list it. (2) Q106: a comprehension's result has
+  shape `ub`, zero-filled, with the element for `iv` at position `iv`, in both paths. (3) Q107:
+  the Limitations line. (4) Unit tests on the generated C for: `lb > ub` (clamped), `iv < []`,
+  a zero extent, and a comprehension with `lb` (shape `ub`, write at `iv`). One more end-to-end
+  assert that runs: a rank-3 `sum`, or a comprehension with a lower bound checking its shape
+  and leading zeros. Done when the tests pass and `scripts/test.sh` passes.
 - [ ] S22: Documentation. Files: `doc/architecture.md` (rewritten for AST/IR/driver),
   `doc/conventions.md` (traits, `phase_log!`, test helper), `doc/overloading.md` and
   `doc/glossary.md` (family rule with tuples), `CLAUDE.md` layout, `scripts/phases.sh` if it
@@ -3036,6 +3080,121 @@ the body returned the index vector itself is removed: such an element is an arra
 new diagnostic, so the case was unreachable. (3) An element that is a bare variable (a parameter, say)
 is reported at the variable's definition, since the IR keeps no span for a variable's use.
 
+### S20
+Files: `imp_core/src/lib.rs` (`ImpError::NoMatchingUdf { function }` with `Display` and
+`std::error::Error`), `imp_lang/src/cg/codegen_ffi.rs` (new: `codegen_ffi`, emitting the tuple
+structs, the `extern "C"` block, and one `pub fn` per family that evaluates `dispatch_plan` on the
+argument shapes), `imp_lang/src/cg.rs` (`mod`/`pub use`, header line), `imp_lang/src/lib.rs`
+(`compile_next` emits `CGRS` and returns `Ok(Output)`; the `allow` on `mod cg` narrowed to
+`unused_imports`, for `DispatchPlan` and `TupleField`, which only tests use).
+Tests: 367 unit tests pass (4 new): `one_udf_family` (the whole generated function, including the
+`Err(NoMatchingUdf)` fall-through), `multi_udf_family` (plan order, extent and segment `Equal`,
+`<name>_<base sig>` naming), `scalar_and_array_positions` (`T` vs `ImpArray<T>`, `unwrap_scalar`,
+`ImpArray::scalar`), `tuple_result` (run on the IR directly, since `CGH` panics on tuples: the
+`#[repr(C)]` struct, the `extern "C"` declaration returning it, and
+`Result<(ImpArray<i32>, i32), ImpError>`). The generated Rust for a test program covering these
+cases, plus a tuple family, passes `cargo check` against `imp_core` without warnings (scratch crate).
+`--next -b CGRS stdlib/src/stdlib.imp` prints 17 functions. `example` fails with the same legacy C
+errors as before (pre-existing).
+Deviations: (1) Wrapper parameters are `arg<i>`, not source names, since the UDFs of a family name
+them differently. (2) `RankGe(_, 0)` is left out of the Rust condition, because it always holds and
+rustc warns about `len() >= 0`. (3) A zero-parameter family whose name has several families is
+named `<name>_void`. (4) Every family dispatches, also one with a single UDF (legacy called it
+without tests), so a wrong shape gives `Err` rather than undefined behaviour in C. (5) `cg.rs` is not
+in the step's file list (module declarations).
+
+### F32
+Files: `imp_lang/src/cg/codegen_ffi.rs` (the plan is filtered once, before the bindings;
+`test_reads` and its helpers collect the arguments whose `shp<i>` a Rust condition reads, and only
+those are bound; header: declaration order vs dispatch order, and Edge cases for single-UDF
+dispatch, `arg<i>` parameters and `if true`).
+Tests: 366 `imp_lang` unit tests pass (2 new): `any_rank_binds_no_shape` (`fn g(i32[_:_] a)`: `if true`, no
+`shp`), `zero_parameters` (`fn z()`: `if true`, no `shp`). `scripts/test.sh` fails only on the
+`example` build's legacy C errors (pre-existing).
+Deviations: none.
+
+### S21
+Files: `imp_lang/src/lib.rs` (`compile_next` renamed `compile`, `mod legacy` and its re-export
+removed), `imp_lang/src/main.rs` (`--next` removed; `compile_next` renamed `compile`),
+`imp_lang/src/phase.rs` (`FLT`, `SSA`, `RNF` removed), `imp_lang/Cargo.toml` (`id-arena`,
+`typed-arena` dropped; `interner` was no dependency any more), `imp_lang/src/legacy.rs` and
+`imp_lang/src/legacy/` deleted, `example/build.rs` and `stdlib/build.rs` (read the source, call
+`compile` with `debug_print` set when `PROFILE` is `debug`, render diagnostics into the build
+panic, `write_output`, then `cc` on `<module>.c`), `example/src/main.rs` and `stdlib/src/lib.rs`
+(`.unwrap()` on every `Result`), `scripts/run.sh` (`--next` dropped).
+Tests: 353 unit tests pass (`imp_lang` and `imp_core`; legacy's own tests are gone with it).
+`cargo check -p imp_lang -p imp_core` passes, with one warning (`PhaseId::next_s` unused, also
+before: only legacy's own copy of `PhaseId` used it). `cargo test -p stdlib` builds through the new
+pipeline and its 18 tests pass. `example` fails at build time with the intended `simple.imp`
+diagnostic (Q53), as allowed by the step.
+Deviations: (1) `scripts/lib.sh` (`file_of_phase` keeps only the `lib.rs` `d.run*`/`d.emit`
+lookup; the `const PHASE` and `breakpoint!` lookups served only legacy) and `scripts/phases.sh`
+(reads only `lib.rs`) are not in the step's file list, but failed once `legacy.rs` was gone (see
+the S1 log). (2) Callers of `compile_next` in tests (`test_util.rs`, `lower.rs`,
+`opt/dead_code_removal.rs`) and `imp_lang/tests/cli.rs` (no `--next`) follow the rename.
+
+### F33
+Files: `example/src/simple.imp` (`we_could_statically_figure_this_error_out` removed),
+`imp_lang/src/tc/type_infer.rs` (`known_shape_mismatch_is_no_matching_instance` asserts the Q53
+diagnostic and its span; `simple_imp_has_exactly_the_q53_diagnostic` becomes
+`simple_imp_is_typed_and_add_demo_goes_through_the_wrapper`), `example/src/main.rs`
+(`overload_demo_usize_usize` → `overload_demo`, stale "ovl" comment removed, `sumlast` block
+commented out with a pointer to TODO.md, see Q104), `imp_lang/src/lib.rs`
+(`#[allow]`s on `common` and `ir` removed), `imp_lang/src/phase.rs` (`PhaseId::next_s` deleted),
+`common/index_vec.rs` (`newtype_index` re-export and `is_empty` deleted), `common/ty.rs`
+(`Type::type_pattern`, `Type::is_maybe_array`, `TypePattern::new` deleted; a test asserts
+`is_array() == None` instead), `ir.rs` (unused re-exports dropped), `ir/vars.rs` (`is_empty`
+deleted), `ir/fundef_mut.rs` (`FundefMut::id` deleted), `ir/program.rs`, `ir/show.rs` (test
+import), `TODO.md` (dispatch-wrapper item reworded: the `sumlast` call is disabled until the `ATP`
+segment-binding item is fixed, then re-enabled).
+Tests: 354 unit tests pass; `cargo check --workspace --all-targets` has no Rust warnings;
+`cargo run -p example` runs to the end; `scripts/test.sh` passes.
+Deviations: (1) Kept with a narrow `#[allow(dead_code)]` and a reason instead of deleted, because
+they are planned IR API used only by tests: `mod clone` (`defs`, `clone_block_fresh`, S10/S11),
+`Vars::fresh_typed`, `Param::span`. (2) The `ir.rs` re-exports no phase uses (`rebuild_*`,
+`show`, `validate`, `walk_block`, ...) are removed rather than allowed; the items stay in their
+modules. (3) `ir/show.rs`'s test imports `FundefMut` from `ir::fundef_mut`. (4) `sumlast` is
+disabled in `main.rs` (see Q104).
+
+### F34
+Files: `imp_lang/src/cg/codegen_c.rs` (`bounds` returns the index vector's static length, if
+any, and otherwise declares `<iv>__n`, `<iv>__lb`/`<iv>__ub` and `<iv>__count`; new
+`flat_extent`; `open_loops`/`close_loops` emit one flat loop that unravels `iv` row-major from
+`<iv>__flat`; `tensor` writes the result shape in a runtime loop and stores at `<iv>__flat`;
+header Implementation, Edge cases and Limitations updated; tests
+`comprehension_of_unknown_length_is_one_flat_loop`, `flat_loop_starts_at_the_lower_bound`, and
+`fold_calls_its_function_on_the_accumulator_and_the_element` updated to the flat loop),
+`example/src/main.rs` (both `sum2d` asserts re-enabled), `TODO.md` ("one loop per axis" item
+removed).
+Tests: 356 unit tests pass; `cargo run -p example` prints `sum2d = 21` twice with the asserts
+on; `cargo test -p stdlib` passes; `scripts/test.sh` passes.
+Deviations: (1) "Statically known length" means the index vector's type is `T[k]` with a
+constant `k`; `iota`'s `iv < [n]` keeps the per-axis loop, unchanged. (2) The unit test uses
+`@selVxA(iv, arr)` rather than `arr[iv]`, which would need a `sel` UDF in the snippet. (3) The
+flat loop's `iv` data is allocated once before the loop (not per iteration), so a long fold does
+not leak one allocation per index.
+
+### F35
+Files: `imp_lang/src/cg/codegen_c.rs` (`flat_extent` clamps `ub - lb` to 0 when `lb > ub`;
+`tensor` gives the result shape `ub` in both paths, allocates it with the new
+`IMP_ALLOC_ZEROED` (calloc) when there is a lower bound, and writes at `iv`'s row-major
+position in `ub` (static: `i<d>` without subtracting `lb`; flat: `<iv>__pos` computed from
+`iv`, or `<iv>__flat` without a lower bound); header Edge cases (`lb > ub`, shape `ub`) and
+Limitations (`iv` must not outlive its iteration) updated; tests
+`inverted_axis_has_extent_zero`, `empty_index_vector_runs_the_body_once`,
+`zero_extent_gives_an_empty_index_space`, `comprehension_with_lower_bound_has_shape_ub`, and
+the expected C of two F34 tests updated), `example/src/main.rs` (rank-3 `sum` assert, 300),
+`doc/glossary.md` (comprehension: shape `ub`; zeros where `iv` is not `>= lb` on every axis).
+Tests: 360 unit tests pass; `cargo run -p example` prints `sum3d = 300`; `scripts/test.sh`
+passes. The generated C was also linked against a small C driver: `lb > ub` folds to 0,
+`iv < []` runs once, `[n, 0]` has length 0, and lower-bound comprehensions of rank 2 and 3
+have shape `ub` with zeros outside `lb`.
+Deviations: (1) The static path needs no explicit clamp: its extents are now `ub` (Q106), and
+its loop `lb <= i < ub` never runs when `lb > ub`; the header says so. (2) Zero-filling uses a
+new `IMP_ALLOC_ZEROED` macro, only when the comprehension has a lower bound, so comprehensions
+without one keep their C unchanged. (3) The flat comprehension's length is now always the
+product of `ub` (was `<iv>__count`), so the F34 flat-loop test's expected C changed.
+
 ## Check report
 
 ### S1 2026-12-08
@@ -4073,3 +4232,150 @@ Findings (most severe first):
    - Fix: reuse the `void` rule, or add a comment explaining why it cannot happen.
 
 Scratch files are in /tmp/claude-1000/s/156290792230/scratchpad/f31/: t1.imp, t2.imp, and the generated stdlib.c / IMPstdlib.h.
+
+### S20 2026-12-10
+
+Verdict: changes needed (small)
+Tests: scripts/test.sh: 367 unit tests pass. The `example` build fails with legacy C type errors in IMPsimple.c. That failure was already there and S20 does not touch it.
+
+Context: the S20 implementation (codegen_ffi.rs, ImpError in imp_core, compile_next emitting CGRS) is already in HEAD 39a8ce0. The working-tree diff adds only the four tests and the doc update, so I reviewed the full files.
+
+Findings (most severe first):
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:183-196: the generated Rust can produce warnings in the host crate.
+   - Every array position gets `let shp<i> = arg<i>.shape();`. When no test of the plan reads it, the variable is unused.
+   - This happens for a family whose only UDF is `fn g(i32[_:_] a)`: the plan is just `RankGe(0, 0)`, which deviation (2) filters out, so the condition becomes `if true`.
+   - I checked this in a scratch crate (path dependency on imp_core, `cargo check`): "warning: unused variable: `shp0`".
+   - So the log's claim that the output compiles "without warnings" holds only for the test program it used. Every host that `include!`s such a module will get this warning.
+   - Fix: emit `#[allow(unused_variables)]` on each wrapper (or name unused ones `_shp<i>`), and add a unit test for an AUD-only family.
+2. [docs/process] Implementation log S20 "Deviations" (1)-(5) have no matching answered question. Q99 and Q100 show the convention used so far: the check opens a Q for logged deviations. Two of them change the host-visible API:
+   - (1) wrapper parameters are `arg<i>`. The legacy direct wrapper used source names, and the Plan says "Arguments as today".
+   - (4) a single-UDF family now dispatches and can return `Err`. The legacy direct wrapper had no `Err` path.
+   - (3) `_void` and (2) dropping `RankGe(_,0)` are minor but should be recorded too.
+   - Fix: add a Q recording these five deviations, with the user's answer.
+3. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:40, header "Implementation": "Families in family order, UDFs in FundefId order". That is true only for the `extern "C"` block. Inside each wrapper the UDFs are tested in `dispatch_plan` (SO) order, which the `multi_udf_family` test relies on. Fix: say so in the header.
+4. [docs] codegen_ffi.rs header, Edge cases: the deviations are not mentioned there.
+   - A single-UDF family also dispatches and can return `Err`.
+   - Parameters are `arg<i>`.
+   - A plan with no tests yields `if true`.
+   These are visible to the host and belong in the header.
+5. [test] There is no test for a family whose plan has no tests (`i32[_:_]`, or a zero-parameter `fn z()`). That gap is why finding 1 went unnoticed.
+   - The existing tests are substring checks. They would fail if dispatch order, `Err`, or tuple layout broke, so they do cover the Done-when criteria (one UDF, multi UDF, scalar/array position, tuple result with `#[repr(C)]` struct, `extern "C"` declaration and `Result<(ImpArray<i32>, i32), ImpError>`).
+
+Checked and fine:
+- `ImpError` matches the Plan (derives, `Display`, `Error`).
+- Scalar handling of the Rust types agrees with the C declarations: `scalar()` and `Type::rs_str` (via `is_array`) and `names.rs`'s `is_definitely_scalar` give the same answer for every pattern.
+- The `unwrap_scalar` and `ImpArray::scalar` paths are guarded by the plan's rank tests.
+- Slice and `len() - k` expressions come after their rank tests (checked `h`, `k`, `sel`), so they cannot panic.
+- Moving an argument inside a returning branch borrow-checks.
+- Tuple structs are de-duplicated by name.
+
+### F32 2026-12-10
+
+Verdict: pass
+Tests: scripts/test.sh gives 369 unit tests passed, 0 failed. The `example` build fails with legacy C type errors in IMPsimple.c. That failure was already there, and F32 does not touch that code.
+
+All five planned items are done. I checked F32 against the Plan (S20 check findings 1, 3, 4 and 5, and Q101):
+- **(1) Unread shapes:** `shp<i>` is now bound only when some test reads it, after the always-true `RankGe(_, 0)` tests are filtered out. I wrote a scratch program with `h(i32[n] a, i32[_:_] b)`, `g(i32[_:_] a)`, `z()`, `k(i32 a, i32[_:_] b)` and `m(i32[d:s] a, i32[d:s] b)`. I generated its Rust with `--next -b CGRS`, together with the Rust for `stdlib.imp` (17 functions). Both pass `cargo check` against `imp_core` with no warnings. In `h` only `shp0` is bound; `g` and `z` bind none.
+- **(3) and (4) Header:** it now says UDFs are declared in `FundefId` order but tested in `dispatch_plan` order. Its Edge cases list single-UDF dispatch with `Err`, the `arg<i>` parameters, and `if true` for a plan with no tests. This matches the code.
+- **(5) Tests:** `any_rank_binds_no_shape` and `zero_parameters` would fail if an unused `shp` came back, since they assert that the whole output has no `shp`.
+- **Scope:** only `codegen_ffi.rs` changed, plus a TODO.md entry about Rust-side name clashes, which is fine. The log lists no deviations, which matches the diff.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:302-348: `test_reads`, `len_reads`, `axis_reads` and `measure_reads` copy by hand which arguments `test`, `len`, `pos` and `num` read. They agree today; I checked every `Test`, `Measure` and `AxisRef` arm. If a future `Test` variant updates only one side, the host gets "cannot find value `shpN`", and no unit test checks that the generated code compiles. Suggested fix: a comment on `test` saying the two must stay in step, or one function that renders the condition and records what it reads.
+2. [nit] Implementation log F32: it says "366 `imp_lang` unit tests pass (2 new)". The run gives 369, and S20 logged 367, so 367 + 2 = 369. Fix the count.
+3. [nit] Outside the scope of this step: a position that is a scalar in every UDF still gets `let shp0: &[usize] = &[]; if shp0.len() == 0`, a test that always holds (see `k` above). rustc does not warn about it, so this is cosmetic only.
+
+My scratch files are in /tmp/claude-1000/s/156290792230/scratchpad/f32/: t.imp, gen.rs, std.rs and the crate/ directory.
+
+### S21 2026-12-10
+
+Verdict: pass. Only small follow-ups, none blocking.
+
+Tests: `scripts/test.sh` gives 353 unit tests passed, 0 failed. `example` fails to build with "no matching instance of `add` for (usize[4], usize[5])". That is the `we_could_statically_figure_this_error_out` diagnostic that Q53 intends, and the step allows it. `cargo check -p imp_lang -p imp_core` passes with 1 warning: `PhaseId::next_s` is unused, and the log says it was unused before too. `cargo test -p stdlib` builds through the new pipeline and all 18 tests pass. `scripts/phases.sh` lists every phase with its header.
+
+The rest of S21 is met: `compile` now runs the new pipeline, `--next` is gone, `FLT`/`SSA`/`RNF` are removed, `legacy/` is deleted, and `id-arena`/`typed-arena` are dropped. Both `build.rs` files set `--debug-print` when `PROFILE` is `debug` (Q16) and handle the `Result`.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/example/src/main.rs:45,52: the step added `.unwrap()` everywhere but kept the old name `overload_demo_usize_usize` (twice). The new CGRS emits `pub fn overload_demo(...)`; I checked with `simple.imp` minus the Q53 function. So `main.rs` still fails to compile even if `simple.imp` were fixed, and the port looks finished when it isn't. Fix: rename to `overload_demo`, or note in TODO.md that `main.rs` is not up to date.
+2. [docs] /home/jordy/Documents/imp-lang/TODO.md:99: "`example/` does not build (dispatch wrappers)" gives the wrong reason now. The example fails on purpose because of Q53's `we_could_statically_figure_this_error_out`. That function means `cargo run -p example`, and so `scripts/test.sh`, can never succeed while it stays in `simple.imp`. The user should decide whether that is acceptable; options are moving the function to a unit-test fixture or making `test.sh` expect the failure. Fix: reword the item, or hand it to S22, which closes TODO items anyway.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/lib.rs:4,8: the comments "used by the new pipeline from S3 on" and "from S12 on" are stale now that there is only one pipeline. The blanket `#[allow(dead_code, unused_imports)]` on `common` and `ir` can now hide dead code that is really dead. Fix: drop the attributes, or narrow them and update the comments, then remove whatever turns out to be dead.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/phase.rs:119: `PhaseId::next_s` has no caller now that legacy is gone. S21 is the cleanup step, so it could be removed here.
+5. [nit] The S21 log lists two deviations: `scripts/lib.sh`/`scripts/phases.sh`, and the test callers plus `tests/cli.rs` following the rename. Neither has a matching answered question. Both changes are forced by the step itself, and the scripts work, so this is only about the process.
+
+Pre-existing, not part of S21: CLAUDE.md still describes the `legacy/` layout. S22 covers that.
+
+### F33 2026-12-10
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 354 unit tests passed, 0 failed, and "example: ok". `cargo run -p example` runs to the end. `cargo check --workspace --all-targets` (debug) gives no Rust warnings. No failures, pre-existing or new.
+
+All five F33 items are done:
+- The Q53 function is moved into `known_shape_mismatch_is_no_matching_instance` in `/home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs`. The test checks the message and the span, so it would fail if the diagnostic broke.
+- `main.rs` now calls `overload_demo` and adds `.unwrap()` to every call.
+- The `#[allow]`s on `common` and `ir` are gone. The dead code they hid is deleted, or kept under a narrow allow that states its reason (as the Plan permits).
+- `next_s` is deleted.
+- The TODO item is reworded.
+
+The log lists four deviations. (4), disabling `sumlast`, matches the answered Q104. (1) is within the Plan's "or narrow them with a current reason". (2) and (3) are small consequences of (1) that the step forced. None of them needs a question of its own.
+
+Findings (most severe first):
+1. [docs] "Done when `cargo check` gives no warnings" does not hold as written. Now that `example` and `stdlib` build, their `build.rs` passes on dozens of gcc `-Wunused-variable` warnings in the generated C (for example `IMPsimple.c:106 shp_2`, `d_1`, `n_5`). These are unused shape-prelude variables that `CGC` emits. The log says "no Rust warnings", which narrows the criterion without saying so. F33 did not cause this, but nothing records it either: TODO.md has no item for it. Suggested fix: add a TODO.md item ("`CGC` emits unused shape-prelude variables, gcc `-Wunused-variable`"), or have `DCR` drop unused prelude statements later.
+2. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/ir/vars.rs:144`: `cargo check --release -p imp_lang --tests` warns about the unused imports `BaseType` and `Type`. They are used only by `#[cfg(debug_assertions)]` tests. This appeared before F33, but F33 promised a warning-free check. Suggested fix: move the imports into the cfg'd tests, or put `#[cfg(debug_assertions)]` on the import.
+3. [nit] `/home/jordy/Documents/imp-lang/TODO.md`: the item "Release-mode tests do not compile: `legacy/cg/rename_fundefs.rs` ..." is stale, because `legacy/` is gone and release tests now compile. S22's list of TODO items to close does not include it. Close it in S22.
+4. [nit, not a regression] The example prints `sum2d = 3` and `sum2d = 6` for a 2x3 array whose sum is 21. The assert is already commented out in HEAD, and the probable cause is the same `ATP` segment-binding bug. The new TODO line covers only `sumlast`. Mention `sum2d` there too, so S22's "end-to-end examples with asserted results" re-enables both.
+
+Remaining `#[allow]`s on `cg` and `tc` in `/home/jordy/Documents/imp-lang/imp_lang/src/lib.rs` are outside this step's scope and each states a current reason.
+
+### F34 2026-12-10
+
+Verdict: changes needed
+Tests: scripts/test.sh passes (356 unit tests, example ok). `cargo run -p example` prints sum2d = 21 twice with the asserts enabled. `cargo test -p stdlib` passes. No pre-existing failures.
+
+I also ran the generated C for my own cases by linking a small C main against it (files in /tmp/claude-1000/s/156290792230/scratchpad). Correct results:
+- Rank-3 fold with a lower bound, [1,0,2] <= iv < [3,2,5]: counts 12 indices.
+- `iv < []`: runs once.
+- `iv < [3,0]`: never runs.
+- Rank-3 comprehension with a lower bound: shape and data are right.
+
+Findings (most severe first):
+1. [severity: bug] imp_lang/src/cg/codegen_c.rs, `flat_extent` and `bounds`: if `lb > ub` on some axis, the extent `ub[k] - lb[k]` wraps around as `size_t`. `__count` becomes about 2^64.
+   - A fold then hangs: `fn cnt(usize[k] lb, usize[k] ub) -> usize { fold(0, +, { 1 | lb <= iv < ub }) }` with lb=[5], ub=[2] timed out.
+   - The same fold through the static path (`usize[1]` parameters) returns 0, because `for (i = lb; i < ub; ...)` never runs. So the flat path changes behaviour depending only on whether the length is statically known.
+   - A flat comprehension would also write past its allocation.
+   - Fix: clamp the extent in `flat_extent`, as `(ub > lb ? ub - lb : 0)`, and add a unit test. Also document the `lb > ub` case under Edge cases in the header. Today the header covers only `[]` and zero extents.
+   - The static comprehension path has a related older problem: `__len = ub - lb` wraps too, so the malloc size is huge, though the loop never runs. It could share the clamp.
+2. [severity: design, pre-existing] doc/glossary.md:150 says that with `lb`, "elements below it are zero", so the result would have shape `ub`. Both paths (the static one before this step, and F34's flat one) build an array of shape `ub - lb` instead. F34 copies the static path, so this is not a regression. But the Design and the code disagree. Either fix the glossary or add a TODO.md item.
+3. [severity: docs] The Implementation log's deviation (3), "iv data allocated once before the loop", has no matching question. It is low-stakes, and the header documents it.
+   - It does create aliasing: any value that keeps `iv` past an iteration (for example a fold accumulator that is an array and returns its element) silently sees later indices.
+   - The static path's iv was a stack array scoped to the loop, which is no better (a dangling pointer).
+   - Suggest one line in Limitations: "`iv` must not outlive its iteration".
+4. [severity: test] No unit test or run-time check covers the edge cases the header claims: `iv < []` running once, and a zero extent never running.
+   - I confirmed both by running the generated C, but nothing in the suite would catch a regression.
+   - The `sum2d` asserts in example/src/main.rs cover only rank 2 without a lower bound.
+   - Consider a stdlib or example assert for rank 3 or rank 0, such as `sum` of a scalar.
+
+Plan coverage is otherwise complete:
+- Both required unit tests exist (the flat loop, and `comprehension_fills_a_new_array` unchanged for static rank 1).
+- The asserts are re-enabled.
+- The TODO "one loop per axis" item is removed, and the header Limitations entry is gone.
+- `bounds` and `open_loops` treat AKD and AUD index vector types alike, as the flat case.
+
+### F35 2026-12-10
+
+Verdict: changes needed
+Tests: scripts/test.sh: 360 unit tests passed, example ok. Nothing fails, so nothing to mark as pre-existing.
+
+Findings (most severe first):
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_c.rs:503-529 (static path of `tensor`): a comprehension over an empty bound produces C that does not compile. Example: `fn g() -> usize { { 7 | iv < [] } }`. TI types the result as the scalar `usize` (`_3: usize = {... | iv: usize[0] < _0}`). CGC instead builds `ImpArrayRaw _3 = IMP_MK_ARRAY(_3__len, 0, ...)` and emits `return _3;` in a `size_t` function. gcc gives: "incompatible types when returning type 'ImpArrayRaw' but 'size_t' was expected". The bug is older than F35 (HEAD's static path does the same), but F35 explicitly covers the `iv < []` edge case and the new "shape `ub`" rule, which for `ub = []` means a scalar. `empty_index_vector_runs_the_body_once` only tests a fold, so the comprehension case is untested. Fix: when the static length is 0, emit the body once and assign the scalar. Otherwise report it as not yet supported, and add a test and a header Edge-cases line.
+2. [design] lb and ub may have different lengths, and nothing checks it. TI does not unify their lengths: `fn h(usize[2] lb, usize[_] ub)` gives `iv: usize[_]`, which ignores lb's known length. Neither the wrapper nor the C checks them at run time. The flat path F35 extends (`flat_extent`, `open_loops`, the `<iv>__pos` loop) reads `iv__lb[k]` for every `k < ub.len`. If lb is shorter, that read is out of bounds, which is silent memory corruption, not an `Err` returned to the host. The static path trusts iv's static length in the same way. This is not caused by this step, but F35's clamping work assumes the lengths are equal. Fix: TI should require (or unify) equal lengths and reject a mismatch, or the C should check `lb.len == ub.len`. At minimum, add an item to TODO.md (grep finds none).
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_c.rs:89-95 and the static path: the C for an empty index vector is `size_t iv__data[0] = {  };`. Both the zero-size array and the empty initializer are GNU/C23 extensions (gcc -std=c11 -pedantic warns about each). The build accepts them today, but the code is not portable. A one-element dummy array, or `NULL` data, would avoid it.
+4. [nit] Implementation log F35, Deviations 1-3: none has a recorded question. Deviation 1 (no explicit clamp in the static path, although the Plan says "clamped ... in the flat and the static path") behaves the same as the Plan and the header explains it. Deviations 2 and 3 are internal choices. Acceptable, but the Plan wording no longer matches the code.
+
+Otherwise the step meets the Plan:
+- The flat path clamps each extent.
+- Both paths give a comprehension the shape `ub`, zero-filled with calloc, and write at `iv`'s position.
+- The header's Edge cases and Limitations lines are updated to match the code.
+- The glossary wording is sharpened.
+- All four requested unit tests exist and would fail if their feature broke.
+- The rank-3 `sum` assert (300) runs end to end in /home/jordy/Documents/imp-lang/example/src/main.rs.
