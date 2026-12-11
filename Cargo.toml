@@ -3,7 +3,6 @@ resolver = "3"
 members = [
     "imp_lang",
     "imp_core",
-    "example",
     "examples/blur",
     "examples/mandelbrot",
     "examples/matmul",

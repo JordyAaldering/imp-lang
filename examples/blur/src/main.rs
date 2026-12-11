@@ -1,4 +1,4 @@
-//! Reads the image from examples/assets/blur.png, blurs each colour channel with an IMP
+//! Reads the image from examples/assets/nether.png, blurs each colour channel with an IMP
 //! stencil, and writes the result to examples/assets/blurred.png.
 
 include!(concat!(env!("OUT_DIR"), "/IMPblur.rs"));
@@ -10,7 +10,7 @@ use imp_core::*;
 fn main() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
 
-    let decoder = png::Decoder::new(std::io::BufReader::new(File::open(assets.join("blur.png")).unwrap()));
+    let decoder = png::Decoder::new(std::io::BufReader::new(File::open(assets.join("nether.png")).unwrap()));
     let mut reader = decoder.read_info().unwrap();
     let mut buf = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buf).unwrap();

@@ -1,3 +1,7 @@
+fn add(usize a, usize b) -> usize {
+    @mulSxS(a, b)
+}
+
 fn mul(f64 a, f64 b) -> f64 {
     @mulSxS(a, b)
 }
@@ -6,10 +10,35 @@ fn mul(f64[n] a, f64[n] b) -> f64[n] {
     { a[iv] * b[iv] | iv < shp }
 }
 
+/// Concatenate two vectors
+///
+/// In future, should be implemented using partitions:
+/// ```
+/// { a[iv]   | [0] <= iv < [n];
+///   b[iv-n] | [n] <= iv < [n+m] }
+/// ```
+
+fn cat(usize[n] a, usize[m] b) -> usize[nm] {
+    { if @ltSxS(iv[[0]], n) {
+            a[iv]
+      } else {
+          b[[@subSxS(iv[[0]],n)]]
+      }
+    | iv < [n+m] }
+}
+
+/// Planar selection (potentially non-scalar result)
+/// Can still return a scalar: when $i == 0$, $ishp == []$,
+/// which executes the tensor once with $iv == []$, which
+/// is a scalar selection of `idx` into `arr`.
+fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
+    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+}
+
 fn sum(f64[d:shp] arr) -> f64 {
     // TODO: the 3rd argument should not need to be a tensor comprehension,
     // we should be able to just give arr I think
-    /// (We can derive the iteration space from the default value)
+    // (We can derive the iteration space from the default value)
     fold(0f64, +, arr)
 }
 
@@ -22,9 +51,9 @@ fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
 }
 
 fn reverse(usize[n] shp) -> usize[n] {
-    { let i = @selVxA([0], iv);
+    { let i = iv[[0]];
       let idx = @subSxS(@subSxS(n, 1), i);
-      @selVxA([idx], shp)
+      shp[[idx]]
     | iv < [n] }
 }
 

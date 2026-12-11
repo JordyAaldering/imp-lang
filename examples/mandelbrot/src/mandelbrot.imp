@@ -21,6 +21,8 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
 /// accumulating over a fixed set of variables (the LHS).
 /// Like in the conditional 'expression', we use this to encode the SSA
 /// Phi operation into the AST/control flow.
+///
+/// An alternative that should work already: recursive implementation. TODO: convert to a recursive approach for now
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
     let t = 0;
     let v = c;
