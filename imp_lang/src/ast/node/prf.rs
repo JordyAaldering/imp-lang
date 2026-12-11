@@ -1,12 +1,13 @@
 //! `@addSxS(a, b)`: a primitive function, generic over the operand: `Prf<Box<ParseExpr>>` in
 //! the parse form, `Prf<VarId>` in the flat form.
 
-use super::{Block, Node};
+use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::index_vec::VarId,
 };
@@ -264,6 +265,25 @@ impl<Op> Prf<Op> {
     }
 }
 
+impl ParseNode for Prf<Box<ParseExpr>> {
+    /// `@addSxS(a, b)`.
+    fn show(&self, p: &mut ParsePrinter) {
+        p.write(&format!("{}(", self.nameof()));
+        for (i, arg) in self.operands().enumerate() {
+            if i > 0 {
+                p.write(", ");
+            }
+            arg.show(p);
+        }
+        p.write(")");
+    }
+
+    /// None of its own: each operand.
+    fn validate(&self) {
+        self.operands().for_each(|op| op.validate());
+    }
+}
+
 impl<I: Inv> Node<I> for Prf<VarId> {
     /// Uses each operand, in order.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
@@ -292,8 +312,24 @@ impl<I: Inv> Node<I> for Prf<VarId> {
         p.write(&format!("{}({})", self.nameof(), p.vars(&args)));
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+/// Unchanged: no invariant slot.
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Prf<VarId> {
+    type Out = Prf<VarId>;
+
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, _: &mut R, _: VarId) -> Prf<VarId> {
+        self
     }
 }
 

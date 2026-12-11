@@ -5,7 +5,7 @@
 //! `dispatch_plan` on the argument shapes and calls the C symbol of the first UDF whose tests
 //! pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`.
 //!
-//! **Runs:** last, after `CGC`. **Input:** `IR<Typed>`; names from `c_names`.
+//! **Runs:** last, after `CGC`. **Input:** `Program<Typed>`; names from `c_names`.
 //! **Output:** a `.rs` file that the host `include!`s (see `example/src/main.rs`).
 //!
 //! ## Examples
@@ -495,7 +495,7 @@ fn bar(i32 a, i32 b) -> i32 { b }
         assert!(!out.contains("shp"), "{out}");
     }
 
-    /// Run on the IR directly: `CGH` does not generate tuples yet (Q47).
+    /// Run on the flat form directly: `CGH` does not generate tuples yet (Q47).
     #[test]
     fn tuple_result() {
         let p = typed("fn f(i32[n] x, i32 y) -> (i32[n], i32) { (x, y) }");

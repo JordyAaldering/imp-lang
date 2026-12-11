@@ -1,6 +1,6 @@
 //! # Scanning and parsing (`SCP`)
 //!
-//! Turns the source text into the AST. The lexer produces tokens with byte-offset spans and
+//! Turns the source text into the parse form. The lexer produces tokens with byte-offset spans and
 //! interns every identifier as a `Symbol`; a recursive-descent parser with operator precedence
 //! builds the `ast::ParseProgram`, giving every expression, statement, parameter and fundef a span.
 //!

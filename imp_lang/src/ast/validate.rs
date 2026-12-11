@@ -1,8 +1,9 @@
-//! The IR validator: checks the rules the IR's types cannot express, and `impl Repr` for both
-//! invariants, so the driver validates and shows the IR like any other representation.
+//! The AST validator: checks the rules the flat form's types cannot express, and `impl Repr` for
+//! both invariants, so the driver validates and shows the flat form like any other
+//! representation.
 //!
 //! A broken rule is a compiler bug, never a user error: `validate` panics with a message that
-//! names the rule (`IR validator: rule `use in scope` broken in fn f@0: ...`). The rules, per
+//! names the rule (`AST validator: rule `use in scope` broken in fn f@0: ...`). The rules, per
 //! fundef:
 //!
 //! - **VarId in range**: every `VarId` (defs, uses, parameters, `pattern_vars`, annotations,
@@ -19,31 +20,32 @@
 //! - **types name only pattern variables**: every `VarId` in a parameter type, the return type
 //!   or a `VarInfo::ty` is a `pattern_vars` entry (Q28). A `VarId` in a type is not a use.
 //! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined (Q32).
-//! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `IR<Untyped>`
+//! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
 //!   only for a `CallTarget` that `TI` has resolved.
 //! - **argument count** (`Typed`): a `Call` has, and a `Fold`'s function takes (placeholders
-//!   included), as many arguments as the UDF has parameters, or as the family's base signature
-//!   has types for a `Wrapper`. In `IR<Untyped>` a wrong count is a user error, which `TI`
+//!   included), as many arguments as the UDF has parameters, or as the family's base signature has
+//!   types for a `Wrapper`. In `Program<Untyped>` a wrong count is a user error, which `TI`
 //!   reports.
 //!
 //! "Every `Call` and `Fold` is the rhs of exactly one `Let`" needs no check: an `Expr` occurs
 //! only as a `Let`'s rhs.
 //!
-//! The scope check is a `Visit` with a stack of variables in scope: `visit_block` and
-//! `visit_tensor` open a scope and close it after the walk, so an `iv` and a block's `Let`s go
-//! out of scope at the end of their region. The walk order (Q85: a `Let`'s rhs before its lhs)
-//! makes `x = f(x)` a use out of scope.
+//! The `Validator` is a `Visit`. Checks of one node alone live in the node's `Node::validate`
+//! (the callee rules in `Call` and `Fold`), which `visit_block`, `visit_stmt` and `visit_expr`
+//! call before walking the node, so each node is checked exactly once. The fundef rules, which
+//! read the validator's scope state, stay here. The scope check uses a stack of variables in
+//! scope: `visit_block` and `visit_tensor` open a scope and close it after the walk, so an `iv`
+//! and a block's `Let`s go out of scope at the end of their region. The walk order (Q85: a
+//! `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
 //!
-//! The parse form has only one check, `impl Repr for ParseProgram`: every `ParseTuple` and every
-//! tuple return type has at least two elements (Q76). It panics with a plain message, not a
-//! named rule.
+//! The parse form has two checks, in its node files: a `ParseTuple` and a tuple return type
+//! (`ParseFundef`) have at least two elements (Q76). Its `validate` recurses by itself, since
+//! the parse form has no traversal; `impl Repr for ParseProgram` only calls into it. A broken
+//! check panics with a plain message, not a named rule.
 
 use super::{
     inv::{CallTarget, Callee, Inv, Typed, Untyped},
-    node::{
-        Block, Call, Expr, Fundef, Node, ParseArray, ParseBlock, ParseCall, ParseCond, ParseExpr, ParseExprKind,
-        ParseLet, ParseProgram, ParseProj, ParseStmt, ParseTensor, ParseTuple, Program, Tensor,
-    },
+    node::{Block, Expr, Fundef, Node, ParseProgram, Program, Stmt, Tensor},
     show::{ShowInv, show, show_parse},
     visit::Visit,
 };
@@ -51,7 +53,6 @@ use crate::{
     common::{
         index_vec::{FundefId, Idx, VarId, VarMap},
         symbol::Symbol,
-        ty::ValueType,
     },
     driver::Repr,
 };
@@ -152,7 +153,7 @@ pub fn validate<I: ValidateInv>(p: &Program<I>) {
 }
 
 /// Validates one fundef.
-struct Validator<'a, I: ValidateInv> {
+pub(crate) struct Validator<'a, I: ValidateInv> {
     p: &'a Program<I>,
     id: FundefId,
     f: &'a Fundef<I>,
@@ -165,12 +166,21 @@ struct Validator<'a, I: ValidateInv> {
 }
 
 impl<I: ValidateInv> Validator<'_, I> {
-    fn fail(&self, rule: &str, detail: String) -> ! {
+    /// Panics, naming the broken `rule` and this fundef.
+    pub(crate) fn fail(&self, rule: &str, detail: String) -> ! {
         panic!(
-            "IR validator: rule `{rule}` broken in fn {}@{}: {detail}",
+            "AST validator: rule `{rule}` broken in fn {}@{}: {detail}",
             self.f.name,
             self.id.index()
         )
+    }
+
+    /// The callee rules for a `Call` or `Fold` with `nargs` arguments
+    /// (`ValidateInv::check_callee`).
+    pub(crate) fn check_call(&self, callee: &I::Callee, nargs: usize) {
+        if let Err((rule, detail)) = I::check_callee(callee, nargs, self.p) {
+            self.fail(rule, detail);
+        }
     }
 
     fn fundef(&mut self) {
@@ -201,6 +211,7 @@ impl<I: ValidateInv> Validator<'_, I> {
         }
         // Not `visit_block`: the pattern variables are checked before the body's scope closes.
         self.open();
+        body.validate(self);
         body.walk(self);
         for (name, &v) in pattern_vars {
             self.check_var(v);
@@ -256,33 +267,32 @@ impl<I: ValidateInv> Validator<'_, I> {
 }
 
 impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
-    /// A block's `Let`s are in scope until its end.
+    /// A block's `Let`s are in scope until its end. Checks the block, then walks it.
     fn visit_block(&mut self, b: &Block<I>) {
         self.open();
+        b.validate(self);
         b.walk(self);
         self.close();
     }
 
     /// The `iv` is in scope only inside the comprehension. `lb` and `ub` are checked inside the
-    /// new scope too, which is harmless: it holds nothing yet when they are visited.
+    /// new scope too, which is harmless: it holds nothing yet when they are visited. No
+    /// `validate`: `visit_expr` already checked the `Tensor`.
     fn visit_tensor(&mut self, t: &Tensor<I>) {
         self.open();
         t.walk(self);
         self.close();
     }
 
-    /// Checks a `Call`'s or `Fold`'s callee (`ValidateInv::check_callee`), then walks.
+    /// Checks the statement, then walks it.
+    fn visit_stmt(&mut self, s: &Stmt<I>) {
+        s.validate(self);
+        s.walk(self);
+    }
+
+    /// Checks the expression's node (`Expr::validate` dispatches to it), then walks it.
     fn visit_expr(&mut self, e: &Expr<I>) {
-        let callee = match e {
-            Expr::Call(Call { callee, args }) => Some((callee, args.len())),
-            Expr::Fold(fold) => Some((&fold.fun.callee, fold.fun.args.len())),
-            _ => None,
-        };
-        if let Some((callee, nargs)) = callee
-            && let Err((rule, detail)) = I::check_callee(callee, nargs, self.p)
-        {
-            self.fail(rule, detail);
-        }
+        e.validate(self);
         e.walk(self);
     }
 
@@ -306,72 +316,13 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
 }
 
 impl Repr for ParseProgram {
-    /// Every `Tuple` and every tuple `ValueType` has at least two elements (Q76).
     fn validate(&self) {
-        for fundef in &self.fundefs {
-            if let ValueType::Tuple(types) = &fundef.ret {
-                assert!(
-                    types.len() >= 2,
-                    "{}: a tuple type has at least two elements",
-                    fundef.name
-                );
-            }
-            fundef.shape_prelude.iter().for_each(validate_let);
-            validate_block(&fundef.body);
-        }
+        self.check()
     }
 
     fn show(&self) -> String {
         show_parse(self)
     }
-}
-
-fn validate_block(block: &ParseBlock) {
-    for stmt in &block.stmts {
-        match stmt {
-            ParseStmt::Let(l) => validate_let(l),
-            ParseStmt::DebugPrint(_) => {}
-        }
-    }
-    validate_expr(&block.ret);
-}
-
-fn validate_let(l: &ParseLet) {
-    validate_expr(&l.rhs);
-}
-
-fn validate_expr(expr: &ParseExpr) {
-    match &expr.kind {
-        ParseExprKind::Cond(ParseCond { cond, then, els }) => {
-            validate_expr(cond);
-            validate_block(then);
-            validate_block(els);
-        }
-        ParseExprKind::Call(ParseCall { args, .. }) | ParseExprKind::Array(ParseArray { elems: args }) => {
-            args.iter().for_each(validate_expr)
-        }
-        ParseExprKind::Tuple(ParseTuple { elems }) => {
-            assert!(elems.len() >= 2, "a tuple has at least two elements");
-            elems.iter().for_each(validate_expr);
-        }
-        ParseExprKind::Proj(ParseProj { tuple, .. }) => validate_expr(tuple),
-        ParseExprKind::Prf(prf) => prf.operands().for_each(|op| validate_expr(op)),
-        ParseExprKind::Tensor(tensor) => validate_tensor(tensor),
-        ParseExprKind::Fold(fold) => {
-            validate_expr(&fold.neutral);
-            fold.fun.args.iter().flatten().for_each(validate_expr);
-            validate_expr(&fold.arr);
-        }
-        ParseExprKind::Var(_) | ParseExprKind::Const(_) => {}
-    }
-}
-
-fn validate_tensor(tensor: &ParseTensor) {
-    if let Some(lb) = &tensor.lb {
-        validate_expr(lb);
-    }
-    validate_expr(&tensor.ub);
-    validate_block(&tensor.body);
 }
 
 #[cfg(test)]
@@ -380,7 +331,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        ast::{Array, Fold, FoldFun, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind, Vars, show::tests::sample},
+        ast::{
+            Array, Call, Cond, Fold, FoldFun, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind, Vars,
+            show::tests::sample,
+        },
         common::{
             index_vec::{FamilyId, IndexVec},
             span::Span,
@@ -728,6 +682,71 @@ mod tests {
         validate(&p);
     }
 
+    /// A call resolved to the missing family 9.
+    fn bad_call() -> Expr<Untyped> {
+        Expr::Call(Call {
+            callee: CallTarget {
+                name: Symbol::intern("bad"),
+                resolved: Some(Callee::Wrapper(FamilyId::new(9))),
+            },
+            args: vec![],
+        })
+    }
+
+    /// `sum@1`'s conditional gets `b = bad()` in its `then` branch: `Call::validate` runs inside
+    /// a nested block.
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn sum@1: no family 9")]
+    fn bad_callee_in_a_cond_branch() {
+        let mut p = sample();
+        let f = &mut p.fundefs[FundefId::new(1)];
+        let lhs = f.vars.fresh(None, VarKind::Local, Span::default());
+        let then = f
+            .body
+            .stmts
+            .iter_mut()
+            .find_map(|s| match s {
+                Stmt::Let(Let {
+                    rhs: Expr::Cond(Cond { then, .. }),
+                    ..
+                }) => Some(then),
+                _ => None,
+            })
+            .expect("sum@1 has a conditional");
+        then.stmts.push(Stmt::Let(Let {
+            lhs,
+            rhs: bad_call(),
+            span: Span::default(),
+        }));
+        validate(&p);
+    }
+
+    /// `f@0`'s comprehension body gets `b = bad()`: `Call::validate` runs inside a `Tensor`.
+    #[test]
+    #[should_panic(expected = "rule `callee exists` broken in fn f@0: no family 9")]
+    fn bad_callee_in_a_tensor_body() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        let lhs = f.vars.fresh(None, VarKind::Local, Span::default());
+        let body = f
+            .body
+            .stmts
+            .iter_mut()
+            .find_map(|s| match s {
+                Stmt::Let(Let {
+                    rhs: Expr::Tensor(t), ..
+                }) => Some(&mut t.body),
+                _ => None,
+            })
+            .expect("f@0 has a comprehension");
+        body.stmts.push(Stmt::Let(Let {
+            lhs,
+            rhs: bad_call(),
+            span: Span::default(),
+        }));
+        validate(&p);
+    }
+
     /// Through the driver, as `-b LOWER` would: the `show` text plus the failure, which
     /// `main.rs` prints to stderr before exiting 1.
     #[test]
@@ -749,7 +768,7 @@ mod tests {
         }
     }
 
-    /// In `IR<Untyped>` a wrong count is a user error, for `TI`.
+    /// In `Program<Untyped>` a wrong count is a user error, for `TI`.
     #[test]
     fn untyped_argument_count_is_not_checked() {
         let mut p = sample();

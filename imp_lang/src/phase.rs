@@ -12,7 +12,7 @@ pub enum Phase {
     CTP,
     /// Analyse type pattern
     ATP,
-    /// Lower the AST to the IR
+    /// Lower the parse form to the flat form
     LOWER,
     /// Validate overloads
     VO,

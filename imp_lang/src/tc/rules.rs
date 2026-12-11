@@ -1,5 +1,5 @@
-//! The typing and dispatch rules, independent of the IR invariant, so a later phase can apply
-//! them again on `IR<Typed>` (Q23).
+//! The typing and dispatch rules, independent of the invariant, so a later phase can apply
+//! them again on `Program<Typed>` (Q23).
 //!
 //! - `type_of` types every expression except `Call` and `Fold`, from its operands' types.
 //! - `bind` matches a UDF's parameter patterns against argument types and binds the UDF's

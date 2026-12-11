@@ -3,7 +3,7 @@
 //! Removes `Let`s whose variable is never used, in function bodies and in every nested block
 //! (conditionals and comprehensions).
 //!
-//! **Runs:** after `CF`. **Input:** `IR<Typed>`.
+//! **Runs:** after `CF`. **Input:** `Program<Typed>`.
 //! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a
 //! `DebugPrint` (Q12), or it defines a pattern variable (Q28). Every `DebugPrint` is kept.
 //!

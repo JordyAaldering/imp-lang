@@ -21,44 +21,41 @@ See [architecture.md](architecture.md) for how these fit together.
 
 - **Phase**: one compiler pass, listed in the `Phase` enum and called in `lib.rs::compile`.
   Identified by its abbreviation (`TI`, `DR`, ...).
-- **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the IR. A
-  phase may run several traversals, or none.
-- **AST**: the tree representation from parsing up to `ATP`. Operands are nested expressions,
-  and variables are names. Not generic.
-- **IR**: the flat SSA representation from lowering to codegen. Every operand is a `VarId`, and
-  nested regions (comprehension and cond bodies) are blocks. Generic over an invariant.
-- **Parse form** *(code: the AST, `ast::`)*: the nodes from parsing up to `ATP`: nested
-  operands, names as `Symbol`s. Its types carry a `Parse` prefix (`ParseExpr`). Becomes the
-  term once `ast-per-node` is implemented, when "AST" comes to mean every node at every stage.
-- **Flat form** *(code: the IR, `ir::`)*: the nodes from `LOWER` to codegen: every operand
-  is a `VarId`, SSA, generic over an invariant. Its types have plain names (`Expr<I>`). Becomes
-  the term once `ast-per-node` is implemented.
-- **Node** *(code: after `ast-per-node`)*: a type reachable from a `Block` with its own
-  variant (`Block`, `Stmt` and its variants, `Expr` and its variants, `Tensor`). It has its own
-  file in `ast/node/`, holding every form, and a hook in each traversal. `Program` and `Fundef`
-  have files but are not nodes. The parse form's `Var(Symbol)` is an inline variant, not a node.
+- **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the flat
+  form. A phase may run several traversals, or none.
+- **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the
+  **flat form** below are its two stages.
+- **Parse form**: the nodes from parsing up to `ATP`: nested operands, names as `Symbol`s.
+  Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
+- **Flat form**: the nodes from `LOWER` to codegen: every operand is a `VarId`, SSA, and nested
+  regions (comprehension and cond bodies) are blocks. Its types have plain names (`Expr<I>`).
+  Generic over an invariant. Formerly called the IR.
+- **Node**: a type reachable from a `Block` with its own variant (`Block`, `Stmt` and its
+  variants, `Expr` and its variants, `Tensor`). It has its own file in `ast/node/`, holding
+  every form. Its flat form has a hook in each traversal. `Program` and `Fundef` have files
+  but are not nodes. The parse form's `Var(Symbol)` is an inline variant, not a node.
 - **Codegen representation** *(proposed)*: a planned third representation, lowered from
-  `IR<Typed>`, with fewer structural rules, made for code generation (explicit memory
-  operations, loop nests). Not designed yet.
-- **Lowering**: a translation from one representation to the next. `LOWER` translates the AST
-  to the IR.
+  the flat form (`Program<Typed>`), with fewer structural rules, made for code generation
+  (explicit memory operations, loop nests). Not designed yet.
+- **Lowering**: a translation from one representation to the next. `LOWER` translates the
+  parse form to the flat form.
 - **Side table**: per-variable data that lives inside one phase, stored as a `VarMap<T>` beside
-  the IR instead of on `VarInfo`. Never passed between phases.
+  the flat form instead of on `VarInfo`. Never passed between phases.
 - **Phase driver**: the part of `compile` that runs each phase and handles `-b`,
   `-d`, validation, and diagnostics around it (`driver.rs`).
-- **Invariant**: the type parameter `I: Inv` of the IR, which fixes what is known at a point in
-  the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `LOWER` to `TI`,
-  and `Typed` (every variable typed, every call resolved to a UDF or a dispatch wrapper) from
-  `DR` on. The AST has no invariant.
+- **Invariant**: the type parameter `I: Inv` of the flat form, which fixes what is known at a
+  point in the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `LOWER`
+  to `TI`, and `Typed` (every variable typed, every call resolved to a UDF or a dispatch
+  wrapper) from `DR` on. The parse form has no invariant.
 - **Flattening**: rewriting nested expressions so that every operand is a variable. Done by
   `LOWER`.
-- **SSA**: every variable is defined exactly once. `LOWER` establishes it, and the IR validator
+- **SSA**: every variable is defined exactly once. `LOWER` establishes it, and the validator
   checks it.
-- **Shape prelude** *(code: `ast::Fundef::shape_prelude`)*: the assignments that `ATP` generates
-  at the start of a function body to compute the values of pattern variables from the
+- **Shape prelude** *(code: `ParseFundef::shape_prelude`)*: the assignments that `ATP`
+  generates at the start of a function body to compute the values of pattern variables from the
   arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`. It is not
-  written by the user. `LOWER` turns it into ordinary `Let`s at the start of the IR body, and
-  `Fundef::pattern_vars` maps each pattern variable to its variable. See the note under type
+  written by the user. `LOWER` turns it into ordinary `Let`s at the start of the flat-form
+  body, and `Fundef::pattern_vars` maps each pattern variable to its variable. See the note under type
   patterns: today it computes each variable from its *first* occurrence, which is not the
   intended semantics.
 

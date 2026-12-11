@@ -16,7 +16,8 @@ use std::{
 
 use crate::{Phase, diag::Diagnostic, phase::set_current_phase};
 
-/// A program representation that phases pass along: the source text, the AST, or the IR.
+/// A program representation that phases pass along: the source text, the parse form, or the flat
+/// form.
 pub trait Repr {
     /// Panics, naming the broken rule, if the representation is malformed (a compiler bug).
     fn validate(&self);

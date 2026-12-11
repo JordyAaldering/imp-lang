@@ -1,8 +1,8 @@
-//! Types and type patterns, shared by the AST and the IR.
+//! Types and type patterns, shared by both forms of the AST.
 //!
-//! `Type<N>` is generic over how a pattern variable is named: `Symbol` in the AST, `VarId` in
-//! the IR, and `Never` where no pattern variable may occur (body annotations, Q43). `map_vars`
-//! and `try_map_vars` convert between them. `ValueType` adds flat tuples of arrays.
+//! `Type<N>` is generic over how a pattern variable is named: `Symbol` in the parse form, `VarId`
+//! in the flat form, and `Never` where no pattern variable may occur (body annotations, Q43).
+//! `map_vars` and `try_map_vars` convert between them. `ValueType` adds flat tuples of arrays.
 
 use std::fmt;
 

@@ -1,13 +1,13 @@
 //! # Dispatch resolution (`DR`)
 //!
-//! Turns `IR<Untyped>` into `IR<Typed>` by applying what `TI` stored in the IR: every
-//! `TypeState::Known` type becomes the variable's type, every `CallTarget` becomes its resolved
-//! `Callee` (a UDF, or its family's dispatch wrapper), and the proven body annotations are
+//! Turns `Program<Untyped>` into `Program<Typed>` by applying what `TI` stored in the program:
+//! every `TypeState::Known` type becomes the variable's type, every `CallTarget` becomes its
+//! resolved `Callee` (a UDF, or its family's dispatch wrapper), and the proven body annotations are
 //! dropped (Q32). It decides nothing itself, so it cannot fail.
 //!
-//! **Runs:** after `TI`, before `CF`. **Input:** `IR<Untyped>` for which `TI` returned `Ok`.
-//! **Establishes:** `IR<Typed>`: every var has a `ValueType`, every call has a `Callee`, and no
-//! body annotations remain. `VarId`s, `FundefId`s, statements and families are unchanged.
+//! **Runs:** after `TI`, before `CF`. **Input:** `Program<Untyped>` for which `TI` returned `Ok`.
+//! **Establishes:** `Program<Typed>`: every var has a `ValueType`, every call has a `Callee`, and
+//! no body annotations remain. `VarId`s, `FundefId`s, statements and families are unchanged.
 //!
 //! ## Examples
 //!

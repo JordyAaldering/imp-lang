@@ -4,8 +4,8 @@
 //! `i32[5]` is more precise than `i32[_]`, which is more precise than `i32[_:_]`. `TI` and the
 //! dispatch wrappers try a family's UDFs in this order, so the first match is the most precise.
 //!
-//! **Runs:** after `VO`, before `TI`. **Input:** `IR<I>`, any invariant, so it can run again on
-//! `IR<Typed>`.
+//! **Runs:** after `VO`, before `TI`. **Input:** `Program<I>`, any invariant, so it can run again
+//! on `Program<Typed>`.
 //! **Establishes:** `Program::families` lists every family's UDFs most precise first.
 //!
 //! ## Example

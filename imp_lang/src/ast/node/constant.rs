@@ -2,11 +2,15 @@
 
 use std::fmt;
 
-use super::{Block, Node};
-use crate::ast::{
-    Inv, Visit, VisitMut,
-    clone::CloneFresh,
-    show::{Printer, ShowInv},
+use super::{Block, Node, ParseNode, RebuildExprNode};
+use crate::{
+    ast::{
+        Inv, Rebuild, Visit, VisitMut,
+        clone::CloneFresh,
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
+    },
+    common::index_vec::VarId,
 };
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -50,6 +54,16 @@ pub(crate) fn constant(c: &Const) -> String {
     }
 }
 
+impl ParseNode for Const {
+    /// As in the flat form: `constant`.
+    fn show(&self, p: &mut ParsePrinter) {
+        p.write(&constant(self));
+    }
+
+    /// None: no checks of its own (Q13).
+    fn validate(&self) {}
+}
+
 impl<I: Inv> Node<I> for Const {
     /// No `VarId` field: visits nothing.
     fn walk<V: Visit<I> + ?Sized>(&self, _: &mut V) {}
@@ -69,8 +83,24 @@ impl<I: Inv> Node<I> for Const {
         p.write(&constant(self));
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+/// Unchanged: no invariant slot.
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Const {
+    type Out = Const;
+
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, _: &mut R, _: VarId) -> Const {
+        self
     }
 }
 

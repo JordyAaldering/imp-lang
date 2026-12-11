@@ -1,11 +1,12 @@
 //! `{ body | lb <= iv < ub }`: a tensor comprehension.
 
-use super::{Block, Node, ParseBlock, ParseExpr};
+use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::{index_vec::VarId, symbol::Symbol},
 };
@@ -26,6 +27,40 @@ pub struct Tensor<I: Inv> {
     pub lb: Option<VarId>,
     pub ub: VarId,
     pub body: Block<I>,
+}
+
+impl ParseNode for ParseTensor {
+    /// `{ body | lb <= iv < ub }`. The `| ..` part goes on its own line when the body has
+    /// statements.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseTensor { iv, lb, ub, body } = self;
+        p.write("{");
+        body.show(p);
+        if body.stmts.is_empty() {
+            p.write(" | ");
+        } else {
+            p.write("\n");
+            p.indent();
+            p.write("| ");
+        }
+        if let Some(lb) = lb {
+            lb.show(p);
+            p.write(" <= ");
+        }
+        p.write(&format!("{iv} < "));
+        ub.show(p);
+        p.write(" }");
+    }
+
+    /// None of its own: `lb`, `ub`, `body`.
+    fn validate(&self) {
+        let ParseTensor { iv: _, lb, ub, body } = self;
+        if let Some(lb) = lb {
+            lb.validate();
+        }
+        ub.validate();
+        body.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Tensor<I> {
@@ -83,6 +118,13 @@ impl<I: Inv> Node<I> for Tensor<I> {
         p.write(&format!("{} < {} }}", p.typed_var(*iv), p.var(*ub)));
     }
 
+    /// None: no checks of its own (Q13). The `Validator` scopes `iv` in `visit_tensor`.
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     /// `body`.
     fn blocks(&self) -> Vec<&Block<I>> {
         let Tensor {
@@ -92,5 +134,20 @@ impl<I: Inv> Node<I> for Tensor<I> {
             body,
         } = self;
         vec![body]
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Tensor<F> {
+    type Out = Tensor<T>;
+
+    /// `body` through `rebuild_block`.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R, _: VarId) -> Tensor<T> {
+        let Tensor { iv, lb, ub, body } = self;
+        Tensor {
+            iv,
+            lb,
+            ub,
+            body: r.rebuild_block(body),
+        }
     }
 }

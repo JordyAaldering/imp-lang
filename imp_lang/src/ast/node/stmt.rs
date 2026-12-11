@@ -1,10 +1,11 @@
 //! A statement in a block: `let a = e;` or `debug_print(a);`.
 
-use super::{Block, DebugPrint, Let, Node, ParseDebugPrint, ParseLet};
+use super::{Block, DebugPrint, Let, Node, ParseDebugPrint, ParseLet, ParseNode, RebuildNode};
 use crate::ast::{
-    Inv, Visit, VisitMut,
+    Inv, Rebuild, Visit, VisitMut,
     clone::CloneFresh,
-    show::{Printer, ShowInv},
+    show::{ParsePrinter, Printer, ShowInv},
+    validate::{ValidateInv, Validator},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +18,24 @@ pub enum ParseStmt {
 pub enum Stmt<I: Inv> {
     Let(Let<I>),
     DebugPrint(DebugPrint),
+}
+
+impl ParseNode for ParseStmt {
+    /// The statement's node.
+    fn show(&self, p: &mut ParsePrinter) {
+        match self {
+            ParseStmt::Let(n) => n.show(p),
+            ParseStmt::DebugPrint(n) => n.show(p),
+        }
+    }
+
+    /// The statement's node.
+    fn validate(&self) {
+        match self {
+            ParseStmt::Let(n) => n.validate(),
+            ParseStmt::DebugPrint(n) => n.validate(),
+        }
+    }
 }
 
 impl<I: Inv> Node<I> for Stmt<I> {
@@ -54,11 +73,34 @@ impl<I: Inv> Node<I> for Stmt<I> {
         }
     }
 
+    /// The statement's node.
+    fn validate(&self, v: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+        match self {
+            Stmt::Let(n) => n.validate(v),
+            Stmt::DebugPrint(n) => n.validate(v),
+        }
+    }
+
     /// The blocks of the statement's node.
     fn blocks(&self) -> Vec<&Block<I>> {
         match self {
             Stmt::Let(n) => n.blocks(),
             Stmt::DebugPrint(n) => n.blocks(),
+        }
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildNode<F, T> for Stmt<F> {
+    type Out = Stmt<T>;
+
+    /// The statement's node through its hook.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Stmt<T> {
+        match self {
+            Stmt::Let(n) => Stmt::Let(r.rebuild_let(n)),
+            Stmt::DebugPrint(n) => Stmt::DebugPrint(r.rebuild_debug_print(n)),
         }
     }
 }

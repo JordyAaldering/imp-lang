@@ -1,11 +1,12 @@
 //! `[a, b, c]`: an array literal.
 
-use super::{Block, Node, ParseExpr};
+use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::index_vec::VarId,
 };
@@ -20,6 +21,20 @@ pub struct ParseArray {
 #[derive(Clone, Debug)]
 pub struct Array {
     pub elems: Vec<VarId>,
+}
+
+impl ParseNode for ParseArray {
+    /// `[a, b, c]`.
+    fn show(&self, p: &mut ParsePrinter) {
+        p.write("[");
+        p.exprs(&self.elems);
+        p.write("]");
+    }
+
+    /// None of its own: each element.
+    fn validate(&self) {
+        self.elems.iter().for_each(ParseNode::validate);
+    }
 }
 
 impl<I: Inv> Node<I> for Array {
@@ -53,7 +68,23 @@ impl<I: Inv> Node<I> for Array {
         p.write(&format!("[{}]", p.vars(elems)));
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+/// Unchanged: no invariant slot.
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Array {
+    type Out = Array;
+
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, _: &mut R, _: VarId) -> Array {
+        self
     }
 }

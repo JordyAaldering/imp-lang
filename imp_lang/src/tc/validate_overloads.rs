@@ -3,8 +3,8 @@
 //! Checks that all UDFs in a family (same name and base signature) return the same number of
 //! results, with the same base type per result. Their return shapes may differ.
 //!
-//! **Runs:** after `LOWER`, before `SO`. **Input:** `IR<I>`, any invariant, so it can run again
-//! on `IR<Typed>`.
+//! **Runs:** after `LOWER`, before `SO`. **Input:** `Program<I>`, any invariant, so it can run
+//! again on `Program<Typed>`.
 //! **Establishes:** a family has one result arity and one base type per result, so `TI` can
 //! type a call from its family alone, and `join` of two UDFs' results never fails.
 //!

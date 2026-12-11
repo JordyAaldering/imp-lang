@@ -1,11 +1,12 @@
 //! `(a, b)`: a tuple (Q24, Q76).
 
-use super::{Block, Node, ParseExpr};
+use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::index_vec::VarId,
 };
@@ -20,6 +21,21 @@ pub struct ParseTuple {
 #[derive(Clone, Debug)]
 pub struct Tuple {
     pub elems: Vec<VarId>,
+}
+
+impl ParseNode for ParseTuple {
+    /// `(a, b)`.
+    fn show(&self, p: &mut ParsePrinter) {
+        p.write("(");
+        p.exprs(&self.elems);
+        p.write(")");
+    }
+
+    /// At least two elements (Q76), then each element.
+    fn validate(&self) {
+        assert!(self.elems.len() >= 2, "a tuple has at least two elements");
+        self.elems.iter().for_each(ParseNode::validate);
+    }
 }
 
 impl<I: Inv> Node<I> for Tuple {
@@ -53,7 +69,23 @@ impl<I: Inv> Node<I> for Tuple {
         p.write(&format!("({})", p.vars(elems)));
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+/// Unchanged: no invariant slot.
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Tuple {
+    type Out = Tuple;
+
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, _: &mut R, _: VarId) -> Tuple {
+        self
     }
 }

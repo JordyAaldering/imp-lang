@@ -1,14 +1,14 @@
 //! # Lowering (`LOWER`)
 //!
-//! Translates the AST into the IR: resolves names to `VarId`s, flattens nested expressions so
-//! every operand is a variable, and gives every definition its own variable (SSA). In IMP
-//! these are one walk, because there are no loops, only nested regions. Also builds the
+//! Translates the parse form into the flat form: resolves names to `VarId`s, flattens nested
+//! expressions so every operand is a variable, and gives every definition its own variable (SSA).
+//! In IMP these are one walk, because there are no loops, only nested regions. Also builds the
 //! overload families, turns the shape prelude into ordinary statements, and records the body
 //! annotations for `TI` to prove.
 //!
 //! **Runs:** after `ATP`, before `VO`. **Input:** `ast::ParseProgram`.
 //! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
-//! **Establishes:** the IR validator's rules; `pattern_vars` holds every pattern variable of
+//! **Establishes:** the AST validator's rules; `pattern_vars` holds every pattern variable of
 //! the signature; types name only `pattern_vars`; no `DebugPrint` without `--debug-print`.
 //!
 //! ## Examples
@@ -23,8 +23,8 @@
 //!
 //! ## Edge cases
 //!
-//! - A name in a signature type that is not a pattern variable becomes `_` (or an unknown
-//!   segment): an IR type may name only `pattern_vars` (Q28). This includes a parameter name:
+//! - A name in a signature type that is not a pattern variable becomes `_` (or an unknown segment):
+//!   a flat-form type may name only `pattern_vars` (Q28). This includes a parameter name:
 //!   `zeros(usize n) -> usize[n]` returns `usize[_]`.
 //! - A body annotation that names any variable is an error: pattern variables in annotations
 //!   are not supported yet (Q43); locals are never allowed (Q35). A name counts as a pattern

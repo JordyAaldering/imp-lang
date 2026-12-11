@@ -2,9 +2,9 @@
 //!
 //! Gives every variable a type, resolves every call to a UDF or to its family's dispatch
 //! wrapper, and proves the body annotations. Uses the shared rules in `tc::rules`, so a later
-//! phase can re-type on `IR<Typed>` (Q23).
+//! phase can re-type on `Program<Typed>` (Q23).
 //!
-//! **Runs:** after `SO`, before `DR`. **Input:** `IR<Untyped>`, families sorted by `SO`.
+//! **Runs:** after `SO`, before `DR`. **Input:** `Program<Untyped>`, families sorted by `SO`.
 //! **Establishes** (when it returns `Ok`): every `VarInfo::ty` is `Known`, every
 //! `CallTarget::resolved` is `Some`, every annotation holds. `DR` relies on all three.
 //!

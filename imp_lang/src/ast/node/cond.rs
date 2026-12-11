@@ -1,11 +1,12 @@
 //! `if c { .. } else { .. }`: a conditional expression.
 
-use super::{Block, Node, ParseBlock, ParseExpr};
+use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::index_vec::VarId,
 };
@@ -24,6 +25,29 @@ pub struct Cond<I: Inv> {
     pub cond: VarId,
     pub then: Block<I>,
     pub els: Block<I>,
+}
+
+impl ParseNode for ParseCond {
+    /// `if c { .. } else { .. }`.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseCond { cond, then, els } = self;
+        p.write("if ");
+        cond.show(p);
+        p.write(" {");
+        then.show(p);
+        p.close_block(then);
+        p.write(" else {");
+        els.show(p);
+        p.close_block(els);
+    }
+
+    /// None of its own: `cond`, `then`, `els`.
+    fn validate(&self) {
+        let ParseCond { cond, then, els } = self;
+        cond.validate();
+        then.validate();
+        els.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Cond<I> {
@@ -66,9 +90,30 @@ impl<I: Inv> Node<I> for Cond<I> {
         p.close_block(els);
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     /// `then`, then `els`.
     fn blocks(&self) -> Vec<&Block<I>> {
         let Cond { cond: _, then, els } = self;
         vec![then, els]
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Cond<F> {
+    type Out = Cond<T>;
+
+    /// `then`, then `els`, through `rebuild_block`.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R, _: VarId) -> Cond<T> {
+        let Cond { cond, then, els } = self;
+        Cond {
+            cond,
+            then: r.rebuild_block(then),
+            els: r.rebuild_block(els),
+        }
     }
 }

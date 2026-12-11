@@ -1,6 +1,8 @@
-//! The node traits. `Node<I>`: the operations on a flat-form node (so far walks, fresh clone,
-//! printing and nested blocks; the other node traits follow in later steps of ast-per-node). Also declares the
-//! node files (`node/*.rs`) and re-exports their types.
+//! The node traits. `Node<I>`: the operations on a flat-form node (walks, fresh clone,
+//! printing, node-local checks, nested blocks). `RebuildNode`/`RebuildExprNode`: conversion to
+//! another invariant, without and with the `site` of the enclosing `Let`. `ParseNode`: printing
+//! and checks of the parse form. Also declares the node files (`node/*.rs`) and re-exports
+//! their types.
 
 mod array;
 mod block;
@@ -24,7 +26,6 @@ pub use block::{Block, ParseBlock};
 pub use call::{Call, ParseCall};
 pub use cond::{Cond, ParseCond};
 pub use constant::Const;
-pub(crate) use constant::constant;
 pub use debug_print::{DebugPrint, ParseDebugPrint};
 pub use expr::{Expr, ParseExpr, ParseExprKind};
 pub use fold::{Fold, FoldFun, ParseFold, ParseFoldFun};
@@ -42,10 +43,13 @@ pub use tuple::{ParseTuple, Tuple};
 use super::{
     clone::CloneFresh,
     inv::Inv,
-    show::{Printer, ShowInv},
+    rebuild::Rebuild,
+    show::{ParsePrinter, Printer, ShowInv},
+    validate::{ValidateInv, Validator},
     visit::Visit,
     visit_mut::VisitMut,
 };
+use crate::common::index_vec::VarId;
 
 /// A flat-form node: everything reachable from a `Block` (Q17).
 pub trait Node<I: Inv>: Sized {
@@ -68,8 +72,49 @@ pub trait Node<I: Inv>: Sized {
     where
         I: ShowInv;
 
+    /// Checks of this node alone, never recursing: the `Validator`'s walk reaches the children,
+    /// and checks scoping and single definition itself. Calls `v.fail` on a broken rule (a
+    /// compiler bug). Required, so that every node states whether it has checks (Q13).
+    fn validate(&self, v: &mut Validator<'_, I>)
+    where
+        I: ValidateInv;
+
     /// The blocks directly nested in this node's expression: `Cond`'s `then` and `els`,
     /// `Tensor`'s `body`. `Stmt` and `Let` forward to their rhs; every other node has none.
     /// Used by `defs` (Q18).
     fn blocks(&self) -> Vec<&Block<I>>;
+}
+
+/// Conversion of a node outside `Expr` (`Block`, `Stmt`, `Let`, `DebugPrint`), and of `Program`
+/// and `Fundef`, from invariant `F` to invariant `T`.
+pub trait RebuildNode<F: Inv, T: Inv> {
+    /// The node in invariant `T`; `Self` for a node that does not depend on the invariant.
+    type Out;
+
+    /// Rebuilds the children through their `Rebuild` hooks, in walk order. Each impl documents
+    /// what it rebuilds.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Self::Out;
+}
+
+/// Conversion of `Expr` and its nodes. `site` is the lhs of the `Let` whose rhs holds this
+/// expression; `Call` and `Fold` pass it to `rebuild_callee`, and the others ignore it.
+pub trait RebuildExprNode<F: Inv, T: Inv> {
+    /// The node in invariant `T`; `Self` for a node that does not depend on the invariant.
+    type Out;
+
+    /// As `RebuildNode::rebuild`.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R, site: VarId) -> Self::Out;
+}
+
+/// A parse-form node: everything reachable from a `ParseBlock`. The parse form has no
+/// traversal, so `validate` recurses by itself.
+pub trait ParseNode {
+    /// Prints this node for `-b` as IMP-like source (`show.rs`), with the same layout as
+    /// `Node::show`: a statement prints its whole line, an expression prints inline, a block
+    /// prints the inside of its braces.
+    fn show(&self, p: &mut ParsePrinter);
+
+    /// Checks of this node, then of its children through their `validate`. Panics on a broken
+    /// rule (a compiler bug). Required, so that every node states whether it has checks (Q13).
+    fn validate(&self);
 }

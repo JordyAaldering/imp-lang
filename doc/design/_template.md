@@ -22,7 +22,7 @@ One paragraph: what the feature is and why we want it.
 
 ## Plan
 
-<!-- Stage: refine. Compiler-level: AST/IR invariant changes, new or changed phases (position in
+<!-- Stage: refine. Compiler-level: AST node and invariant changes, new or changed phases (position in
      the pipeline, input and output invariants), which visit_*/rebuild_* methods change, drafts of
      the `//!` headers, test plan, and implementation steps small enough to review one by one.
      Every step compiles and passes tests on its own. Format each step as "- " followed by:

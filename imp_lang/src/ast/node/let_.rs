@@ -1,11 +1,12 @@
 //! `let a = e;`: binds one variable to the value of an expression.
 
-use super::{Block, Expr, Node, ParseExpr, ParseType};
+use super::{Block, Expr, Node, ParseExpr, ParseNode, ParseType, RebuildNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::{index_vec::VarId, span::Span, symbol::Symbol},
 };
@@ -26,6 +27,25 @@ pub struct Let<I: Inv> {
     pub lhs: VarId,
     pub rhs: Expr<I>,
     pub span: Span,
+}
+
+impl ParseNode for ParseLet {
+    /// `let a: i32[_] = e;` on its own line.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseLet { lhs, ty, rhs, span: _ } = self;
+        p.indent();
+        match ty {
+            Some(ty) => p.write(&format!("let {lhs}: {ty} = ")),
+            None => p.write(&format!("let {lhs} = ")),
+        }
+        rhs.show(p);
+        p.write(";\n");
+    }
+
+    /// None of its own: `rhs`.
+    fn validate(&self) {
+        self.rhs.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Let<I> {
@@ -66,9 +86,30 @@ impl<I: Inv> Node<I> for Let<I> {
         p.write(";\n");
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     /// The blocks of `rhs`.
     fn blocks(&self) -> Vec<&Block<I>> {
         let Let { lhs: _, rhs, span: _ } = self;
         rhs.blocks()
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildNode<F, T> for Let<F> {
+    type Out = Let<T>;
+
+    /// `rhs` through `rebuild_expr`, with `lhs` as its site.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Let<T> {
+        let Let { lhs, rhs, span } = self;
+        Let {
+            lhs,
+            rhs: r.rebuild_expr(lhs, rhs),
+            span,
+        }
     }
 }

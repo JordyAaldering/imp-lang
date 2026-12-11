@@ -584,29 +584,31 @@ in S12.
   `constant()` moves to `node/constant.rs`. Files: `ast/node.rs`, `ast/show.rs`,
   `ast/node/*.rs`. Done when: `Printer` has no per-node method, and the show tests and snapshot
   match.
-- [ ] S9: Flat `validate` (Decision 4). Add the `Validator` API, move the callee checks into
+- [x] S9: Flat `validate` (Decision 4). Add the `Validator` API, move the callee checks into
   `Call::validate` and `Fold::validate`, and make the other nodes' `validate` empty with a
   `///` saying so (Q13). Add a test: a bad callee inside a `Cond` branch and inside a `Tensor`
   body each fails the validator with the `callee exists` rule. Files: `ast/node.rs`,
   `ast/validate.rs`, `ast/node/*.rs`. Done when: the validate tests pass, `validate.rs` names no
   `Expr` variant outside tests, and `Validator::visit_tensor` only scopes and walks (no
   `validate`).
-- [ ] S10: `RebuildNode`/`RebuildExprNode`, a `Rebuild` hook for every node (Q14), `Program`
+- [x] S10: `RebuildNode`/`RebuildExprNode`, a `Rebuild` hook for every node (Q14), `Program`
   and `Fundef` impls (Decision 6), and the free `rebuild_*` functions removed. Files:
   `ast/node.rs`, `ast/rebuild.rs`, `ast/node/*.rs`, `tc/resolve_dispatch.rs`. Done when: the
-  rebuild tests pass (sites `[8, 10, 7]`, vars in order), and snapshot matches.
-- [ ] S11: `ParseNode` (`show`, `validate`). Add the `ParsePrinter` API, `ParseFundef::show`
+  rebuild tests pass (sites `[8, 10, 8]`, as in HEAD since fold-array; vars in order), and snapshot matches.
+- [x] S11: `ParseNode` (`show`, `validate`). Add the `ParsePrinter` API, `ParseFundef::show`
   and `ParseFundef::validate` (tuple return type), and `ParseTuple::validate` (arity).
   `Repr for ParseProgram` goes in `validate.rs` and only calls into `ParseProgram`. Files:
   `ast/node.rs`, `ast/show.rs`, `ast/validate.rs`, `ast/node/*.rs`. Done when: `show.rs` and
   `validate.rs` name no parse-form variant outside tests, and the parse show tests and snapshot
   match.
-- [ ] S12: Docs. Update `CLAUDE.md` Layout, `doc/glossary.md` (AST, parse form, flat form,
+- [x] S12: Docs. Update `CLAUDE.md` Layout, `doc/glossary.md` (AST, parse form, flat form,
   node), `doc/architecture.md` (pipeline table, Traversals, the adding-a-node checklist from
   the `ast.rs` header), `doc/conventions.md` (Traversals: `ast/`, hooks, `n.walk(self)`), the
   phase headers and `phase.rs` docs (terms only), `scripts/README.md` if needed, TODO.md
   (Decision 12), and the "IR" wording in `.claude/agents/checker.md`,
-  `.claude/skills/refine/SKILL.md` and `.claude/skills/quick/SKILL.md`. Done when:
+  `.claude/skills/refine/SKILL.md` and `.claude/skills/quick/SKILL.md`. The validator's panic
+  text "IR validator" (`ast/validate.rs`) becomes "AST validator", and the test in `main.rs`
+  that matches it is updated (user, 2026-12-11, S9 check). Done when:
   `grep -rn '\bIR\b\|\bir/\|crate::ir\|ast::\(Program\|Fundef\|Expr\)\b' imp_lang/src doc CLAUDE.md .claude` finds only intended
   uses.
 - [ ] S13: Acceptance, verification only, nothing kept: the dummy-variant experiment from the
@@ -839,6 +841,81 @@ was edited outside this step during it (15:15, it now has a `sel` fundef); the p
 `.atp` output differs too, which this step does not touch. Every other program is identical.
 Deviations: none.
 
+### S9
+Files: `ast/node.rs` (`Node::validate` with `where I: ValidateInv`, header), `ast/validate.rs`
+(`Validator` is `pub(crate)` with the Decision 9 API: `fail` and the new `check_call`;
+`visit_block` calls `b.validate` inside its scope, new `visit_stmt`, `visit_expr` calls
+`e.validate` instead of matching on `Call`/`Fold`; `visit_tensor` only scopes; `fundef` calls
+`body.validate` before `body.walk`; header paragraph; two new tests), every flat node file in
+`ast/node/` (`validate`). `Call::validate` and `Fold::validate` call `check_call`; `Expr` and
+`Stmt` dispatch; every other node's is empty with a `///` saying so (Q13).
+Tests: 388 passed, 0 failed (386 + 2 new in `validate.rs`: `bad_callee_in_a_cond_branch`,
+`bad_callee_in_a_tensor_body`); `example` FAILED (expected, not in the workspace). Snapshot:
+identical to the baseline. Build: 0 warnings.
+Deviations: none.
+
+### S10
+Files: `ast/node.rs` (`RebuildNode` and `RebuildExprNode` with `type Out`, header rewrapped),
+`ast/rebuild.rs` (a hook per node, defaults call `RebuildNode::<F, T>::rebuild` or
+`RebuildExprNode::<F, T>::rebuild`; free `rebuild_*` functions removed; header paragraph; three
+new tests), every flat node file in `ast/node/` (`RebuildExprNode` for the `Expr` nodes,
+`RebuildNode` for `Block`, `Stmt`, `Let`, `DebugPrint`), `node/program.rs` and `node/fundef.rs`
+(`RebuildNode`, Decision 6). `rebuild_tensor` now takes a `site` (Decision 5); `Array`,
+`Tuple`, `Proj`, `Const`, `Prf<VarId>` and `DebugPrint` rebuild to themselves.
+Tests: 391 passed, 0 failed (388 + 3 new in `rebuild.rs`: `every_hook_is_reached`,
+`hooks_nest_stmt_let_expr_node`, `tensor_hook_gets_the_site_of_its_let`); `example` FAILED
+(expected, not in the workspace). The rebuild tests pass unchanged. Snapshot (180 files):
+identical to the baseline. Build: 0 warnings.
+Deviations (both accepted, user, 2026-12-11; (2) fixed in the Plan): (1) `tc/resolve_dispatch.rs` needed no change: it overrides only the three slot
+methods. (2) The Plan's "Done when" says sites `[8, 10, 7]`; the unchanged test asserts
+`[8, 10, 8]` (sum@1's fold defines `r`, 8), and passes as before.
+
+### S11
+Files: `ast/node.rs` (`trait ParseNode` with `show` and `validate`, header), `ast/show.rs`
+(`ParsePrinter` is `pub(crate)` with the Decision 9 API: `write`, `indent`, `nested`, `exprs`,
+`operand`, `value_type`, `close_block`; its `fundef`/`stmt`/`let_`/`block`/`expr`/`tensor`
+methods removed; `show_parse` calls `ParseFundef::show`; header paragraph; one new test),
+`ast/validate.rs` (`Repr for ParseProgram` calls `ParseProgram::validate`; the free
+`validate_block`/`validate_let`/`validate_expr`/`validate_tensor` removed; header paragraph),
+`node/fundef.rs` (inherent `ParseFundef::show`, Decision 7, and `ParseFundef::validate`, the
+tuple return type), `node/program.rs` (inherent `ParseProgram::validate`), every other parse node
+file (`ParseNode`; `ParseTuple::validate` checks the arity), `node/prf.rs` and
+`node/constant.rs` (`ParseNode` for `Prf<Box<ParseExpr>>` and `Const`), `node/expr.rs`
+(`ParseNode for ParseExpr`, `ParseExpr::is_bare_operand`). Print and check order are unchanged.
+Tests: 392 passed, 0 failed (391 + 1 new in `show.rs`:
+`validate_one_element_tuple_in_a_tensor_body`); `example` FAILED (expected, not in the
+workspace). The parse show tests pass unchanged except `show_projection_operands`, which calls
+`expr.show(&mut p)` instead of `p.expr(&expr)`. Snapshot (180 files): identical to the
+baseline. Build: 0 warnings. `show.rs` and `validate.rs` name no parse-form variant outside tests.
+Deviations (all three accepted, user, 2026-12-11): (1) The projection rule (which operands stay bare) is `ParseExpr::is_bare_operand`
+in `node/expr.rs`; `ParsePrinter::operand` calls it. Otherwise `show.rs` would name
+`ParseExprKind` variants, against the Done-when. (2) `Const` implements both `Node<I>` and
+`ParseNode`, so `node/expr.rs` calls its `show`/`validate` fully qualified in both dispatches
+(Decision 10); the two flat `Expr::Const` arms changed for this. (3) The `constant` re-export
+in `node.rs` is removed: only `node/constant.rs` uses it now.
+
+### S12
+Files: `CLAUDE.md` (Layout: one `ast/` entry for both forms), `doc/glossary.md` (AST, parse
+form, flat form, node; "IR" removed from the other entries), `doc/architecture.md` (title,
+pipeline and forms table, new Layout section with the node traits, parse form and flat form
+sections, Traversals with per-node hooks and fully qualified defaults, the adding-an-`Expr`-node
+checklist from the `ast.rs` header, `ir/` paths), `doc/conventions.md` (Traversals: `ast/`,
+hooks, `n.walk(self)`, per-node logic in `ast/node/`), TODO.md (Decision 12 item; one "IR"
+in an existing item), `.claude/agents/checker.md`, `.claude/skills/{refine,quick,design}/SKILL.md`,
+`doc/design/_template.md`, `ast/validate.rs` (panic text "AST validator", header) and
+`main.rs` (its test), and the terms in the headers and docs of `phase.rs`, `driver.rs`, `scp.rs`,
+`tp.rs`, `lower.rs`, `tc.rs`, `tc/*.rs`, `opt.rs`, `opt/*.rs`, `cg/codegen_{c,h,ffi}.rs`,
+`ast.rs`, `ast/{inv,show,vars,visit,visit_mut}.rs`, `common/ty.rs` (`IR<X>` → `Program<X>`,
+"the AST"/"the IR" → "the parse form"/"the flat form"). `scripts/README.md` needed no change.
+Tests: 392 passed, 0 failed; `example` FAILED (expected, not in the workspace). Snapshot (180
+files): identical to the baseline. Build: 0 warnings. The Done-when grep finds only intended
+uses: "LLVM IR" in `CLAUDE.md`, "Formerly called the IR" in the glossary, and `ast::Program`
+meaning the flat-form `Program` in `lower.rs` and `common/index_vec.rs`. Design docs of
+earlier features (`doc/design/*.md`) keep their "IR" wording as history.
+Deviations: (1) Also updated `.claude/skills/design/SKILL.md` and `doc/design/_template.md`,
+which the grep finds but the step does not list (same "IR" wording). (2) Rewrapped the comment
+lines that the renames pushed past 100 columns.
+
 ## Check report
 
 ### S0 2026-12-11
@@ -1062,3 +1139,69 @@ Nits (no action needed in S8):
 1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs:3 The header still says "prints an IR program". S12 already plans to fix these terms.
 2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs:243 The flat-form `mod tests` sits between the flat printer and the parse printer, so `show_parse` starts after a test module. This comes from the S4 layout, not S8. Moving the test module to the end, next to `parse_tests`, would read better; S11 is a natural place to do it.
 3. [test] No test has a Tensor whose body has statements nested inside a Cond, which would check the indentation of the `| iv < ub }` line at depth 2 or more. The snapshot programs cover it indirectly. Adding one to `show_nested_blocks_indent_per_level` is optional.
+
+After review (2026-12-11, user committed S0-S8 as 2395f47): snapshot baseline retaken with the
+pre-refactor compiler (`e1970b0`, built from `git archive` in the scratchpad) on the current
+sources, including the edited `examples/stencil`. The current compiler gives an identical
+snapshot (180 files), so S1-S8 keep `-b` output byte-identical on every program.
+
+### S9 2026-12-11
+
+Verdict: pass
+Tests: scripts/test.sh gives 388 passed, 0 failed (the baseline had 384; earlier steps added 2 tests and S9 adds 2). The `example` failure is pre-existing and expected, because that package is not in the workspace. A fresh snapshot (/tmp/claude-1000/s/895447503951/scratchpad/snap) matches target/ast-per-node/baseline exactly. The build has 0 warnings.
+
+All "Done when" criteria for S9 are met:
+- The validate tests pass, including the two new `should_panic` tests: a bad callee in a `Cond` branch and a bad callee in a `Tensor` body. Both check the exact `callee exists` message.
+- Outside tests, /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs names no flat `Expr` variant. Line 295 only mentions `Expr::validate` in a doc comment.
+- `Validator::visit_tensor` only opens a scope, walks and closes it. It does not call `validate`.
+- Decision 4 is followed. `visit_block`, `visit_stmt` and `visit_expr` each call `validate` and then `walk`. `Validator::fundef` calls `body.validate` before `body.walk`. Each node is reached through one hook only, so its checks run once.
+- Decision 9 is followed. `fail` and `check_call` are `pub(crate)`, and the fields stay private.
+- `Call::validate` and `Fold::validate` behave as the old `visit_expr` match did: same callee and same argument count, with a fold's placeholders counted as arguments. Every other node has an empty body with a `///` saying so (Q13).
+- `Expr` and `Stmt` have one dispatch arm per variant.
+- No files outside the plan were changed. The log says "Deviations: none", and I found no deviation that would need an answered question.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs:174: the panic text still says "IR validator", and main.rs:116 tests for that exact string. S12 is about wording only, but renaming this string changes what the user sees on stderr. S12 should decide on purpose whether to keep it.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node.rs:2: the header line is far longer than the others. rustfmt does not wrap comments, so it will stay that way unless someone rewraps it. It is temporary text anyway, since it mentions "later steps of ast-per-node". Rewrap it when S10/S11 finish the header.
+
+### S10 2026-12-11
+
+Verdict: pass
+Tests: scripts/test.sh: unit tests 391 passed, 0 failed (384 in the baseline, plus the S9 tests and 3 new ones in rebuild.rs). `example` FAILED, which was already failing and is expected (it is not in the workspace). The snapshot of 180 files is byte-identical to target/ast-per-node/baseline. The build has 0 warnings.
+
+Step S10 is faithful. All 16 hooks are there, and each default calls its node's rebuild by its full trait path (Decision 10). The free `rebuild_*` functions are gone, and `rebuild_tensor` now takes `site` (Decision 5). `Program` and `Fundef` implement `RebuildNode` (Decision 6). Each node's `///` doc matches its code. The traversal order is unchanged: fundefs in order, then vars, annotations and body, then statements in order, and each `Let`'s lhs is the site for its rhs. Nothing outside the step changed. `tc/resolve_dispatch.rs` needed no edit because it only overrides the three slot methods. The new tests would catch a broken dispatch: `every_hook_is_reached` checks that every hook runs, and `tensor_hook_gets_the_site_of_its_let` checks the exact sequence of hooks and sites.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/ast-per-node.md, Plan S10 "Done when": it still says sites `[8, 10, 7]`. The test asserted `[8, 10, 8]` in HEAD too (`git show HEAD:imp_lang/src/ast/rebuild.rs`, line 259), because fold-array changed the sample. The implementation log reports this deviation, but no answered question or Plan edit backs it. Fix: correct the Plan text to `[8, 10, 8]`, citing fold-array.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/rebuild.rs:11-12: the header says "Nodes destructure every field without `..` (Q10)". But `Array`, `Tuple`, `Proj`, `Const`, `Prf<VarId>` and `DebugPrint` rebuild by returning `self`, as the Design's `proj.rs` sketch does. This is harmless: a field that depends on the invariant would force the node to become generic, which is a compile error. Fix: say that nodes which do not depend on the invariant rebuild to themselves.
+3. [test, nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/rebuild.rs:204: `ALL_HOOKS` comes from the same macro list as the overrides. So if someone adds a hook to `Rebuild` but not to the macro, the test still passes. This is acceptable under Q5's accepted gap. One line in the test's doc comment would make the limit visible.
+
+After review (2026-12-11, user agreed): Plan S10 sites corrected to `[8, 10, 8]`; `rebuild.rs`
+header names the nodes that rebuild to themselves, and the hook test's doc names the Q5 gap.
+
+### S11 2026-12-11
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 392 unit tests passed, 0 failed. The baseline had 384; the new tests come from S9 to S11, and S11 adds 1. The `example` failure is pre-existing and expected, since that package is not in the workspace. A fresh `scripts/snapshot.sh` run wrote 180 files, and `diff -r` against `target/ast-per-node/baseline` is empty. `cargo build` gives 0 warnings.
+
+I checked the step against the plan:
+- **`ParsePrinter` API:** it matches Decision 9 exactly (`write`, `indent`, `nested`, `exprs`, `operand`, `value_type`, `close_block`, all `pub(crate)`).
+- **Node impls:** every parse node implements `ParseNode`, with `validate` required (Q13). `ParseFundef` and `ParseProgram` use inherent methods instead (Decision 6), and `ParseFundef::show` prints its body itself (Decision 7).
+- **Behaviour against HEAD:** print and check order are unchanged. The tuple arity check is still asserted before the elements are recursed into, and the order is still ret type, then prelude, then body. `Repr for ParseProgram` only calls into the node files.
+- **Done-when:** outside tests, `show.rs` and `validate.rs` name no parse-form variant. The parse show tests are unchanged except for the call syntax.
+- **New test:** `validate_one_element_tuple_in_a_tensor_body` would fail if `ParseTensor`/`ParseBlock` stopped recursing.
+
+Findings (most severe first):
+1. [docs] `doc/design/ast-per-node.md` (S11 log entry): the log lists three deviations, but none has a matching answered question in Questions, and none is marked accepted the way F3 did for S4. The deviations are:
+   - `ParseExpr::is_bare_operand` in `node/expr.rs`.
+   - Fully qualified `Const` calls in both dispatches, which also touch the flat `Expr::Const` arms.
+   - Removal of the `constant` re-export.
+
+   All three are reasonable. Deviation 1 is in fact needed to meet the Done-when. Fix: record them as answered questions, or mark them accepted.
+2. [nit] `imp_lang/src/ast/node/expr.rs:37-40`: the `///` on `is_bare_operand` breaks lines oddly ("... (also of a / primitive or `fold`) or a / tuple."). Rewrap it.
+3. [nit] `imp_lang/src/ast/validate.rs:317-319`: `Repr::validate` calls `ParseProgram::validate(self)`, which only works because inherent methods win over trait methods. If the inherent method is ever renamed or removed, this becomes self-recursion; rustc does warn about that. An explicit name such as `check()` would make this robust. It is optional.
+
+After review (2026-12-11, user agreed): S11 deviations accepted; `is_bare_operand` doc rewrapped;
+the inherent `ParseProgram::validate` renamed to `check`, so `Repr::validate` calls `self.check()`
+(finding 3).

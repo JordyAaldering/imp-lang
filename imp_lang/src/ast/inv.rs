@@ -1,5 +1,5 @@
-//! The IR invariants: what changes between `IR<Untyped>` (from `LOWER` to `TI`) and
-//! `IR<Typed>` (from `DR` on). `TI` fills the `Untyped` slots, and `DR` unwraps them.
+//! The invariants of the flat form: what changes between `Program<Untyped>` (from `LOWER` to `TI`)
+//! and `Program<Typed>` (from `DR` on). `TI` fills the `Untyped` slots, and `DR` unwraps them.
 
 use std::fmt::Debug;
 
@@ -10,7 +10,7 @@ use crate::common::{
     ty::{Never, Type, ValueType},
 };
 
-/// An IR invariant: the types that differ between `Untyped` and `Typed`.
+/// An invariant of the flat form: the types that differ between `Untyped` and `Typed`.
 pub trait Inv {
     /// `VarInfo::ty`. Untyped: `TypeState`; Typed: `ValueType`.
     type VarType: Clone + Debug;

@@ -5,11 +5,11 @@
 
 use indexmap::IndexMap;
 
-use super::{Block, Node, ParseBlock, ParseLet, Program};
+use super::{Block, Node, ParseBlock, ParseLet, ParseNode, Program, RebuildNode};
 use crate::{
     ast::{
-        Inv, Vars,
-        show::{Printer, ShowInv},
+        Inv, Rebuild, Vars,
+        show::{ParsePrinter, Printer, ShowInv},
     },
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
@@ -40,6 +40,55 @@ pub struct ParseParam {
     pub name: Symbol,
     pub ty: ParseType,
     pub span: Span,
+}
+
+impl ParseFundef {
+    /// `fn f(i32[n] v) -> i32 {`, then one level deeper the shape prelude between `// prelude`
+    /// and `// body` (only if not empty), the body's statements and its `ret` on its own line,
+    /// then `}`. As in `Fundef::show`, the body does not go through `ParseBlock::show`
+    /// (Decision 7).
+    pub(crate) fn show(&self, p: &mut ParsePrinter) {
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|param| format!("{} {}", param.ty, param.name))
+            .collect();
+        p.write(&format!("fn {}({}) -> ", self.name, params.join(", ")));
+        p.value_type(&self.ret);
+        p.write(" {\n");
+        p.nested(|p| {
+            if !self.shape_prelude.is_empty() {
+                p.indent();
+                p.write("// prelude\n");
+                for l in &self.shape_prelude {
+                    l.show(p);
+                }
+                p.indent();
+                p.write("// body\n");
+            }
+            for stmt in &self.body.stmts {
+                stmt.show(p);
+            }
+            p.indent();
+            self.body.ret.show(p);
+            p.write("\n");
+        });
+        p.write("}\n");
+    }
+
+    /// A tuple return type has at least two types (Q76); then the shape prelude and the body.
+    /// Panics on a broken rule.
+    pub(crate) fn validate(&self) {
+        if let ValueType::Tuple(types) = &self.ret {
+            assert!(
+                types.len() >= 2,
+                "{}: a tuple type has at least two elements",
+                self.name
+            );
+        }
+        self.shape_prelude.iter().for_each(ParseNode::validate);
+        self.body.validate();
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +149,40 @@ impl<I: Inv> Fundef<I> {
         for annotation in I::annotations(&self.annotations) {
             let ty = annotation.ty.to_string();
             p.write(&format!("// annotation: {}: {ty}\n", p.var(annotation.var)));
+        }
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildNode<F, T> for Fundef<F> {
+    type Out = Fundef<T>;
+
+    /// `vars` through `rebuild_var_type` (in `VarId` order), then `annotations` through
+    /// `rebuild_annotations`, then `body` through `rebuild_block`.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Fundef<T> {
+        let Fundef {
+            name,
+            params,
+            ret,
+            ret_span,
+            vars,
+            pattern_vars,
+            annotations,
+            body,
+            span,
+        } = self;
+        let vars = vars.map_types(|v, ty| r.rebuild_var_type(v, ty));
+        let annotations = r.rebuild_annotations(annotations);
+        let body = r.rebuild_block(body);
+        Fundef {
+            name,
+            params,
+            ret,
+            ret_span,
+            vars,
+            pattern_vars,
+            annotations,
+            body,
+            span,
         }
     }
 }

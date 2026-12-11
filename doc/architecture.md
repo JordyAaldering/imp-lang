@@ -1,35 +1,37 @@
-# Architecture: AST, IR and the phase driver
+# Architecture: AST and the phase driver
 
-This describes the compiler as it is after the AST refactor. The decisions behind it, and the
-alternatives that were rejected, are in [design/ast-refactor.md](design/ast-refactor.md).
+This describes the compiler as it is after the AST refactor and the move to one file per node.
+The decisions behind it, and the alternatives that were rejected, are in
+[design/ast-refactor.md](design/ast-refactor.md) and [design/ast-per-node.md](design/ast-per-node.md).
 
 ## Pipeline
 
 `lib.rs::compile` names every phase once, in order (`scripts/phases.sh` lists them):
 
 ```
-source ─RD→ String ─SCP→ ast::Program ─CTP, ATP→ ─LOWER→ ir::Program<Untyped> ─VO, SO, TI→
-       ─DR→ ir::Program<Typed> ─CF, DCR→ ─CGH, CGC, CGRS→ .h, .c, .rs
+source ─RD→ String ─SCP→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VO, SO, TI→
+       ─DR→ Program<Typed> ─CF, DCR→ ─CGH, CGC, CGRS→ .h, .c, .rs
 ```
 
-There are two representations, each with its own rules:
+The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rules:
 
-| Representation | Module | Used by | Rules |
+| Form | Types | Used by | Rules |
 |---|---|---|---|
-| AST | `ast.rs`, `ast/show.rs` | `SCP`, `CTP`, `ATP` | names are `Symbol`s, nested expressions, types optional; not generic |
-| IR | `ir.rs`, `ir/` | `VO` … `CGRS` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
+| parse form | `ParseProgram`, `ParseExpr`, ... | `SCP`, `CTP`, `ATP` | names are `Symbol`s, nested expressions, types optional; not generic |
+| flat form | `Program<I>`, `Expr<I>`, ... | `VO` … `CGRS` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
 `LOWER` (`lower.rs`) is the one translation between them. It resolves names, flattens and
 renames into SSA in a single walk, because IMP has no loops, only nested regions. It also
-builds the families and turns `ATP`'s shape prelude into ordinary IR statements.
+builds the families and turns `ATP`'s shape prelude into ordinary flat-form statements.
 
-The code generators read `IR<Typed>` directly. A third **codegen representation** (explicit
+The code generators read `Program<Typed>` directly. A third **codegen representation** (explicit
 memory operations, loop nests) is planned, and gets its nodes with the first feature that
 needs it.
 
 Shared leaves live in `common/`: `Symbol` (a global interner), `Span`, `Type<N>` and
-`ValueType<N>` (generic over how a pattern variable is named: `Symbol` in the AST, `VarId` in
-the IR), `Const`, `Prf<Op>` (generic over the operand), and `IndexVec`/`VarMap`.
+`ValueType<N>` (generic over how a pattern variable is named: `Symbol` in the parse form,
+`VarId` in the flat form), and `IndexVec`/`VarMap`. `Const` and `Prf<Op>` (generic over the
+operand) are nodes that serve both forms, in `ast/node/`.
 
 ## The phase driver
 
@@ -54,47 +56,68 @@ Around each call the driver:
 `Ctx` is read-only: `--debug-print`, `validate`, the module name, and the current phase.
 
 **Phases communicate only through the program.** Anything a later phase needs (types, call
-targets) is stored in the IR, in a field whose type the invariant fixes. A side table
+targets) is stored in the flat form, in a field whose type the invariant fixes. A side table
 (`VarMap<T>`) lives inside one phase. A phase may run several traversals, or none.
 
-## The AST
+## Layout
+
+`ast/node/` holds one file per node (`proj.rs`, `let_.rs`, ...) with every form of the node and
+everything that depends only on that node: its types, walks, rebuild, fresh clone, printing,
+and node-local checks. `Program` and `Fundef` have files too, but are not nodes: traversals
+start at a `Block`. `ast/` holds what spans all nodes:
+
+- `node.rs`: the node traits, the `mod` lines and re-exports of the node files.
+  - `Node<I>` (flat form): `walk`, `walk_mut`, `clone_fresh`, `show`, `validate` (required,
+    empty when the node has no local checks), and `blocks` (the blocks directly nested in its
+    expression).
+  - `RebuildNode<F, T>` and `RebuildExprNode<F, T>` (flat form): conversion to another
+    invariant, the second with the `site` of the enclosing `Let`.
+  - `ParseNode` (parse form): `show` and `validate`.
+- `visit.rs`, `visit_mut.rs`, `rebuild.rs`: the traversal traits (below).
+- `show.rs`: the printers `Printer` (flat form) and `ParsePrinter` (parse form), which offer
+  the node files a small API and keep layout in one place.
+- `validate.rs`: the validator of both forms (`impl Repr`).
+- `clone.rs` (`defs`, `clone_block_fresh`), `vars.rs` (`Vars`), `inv.rs` (the invariants).
+
+## The parse form
 
 ```
-ast::Program { fundefs: Vec<Fundef> }
-Fundef { name, params: Vec<Param>, ret: ValueType<Symbol>, shape_prelude: Vec<Assign>, body: Block, span }
-Block  { stmts: Vec<Stmt>, ret: Box<Expr> }
-Stmt   = Assign { lhs: Symbol, ty: Option<Type>, rhs: Expr, span } | DebugPrint { var, span }
-Expr   { kind: ExprKind, span }    nested; a tuple is ExprKind::Tuple, taken apart by ExprKind::Proj
+ParseProgram { fundefs: Vec<ParseFundef> }
+ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Symbol>, shape_prelude: Vec<ParseLet>, body: ParseBlock, span, .. }
+ParseBlock  { stmts: Vec<ParseStmt>, ret: Box<ParseExpr> }
+ParseStmt   = Let(ParseLet { lhs: Symbol, ty: Option<ParseType>, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
+ParseExpr   { kind: ParseExprKind, span }    nested; a tuple is ParseExprKind::Tuple, taken apart by ParseExprKind::Proj
 ```
 
-The AST is an owned tree with no ids. `CTP` and `ATP` look only at signatures (`ATP` fills
-`shape_prelude`), so the AST has no traversal traits yet. They are added with the first AST
-phase that walks bodies.
+The parse form is an owned tree with no ids. `CTP` and `ATP` look only at signatures (`ATP`
+fills `shape_prelude`), so the parse form has no traversal traits yet. They are added with the
+first parse-form phase that walks bodies.
 
-## The IR
+## The flat form
 
 ```
-ir::Program<I> { fundefs: IndexVec<FundefId, Fundef<I>>,
+Program<I> { fundefs: IndexVec<FundefId, Fundef<I>>,
                  families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>> }  // FamilyId = index
 Fundef<I> { name, params: Vec<Param>, ret: ValueType, vars: Vars<I>,
             pattern_vars: IndexMap<Symbol, VarId>, annotations: I::Annotations, body: Block<I>, .. }
 Vars<I>   = VarInfo<I> per VarId, owned by one fundef    VarInfo { name: Option<Symbol>, ty: I::VarType, kind, span }
 Block<I>  { stmts: Vec<Stmt<I>>, ret: VarId }
-Stmt<I>   = Let { lhs: VarId, rhs: Expr<I>, span } | DebugPrint { var, span }
-Expr<I>   = Cond | Call | Prf | Tensor | Fold | Array | Const | Tuple | Proj   (operands are VarIds)
+Stmt<I>   = Let(Let { lhs: VarId, rhs: Expr<I>, span }) | DebugPrint(DebugPrint { var, span })
+Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | Array(Array) | Const(Const)
+          | Tuple(Tuple) | Proj(Proj)    (operands are VarIds)
 ```
 
 - Variables, including parameters, are `VarId`s into the fundef's `Vars`. Variables are never
   removed, so side tables keyed by `VarId` stay valid. Identity is the `VarId`.
 - An expression is owned by the `Let` that defines it. Every `Let` defines one variable, which
   may hold a flat tuple.
-- Types in the IR name only the fundef's `pattern_vars`. The shape prelude is ordinary `Let`s
+- Types in the flat form name only the fundef's `pattern_vars`. The shape prelude is ordinary `Let`s
   at the start of the body.
 - Collections are ordered (`IndexVec`, `IndexMap`), so output is deterministic.
 
 ### Invariants
 
-`Inv` (`ir/inv.rs`) fixes the slots that change between the two IR invariants:
+`Inv` (`ast/inv.rs`) fixes the slots that change between the two invariants:
 
 | Associated type | `Untyped` (`LOWER` to `TI`) | `Typed` (from `DR`) |
 |---|---|---|
@@ -104,36 +127,42 @@ Expr<I>   = Cond | Call | Prf | Tensor | Fold | Array | Const | Tuple | Proj   (
 
 `TI` fills the `Untyped` slots, and `DR` unwraps them with a `Rebuild`. What the types cannot
 express (single assignment, scoping, argument counts) is checked by the validator
-(`ir/validate.rs`), whose failure is always a compiler bug.
+(`ast/validate.rs`), whose failure is always a compiler bug.
 
 ### Traversals
 
-- **`Visit`** (`ir/visit.rs`): read-only, starting at a `Block`.
-- **`VisitMut`** (`ir/visit_mut.rs`): in place. It may replace any node through `&mut`,
+- **`Visit`** (`ast/visit.rs`): read-only, starting at a `Block`.
+- **`VisitMut`** (`ast/visit_mut.rs`): in place. It may replace any node through `&mut`,
   substitute uses (`visit_use_mut`), and insert or delete statements (`rewrite_stmt`).
-- **`Rebuild<F, T>`** (`ir/rebuild.rs`): consumes a whole program and converts it to another
+- **`Rebuild<F, T>`** (`ast/rebuild.rs`): consumes a whole program and converts it to another
   invariant. Its required methods are exactly the slots that change, so every change must be
   handled. `DR` is a `Rebuild<Untyped, Typed>`.
 
-Default methods call free `walk_*` functions, so an override can work before, after, or
-instead of the walk. Walks destructure every node without `..`, so a new variant or field is a
-compile error in every walk that misses it. Every `VarId` field is visited exactly once, as a
-use or a def, in a fixed order (a `Let`'s rhs before its lhs).
+Every node has a hook in each traversal (`visit_proj`, `visit_proj_mut`, `rebuild_proj`, ...).
+Its default calls the node's own method (`Node::walk`, `Node::walk_mut`, `RebuildNode::rebuild`
+or `RebuildExprNode::rebuild`), so an override can work before or after the walk
+(`n.walk(self)`), or instead of it. The defaults are fully qualified (`Node::<I>::walk(n, self)`),
+because a non-generic node such as `Proj` implements `Node<I>` for every `I`. Walks
+destructure every node without `..`, so a new variant or field is a compile error in every walk
+that misses it. Every `VarId` field is visited exactly once, as a use or a def, in a fixed order
+(a `Let`'s rhs before its lhs), summarised in `visit.rs`; each node's `walk` documents its own
+order.
 
-Per-fundef phases use `each_fundef_mut` (`ir/fundef_mut.rs`), which hands every fundef over as
+Per-fundef phases use `each_fundef_mut` (`ast/node/fundef.rs`), which hands every fundef over as
 a `FundefMut` with its borrows split, so a phase can walk `body` while it reads or adds
 `vars`. Whole-program data is collected before the loop: `tc::signatures` copies every UDF's
 signature, so `TI` can read a callee while it mutates the caller. Whole-program phases (`VO`,
 `SO`) take `&mut Program`, and code generators take `&Program`.
 
-Helpers: `defs` (`ir/clone.rs`) maps variables to their defining expression for read-only
-phases, and `clone_block_fresh` copies a block with fresh variables.
+Helpers: `defs` (`ast/clone.rs`) maps variables to their defining expression for read-only
+phases, recursing through each node's `blocks()`, and `clone_block_fresh` copies a block with
+fresh variables through each node's `clone_fresh`.
 
 ### Typing and dispatch rules
 
 `tc/rules.rs` holds the typing rules (`type_of`, `type_of_call`), the pattern matching of a
 call against a UDF (`bind`, `can_match`, `surely_matches`, `resolve`) and `join`. They do not
-depend on the invariant, so a later phase can apply them again on `IR<Typed>`.
+depend on the invariant, so a later phase can apply them again on `Program<Typed>`.
 
 ### Code generation
 
@@ -150,9 +179,16 @@ family, used by both the C dispatch wrappers and the Rust host interface.
    three shapes above.
 3. Add one line to `compile`.
 
-**Adding a node** (each item is a compile error until it is done): AST `show`, `LOWER`, IR
-`walk_*` for `Visit` and `VisitMut`, `Rebuild`'s walk, `clone_block_fresh`, IR `show`, the IR
-validator, the typing rules, and the code generators (`CGC`, and `CGH`/`CGRS` if the node
+**Adding an `Expr` node**
+
+1. A node file `ast/node/<node>.rs` with every form of the node, implementing `Node<I>`,
+   `RebuildExprNode<F, T>` and `ParseNode`.
+2. One arm per operation in `node/expr.rs` (each missing arm is a compile error).
+3. One hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`.
+4. A `mod` line and re-export in `node.rs`.
+
+After that, only the phases that treat it specially, and those with an exhaustive `match`:
+`LOWER`, the typing rules, and the code generators (`CGC`, and `CGH`/`CGRS` if the node
 affects signatures).
 
 **Adding a representation**: its types, `Visit`/`VisitMut` with walks if a phase walks it,

@@ -1,14 +1,15 @@
 //! An expression: the enums over every expression node.
 
 use super::{
-    Array, Block, Call, Cond, Const, Fold, Node, ParseArray, ParseCall, ParseCond, ParseFold, ParseProj, ParseTensor,
-    ParseTuple, Prf, Proj, Tensor, Tuple,
+    Array, Block, Call, Cond, Const, Fold, Node, ParseArray, ParseCall, ParseCond, ParseFold, ParseNode, ParseProj,
+    ParseTensor, ParseTuple, Prf, Proj, RebuildExprNode, Tensor, Tuple,
 };
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::{index_vec::VarId, span::Span, symbol::Symbol},
 };
@@ -31,6 +32,56 @@ pub enum ParseExprKind {
     Proj(ParseProj),
     Var(Symbol),
     Const(Const),
+}
+
+impl ParseExpr {
+    /// Whether `self.0` parses back without parentheses around `self`: a name, a call (also of a
+    /// primitive or `fold`) or a tuple. Otherwise `t.0.1` would lex `0.1` as a real, and `[x].0`
+    /// would not parse.
+    pub(crate) fn is_bare_operand(&self) -> bool {
+        matches!(
+            self.kind,
+            ParseExprKind::Var(_)
+                | ParseExprKind::Call(_)
+                | ParseExprKind::Prf(_)
+                | ParseExprKind::Fold(_)
+                | ParseExprKind::Tuple(_)
+        )
+    }
+}
+
+impl ParseNode for ParseExpr {
+    /// The expression's node; a `Var` prints its name.
+    fn show(&self, p: &mut ParsePrinter) {
+        match &self.kind {
+            ParseExprKind::Cond(n) => n.show(p),
+            ParseExprKind::Call(n) => n.show(p),
+            ParseExprKind::Prf(n) => n.show(p),
+            ParseExprKind::Tensor(n) => n.show(p),
+            ParseExprKind::Fold(n) => n.show(p),
+            ParseExprKind::Array(n) => n.show(p),
+            ParseExprKind::Tuple(n) => n.show(p),
+            ParseExprKind::Proj(n) => n.show(p),
+            ParseExprKind::Var(name) => p.write(name.as_str()),
+            ParseExprKind::Const(n) => ParseNode::show(n, p),
+        }
+    }
+
+    /// The expression's node; a `Var` has no checks.
+    fn validate(&self) {
+        match &self.kind {
+            ParseExprKind::Cond(n) => n.validate(),
+            ParseExprKind::Call(n) => n.validate(),
+            ParseExprKind::Prf(n) => n.validate(),
+            ParseExprKind::Tensor(n) => n.validate(),
+            ParseExprKind::Fold(n) => n.validate(),
+            ParseExprKind::Array(n) => n.validate(),
+            ParseExprKind::Tuple(n) => n.validate(),
+            ParseExprKind::Proj(n) => n.validate(),
+            ParseExprKind::Var(_) => {}
+            ParseExprKind::Const(n) => ParseNode::validate(n),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -103,9 +154,27 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Tensor(n) => n.show(p),
             Expr::Fold(n) => n.show(p),
             Expr::Array(n) => n.show(p),
-            Expr::Const(n) => n.show(p),
+            Expr::Const(n) => Node::<I>::show(n, p),
             Expr::Tuple(n) => n.show(p),
             Expr::Proj(n) => n.show(p),
+        }
+    }
+
+    /// The expression's node.
+    fn validate(&self, v: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+        match self {
+            Expr::Cond(n) => n.validate(v),
+            Expr::Call(n) => n.validate(v),
+            Expr::Prf(n) => n.validate(v),
+            Expr::Tensor(n) => n.validate(v),
+            Expr::Fold(n) => n.validate(v),
+            Expr::Array(n) => n.validate(v),
+            Expr::Const(n) => Node::<I>::validate(n, v),
+            Expr::Tuple(n) => n.validate(v),
+            Expr::Proj(n) => n.validate(v),
         }
     }
 
@@ -121,6 +190,25 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Const(n) => n.blocks(),
             Expr::Tuple(n) => n.blocks(),
             Expr::Proj(n) => n.blocks(),
+        }
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Expr<F> {
+    type Out = Expr<T>;
+
+    /// The expression's node through its hook, with the same `site`.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R, site: VarId) -> Expr<T> {
+        match self {
+            Expr::Cond(n) => Expr::Cond(r.rebuild_cond(site, n)),
+            Expr::Call(n) => Expr::Call(r.rebuild_call(site, n)),
+            Expr::Prf(n) => Expr::Prf(r.rebuild_prf(site, n)),
+            Expr::Tensor(n) => Expr::Tensor(r.rebuild_tensor(site, n)),
+            Expr::Fold(n) => Expr::Fold(r.rebuild_fold(site, n)),
+            Expr::Array(n) => Expr::Array(r.rebuild_array(site, n)),
+            Expr::Const(n) => Expr::Const(r.rebuild_const(site, n)),
+            Expr::Tuple(n) => Expr::Tuple(r.rebuild_tuple(site, n)),
+            Expr::Proj(n) => Expr::Proj(r.rebuild_proj(site, n)),
         }
     }
 }

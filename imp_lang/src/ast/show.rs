@@ -1,6 +1,6 @@
 //! The printers for `-b`: `show` for the flat form and `show_parse` for the parse form.
 //!
-//! `show` prints an IR program, for `-b` on the phases that produce one. One `Let` per line,
+//! `show` prints a flat-form program, for `-b` on the phases that produce one. One `Let` per line,
 //! `x#2 = @addSxS(a, _7);`. A variable prints as its source name, as `x#2` for the second
 //! variable with the source name `x`, or as `_7` (its `VarId`) for a temporary. The type of a
 //! `Let`'s variable, a parameter or a comprehension's index vector
@@ -11,8 +11,8 @@
 //! `name=variable` (`n=n#2`); the body annotations follow the fundef, one `// annotation:` line
 //! each. Blocks are laid out as in `show_parse`.
 //!
-//! `show` never panics on a malformed IR, so `-b` can show what the validator rejects (Q63). An
-//! out-of-range id prints as a placeholder: `?v12`, `?fundef7`, `?family3`. In debug builds, a
+//! `show` never panics on a malformed program, so `-b` can show what the validator rejects (Q63).
+//! An out-of-range id prints as a placeholder: `?v12`, `?fundef7`, `?family3`. In debug builds, a
 //! `VarId` owned by another fundef prints as `?v12@fundef1`, whatever its index.
 //!
 //! `show` builds one `Printer` per fundef and calls `Fundef::show`. Every node prints itself
@@ -28,14 +28,13 @@
 //! the text parses back (`(t.0).1`, not `t.0.1`, which lexes `0.1` as a real). A block without statements stays on one line
 //! (`{ x | iv < n }`); otherwise the statements are indented and the closing `}` (or a
 //! comprehension's `| iv < n }`) gets its own line.
+//!
+//! `show_parse` calls `ParseFundef::show` with one `ParsePrinter`. As in the flat form, every
+//! node prints itself (`ParseNode::show`) through the `ParsePrinter`'s methods.
 
 use super::{
     inv::{Annotation, CallTarget, Callee, Inv, TypeState, Typed, Untyped},
-    node::{
-        Block, Fundef, ParseArray, ParseBlock, ParseCall, ParseCond, ParseDebugPrint, ParseExpr, ParseExprKind,
-        ParseFundef, ParseLet, ParseProgram, ParseProj, ParseStmt, ParseTensor, ParseTuple, ParseType, Program,
-        constant,
-    },
+    node::{Block, Fundef, ParseBlock, ParseExpr, ParseNode, ParseProgram, ParseType, Program},
     vars::Vars,
 };
 use crate::common::{
@@ -739,53 +738,58 @@ pub fn show_parse(program: &ParseProgram) -> String {
         if i > 0 {
             p.out.push('\n');
         }
-        p.fundef(fundef);
+        fundef.show(&mut p);
     }
     p.out
 }
 
+/// The state of `show_parse`. Node files print through its methods (Q4).
 #[derive(Default)]
-struct ParsePrinter {
+pub(crate) struct ParsePrinter {
     out: String,
     depth: usize,
 }
 
 impl ParsePrinter {
-    fn write(&mut self, s: &str) {
+    pub(crate) fn write(&mut self, s: &str) {
         self.out.push_str(s);
     }
 
-    fn indent(&mut self) {
+    /// Indents a new line to the current depth.
+    pub(crate) fn indent(&mut self) {
         self.out.push_str(&"    ".repeat(self.depth));
     }
 
-    fn fundef(&mut self, fundef: &ParseFundef) {
-        let params: Vec<String> = fundef.params.iter().map(|p| format!("{} {}", p.ty, p.name)).collect();
-        self.write(&format!("fn {}({}) -> ", fundef.name, params.join(", ")));
-        self.value_type(&fundef.ret);
-        self.write(" {\n");
+    /// Runs `f` one level deeper.
+    pub(crate) fn nested(&mut self, f: impl FnOnce(&mut Self)) {
         self.depth += 1;
-        if !fundef.shape_prelude.is_empty() {
-            self.indent();
-            self.write("// prelude\n");
-            for l in &fundef.shape_prelude {
-                self.let_(l);
-            }
-            self.indent();
-            self.write("// body\n");
-        }
-        for stmt in &fundef.body.stmts {
-            self.stmt(stmt);
-        }
-        self.indent();
-        self.expr(&fundef.body.ret);
-        self.write("\n");
+        f(self);
         self.depth -= 1;
-        self.write("}\n");
+    }
+
+    /// `exprs`, comma-separated.
+    pub(crate) fn exprs(&mut self, exprs: &[ParseExpr]) {
+        for (i, expr) in exprs.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            expr.show(self);
+        }
+    }
+
+    /// The operand of a postfix `.0`: parenthesised unless `ParseExpr::is_bare_operand`.
+    pub(crate) fn operand(&mut self, expr: &ParseExpr) {
+        if expr.is_bare_operand() {
+            expr.show(self);
+        } else {
+            self.write("(");
+            expr.show(self);
+            self.write(")");
+        }
     }
 
     /// One type, or a parenthesised tuple of types.
-    fn value_type(&mut self, ty: &ValueType<Symbol>) {
+    pub(crate) fn value_type(&mut self, ty: &ValueType<Symbol>) {
         match ty {
             ValueType::Array(ty) => self.write(&ty.to_string()),
             ValueType::Tuple(types) => {
@@ -795,47 +799,9 @@ impl ParsePrinter {
         }
     }
 
-    fn stmt(&mut self, stmt: &ParseStmt) {
-        match stmt {
-            ParseStmt::Let(l) => self.let_(l),
-            ParseStmt::DebugPrint(ParseDebugPrint { var, .. }) => {
-                self.indent();
-                self.write(&format!("debug_print({var});\n"));
-            }
-        }
-    }
-
-    fn let_(&mut self, l: &ParseLet) {
-        self.indent();
-        match &l.ty {
-            Some(ty) => self.write(&format!("let {}: {ty} = ", l.lhs)),
-            None => self.write(&format!("let {} = ", l.lhs)),
-        }
-        self.expr(&l.rhs);
-        self.write(";\n");
-    }
-
-    /// The inside of a `{ .. }` block, without the closing part: ` x` on one line when there
-    /// are no statements, otherwise the statements and the result on indented lines.
-    fn block(&mut self, block: &ParseBlock) {
-        if block.stmts.is_empty() {
-            self.write(" ");
-        } else {
-            self.write("\n");
-            self.depth += 1;
-            for stmt in &block.stmts {
-                self.stmt(stmt);
-            }
-            self.indent();
-        }
-        self.expr(&block.ret);
-        if !block.stmts.is_empty() {
-            self.depth -= 1;
-        }
-    }
-
-    /// Closes a block opened with [`ParsePrinter::block`] by `}`, on its own line if it had statements.
-    fn close_block(&mut self, block: &ParseBlock) {
+    /// Closes a block printed with `ParseBlock::show` by `}`, on its own line if it had
+    /// statements.
+    pub(crate) fn close_block(&mut self, block: &ParseBlock) {
         if block.stmts.is_empty() {
             self.write(" }");
         } else {
@@ -844,119 +810,16 @@ impl ParsePrinter {
             self.write("}");
         }
     }
-
-    fn exprs(&mut self, exprs: &[ParseExpr]) {
-        for (i, expr) in exprs.iter().enumerate() {
-            if i > 0 {
-                self.write(", ");
-            }
-            self.expr(expr);
-        }
-    }
-
-    fn expr(&mut self, expr: &ParseExpr) {
-        match &expr.kind {
-            ParseExprKind::Cond(ParseCond { cond, then, els }) => {
-                self.write("if ");
-                self.expr(cond);
-                self.write(" {");
-                self.block(then);
-                self.close_block(then);
-                self.write(" else {");
-                self.block(els);
-                self.close_block(els);
-            }
-            ParseExprKind::Call(ParseCall { name, args }) => {
-                self.write(&format!("{name}("));
-                self.exprs(args);
-                self.write(")");
-            }
-            ParseExprKind::Prf(prf) => {
-                self.write(&format!("{}(", prf.nameof()));
-                for (i, arg) in prf.operands().enumerate() {
-                    if i > 0 {
-                        self.write(", ");
-                    }
-                    self.expr(arg);
-                }
-                self.write(")");
-            }
-            ParseExprKind::Tensor(tensor) => self.tensor(tensor),
-            ParseExprKind::Fold(fold) => {
-                self.write("fold(");
-                self.expr(&fold.neutral);
-                self.write(&format!(", {}(", fold.fun.name));
-                for (i, arg) in fold.fun.args.iter().enumerate() {
-                    if i > 0 {
-                        self.write(", ");
-                    }
-                    match arg {
-                        Some(arg) => self.expr(arg),
-                        None => self.write("_"),
-                    }
-                }
-                self.write("), ");
-                self.expr(&fold.arr);
-                self.write(")");
-            }
-            ParseExprKind::Array(ParseArray { elems }) => {
-                self.write("[");
-                self.exprs(elems);
-                self.write("]");
-            }
-            ParseExprKind::Tuple(ParseTuple { elems }) => {
-                self.write("(");
-                self.exprs(elems);
-                self.write(")");
-            }
-            ParseExprKind::Proj(ParseProj { tuple, index }) => {
-                let bare = matches!(
-                    tuple.kind,
-                    ParseExprKind::Var(_)
-                        | ParseExprKind::Call(_)
-                        | ParseExprKind::Prf(_)
-                        | ParseExprKind::Fold(_)
-                        | ParseExprKind::Tuple(_)
-                );
-                if bare {
-                    self.expr(tuple);
-                } else {
-                    self.write("(");
-                    self.expr(tuple);
-                    self.write(")");
-                }
-                self.write(&format!(".{index}"));
-            }
-            ParseExprKind::Var(name) => self.write(name.as_str()),
-            ParseExprKind::Const(c) => self.write(&constant(c)),
-        }
-    }
-
-    fn tensor(&mut self, tensor: &ParseTensor) {
-        self.write("{");
-        self.block(&tensor.body);
-        if tensor.body.stmts.is_empty() {
-            self.write(" | ");
-        } else {
-            self.write("\n");
-            self.indent();
-            self.write("| ");
-        }
-        if let Some(lb) = &tensor.lb {
-            self.expr(lb);
-            self.write(" <= ");
-        }
-        self.write(&format!("{} < ", tensor.iv));
-        self.expr(&tensor.ub);
-        self.write(" }");
-    }
 }
 
 #[cfg(test)]
 mod parse_tests {
     use super::*;
     use crate::{
-        ast::{Const, ParseFold, ParseFoldFun, ParseParam, Prf},
+        ast::{
+            Const, ParseArray, ParseCall, ParseCond, ParseDebugPrint, ParseExprKind, ParseFold, ParseFoldFun,
+            ParseFundef, ParseLet, ParseParam, ParseProj, ParseStmt, ParseTensor, ParseTuple, Prf,
+        },
         common::{
             span::Span,
             ty::{AxisPattern, BaseType, Extent, TypePattern},
@@ -1184,7 +1047,7 @@ fn g(i32[_] a) -> i32[_] {
         ];
         for (expr, text) in cases {
             let mut p = ParsePrinter::default();
-            p.expr(&expr);
+            expr.show(&mut p);
             assert_eq!(p.out, text);
         }
     }
@@ -1205,6 +1068,25 @@ fn g(i32[_] a) -> i32[_] {
             unreachable!()
         };
         elems.pop();
+        program.validate();
+    }
+
+    /// `validate` recurses into nested blocks: a one-element tuple as a statement's rhs inside
+    /// a comprehension's body.
+    #[test]
+    #[should_panic(expected = "a tuple has at least two elements")]
+    fn validate_one_element_tuple_in_a_tensor_body() {
+        let mut program = sample();
+        let ParseStmt::Let(t) = &mut program.fundefs[0].body.stmts[5] else {
+            unreachable!()
+        };
+        let ParseExprKind::Tensor(tensor) = &mut t.rhs.kind else {
+            unreachable!()
+        };
+        let ParseStmt::Let(x) = &mut tensor.body.stmts[0] else {
+            unreachable!()
+        };
+        x.rhs = e(ParseExprKind::Tuple(ParseTuple { elems: vec![var("iv")] }));
         program.validate();
     }
 }

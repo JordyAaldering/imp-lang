@@ -12,7 +12,7 @@ module begins with a `//!` header in this shape:
 //!
 //! One paragraph: what the phase does and why it exists.
 //!
-//! **Runs:** after `DR`, before `DCR`. **Input:** `IR<Typed>`.
+//! **Runs:** after `DR`, before `DCR`. **Input:** `Program<Typed>`.
 //! **Establishes:** <invariants later phases may rely on>.
 //!
 //! ## Examples
@@ -43,14 +43,22 @@ Keep the header to what a reader needs before opening the code, around 30 to 80 
 ## Traversals
 
 - Implement `Visit` (read-only), `VisitMut` (in place) or `Rebuild` (to another invariant),
-  all in `ir/`. Override only the methods whose default behaviour is wrong for the phase.
+  all in `ast/`. Every node has a hook in each (`visit_proj`, `visit_proj_mut`,
+  `rebuild_proj`, ...). Override only the hooks whose default behaviour is wrong for the
+  phase, preferably the hook of the node you treat specially rather than a `match` in
+  `visit_expr`.
+- An override continues into the node's children with `n.walk(self)` (`n.walk_mut(self)`,
+  `n.rebuild(self)`), before or after its own work, or not at all. Where method syntax cannot
+  infer the invariant, call it fully qualified: `Node::<I>::walk(n, self)`.
+- Per-node logic that does not depend on a phase (walks, printing, node-local checks) lives in
+  the node's file in `ast/node/`, not in a traversal.
 - Each overridden `visit_*`, `rewrite_stmt` or `rebuild_*` method gets a `///` doc with
   node-level details: what is rewritten, which state is read or written, and any invariant
   that is assumed.
 - Per-fundef work goes through `each_fundef_mut`. Traversal state lives in the traversal
   struct, made fresh per fundef. Do not use globals or thread-locals.
 - Per-variable data is a side table (`VarMap<T>`) inside the phase. Anything a later phase
-  needs is stored in the IR instead.
+  needs is stored in the flat form instead.
 - Log with `phase_log!` so `-d <phase>` traces it. The driver sets the current phase, so the
   macro needs no phase argument.
 

@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn validator_failure_at_breakpoint_exits_1_with_failure_on_stderr() {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let msg = "validator failed after LOWER: IR validator: rule `use in scope` broken";
+        let msg = "validator failed after LOWER: AST validator: rule `use in scope` broken";
         let code = report_breakpoint("fn f@0() {}\n", Some(msg), &mut out, &mut err);
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(String::from_utf8(out).unwrap(), "fn f@0() {}\n");

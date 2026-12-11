@@ -6,20 +6,28 @@
 //! invariant change to be handled. They cannot fail: anything that can fail for a user reason
 //! happens in an earlier phase, so a failure inside a rebuild is a compiler bug.
 //!
-//! Default methods rebuild the children through the free `rebuild_*` functions, so an override
-//! can work before or after them, or replace them. Walks destructure every node without `..`
-//! (Q10). `FundefId`s and `VarId`s are kept: fundefs are rebuilt in order, and `rebuild_fundef`
-//! rebuilds `vars` (in `VarId` order) before `body`. Statements are rebuilt in order; the
-//! `site` of a `Call` or `Fold` is the lhs of the `Let` whose rhs holds it.
+//! Every node has a hook (`rebuild_proj`, ...) whose default calls the node's
+//! `RebuildNode::rebuild` or `RebuildExprNode::rebuild` (`node/*.rs`), so an override can work
+//! before or after it, or replace it. `Program` and `Fundef` have hooks too. Nodes destructure
+//! every field without `..` (Q10); nodes that do not depend on the invariant (`Array`, `Tuple`,
+//! `Proj`, `Const`, `Prf<VarId>`, `DebugPrint`) rebuild to themselves. `FundefId`s and `VarId`s
+//! are kept: fundefs are rebuilt in order, and `rebuild_fundef` rebuilds `vars` (in `VarId`
+//! order) before `body`. Statements are rebuilt in order. The `Expr` hooks take a `site`: the
+//! lhs of the `Let` whose rhs holds the expression, which `Call` and `Fold` pass to
+//! `rebuild_callee`.
 
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Cond, DebugPrint, Expr, Fold, FoldFun, Fundef, Let, Program, Proj, Stmt, Tensor, Tuple,
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Let, Prf, Program, Proj, RebuildExprNode,
+        RebuildNode, Stmt, Tensor, Tuple,
     },
 };
-use crate::common::index_vec::{IndexVec, VarId};
+use crate::common::index_vec::VarId;
 
+/// The three slot methods, then one hook per node (Q14). Each default calls the node's rebuild,
+/// fully qualified (Decision 10): a non-generic node such as `Proj` implements
+/// `RebuildExprNode<F, T>` for every `F` and `T`.
 pub trait Rebuild<F: Inv, T: Inv> {
     /// The type of `var`, rebuilt before the body.
     fn rebuild_var_type(&mut self, var: VarId, ty: F::VarType) -> T::VarType;
@@ -30,139 +38,68 @@ pub trait Rebuild<F: Inv, T: Inv> {
     /// `DR` drops the proven annotations. `Typed` to `Typed` rebuilds pass `()` through.
     fn rebuild_annotations(&mut self, a: F::Annotations) -> T::Annotations;
 
-    fn rebuild_program(&mut self, p: Program<F>) -> Program<T> {
-        rebuild_program(self, p)
+    fn rebuild_program(&mut self, n: Program<F>) -> Program<T> {
+        RebuildNode::<F, T>::rebuild(n, self)
     }
 
-    fn rebuild_fundef(&mut self, f: Fundef<F>) -> Fundef<T> {
-        rebuild_fundef(self, f)
+    fn rebuild_fundef(&mut self, n: Fundef<F>) -> Fundef<T> {
+        RebuildNode::<F, T>::rebuild(n, self)
     }
 
-    fn rebuild_block(&mut self, b: Block<F>) -> Block<T> {
-        rebuild_block(self, b)
+    fn rebuild_block(&mut self, n: Block<F>) -> Block<T> {
+        RebuildNode::<F, T>::rebuild(n, self)
     }
 
-    fn rebuild_stmt(&mut self, s: Stmt<F>) -> Stmt<T> {
-        rebuild_stmt(self, s)
+    fn rebuild_stmt(&mut self, n: Stmt<F>) -> Stmt<T> {
+        RebuildNode::<F, T>::rebuild(n, self)
     }
 
-    fn rebuild_expr(&mut self, site: VarId, e: Expr<F>) -> Expr<T> {
-        rebuild_expr(self, site, e)
+    fn rebuild_let(&mut self, n: Let<F>) -> Let<T> {
+        RebuildNode::<F, T>::rebuild(n, self)
     }
 
-    fn rebuild_tensor(&mut self, t: Tensor<F>) -> Tensor<T> {
-        rebuild_tensor(self, t)
+    fn rebuild_debug_print(&mut self, n: DebugPrint) -> DebugPrint {
+        RebuildNode::<F, T>::rebuild(n, self)
     }
 
-    fn rebuild_fold(&mut self, site: VarId, f: Fold<F>) -> Fold<T> {
-        rebuild_fold(self, site, f)
+    fn rebuild_expr(&mut self, site: VarId, n: Expr<F>) -> Expr<T> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-}
 
-/// Rebuilds the fundefs in `FundefId` order. The families do not depend on the invariant.
-pub fn rebuild_program<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, p: Program<F>) -> Program<T> {
-    let Program { fundefs, families } = p;
-    let mut rebuilt = IndexVec::new();
-    for f in fundefs {
-        rebuilt.push(r.rebuild_fundef(f));
+    fn rebuild_cond(&mut self, site: VarId, n: Cond<F>) -> Cond<T> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-    Program {
-        fundefs: rebuilt,
-        families,
+
+    fn rebuild_call(&mut self, site: VarId, n: Call<F>) -> Call<T> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-}
 
-/// Rebuilds `vars`, then `annotations`, then `body`.
-pub fn rebuild_fundef<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, f: Fundef<F>) -> Fundef<T> {
-    let Fundef {
-        name,
-        params,
-        ret,
-        ret_span,
-        vars,
-        pattern_vars,
-        annotations,
-        body,
-        span,
-    } = f;
-    let vars = vars.map_types(|v, ty| r.rebuild_var_type(v, ty));
-    let annotations = r.rebuild_annotations(annotations);
-    let body = r.rebuild_block(body);
-    Fundef {
-        name,
-        params,
-        ret,
-        ret_span,
-        vars,
-        pattern_vars,
-        annotations,
-        body,
-        span,
+    fn rebuild_prf(&mut self, site: VarId, n: Prf<VarId>) -> Prf<VarId> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-}
 
-pub fn rebuild_block<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, b: Block<F>) -> Block<T> {
-    let Block { stmts, ret } = b;
-    let stmts = stmts.into_iter().map(|s| r.rebuild_stmt(s)).collect();
-    Block { stmts, ret }
-}
-
-pub fn rebuild_stmt<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, s: Stmt<F>) -> Stmt<T> {
-    match s {
-        Stmt::Let(Let { lhs, rhs, span }) => Stmt::Let(Let {
-            lhs,
-            rhs: r.rebuild_expr(lhs, rhs),
-            span,
-        }),
-        Stmt::DebugPrint(DebugPrint { var, span }) => Stmt::DebugPrint(DebugPrint { var, span }),
+    fn rebuild_tensor(&mut self, site: VarId, n: Tensor<F>) -> Tensor<T> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-}
 
-pub fn rebuild_expr<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, site: VarId, e: Expr<F>) -> Expr<T> {
-    match e {
-        Expr::Cond(Cond { cond, then, els }) => Expr::Cond(Cond {
-            cond,
-            then: r.rebuild_block(then),
-            els: r.rebuild_block(els),
-        }),
-        Expr::Call(Call { callee, args }) => Expr::Call(Call {
-            callee: r.rebuild_callee(site, callee),
-            args,
-        }),
-        Expr::Prf(prf) => Expr::Prf(prf),
-        Expr::Tensor(t) => Expr::Tensor(r.rebuild_tensor(t)),
-        Expr::Fold(f) => Expr::Fold(r.rebuild_fold(site, f)),
-        Expr::Array(Array { elems }) => Expr::Array(Array { elems }),
-        Expr::Const(c) => Expr::Const(c),
-        Expr::Tuple(Tuple { elems }) => Expr::Tuple(Tuple { elems }),
-        Expr::Proj(Proj { tuple, index }) => Expr::Proj(Proj { tuple, index }),
+    fn rebuild_fold(&mut self, site: VarId, n: Fold<F>) -> Fold<T> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-}
 
-pub fn rebuild_tensor<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, t: Tensor<F>) -> Tensor<T> {
-    let Tensor { iv, lb, ub, body } = t;
-    Tensor {
-        iv,
-        lb,
-        ub,
-        body: r.rebuild_block(body),
+    fn rebuild_array(&mut self, site: VarId, n: Array) -> Array {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
-}
 
-/// Rebuilds the callee.
-pub fn rebuild_fold<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, site: VarId, f: Fold<F>) -> Fold<T> {
-    let Fold {
-        neutral,
-        fun: FoldFun { callee, args },
-        arr,
-    } = f;
-    Fold {
-        neutral,
-        fun: FoldFun {
-            callee: r.rebuild_callee(site, callee),
-            args,
-        },
-        arr,
+    fn rebuild_const(&mut self, site: VarId, n: Const) -> Const {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
+    }
+
+    fn rebuild_tuple(&mut self, site: VarId, n: Tuple) -> Tuple {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
+    }
+
+    fn rebuild_proj(&mut self, site: VarId, n: Proj) -> Proj {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
 }
 
@@ -233,6 +170,95 @@ mod tests {
         fn rebuild_annotations(&mut self, a: Vec<Annotation>) -> Vec<Annotation> {
             a
         }
+    }
+
+    /// `UntypedIdentity` that records every hook it is called through, as `name` or, for an
+    /// `Expr` hook, `name@site`, then rebuilds as the default does.
+    #[derive(Default)]
+    struct Hooks(Vec<String>);
+
+    macro_rules! hooks {
+        ($($hook:ident: $node:ty),*; $($expr_hook:ident: $expr_node:ty),* $(,)?) => {
+            impl Rebuild<Untyped, Untyped> for Hooks {
+                fn rebuild_var_type(&mut self, _: VarId, ty: TypeState) -> TypeState {
+                    ty
+                }
+
+                fn rebuild_callee(&mut self, _: VarId, callee: CallTarget) -> CallTarget {
+                    callee
+                }
+
+                fn rebuild_annotations(&mut self, a: Vec<Annotation>) -> Vec<Annotation> {
+                    a
+                }
+
+                $(fn $hook(&mut self, n: $node) -> $node {
+                    self.0.push(stringify!($hook).to_owned());
+                    RebuildNode::<Untyped, Untyped>::rebuild(n, self)
+                })*
+
+                $(fn $expr_hook(&mut self, site: VarId, n: $expr_node) -> $expr_node {
+                    self.0.push(format!("{}@{}", stringify!($expr_hook), site.index()));
+                    RebuildExprNode::<Untyped, Untyped>::rebuild(n, self, site)
+                })*
+            }
+
+            const ALL_HOOKS: &[&str] = &[$(stringify!($hook),)* $(stringify!($expr_hook)),*];
+        };
+    }
+
+    hooks! {
+        rebuild_program: Program<Untyped>, rebuild_fundef: Fundef<Untyped>,
+        rebuild_block: Block<Untyped>, rebuild_stmt: Stmt<Untyped>, rebuild_let: Let<Untyped>,
+        rebuild_debug_print: DebugPrint;
+        rebuild_expr: Expr<Untyped>, rebuild_cond: Cond<Untyped>, rebuild_call: Call<Untyped>,
+        rebuild_prf: Prf<VarId>, rebuild_tensor: Tensor<Untyped>, rebuild_fold: Fold<Untyped>,
+        rebuild_array: Array, rebuild_const: Const, rebuild_tuple: Tuple, rebuild_proj: Proj,
+    }
+
+    /// Every node is reached through its own hook, from `rebuild_program` on.
+    /// `ALL_HOOKS` comes from the macro's own list, so a hook missing from the macro is not
+    /// checked (the gap accepted in Q5).
+    #[test]
+    fn every_hook_is_reached() {
+        let mut h = Hooks::default();
+        h.rebuild_program(sample());
+        for hook in ALL_HOOKS {
+            assert!(
+                h.0.iter().any(|called| called.split('@').next() == Some(*hook)),
+                "{hook} is never called"
+            );
+        }
+    }
+
+    /// A `Let` goes through `rebuild_stmt`, then `rebuild_let`, then its rhs through
+    /// `rebuild_expr` and the rhs's own hook, both with the `Let`'s lhs as site.
+    #[test]
+    fn hooks_nest_stmt_let_expr_node() {
+        let stmt = sample().fundefs[FundefId::new(0)].body.stmts[0].clone();
+        let mut h = Hooks::default();
+        h.rebuild_stmt(stmt);
+        assert_eq!(
+            h.0,
+            ["rebuild_stmt", "rebuild_let", "rebuild_expr@1", "rebuild_const@1"]
+        );
+    }
+
+    /// The comprehension's hook gets the lhs of its `Let` as site, as every `Expr` hook does,
+    /// although it ignores it; the `Let`s in its body get their own.
+    #[test]
+    fn tensor_hook_gets_the_site_of_its_let() {
+        let mut h = Hooks::default();
+        h.rebuild_block(sample().fundefs[FundefId::new(0)].body.clone());
+        let expr_hooks: Vec<&str> = h.0.iter().filter(|c| c.contains('@')).map(String::as_str).collect();
+        // f@0: prelude 1..=5, `w` (9) the comprehension, `x` (7) and `x#2` (8) in its body.
+        assert_eq!(
+            expr_hooks.join(" "),
+            "rebuild_expr@1 rebuild_const@1 rebuild_expr@2 rebuild_array@2 rebuild_expr@3 rebuild_prf@3 \
+             rebuild_expr@4 rebuild_prf@4 rebuild_expr@5 rebuild_array@5 \
+             rebuild_expr@9 rebuild_tensor@9 rebuild_expr@7 rebuild_prf@7 rebuild_expr@8 rebuild_call@8 \
+             rebuild_expr@10 rebuild_call@10 rebuild_expr@11 rebuild_tuple@11 rebuild_expr@12 rebuild_proj@12"
+        );
     }
 
     /// The expected text comes from `sample()` itself, not from a rebuild, so a default walk

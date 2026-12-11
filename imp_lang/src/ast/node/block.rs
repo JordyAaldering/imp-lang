@@ -1,11 +1,12 @@
 //! `{ stmts; ret }`: statements followed by the block's result.
 
-use super::{Node, ParseExpr, ParseStmt, Stmt};
+use super::{Node, ParseExpr, ParseNode, ParseStmt, RebuildNode, Stmt};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::index_vec::VarId,
 };
@@ -22,6 +23,34 @@ pub struct ParseBlock {
 pub struct Block<I: Inv> {
     pub stmts: Vec<Stmt<I>>,
     pub ret: VarId,
+}
+
+impl ParseNode for ParseBlock {
+    /// The inside of `{ .. }`, without the closing part: ` ret` on the same line when there are
+    /// no statements, otherwise the statements and the `ret` line one level deeper.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseBlock { stmts, ret } = self;
+        if stmts.is_empty() {
+            p.write(" ");
+            ret.show(p);
+        } else {
+            p.write("\n");
+            p.nested(|p| {
+                for s in stmts {
+                    s.show(p);
+                }
+                p.indent();
+                ret.show(p);
+            });
+        }
+    }
+
+    /// None of its own: each statement, then `ret`.
+    fn validate(&self) {
+        let ParseBlock { stmts, ret } = self;
+        stmts.iter().for_each(ParseNode::validate);
+        ret.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Block<I> {
@@ -79,8 +108,26 @@ impl<I: Inv> Node<I> for Block<I> {
         }
     }
 
+    /// None: its statements and `ret` are checked through the `Validator`'s hooks (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     /// Empty: a block holds statements, not an expression.
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildNode<F, T> for Block<F> {
+    type Out = Block<T>;
+
+    /// Each statement through `rebuild_stmt`, in order.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Block<T> {
+        let Block { stmts, ret } = self;
+        let stmts = stmts.into_iter().map(|s| r.rebuild_stmt(s)).collect();
+        Block { stmts, ret }
     }
 }

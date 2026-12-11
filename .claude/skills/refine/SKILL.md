@@ -19,7 +19,7 @@ If this session already contains another stage's work, ask the user to `/clear` 
 2. `scripts/phases.sh` for the pipeline, then `scripts/phase-docs.sh <PHASE>...` for the
    phases the feature touches.
 3. The source you need to make concrete decisions: usually `doc/architecture.md`, the relevant
-   `ast/` or `ir/` nodes and traversal traits, and the touched phases. Prefer Grep and line ranges to whole files.
+   `ast/node/` files and `ast/` traversal traits, and the touched phases. Prefer Grep and line ranges to whole files.
 
 ## Review the design first
 
@@ -31,7 +31,7 @@ written, say so. Add `[open]` questions, and if the design must change, run
 
 Raise every compiler-level choice that has real alternatives, with a recommendation:
 
-- AST shape: new node, or an extension of an existing one? Which IR invariant (`Inv` slot) carries
+- AST shape: new node, or an extension of an existing one? Which invariant (`Inv` slot) carries
   the new information? Does a new associated type pay for itself?
 - Phase placement: a new phase, or an extension of an existing one? Name and abbreviation,
   position, input and output invariants, and what it establishes for later phases.

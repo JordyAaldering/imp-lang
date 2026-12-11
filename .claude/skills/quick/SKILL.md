@@ -18,7 +18,7 @@ Find the cause or the place to change with as little reading as possible: `scrip
 **Switch to the full track** (`/design` or `/refine`) and stop here if any of these hold:
 
 - the change needs a language-level decision (syntax, semantics, typing, overloading rules);
-- it changes the AST or IR, an IR invariant (`Inv`), or a traversal trait (`Visit`,
+- it changes an AST node (either form), an invariant (`Inv`), or a traversal trait (`Visit`,
   `VisitMut`, `Rebuild`);
 - it touches more than about three files or 150 lines.
 

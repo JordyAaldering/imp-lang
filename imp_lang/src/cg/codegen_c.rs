@@ -5,7 +5,7 @@
 //! `dispatch_plan` and calls the first UDF whose tests pass; if none passes, it prints the
 //! function name to `stderr` and calls `abort()`.
 //!
-//! **Runs:** after `CGH`. **Input:** `IR<Typed>`; names from `c_names`.
+//! **Runs:** after `CGH`. **Input:** `Program<Typed>`; names from `c_names`.
 //! **Output:** the `.c` file as a `String`.
 //!
 //! ## Examples

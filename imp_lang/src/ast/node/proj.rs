@@ -1,11 +1,12 @@
 //! `t.0`: element `index` of a tuple (Q76).
 
-use super::{Block, Node, ParseExpr};
+use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::index_vec::VarId,
 };
@@ -22,6 +23,20 @@ pub struct ParseProj {
 pub struct Proj {
     pub tuple: VarId,
     pub index: usize,
+}
+
+impl ParseNode for ParseProj {
+    /// `t.0`; the operand is parenthesised where `t.0` would not parse back (`ParsePrinter::operand`).
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseProj { tuple, index } = self;
+        p.operand(tuple);
+        p.write(&format!(".{index}"));
+    }
+
+    /// None of its own: `tuple`.
+    fn validate(&self) {
+        self.tuple.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Proj {
@@ -54,7 +69,23 @@ impl<I: Inv> Node<I> for Proj {
         p.write(&format!("{}.{index}", p.var(*tuple)));
     }
 
+    /// None: no checks of its own (Q13).
+    fn validate(&self, _: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+    }
+
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+/// Unchanged: no invariant slot.
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Proj {
+    type Out = Proj;
+
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, _: &mut R, _: VarId) -> Proj {
+        self
     }
 }

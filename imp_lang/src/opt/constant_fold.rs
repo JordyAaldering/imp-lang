@@ -3,8 +3,8 @@
 //! Replaces arithmetic primitive functions whose operands are both known constants with their
 //! result, and a projection of a tuple built in the same fundef with the projected element.
 //!
-//! **Runs:** after `DR`, before `DCR`. **Input:** `IR<Typed>`.
-//! **Establishes:** nothing new; the program stays valid `IR<Typed>`. Types are unchanged.
+//! **Runs:** after `DR`, before `DCR`. **Input:** `Program<Typed>`.
+//! **Establishes:** nothing new; the program stays valid `Program<Typed>`. Types are unchanged.
 //!
 //! ## Examples
 //!

@@ -1,4 +1,4 @@
-//! `Visit`: a read-only traversal of an IR body, starting at a `Block` (Q20).
+//! `Visit`: a read-only traversal of a flat-form body, starting at a `Block` (Q20).
 //!
 //! Every node has a hook (`visit_proj`, ...) whose default calls the node's `Node::walk`
 //! (`node/*.rs`), so an override can work before or after the walk (`n.walk(self)`), or

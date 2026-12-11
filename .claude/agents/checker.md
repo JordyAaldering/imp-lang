@@ -44,8 +44,8 @@ programs, write `.imp` files under `$TMPDIR` only and run them with
 - `//!` headers and `///` method docs match doc/conventions.md and match the code.
 - Tests cover the edge cases, and would fail if the feature broke.
 - Traversal design: are `visit_*`/`rewrite_stmt`/`rebuild_*` overrides minimal? Is state reset
-  per fundef? Are the IR invariant's (`Untyped`/`Typed`) assumptions stated? Is the IR still
-  SSA (one `Let` per `VarId`) after a rewrite?
+  per fundef? Are the invariant's (`Untyped`/`Typed`) assumptions stated? Is the flat form
+  still SSA (one `Let` per `VarId`) after a rewrite?
 - Design-level problems you notice: name them, even if the code faithfully implements them.
 
 ## Report

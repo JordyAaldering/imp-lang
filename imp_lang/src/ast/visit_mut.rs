@@ -1,6 +1,6 @@
-//! `VisitMut`: an in-place traversal of an IR body, starting at a `Block` (Q20). It may replace
-//! any node through `&mut`, substitute uses (`visit_use_mut`), and insert or delete statements
-//! (`rewrite_stmt`, Q21).
+//! `VisitMut`: an in-place traversal of a flat-form body, starting at a `Block` (Q20). It may
+//! replace any node through `&mut`, substitute uses (`visit_use_mut`), and insert or delete
+//! statements (`rewrite_stmt`, Q21).
 //!
 //! Same hooks, order and use/def list as `Visit` (`visit.rs`): every node has a hook
 //! (`visit_proj_mut`, ...) whose default calls the node's `Node::walk_mut` (`node/*.rs`).

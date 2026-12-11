@@ -5,7 +5,7 @@
 //! pointer, and data pointer. A value whose type is surely a scalar is a plain C value; any
 //! other value is an `ImpArrayRaw`.
 //!
-//! **Runs:** after `DCR`, before `CGC`. **Input:** `IR<Typed>`. **Output:** the header as a
+//! **Runs:** after `DCR`, before `CGC`. **Input:** `Program<Typed>`. **Output:** the header as a
 //! `String`.
 //!
 //! ## Examples

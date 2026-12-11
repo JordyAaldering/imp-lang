@@ -1,7 +1,7 @@
 //! # Type checking (`tc`)
 //!
-//! The phases `VO` (`validate_overloads`), `SO` (`sort_overloads`), `TI` (`type_infer`) and
-//! `DR` (`resolve_dispatch`) on the IR, the typing and dispatch rules they share (`rules`), and
+//! The phases `VO` (`validate_overloads`), `SO` (`sort_overloads`), `TI` (`type_infer`) and `DR`
+//! (`resolve_dispatch`) on the flat form, the typing and dispatch rules they share (`rules`), and
 //! the signatures those rules read (`signatures`).
 
 mod resolve_dispatch;

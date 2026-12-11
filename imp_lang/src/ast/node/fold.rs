@@ -1,11 +1,12 @@
 //! `fold(neutral, f(a, _), arr)`: folds a function over the cells of an array (doc/fold.md).
 
-use super::{Block, Node, ParseExpr};
+use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
     ast::{
-        Inv, Visit, VisitMut,
+        Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
     },
     common::{index_vec::VarId, span::Span, symbol::Symbol},
 };
@@ -40,6 +41,36 @@ pub struct Fold<I: Inv> {
 pub struct FoldFun<I: Inv> {
     pub callee: I::Callee,
     pub args: Vec<Option<VarId>>,
+}
+
+impl ParseNode for ParseFold {
+    /// `fold(neutral, f(a, _), arr)`, a placeholder as `_`.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseFold { neutral, fun, arr } = self;
+        p.write("fold(");
+        neutral.show(p);
+        p.write(&format!(", {}(", fun.name));
+        for (i, arg) in fun.args.iter().enumerate() {
+            if i > 0 {
+                p.write(", ");
+            }
+            match arg {
+                Some(arg) => arg.show(p),
+                None => p.write("_"),
+            }
+        }
+        p.write("), ");
+        arr.show(p);
+        p.write(")");
+    }
+
+    /// None of its own: `neutral`, the function's arguments, `arr`.
+    fn validate(&self) {
+        let ParseFold { neutral, fun, arr } = self;
+        neutral.validate();
+        fun.args.iter().flatten().for_each(ParseNode::validate);
+        arr.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Fold<I> {
@@ -110,8 +141,43 @@ impl<I: Inv> Node<I> for Fold<I> {
         ));
     }
 
+    /// The `callee exists` and `argument count` rules for `fun`, placeholders counted as
+    /// arguments, through `Validator::check_call`.
+    fn validate(&self, v: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+        let Fold {
+            neutral: _,
+            fun: FoldFun { callee, args },
+            arr: _,
+        } = self;
+        v.check_call(callee, args.len());
+    }
+
     /// Empty: the folded array is a variable, not a nested block (fold-array).
     fn blocks(&self) -> Vec<&Block<I>> {
         Vec::new()
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Fold<F> {
+    type Out = Fold<T>;
+
+    /// The `FoldFun` callee through `rebuild_callee`, with `site`.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R, site: VarId) -> Fold<T> {
+        let Fold {
+            neutral,
+            fun: FoldFun { callee, args },
+            arr,
+        } = self;
+        Fold {
+            neutral,
+            fun: FoldFun {
+                callee: r.rebuild_callee(site, callee),
+                args,
+            },
+            arr,
+        }
     }
 }

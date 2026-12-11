@@ -57,7 +57,7 @@ impl<I: Inv> Vars<I> {
     }
 
     /// `v`'s info, or `None` if `v` is out of range or (in debug builds) owned by another
-    /// fundef. For code that must not panic on a malformed IR, such as `show` (Q63).
+    /// fundef. For code that must not panic on a malformed program, such as `show` (Q63).
     pub fn get(&self, v: VarId) -> Option<&VarInfo<I>> {
         // `VarId::owner()` exists only in debug builds.
         #[cfg(debug_assertions)]
@@ -108,7 +108,7 @@ impl Vars<Untyped> {
 
 impl Vars<Typed> {
     /// A new variable of type `ty`.
-    #[allow(dead_code)] // no `Typed` phase creates variables yet; the IR tests do
+    #[allow(dead_code)] // no `Typed` phase creates variables yet; the flat-form tests do
     pub fn fresh_typed(&mut self, name: Option<Symbol>, kind: VarKind, span: Span, ty: ValueType) -> VarId {
         self.push(VarInfo { name, ty, kind, span })
     }

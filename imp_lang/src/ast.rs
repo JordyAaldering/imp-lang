@@ -18,7 +18,7 @@
 //! arm is a compile error), one hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`, and
 //! a `mod` line and re-export in `node.rs`. After that, only the phases that treat it specially.
 
-#[allow(dead_code)] // no phase copies a body or reads `defs` yet; the IR tests do
+#[allow(dead_code)] // no phase copies a body or reads `defs` yet; the flat-form tests do
 mod clone;
 mod inv;
 mod node;

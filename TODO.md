@@ -83,8 +83,8 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       folds it, so `fold(0i32, +, { arr[iv] | iv < shp })` copies `arr`. Fuse the two loops
       (fold-array, Performance model).
 - [ ] `CGC`'s "not yet supported" diagnostic for a non-scalar array element repeats once per
-      occurrence: `[a, a]` reports the same error twice, both at the parameter (the IR has no
-      use-site spans). Dedupe by `VarId` within one literal (ast-refactor F31 check, finding 2).
+      occurrence: `[a, a]` reports the same error twice, both at the parameter (the flat form has
+      no use-site spans). Dedupe by `VarId` within one literal (ast-refactor F31 check, finding 2).
 - [ ] The test `wildcard_index_vector_is_not_a_reserved_c_name` only checks `" __"`, so `(__2`
       or `[__2` would pass. Check at an identifier boundary (ast-refactor F31 check, finding 3).
 - [ ] `CGC`'s `wrapper_prototype` still writes `()` for a family without parameters, unlike the
@@ -135,3 +135,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the
       hook is process-global, so it must not race with tests running in parallel (ast-refactor
       S12 check, finding 6).
+- [ ] Move phases' `match`es in a parent hook to the per-node hooks added by ast-per-node
+      (Decision 12: out of scope there, because the refactor must not change behaviour):
+      `cg/codegen_c.rs` `Reached::visit_expr` (matches `Expr::Call`) to `visit_call`;
+      `opt/dead_code_removal.rs` `HasPrint::visit_stmt` to `visit_let` and `visit_debug_print`;
+      `tc/type_infer.rs` `visit_stmt_mut` (only handles `Stmt::Let`) to `visit_let_mut`.
+      `opt/constant_fold.rs` `visit_expr_mut` stays: it replaces the whole `Expr`.
