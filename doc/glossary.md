@@ -27,6 +27,16 @@ See [architecture.md](architecture.md) for how these fit together.
   and variables are names. Not generic.
 - **IR**: the flat SSA representation from lowering to codegen. Every operand is a `VarId`, and
   nested regions (comprehension, fold, and cond bodies) are blocks. Generic over an invariant.
+- **Parse form** *(code: the AST, `ast::`)*: the nodes from parsing up to `ATP`: nested
+  operands, names as `Symbol`s. Its types carry a `Parse` prefix (`ParseExpr`). Becomes the
+  term once `ast-per-node` is implemented, when "AST" comes to mean every node at every stage.
+- **Flat form** *(code: the IR, `ir::`)*: the nodes from `LOWER` to codegen: every operand
+  is a `VarId`, SSA, generic over an invariant. Its types have plain names (`Expr<I>`). Becomes
+  the term once `ast-per-node` is implemented.
+- **Node** *(code: after `ast-per-node`)*: a type reachable from a `Block` with its own
+  variant (`Block`, `Stmt` and its variants, `Expr` and its variants, `Tensor`). It has its own
+  file in `ast/node/`, holding every form, and a hook in each traversal. `Program` and `Fundef`
+  have files but are not nodes. The parse form's `Var(Symbol)` is an inline variant, not a node.
 - **Codegen representation** *(proposed)*: a planned third representation, lowered from
   `IR<Typed>`, with fewer structural rules, made for code generation (explicit memory
   operations, loop nests). Not designed yet.
@@ -153,8 +163,15 @@ See [architecture.md](architecture.md) for how these fit together.
   array by evaluating `expr` at every index vector `iv` in the range. It plays the role of SaC's
   genarray with-loop. The result has shape `ub`. `lb` is optional, and elements at an `iv`
   that is not `>= lb` on every axis are zero.
-- **Fold**: `fold(neutral, foldfun, { expr | ... })`, a reduction over a comprehension range.
-  See [fold.md](fold.md).
+- **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
+  Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `arr` may be any
+  array expression, including a tensor comprehension. See [fold.md](fold.md) and
+  [design/fold-array.md](design/fold-array.md).
+- **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
+  `fold(neutral, f, arr)`. The fold iterates over the frame. Usual APL/J/SaC term.
+- **Cell**: one sub-array `arr[iv]` over the trailing `rank(neutral)` axes, for an index `iv`
+  in the frame. It has the neutral's shape and is what `f` combines. See
+  [design/fold-array.md](design/fold-array.md).
 - **Body annotation** *(proposed)*: a type on an assignment in a
   body, `let y: T = e;`. It is a static assertion that the compiler proves or rejects with a compile
   error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its

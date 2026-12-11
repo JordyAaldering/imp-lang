@@ -157,6 +157,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "conway"
+version = "0.1.0"
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -356,6 +360,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nbody"
+version = "0.1.0"
+
+[[package]]
 name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -382,6 +390,10 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "perlin"
+version = "0.1.0"
 
 [[package]]
 name = "png"
@@ -603,6 +615,10 @@ checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
 dependencies = [
  "windows-link 0.101.0",
 ]
+
+[[package]]
+name = "xoshiro"
+version = "0.1.0"
 
 [[package]]
 name = "zlib-rs"
