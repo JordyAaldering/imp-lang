@@ -1,6 +1,6 @@
 # fold-array
 
-**Stage:** implement
+**Stage:** check
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -796,3 +796,7 @@ Findings (most severe first):
 4. [nit] `/home/jordy/Documents/imp-lang/doc/fold.md`: the `sumlast` example aborts at run time today for arrays of rank above 2: this is the ATP segment-binding bug, and the ignored test `sumlast_on_2x2x3` covers it. A one-line pointer to the TODO.md item would stop readers from treating the example as working. The typo "Is some cases" (line 40) was already there.
 
 Resolution S6 (2026-12-11, with the user): 2. Q15. 1, 3 and 4: fix step F3.
+
+### F3 2026-12-11
+
+Not reviewed: the checker was stopped by the user before it reported. F3's logged deviation (`frt`/`farthest` rewritten with `f64[2]` points, `if`/`else` and a `dist` helper) is not yet approved by the user.

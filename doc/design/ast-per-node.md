@@ -109,7 +109,7 @@ ast/
 ### What is a node
 
 A **node** is everything reachable from a `Block`: `Block`, `Stmt` with `Let` and `DebugPrint`,
-`Expr` with its nine nodes, and `Tensor` (Q17). Each node implements `Node<I>`,
+`Expr` with its nine nodes (Q17; `Tensor` is one of them now that a fold takes an array). Each node implements `Node<I>`,
 `RebuildNode<F, T>` or `RebuildExprNode<F, T>`, and `ParseNode` in the parse form, has a hook in all three traversals
 (Q9, Q14), and has its own file (Q6).
 
@@ -145,7 +145,7 @@ pub trait Node<I: Inv>: Sized {
     fn blocks(&self) -> impl Iterator<Item = &Block<I>>;
 }
 
-/// `Block`, `Stmt`, `Let`, `DebugPrint`, `Tensor`: no site.
+/// `Block`, `Stmt`, `Let`, `DebugPrint`: no site.
 pub trait RebuildNode<F: Inv, T: Inv> {
     type Out;
     fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Self::Out;
@@ -170,9 +170,10 @@ The parse form has no traversal, so its `validate` recurses by itself. The flat 
 because the `Validator` walks the tree.
 
 **Who calls the flat `validate`.** The `Validator` (validate.rs) is a `Visit`. It overrides
-`visit_stmt`, `visit_expr` and `visit_tensor` to call `n.validate(self)` and then `n.walk(self)`,
-and `visit_block`/`visit_tensor` to open and close scopes. Each node's check therefore runs
-exactly once, and a new node cannot be skipped, because `Expr::validate` must dispatch to it.
+`visit_block`, `visit_stmt` and `visit_expr` to call `n.validate(self)` and then `n.walk(self)`;
+`visit_block` and `visit_tensor` also open and close a scope around that (`visit_tensor` only
+scopes: `Expr::validate` already ran `Tensor::validate`). Each node is reached through exactly one
+of these hooks, so each node's check runs exactly once, and a new node cannot be skipped, because `Expr::validate` must dispatch to it.
 Today's checks move to node files: the callee checks to `Call` and `Fold`; the parse form's
 tuple arity to `ParseTuple`, and the tuple return type check to `ParseFundef`.
 
@@ -184,9 +185,9 @@ fn rebuild_block(&mut self, n: Block<F>) -> Block<T>;
 fn rebuild_stmt(&mut self, n: Stmt<F>) -> Stmt<T>;
 fn rebuild_let(&mut self, n: Let<F>) -> Let<T>;
 fn rebuild_debug_print(&mut self, n: DebugPrint) -> DebugPrint;
-fn rebuild_tensor(&mut self, n: Tensor<F>) -> Tensor<T>;
 fn rebuild_expr(&mut self, site: VarId, n: Expr<F>) -> Expr<T>;
 fn rebuild_call(&mut self, site: VarId, n: Call<F>) -> Call<T>;
+fn rebuild_tensor(&mut self, site: VarId, n: Tensor<F>) -> Tensor<T>;
 fn rebuild_proj(&mut self, site: VarId, n: Proj) -> Proj;
 // ... one per Expr node; plus rebuild_program, rebuild_fundef, and the three slot methods
 ```
