@@ -1,0 +1,21 @@
+// Snapshot fixture (scripts/snapshot.sh): a small program that reaches the last phase and uses
+// a conditional, a fold, a tensor and debug_print. Keep it compiling.
+
+fn add(i32 a, i32 b) -> i32 {
+    @addSxS(a, b)
+}
+
+fn sum(i32[n] arr) -> i32 {
+    debug_print(arr);
+    fold(0i32, +, arr)
+}
+
+fn clamp(i32[n] arr, i32 hi) -> i32[n] {
+    { if @ltSxS(@selVxA(iv, arr), hi) { @selVxA(iv, arr) } else { hi } | iv < [n] }
+}
+
+fn clamped_sum(i32[n] arr, i32 hi) -> i32 {
+    let c = clamp(arr, hi);
+    debug_print(c);
+    sum(c)
+}

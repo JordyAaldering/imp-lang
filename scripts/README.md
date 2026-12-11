@@ -29,6 +29,7 @@ script starts with a usage comment. Output is kept short because agents read it.
 | `check.sh` | `cargo check` of the compiler crates, printing errors only. |
 | `test.sh` | Unit tests and the example program, printing a summary and failures only. |
 | `run.sh <file.imp> [<PHASE>]` | Compile a program and print the AST or code after a phase (default `CGC`). |
+| `snapshot.sh <dir>` | `-b` output, stderr and exit code of every program (including the fixtures in `imp_lang/tests/snapshot/`) for every phase, with and without `--debug-print`, one file each, into an empty `<dir>`. Compare with `diff -r`. |
 | `changes.sh` | Uncommitted changes relative to `HEAD` (read-only git). |
 
 `lib.sh` holds shared helpers and is sourced by the other scripts, not run directly.

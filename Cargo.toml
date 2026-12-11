@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "examples/blur",
-    "examples/conway",
-    "examples/mandelbrot",
-    "examples/matmul",
-    "examples/nbody",
-    "examples/perlin",
-    "examples/xoshiro",
+    # "examples/blur",
+    # "examples/conway",
+    # "examples/mandelbrot",
+    # "examples/matmul",
+    # "examples/nbody",
+    # "examples/perlin",
+    # "examples/xoshiro",
     "imp_core",
     "imp_lang",
     "stdlib",

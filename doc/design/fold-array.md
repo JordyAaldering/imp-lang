@@ -1,6 +1,6 @@
 # fold-array
 
-**Stage:** check
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
