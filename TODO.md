@@ -13,6 +13,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] `ATP` binds segment variables to the whole argument (`d = @dimA(a)`), reads extent
       variables at the wrong axis after a variable-rank segment, and declares shape variables
       as scalars.
+  - [ ] Once `ATP` binds extents correctly, `CGC` can skip a fold's run-time split check when
+        `rules::fold_cells` proves the split (fold-array Q13), and the ignored `CGC` test
+        `sumlast_on_2x2x3` should pass.
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
 
 ## Overloading and dispatch
@@ -32,6 +35,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       caller's segment pattern variables, so `a + b` with `a, b: usize[d:shp]` is typed
       `usize[_:_]`, not `usize[d:shp]`. A segment binds only to a fully known shape. Belongs to
       pattern-variable resolution.
+- [ ] `rules::fold_cells` never proves a split shared through a segment shape variable: with
+      neutral `i32[2:s]` and array `i32[d:shp,2:s]`, the cell is typed `i32[_,_]` and `CGC`
+      emits the run-time check. Conservative and sound (fold-array, S2 check finding 3).
 
 ## Phases
 
@@ -62,11 +68,20 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] `TI`: return-type and annotation checks ignore pattern variables (ast-refactor Q92):
       `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` is accepted. Revisit with pattern-variable
       resolution (Q32, Q52).
-- [ ] `TI` folds: the element is checked against the neutral's type, but each call result only
-      against the current (possibly widened) accumulator. So neutral `i32[5]`, a first result
-      `i32[_]`, then a result `i32[6]` is accepted: sound for dispatch, but looser than
-      doc/fold.md's same-type rule. The `type_infer.rs` header and `fold` doc should say which
-      type each is checked against (ast-refactor F27 check, finding 1).
+- [ ] `TI` folds: the cells are checked against the neutral's type (`rules::fold_cells`), but
+      each call result only against the current (possibly widened) accumulator. So neutral
+      `i32[5]`, a first result `i32[_]`, then a result `i32[6]` is accepted: sound for dispatch,
+      but looser than doc/fold.md's `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`. The
+      `type_infer.rs` header and `fold` doc should say which type each is checked against
+      (ast-refactor F27 check, finding 1).
+- [ ] `CGC` rejects a comprehension with a non-scalar body, so
+      `fold({ 0i32 | _ < [n] }, +, { arr[iv] | iv < shp })` no longer compiles to C: since
+      fold-array the comprehension is built before the fold (fold-array Q9). Lifting it needs
+      the comprehension's result shape before the first body is evaluated, and a rule for an
+      empty index space with a non-scalar body (SaC's default element): a language decision.
+- [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
+      folds it, so `fold(0i32, +, { arr[iv] | iv < shp })` copies `arr`. Fuse the two loops
+      (fold-array, Performance model).
 - [ ] `CGC`'s "not yet supported" diagnostic for a non-scalar array element repeats once per
       occurrence: `[a, a]` reports the same error twice, both at the parameter (the IR has no
       use-site spans). Dedupe by `VarId` within one literal (ast-refactor F31 check, finding 2).
@@ -105,9 +120,8 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Infrastructure
 
-- [ ] `examples/blur` and `examples/matmul` do not build: `blur/build.rs` reads
-      `src/matmul.imp`, and both `.imp` files use `fold(0f64, +, arr)` on a plain array, which
-      the parser now rejects (the selection must be a tensor comprehension).
+- [ ] `examples/matmul` does not build: its IMP source compiles, but `src/main.rs` passes
+      `iota(..)` (`ImpArray<usize>`) to `reshape`, which expects `ImpArray<f64>`.
 
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.

@@ -37,6 +37,13 @@ not change. The design here *is* the compiler's internal API, so Rust sketches p
 
 ## Design
 
+> **Note (fold-array, implemented first, Q10 there):** a fold now takes any array:
+> `ast::Fold { neutral, fun, arr: Box<Expr> }` and `ir::Fold<I> { neutral: VarId, fun:
+> FoldFun<I>, arr: VarId }`, with no `selection` and no nested block. A comprehension in fold
+> position is lowered to its own `Let` before the fold. So `Fold::blocks()` is empty, and
+> `defs`, `clone_block_fresh` and `DCR` have no fold case. Walk order: `neutral`, the bound
+> `FoldFun` args, then `arr`. The rest of this doc is not re-planned for it.
+
 ### What is already decided
 
 - **"AST" means every node type, at every stage.** The parse-time/IR naming in the glossary
@@ -133,8 +140,8 @@ pub trait Node<I: Inv>: Sized {
     /// Checks of this node alone; never recurses. Panics on failure (a compiler bug).
     /// Scoping and SSA are checked by the `Validator`'s walk.
     fn validate(&self, v: &mut Validator<'_, I>);
-    /// The blocks directly nested in this node (`Cond`: `then`, `els`; `Tensor`: its body;
-    /// `Fold`: its selection's body); empty for most nodes. Used by `defs` (Q18).
+    /// The blocks directly nested in this node (`Cond`: `then`, `els`; `Tensor`: its body);
+    /// empty for most nodes, `Fold` included. Used by `defs` (Q18).
     fn blocks(&self) -> impl Iterator<Item = &Block<I>>;
 }
 

@@ -2,25 +2,21 @@
 // Selection
 //
 
-// i32
-
 fn sel(usize[n] idx, i32[n:shp] arr) -> i32 {
     @selVxA(idx, arr)
 }
 
-//fn sel(usize[n] idx, i32[n:shp,i>0:ishp] arr) -> i32[i>0:ishp] {
-//    { @selVxA(cat(idx, iv), arr) | iv < ishp }
-//}
-
-// usize
+// fn sel(usize[n] idx, i32[n:shp,i>0:ishp] arr) -> i32[i>0:ishp] {
+//     { @selVxA(cat(idx, iv), arr) | iv < ishp }
+// }
 
 fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
     @selVxA(idx, arr)
 }
 
-//fn sel(usize[n] idx, usize[n:shp,i>0:ishp] arr) -> usize[i>0:ishp] {
-//    { @selVxA(cat(idx, iv), arr) | iv < ishp }
-//}
+// fn sel(usize[n] idx, usize[n:shp,i>0:ishp] arr) -> usize[i>0:ishp] {
+//     { @selVxA(cat(idx, iv), arr) | iv < ishp }
+// }
 
 //
 // Addition

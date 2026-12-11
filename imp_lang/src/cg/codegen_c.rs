@@ -40,9 +40,9 @@
 //! - A flat loop over an empty bound (`iv < []` at run time) runs once, with an empty `iv`;
 //!   one over a bound with a zero extent never runs. Its `iv` data is allocated once, before
 //!   the loop, and overwritten by each iteration.
-//! - An axis with `lb > ub` has extent 0, so the index space is empty: a fold returns its
-//!   neutral element and a comprehension writes nothing. The flat loop clamps each extent to 0
-//!   (`ub - lb` would wrap around as `size_t`); a per-axis loop `lb <= i < ub` never runs.
+//! - An axis with `lb > ub` has extent 0, so the index space is empty: a comprehension
+//!   writes nothing. The flat loop clamps each extent to 0 (`ub - lb` would wrap around as
+//!   `size_t`); a per-axis loop `lb <= i < ub` never runs.
 //! - A comprehension's result has shape `ub`, also with a lower bound: it is zero-filled and the
 //!   element for `iv` is written at position `iv`, so the elements below `lb` stay zero.
 //! - Unless the types show that `lb` and `ub` have equal lengths (one constant or pattern
@@ -54,6 +54,15 @@
 //! - A comprehension whose index vector has static length 0 (`iv < []`) has one index: its
 //!   result is the body's value itself, scalar or array, as `TI` types it. Its `iv` is declared
 //!   as `size_t iv__data[0] = { };`, a GNU/C23 extension (TODO.md).
+//! - A fold is one flat loop over its frame, the product of the array's leading
+//!   `rank(arr) - rank(neutral)` extents. Each cell is a view: an `ImpArrayRaw` sharing the
+//!   array's trailing shape and its data at offset `k * cell length`; a cell that is surely a
+//!   scalar is read directly, and a scalar array is boxed first. Unless the neutral element
+//!   is surely a scalar, a check before the loop, run also for an empty frame, prints the
+//!   function name and both shapes to `stderr` and calls `abort()` if the array's rank is
+//!   below the neutral's or a trailing extent differs. It is emitted even when
+//!   `rules::fold_cells` proves the split, as long as `ATP` may bind pattern variables at
+//!   the wrong axis (TODO.md, fold-array Q13).
 //!
 //! ## Implementation
 //!
@@ -61,15 +70,17 @@
 //! then wrapper bodies, UDFs in `FundefId` order and wrappers in family order. `Reached`, a
 //! `Visit`, finds the families called through a wrapper. `FunGen` emits one UDF: each `Let`
 //! declares its lhs as a C variable named by `c_var`; helper variables are named after the
-//! variable they belong to (`x_3__data`, `iv_5__ub0`), so they cannot clash. Comprehensions
-//! and folds become loops over the index space, with the result allocated up front. If the
-//! index vector's length is statically known, that is one loop per axis; otherwise it is one
-//! flat loop over the number of indices (the product of the extents), and `iv` is unravelled
-//! from the flat counter in row-major order, so any rank is iterated in full.
+//! variable they belong to (`x_3__data`, `iv_5__ub0`), so they cannot clash. A fold's cell
+//! type comes from `rules::fold_cells`, as in `TI`. Comprehensions become loops over the
+//! index space, with the result allocated up front. If the index vector's length is
+//! statically known, that is one loop per axis; otherwise it is one flat loop over the number
+//! of indices (the product of the extents), and `iv` is unravelled from the flat counter in
+//! row-major order, so any rank is iterated in full.
 //!
 //! ## Limitations
 //!
 //! - Array literal and comprehension elements must be surely scalars (see Edge cases).
+//! - A fold over a comprehension builds the comprehension first (no with-loop folding).
 //! - `debug_print(x)` prints `Hello, x`, not the value, as before.
 //! - Memory is never freed.
 //! - `iv` must not outlive its iteration: a value that keeps it sees later indices (flat loop)
@@ -90,6 +101,7 @@ use crate::{
     diag::Diagnostic,
     driver::Ctx,
     ir::{Block, Callee, Expr, Fold, Fundef, Program, Stmt, Tensor, Typed, Visit, walk_expr, walk_fold},
+    tc::rules::fold_cells,
 };
 
 const HEADER: &str = r#"#include <stdio.h>
@@ -135,6 +147,15 @@ static inline bool imp_shape_eq(const size_t *a, const size_t *b, size_t len) {
         if (a[i] != b[i]) { return false; }
     }
     return true;
+}
+
+// Print a shape to `stderr` as `[2, 3]`, for the run-time checks.
+static inline void imp_eprint_shape(size_t dim, const size_t *shp) {
+    fprintf(stderr, "[");
+    for (size_t i = 0; i < dim; i++) {
+        fprintf(stderr, i ? ", %zu" : "%zu", shp[i]);
+    }
+    fprintf(stderr, "]");
 }
 "#;
 
@@ -585,16 +606,57 @@ impl<'a> FunGen<'a> {
     }
 
     /// A fold: the accumulator `x` starts as the neutral element, and the fold function is
-    /// applied to it and each element of the selection. The first placeholder is the
-    /// accumulator, any other the element.
+    /// applied to it and each cell of the array, in one flat loop over the frame (the product
+    /// of the leading `rank(arr) - rank(neutral)` extents). Ranks known from the types are
+    /// constants, others are read at run time. A cell that is surely a scalar is read directly,
+    /// any other is a view: an `ImpArrayRaw` sharing the array's trailing shape and its data
+    /// at offset `k * cell length`. A scalar array is boxed first. The first placeholder is the
+    /// accumulator, any other the cell. A split check runs before the loop, skipped when the
+    /// neutral is surely a scalar (Q14).
     fn fold(&mut self, x: &str, ty: &Type<VarId>, f: &Fold<Typed>) {
         let neutral = self.value(f.neutral, ty);
         self.line(format!("{} {x} = {neutral};", ty.c_str()));
-        let t = &f.selection;
-        let (iv, len) = self.bounds(t);
-        self.open_loops(t, &iv, len);
-        self.stmts(&t.body);
+        let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
+        let cell_ty = fold_cells(neutral_ty, arr_ty).expect("TI checked the split").ty;
+        let base = arr_ty.base.c_str();
+        let arr = if scalar(arr_ty) {
+            let a = self.var(f.arr);
+            self.line(format!("ImpArrayRaw {x}__arr = imp_box_{base}({a});"));
+            format!("{x}__arr")
+        } else {
+            self.var(f.arr)
+        };
+        let dn = match neutral_ty.rank() {
+            Some(dn) => dn.to_string(),
+            None => format!("{}.dim", self.var(f.neutral)),
+        };
+        let da = match arr_ty.rank() {
+            Some(da) => da.to_string(),
+            None => format!("{arr}.dim"),
+        };
+        self.line(format!("size_t {x}__dn = {dn}, {x}__da = {da};"));
+        if neutral_ty.rank() != Some(0) {
+            self.split_check(x, &arr, f.neutral);
+        }
+        self.line(format!("size_t {x}__frame = 1, {x}__clen = 1;"));
+        self.line(format!(
+            "for (size_t {x}__k = 0; {x}__k < {x}__da - {x}__dn; {x}__k++) {{ {x}__frame *= {arr}.shp[{x}__k]; }}"
+        ));
+        self.line(format!(
+            "for (size_t {x}__k = {x}__da - {x}__dn; {x}__k < {x}__da; {x}__k++) {{ {x}__clen *= {arr}.shp[{x}__k]; }}"
+        ));
+        self.line(format!("for (size_t {x}__k = 0; {x}__k < {x}__frame; {x}__k++) {{"));
+        self.indent += 1;
+        if scalar(&cell_ty) {
+            self.line(format!("{base} {x}__cell = (({base} *){arr}.data)[{x}__k];"));
+        } else {
+            // A rank-0 cell gets `NULL` as its shape: `NULL + 0` is undefined before C23.
+            self.line(format!(
+                "ImpArrayRaw {x}__cell = IMP_MK_ARRAY({x}__clen, {x}__dn, {x}__dn ? {arr}.shp + ({x}__da - {x}__dn) : NULL, ({base} *){arr}.data + {x}__k * {x}__clen);"
+            ));
+        }
         let mut holes = 0;
+        let cell = format!("{x}__cell");
         let args: Vec<(String, &Type<VarId>)> = (f.fun.args.iter())
             .map(|arg| match arg {
                 Some(v) => (self.var(*v), self.ty(*v)),
@@ -603,14 +665,34 @@ impl<'a> FunGen<'a> {
                     if holes == 1 {
                         (x.to_string(), ty)
                     } else {
-                        (self.var(t.body.ret), self.ty(t.body.ret))
+                        (cell.clone(), &cell_ty)
                     }
                 }
             })
             .collect();
         let call = self.call(f.fun.callee, &args, ty);
         self.line(format!("{x} = {call};"));
-        self.close_loops(len);
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    /// The run-time check of a fold's split, before its loop: prints the function name and
+    /// the shapes of `arr` and `neutral` to `stderr` and aborts if the array's rank is below
+    /// the neutral's or a trailing extent differs. Emitted even when `fold_cells` proves the
+    /// split, since `ATP` may bind its pattern variables at the wrong axis (TODO.md, Q13).
+    /// `x__dn` is tested before the shapes are compared: a boxed scalar has `shp == NULL`.
+    fn split_check(&mut self, x: &str, arr: &str, neutral: VarId) {
+        let (neutral, name) = (self.var(neutral), self.f.name);
+        self.line(format!(
+            "if ({x}__da < {x}__dn || ({x}__dn && !imp_shape_eq({arr}.shp + ({x}__da - {x}__dn), {neutral}.shp, {x}__dn))) {{"
+        ));
+        self.line(format!("    fprintf(stderr, \"fold in {name}: array of shape \");"));
+        self.line(format!("    imp_eprint_shape({arr}.dim, {arr}.shp);"));
+        self.line("    fprintf(stderr, \" has no cells of the neutral element's shape \");");
+        self.line(format!("    imp_eprint_shape({neutral}.dim, {neutral}.shp);"));
+        self.line("    fprintf(stderr, \"\\n\");");
+        self.line("    abort();");
+        self.line("}");
     }
 
     fn cond(&mut self, x: &str, ty: &Type<VarId>, cond: VarId, then: &Block<Typed>, els: &Block<Typed>) {
@@ -821,17 +903,16 @@ fn h(i32 x) -> i32 { bar(x) }
         );
     }
 
+    /// The neutral's rank is not known, so the cell is an `i32[_:_]` view, passed to the
+    /// wrapper as it is.
     #[test]
     fn wrapper_for_a_fold_function() {
         let c = c("
 fn add(i32 a, i32 b) -> i32 { a }
 fn add(i32[d>0:s] a, i32 b) -> i32[d>0:s] { a }
-fn f(i32[d:s] n, i32[k] arr) -> i32[d:s] { fold(n, +, { @selVxA(iv, arr) | iv < [k] }) }
+fn f(i32[d:s] n, i32[k] arr) -> i32[d:s] { fold(n, +, arr) }
 ");
-        assert!(
-            c.contains("_11 = IMP_add__i32_i32(_11, imp_box_int32_t(_10));\n"),
-            "{c}"
-        );
+        assert!(c.contains("_8 = IMP_add__i32_i32(_8, _8__cell);\n"), "{c}");
         assert!(
             c.contains("ImpArrayRaw IMP_add__i32_i32(ImpArrayRaw arg0, ImpArrayRaw arg1) {\n"),
             "{c}"
@@ -1044,9 +1125,19 @@ fn e() -> usize { fold(0, +, { 1 | iv < [] }) }
 ");
         let start = c.find("size_t IMP_e__void(void) {").expect("e");
         let body = &c[start..];
-        assert!(!body.contains("for ("), "{body}");
+        // The comprehension has no loop; the fold boxes its scalar result to fold it.
+        let fold = body.find("    size_t _5 = _0;\n").expect("the fold");
+        assert!(!body[..fold].contains("for ("), "{body}");
         assert!(body.contains("    size_t iv_2__shp[1] = { 0 };\n"), "{body}");
-        assert!(body.contains("    _4 = IMP_add__usize_0__usize_0(_4, _3);\n"), "{body}");
+        assert!(body.contains("    size_t _4 = _3;\n"), "{body}");
+        assert!(
+            body.contains("    ImpArrayRaw _5__arr = imp_box_size_t(_4);\n"),
+            "{body}"
+        );
+        assert!(
+            body.contains("        _5 = IMP_add__usize_0__usize_0(_5, _5__cell);\n"),
+            "{body}"
+        );
     }
 
     #[test]
@@ -1229,37 +1320,148 @@ fn umod(u32 a, u32 b) -> u32 { @modSxS(a, b) }
     }
 
     #[test]
-    fn fold_calls_its_function_on_the_accumulator_and_the_element() {
+    fn fold_calls_its_function_on_the_accumulator_and_each_cell() {
         let c = c("
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn sum(usize[d:shp] arr) -> usize { fold(0, +, { @selVxA(iv, arr) | iv < shp }) }
+fn add(usize[n] a, usize[n] b) -> usize[n] { a }
+fn sum(usize[d:shp] arr) -> usize { fold(0, +, arr) }
+fn colsum(usize[m,n] arr, usize[n] z) -> usize[n] { fold(z, +, arr) }
 ");
-        let start = c.find("    size_t _3 = 0;").expect("neutral");
+        let sum = c
+            .find("size_t IMP_sum__usize_d0_shp(ImpArrayRaw arr_0) {")
+            .expect("sum");
+        let start = sum + c[sum..].find("    size_t _3 = 0;").expect("neutral");
+        let end = start + c[start..].find("\n}\n").expect("end of sum") + 1;
         assert_eq!(
-            &c[start..],
+            &c[start..end],
             "    size_t _3 = 0;
-    size_t _6 = _3;
-    size_t iv_4__n = shp_2.len;
-    size_t *iv_4__ub = (size_t *)shp_2.data;
-    size_t iv_4__count = 1;
-    for (size_t iv_4__k = 0; iv_4__k < iv_4__n; iv_4__k++) { iv_4__count *= iv_4__ub[iv_4__k]; }
-    size_t *iv_4__data = IMP_ALLOC_DATA(size_t, iv_4__n);
-    size_t iv_4__shp[1] = { iv_4__n };
-    for (size_t iv_4__flat = 0; iv_4__flat < iv_4__count; iv_4__flat++) {
-        size_t iv_4__rest = iv_4__flat;
-        for (size_t iv_4__k = iv_4__n; iv_4__k-- > 0;) {
-            size_t iv_4__e = iv_4__ub[iv_4__k];
-            iv_4__data[iv_4__k] = (size_t)(iv_4__rest % iv_4__e);
-            iv_4__rest /= iv_4__e;
-        }
-        ImpArrayRaw iv_4 = IMP_MK_ARRAY(iv_4__n, 1, iv_4__shp, iv_4__data);
-        size_t _5 = ((size_t *)arr_0.data)[imp_flat_index(arr_0, iv_4)];
-        _6 = IMP_add__usize_0__usize_0(_6, _5);
+    size_t _4 = _3;
+    size_t _4__dn = 0, _4__da = arr_0.dim;
+    size_t _4__frame = 1, _4__clen = 1;
+    for (size_t _4__k = 0; _4__k < _4__da - _4__dn; _4__k++) { _4__frame *= arr_0.shp[_4__k]; }
+    for (size_t _4__k = _4__da - _4__dn; _4__k < _4__da; _4__k++) { _4__clen *= arr_0.shp[_4__k]; }
+    for (size_t _4__k = 0; _4__k < _4__frame; _4__k++) {
+        size_t _4__cell = ((size_t *)arr_0.data)[_4__k];
+        _4 = IMP_add__usize_0__usize_0(_4, _4__cell);
     }
-    return _6;
-}
+    return _4;
 "
         );
+        // Static ranks; a non-scalar cell is a view into `arr`'s shape and data.
+        let view = "        ImpArrayRaw _10__cell = IMP_MK_ARRAY(_10__clen, _10__dn, _10__dn ? arr_0.shp + (_10__da - _10__dn) : NULL, (size_t *)arr_0.data + _10__k * _10__clen);\n";
+        assert!(c.contains("    size_t _10__dn = 1, _10__da = 2;\n"), "{c}");
+        assert!(c.contains(view), "{c}");
+    }
+
+    const FOLDS: &str = "
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn add(i32[n] a, i32[n] b) -> i32[n] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < [n] } }
+fn add(i32[d:s] a, i32[d:s] b) -> i32[d:s] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < s } }
+fn total(i32[d:shp] arr) -> i32 { fold(0i32, +, arr) }
+fn colsum(i32[m,n] arr) -> i32[n] { fold({ 0i32 | _ < [n] }, +, arr) }
+fn sumlast(i32[d:shp,n] arr) -> i32[n] { fold({ 0i32 | _ < [n] }, +, arr) }
+fn summat(i32[m,n] arr) -> i32 { fold(0i32, +, { @mulSxS(@selVxA(iv, arr), 2i32) | iv < [m, n] }) }
+fn one() -> i32[3] { fold({ 0i32 | _ < [3] }, add, [1i32, 2i32, 3i32]) }
+fn g(i32[d:s] z, i32[k,d:t] a) -> i32[d:s] { fold(z, add, a) }
+fn h(i32 z, i32[d:t] a) -> i32 { fold(z, add, a) }
+";
+
+    /// Each case returns its own exit code on a wrong result.
+    #[test]
+    fn fold_runs_over_the_cells() {
+        let main = "
+#define VEC(R, CODE, ...) do { \\
+        int32_t want[] = { __VA_ARGS__ }; \\
+        size_t n = sizeof(want) / sizeof(want[0]); \\
+        ImpArrayRaw r = (R); \\
+        if (r.dim != 1 || r.len != n || r.shp[0] != n) { return CODE; } \\
+        for (size_t i = 0; i < n; i++) { if (((int32_t *)r.data)[i] != want[i]) { return CODE; } } \\
+    } while (0)
+    int32_t d4[4] = { 1, 2, 3, 4 }, d6[6] = { 1, 2, 3, 4, 5, 6 }, ones[18], zero3[3] = { 0, 0, 0 };
+    for (int i = 0; i < 18; i++) { ones[i] = 1; }
+    size_t s22[2] = { 2, 2 }, s03[2] = { 0, 3 }, s23[2] = { 2, 3 }, s20[2] = { 2, 0 };
+    size_t s223[3] = { 2, 2, 3 }, s233[3] = { 2, 3, 3 }, s3[1] = { 3 };
+    if (IMP_total__i32_d0_shp(IMP_MK_ARRAY(4, 2, s22, d4)) != 10) { return 1; }
+    if (IMP_total__i32_d0_shp(imp_box_int32_t(7)) != 7) { return 2; }
+    if (IMP_total__i32_d0_shp(IMP_MK_ARRAY(0, 2, s03, d4)) != 0) { return 3; }
+    VEC(IMP_colsum__i32_m_n(IMP_MK_ARRAY(6, 2, s23, d6)), 4, 5, 7, 9);
+    // `ATP` reads `n` at axis 1, not the last axis (TODO.md), so both are 3 here.
+    VEC(IMP_sumlast__i32_d0_shp_n(IMP_MK_ARRAY(18, 3, s233, ones)), 5, 6, 6, 6);
+    if (IMP_summat__i32_m_n(IMP_MK_ARRAY(4, 2, s22, d4)) != 20) { return 6; }
+    ImpArrayRaw e = IMP_colsum__i32_m_n(IMP_MK_ARRAY(0, 2, s20, d4));
+    if (e.dim != 1 || e.len != 0 || e.shp[0] != 0) { return 7; }
+    VEC(IMP_one__void(), 8, 1, 2, 3);
+    VEC(IMP_g__i32_d0_s__i32_k_d0_t(IMP_MK_ARRAY(3, 1, s3, zero3), IMP_MK_ARRAY(6, 2, s23, d6)), 9, 5, 7, 9);
+    if (IMP_h__i32_0__i32_d0_t(0, IMP_MK_ARRAY(12, 3, s223, ones)) != 12) { return 10; }
+    if (IMP_h__i32_0__i32_d0_t(0, imp_box_int32_t(7)) != 7) { return 11; }
+    return 0;";
+        let (status, stderr) = run_c("folds", FOLDS, main);
+        assert!(status.success(), "{status} {stderr}");
+    }
+
+    /// `bad`'s split is not proven; `colsum`'s is, but is checked too (Q13).
+    #[test]
+    fn fold_split_is_checked_before_the_loop() {
+        let c = c(&format!("{FOLDS}fn bad(i32[5] z, i32[m,n] arr) -> i32[5] {{ fold(z, add, arr) }}\n"));
+        let checks = c.matches("has no cells of the neutral element's shape").count();
+        assert_eq!(checks, 5, "{c}");
+        assert!(c.contains("fprintf(stderr, \"fold in bad: array of shape \");"), "{c}");
+        assert!(c.contains("fprintf(stderr, \"fold in colsum: array of shape \");"), "{c}");
+        // A scalar neutral needs no check.
+        assert!(!c.contains("fold in total"), "{c}");
+    }
+
+    #[test]
+    fn fold_split_that_fails_aborts_at_run_time() {
+        let src = format!(
+            "{FOLDS}fn bad(i32[5] z, i32[m,n] arr) -> i32[5] {{ fold(z, add, arr) }}
+fn k(i32[d:s] z) -> i32[d:s] {{ fold(z, add, [1i32, 2i32, 3i32]) }}\n"
+        );
+        let prelude = "
+    int32_t d6[6] = { 1, 2, 3, 4, 5, 6 }, z5[5] = { 0 }, z4[4] = { 0 };
+    size_t s23[2] = { 2, 3 }, s03[2] = { 0, 3 }, s5[1] = { 5 }, s22[2] = { 2, 2 };
+";
+        let cases = [
+            (
+                "fold_bad",
+                "IMP_bad__i32_5__i32_m_n(IMP_MK_ARRAY(5, 1, s5, z5), IMP_MK_ARRAY(6, 2, s23, d6));",
+                "fold in bad: array of shape [2, 3] has no cells of the neutral element's shape [5]\n",
+            ),
+            // An empty frame is checked too.
+            (
+                "fold_empty",
+                "IMP_bad__i32_5__i32_m_n(IMP_MK_ARRAY(5, 1, s5, z5), IMP_MK_ARRAY(0, 2, s03, d6));",
+                "fold in bad: array of shape [0, 3] has no cells of the neutral element's shape [5]\n",
+            ),
+            // The array's rank is below the neutral's.
+            (
+                "fold_rank",
+                "IMP_k__i32_d0_s(IMP_MK_ARRAY(4, 2, s22, z4));",
+                "fold in k: array of shape [3] has no cells of the neutral element's shape [2, 2]\n",
+            ),
+        ];
+        for (test, call, want) in cases {
+            let (status, stderr) = run_c(test, &src, &format!("{prelude}    {call}\n    return 0;"));
+            assert!(!status.success(), "{test}: {stderr}");
+            assert_eq!(stderr, want, "{test}");
+        }
+    }
+
+    /// `ATP` reads `sumlast`'s `n` at axis 1, not the last axis, so the always-on split check
+    /// aborts on 2x2x3 (TODO.md, the `ATP` segment-binding item; Q12).
+    #[test]
+    #[ignore = "ATP binds `n` at the wrong axis (TODO.md)"]
+    fn sumlast_on_2x2x3() {
+        let main = "
+    int32_t ones[12];
+    for (int i = 0; i < 12; i++) { ones[i] = 1; }
+    size_t s223[3] = { 2, 2, 3 };
+    ImpArrayRaw r = IMP_sumlast__i32_d0_shp_n(IMP_MK_ARRAY(12, 3, s223, ones));
+    if (r.dim != 1 || r.len != 3 || r.shp[0] != 3) { return 1; }
+    for (size_t i = 0; i < 3; i++) { if (((int32_t *)r.data)[i] != 4) { return 2; } }
+    return 0;";
+        let (status, stderr) = run_c("sumlast", FOLDS, main);
+        assert!(status.success(), "{status} {stderr}");
     }
 
     #[test]

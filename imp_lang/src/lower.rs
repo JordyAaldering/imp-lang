@@ -277,7 +277,7 @@ impl Lower<'_> {
                         callee: unresolved(f.fun.name),
                         args,
                     },
-                    selection: self.tensor(f.selection, e.span, out),
+                    arr: self.lower_expr(*f.arr, out),
                 })
             }
         };
@@ -369,7 +369,8 @@ fn f@0(i32 a) -> i32 {
     }
 
     /// Each block is its own scope: the inner `x`s are new variables, and after the block `x`
-    /// is the parameter again. The fold's bound argument and bounds are in the outer scope.
+    /// is the parameter again. The fold's bound argument and bounds are in the outer scope, and
+    /// its comprehension is lowered like any operand: its own `Let`, before the fold.
     #[test]
     fn nested_blocks_and_comprehensions_are_scopes() {
         let src = "\
@@ -398,12 +399,13 @@ fn f@0(i32[n] v, i32 x, bool c) -> i32 {  // pattern vars: n=n
     _14 = 0;
     _15 = [_14];
     _16 = [n];
-    s = fold(_13, add?(x, _), {
+    _19 = {
         _18 = sel?(iv#2, w);
         _18
-    | _15 <= iv#2 < _16 });
-    _20 = add?(y, x);
-    _20
+    | _15 <= iv#2 < _16 };
+    s = fold(_13, add?(x, _), _19);
+    _21 = add?(y, x);
+    _21
 }
 ";
         assert_eq!(lowered(src), expected);

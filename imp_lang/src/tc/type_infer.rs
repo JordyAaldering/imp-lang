@@ -28,17 +28,23 @@
 //!   error.
 //! - A call whose name and argument base types match no family is an error ("no function"),
 //!   and so is a call that no UDF of the family can match ("no matching instance").
+//! - A fold splits its array by the neutral element's rank (`rules::fold_cells`): the cells
+//!   are the trailing `rank(neutral)` axes, typed as far as the array's type shows them
+//!   (`T[_:_]` when the neutral's rank is not known). A tuple
+//!   is an error, and so are a base type other than the neutral's, a neutral rank above the
+//!   array's known rank, and a cell extent that provably differs from the neutral's. Anything
+//!   else is checked at run time by `CGC`.
 //! - A fold function takes exactly two placeholders: the first gets the accumulator, the
-//!   second the element (the selection body's type). A tuple-valued comprehension or fold body
-//!   is not supported yet (Q75). A fold checks its bounds before its body.
-//! - A comprehension's or fold's `lb` and `ub` whose lengths are two different constants are an
+//!   second the cell. Neither has a `VarId`, so `bind` proves nothing equal through them.
+//! - A tuple-valued comprehension body is not supported yet (Q75).
+//! - A comprehension's `lb` and `ub` whose lengths are two different constants are an
 //!   error (Q109). Lengths not known equal are checked at run time by `CGC`.
 //! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
 //!   above 1) is an error. A bound whose rank is not known is checked at run time by `CGC`.
-//! - The accumulator starts as the neutral element's type. An element or function result that
-//!   provably differs from it (base type, rank, a constant extent) is an error (Q93). A less
-//!   precise element is accepted as it is; a less precise result widens the accumulator to the
-//!   join and the call is resolved again, until stable (Q91, Q94).
+//! - The accumulator starts as the neutral element's type. A function result that provably
+//!   differs from it (base type, rank, a constant extent) is an error (Q93). A less precise
+//!   cell is accepted as it is; a less precise result widens the accumulator to the join and
+//!   the call is resolved again, until stable (Q91, Q94).
 //! - Declared parameter types and annotations are put in `normal_form` first, so `join` and
 //!   `satisfies` never compare two spellings of one type.
 //!
@@ -47,8 +53,9 @@
 //! Per fundef (`each_fundef_mut`), with `signatures` built once before (collect, then apply).
 //! Parameters get their declared types. A forward `VisitMut`: `visit_tensor_mut` types the `iv`
 //! from `ub` before the body; `visit_stmt_mut` walks nested blocks first, then types the
-//! `Let`'s rhs with `rules::type_of`, or with `resolve` + `type_of_call` for `Call`/`Fold`,
-//! writing the callee into `CallTarget::resolved`, and records the definition in a `VarMap`
+//! `Let`'s rhs with `rules::type_of`, or with `resolve` + `type_of_call` for `Call`/`Fold`
+//! (a fold computes its cell type with `fold_cells` before resolving its function), writing
+//! the callee into `CallTarget::resolved`, and records the definition in a `VarMap`
 //! (`rules::Defs`), from which a comprehension's leading axes are read. After the body, each
 //! annotation is checked with `rules::satisfies`, and so is the body's result against the
 //! declared return type, reported at that type (`Fundef::ret_span`). In debug builds, a fundef
@@ -67,7 +74,7 @@ use indexmap::IndexMap;
 
 use super::{
     rules::{
-        Def, Defs, TypeError, array, bounds, erase_pattern_vars, iv_type, join_type, normal_form, provably_differs,
+        Def, Defs, TypeError, array, erase_pattern_vars, fold_cells, iv_type, join_type, normal_form, provably_differs,
         resolve, satisfies, type_of, type_of_call,
     },
     signatures::{Signatures, signatures},
@@ -196,23 +203,23 @@ impl TypeInfer<'_> {
         }
     }
 
-    /// The type of `lhs = rhs`. Resolves a `Call`'s or `Fold`'s callee.
-    fn infer(&self, lhs: VarId, rhs: &mut Expr<Untyped>) -> Result<ValueType, TypeError> {
+    /// The type of a `Let`'s `rhs`. Resolves a `Call`'s or `Fold`'s callee.
+    fn infer(&self, rhs: &mut Expr<Untyped>) -> Result<ValueType, TypeError> {
         match rhs {
             Expr::Call { callee, args } => {
                 let args = (args.iter())
-                    .map(|&v| Ok((v, array(self.ty(v))?)))
+                    .map(|&v| Ok((Some(v), array(self.ty(v))?)))
                     .collect::<Result<Vec<_>, TypeError>>()?;
                 self.call(callee, &args)
             }
-            Expr::Fold(fold) => self.fold(lhs, fold),
+            Expr::Fold(fold) => self.fold(fold),
             rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)),
         }
     }
 
     /// Looks up the family by name and argument base types, resolves the callee and types the
     /// call.
-    fn call(&self, target: &mut CallTarget, args: &[(VarId, &Type<VarId>)]) -> Result<ValueType, TypeError> {
+    fn call(&self, target: &mut CallTarget, args: &[(Option<VarId>, &Type<VarId>)]) -> Result<ValueType, TypeError> {
         let name = target.name;
         let bases: BaseSignature = args.iter().map(|(_, ty)| ty.base.clone()).collect();
         let Some(&family) = self.families.get(&(name, bases.clone())) else {
@@ -234,26 +241,20 @@ impl TypeInfer<'_> {
         Ok(type_of_call(&callee, self.sigs, args))
     }
 
-    /// A fold is a call of its function, with the accumulator and the element in the two
-    /// placeholders. The fold's own `lhs` stands for the accumulator's variable: it is never
-    /// another argument, so `bind` proves nothing equal through it. The accumulator starts as
-    /// the neutral element's type and is widened to its join with the call's result until
-    /// stable (Q91); an element or result that provably differs from it is an error (Q93). The
-    /// element never widens the accumulator (Q94).
-    fn fold(&self, lhs: VarId, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
+    /// A fold is a call of its function, with the accumulator and the cell in the two
+    /// placeholders. Neither has a `VarId`, so `bind` proves nothing equal through them. The
+    /// cell's type comes from `fold_cells`, which also rejects a split that provably fails. The
+    /// accumulator starts as the neutral element's type and is widened to its join with the
+    /// call's result until stable (Q91); a result that provably differs from it is an error
+    /// (Q93). The cell never widens the accumulator (Q94).
+    fn fold(&self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
         let neutral = array(self.ty(fold.neutral))?;
-        // The bounds first: a tuple `ub` leaves the body `Error` without a diagnostic.
-        let selection = &fold.selection;
-        bounds(selection, |v| self.ty(v))?;
-        let body = selection.body.ret;
-        let elem = match self.ty(body) {
+        let arr = match self.ty(fold.arr) {
             Err(()) => return Err(TypeError::FromErrorOperand),
             Ok(ValueType::Tuple(_)) => {
-                return Err(TypeError::Invalid(
-                    "a tuple-valued fold body is not supported yet".to_owned(),
-                ));
+                return Err(TypeError::Invalid("the folded value is a tuple".to_owned()));
             }
-            Ok(ValueType::Array(elem)) => elem,
+            Ok(ValueType::Array(arr)) => arr,
         };
         let placeholders = fold.fun.args.iter().filter(|a| a.is_none()).count();
         if placeholders != 2 {
@@ -261,19 +262,25 @@ impl TypeInfer<'_> {
                 "a fold function takes exactly two placeholders `_`, found {placeholders}"
             )));
         }
-        if provably_differs(neutral, elem) {
-            return Err(TypeError::Invalid(
-                "the fold's element type differs from the accumulator's type".to_owned(),
-            ));
-        }
+        let cell = match fold_cells(neutral, arr) {
+            Ok(cells) => cells.ty,
+            Err(TypeError::CellsDiffer { cell, neutral }) => {
+                return Err(TypeError::Invalid(format!(
+                    "the folded array's cells ({}) differ from the neutral element ({})",
+                    show_type(self.vars, &cell),
+                    show_type(self.vars, &neutral)
+                )));
+            }
+            Err(e) => return Err(e),
+        };
         let changes = || TypeError::Invalid("the fold function changes the accumulator's type".to_owned());
         let mut acc = neutral.clone();
         loop {
             let result = {
-                let mut fill = [(lhs, &acc), (body, elem)].into_iter();
+                let mut fill = [(None, &acc), (None, &cell)].into_iter();
                 let args = (fold.fun.args.iter())
                     .map(|a| match a {
-                        Some(v) => Ok((*v, array(self.ty(*v))?)),
+                        Some(v) => Ok((Some(*v), array(self.ty(*v))?)),
                         None => Ok(fill.next().expect("two placeholders")),
                     })
                     .collect::<Result<Vec<_>, TypeError>>()?;
@@ -305,7 +312,7 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
             return;
         };
         self.defs.defs[*lhs] = Def::of(rhs);
-        let ty = match self.infer(*lhs, rhs) {
+        let ty = match self.infer(rhs) {
             Ok(ty) => TypeState::Known(ty),
             Err(TypeError::FromErrorOperand) => TypeState::Error,
             Err(e) => {
@@ -469,10 +476,10 @@ fn g(i32 a) -> i32 { a }
                 "a tuple-valued comprehension body is not supported yet",
             ),
             (
-                "fn f(i32 x) -> i32 { fold(x, add, { (x, x) | iv < [3] }) }",
-                "a tuple-valued fold body is not supported yet",
+                "fn pair(i32 a) -> (i32, i32) { (a, a) }\nfn f(i32 x) -> i32 { fold(x, add, pair(x)) }",
+                "the folded value is a tuple",
             ),
-            // The bound is checked before the body, which the tuple `ub` leaves untyped.
+            // The comprehension reports its tuple bound; the fold reports nothing more.
             (
                 "fn f(i32 x) -> i32 { let t = ([3], [3]); fold(x, add, { x | iv < t }) }",
                 operand,
@@ -493,8 +500,8 @@ fn f(i32[n] x) -> i32 {
     fold(s, mad(s, _, _), { @selVxA(iv, x) | iv < [n] })
 }";
         let text = typed(src);
-        assert!(text.contains("s: i32 = fold(_5, add@0(_, _), {"), "{text}");
-        assert!(text.contains("_13: i32 = fold(s, mad@1(s, _, _), {"), "{text}");
+        assert!(text.contains("s: i32 = fold(_5, add@0(_, _), _9);"), "{text}");
+        assert!(text.contains("_15: i32 = fold(s, mad@1(s, _, _), _14);"), "{text}");
         assert_eq!(
             errors(
                 "fn add(i32 a, i32 b) -> i32 { a }\nfn f(i32 x) -> i32 { fold(x, add(_, _, _), { x | iv < [3] }) }",
@@ -524,24 +531,63 @@ fn foo(i32[5] a, i32[5] b) -> i32[_] { a }
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
 fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
         let text = typed(src);
-        assert!(text.contains(": i32[_] = fold(x, foo@wrapper(_, _), { x |"), "{text}");
+        assert!(text.contains("_5: i32[_] = fold(x, foo@wrapper(_, _), _4);"), "{text}");
+    }
+
+    /// Scalar and vector `add`, for folds with `+` (tests have no stdlib).
+    const ADD: &str = "\
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn add(i32[n] a, i32[n] b) -> i32[n] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < [n] } }
+";
+
+    /// The cells are the trailing `rank(neutral)` axes of the array, so the function is
+    /// resolved on the neutral's and the cell's types.
+    #[test]
+    fn fold_splits_its_array_by_the_neutral_rank() {
+        let src = format!(
+            "{ADD}\
+fn total(i32[d:shp] arr) -> i32 {{ fold(0i32, +, arr) }}
+fn colsum(i32[m,n] arr) -> i32[n] {{ fold({{ 0i32 | _ < [n] }}, +, arr) }}
+fn sumlast(i32[d:shp,n] arr) -> i32[n] {{ fold({{ 0i32 | _ < [n] }}, +, arr) }}
+fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32, 4i32]] | iv < [3] }}) }}"
+        );
+        let text = typed(&src);
+        // total: scalar cells of an array of any rank.
+        assert!(text.contains("_4: i32 = fold(_3, add@0(_, _), arr);"), "{text}");
+        // colsum: cells i32[n] of an i32[m,n].
+        assert!(text.contains("_13: i32[n] = fold(_12, add@1(_, _), arr);"), "{text}");
+        // sumlast: cells i32[n] of an i32[d:shp,n].
+        assert!(text.contains("_11: i32[n] = fold(_10, add@1(_, _), arr);"), "{text}");
+        // stacked: cells i32[2] of the comprehension's i32[3,2,2].
+        assert!(text.contains("_15: i32[3,2,2] = {"), "{text}");
+        assert!(text.contains("_16: i32[2] = fold(_4, add@1(_, _), _15);"), "{text}");
     }
 
     #[test]
-    fn fold_element_must_have_the_accumulator_type() {
-        let src = "\
-fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
-fn f(i32 x) -> i32 { fold(0i32, add, { [x, x] | iv < [3] }) }";
-        assert_eq!(
-            errors(src, Phase::TI),
-            ["the fold's element type differs from the accumulator's type"]
-        );
-        // A less precise element is accepted and does not widen the accumulator (Q94).
+    fn fold_split_errors() {
+        let cases = [
+            (
+                "fn tooBig(i32[n] arr) -> i32[2,2] { fold({ 0i32 | _ < [2, 2] }, +, arr) }",
+                "the neutral element has rank 2, but the folded array only 1",
+            ),
+            (
+                "fn f(i32[n] arr) -> f64 { fold(0f64, +, arr) }",
+                "the folded array has base type i32, but the neutral element f64",
+            ),
+            (
+                "fn f(i32[_,3] arr) -> i32[5] { fold({ 0i32 | _ < [5] }, +, arr) }",
+                "the folded array's cells (i32[3]) differ from the neutral element (i32[5])",
+            ),
+        ];
+        for (f, message) in cases {
+            assert_eq!(errors(&format!("{ADD}{f}"), Phase::TI), [message], "{f}");
+        }
+        // A less precise cell is accepted and does not widen the accumulator (Q94).
         let src = "\
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
 fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
         let text = typed(src);
-        assert!(text.contains(": i32[5] = fold(x, foo@wrapper(_, _), { y |"), "{text}");
+        assert!(text.contains(": i32[5] = fold(x, foo@wrapper(_, _), "), "{text}");
     }
 
     #[test]

@@ -111,13 +111,13 @@ pub fn walk_fold_mut<I: Inv, V: VisitMut<I> + ?Sized>(v: &mut V, f: &mut Fold<I>
     let Fold {
         neutral,
         fun: FoldFun { callee: _, args },
-        selection,
+        arr,
     } = f;
     v.visit_use_mut(neutral);
     for a in args.iter_mut().flatten() {
         v.visit_use_mut(a);
     }
-    v.visit_tensor_mut(selection);
+    v.visit_use_mut(arr);
 }
 
 #[cfg(test)]
@@ -196,7 +196,7 @@ mod tests {
         Substitute { from, to }.visit_block_mut(body);
         assert_eq!(
             record(body),
-            "d1 d2 u2 d3 u0 d4 u2 u3 u4 d5 u5 u0 d6 u6 d7 u2 u2 d8 u8 u7 u2 d9 u9"
+            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u2 u7 d8 u2 u2 d9 u9 u8 u2 d10 u10"
         );
     }
 }

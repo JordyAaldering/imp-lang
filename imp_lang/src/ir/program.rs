@@ -105,12 +105,12 @@ pub struct Tensor<I: Inv> {
     pub body: Block<I>,
 }
 
-/// `fold(neutral, fun, selection)`.
+/// `fold(neutral, fun, arr)`: folds the cells of `arr`, its trailing `rank(neutral)` axes.
 #[derive(Clone, Debug)]
 pub struct Fold<I: Inv> {
     pub neutral: VarId,
     pub fun: FoldFun<I>,
-    pub selection: Tensor<I>,
+    pub arr: VarId,
 }
 
 /// `f(a, _, b, _)`: `None` is a placeholder.

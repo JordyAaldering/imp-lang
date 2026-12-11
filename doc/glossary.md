@@ -26,7 +26,7 @@ See [architecture.md](architecture.md) for how these fit together.
 - **AST**: the tree representation from parsing up to `ATP`. Operands are nested expressions,
   and variables are names. Not generic.
 - **IR**: the flat SSA representation from lowering to codegen. Every operand is a `VarId`, and
-  nested regions (comprehension, fold, and cond bodies) are blocks. Generic over an invariant.
+  nested regions (comprehension and cond bodies) are blocks. Generic over an invariant.
 - **Parse form** *(code: the AST, `ast::`)*: the nodes from parsing up to `ATP`: nested
   operands, names as `Symbol`s. Its types carry a `Parse` prefix (`ParseExpr`). Becomes the
   term once `ast-per-node` is implemented, when "AST" comes to mean every node at every stage.

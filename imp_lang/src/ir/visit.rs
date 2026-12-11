@@ -4,12 +4,13 @@
 //! work before or after the walk, or replace it. Walks destructure every node without `..`
 //! (Q10). Every `VarId` field is visited exactly once, as a use (`visit_use`) or a def
 //! (`visit_def`). Uses: operands of `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`,
-//! `Cond::cond`, `Tensor::lb`/`ub`, `Fold::neutral`, bound `FoldFun` args, `DebugPrint::var`,
-//! `Block::ret`. Defs: `Let::lhs` and `Tensor::iv`. Parameters are not in the `Block`.
+//! `Cond::cond`, `Tensor::lb`/`ub`, `Fold::neutral`, bound `FoldFun` args, `Fold::arr`,
+//! `DebugPrint::var`, `Block::ret`. Defs: `Let::lhs` and `Tensor::iv`. Parameters are not in
+//! the `Block`.
 //!
 //! Order (a contract later phases rely on, Q85): a `Let`'s rhs before its `lhs`; a
 //! comprehension's `lb`, `ub`, then `iv`, then its body; a fold's `neutral`, then its bound
-//! `FoldFun` args, then its selection; a block's statements in order, then its `ret`.
+//! `FoldFun` args, then `arr`; a block's statements in order, then its `ret`.
 
 use super::{
     inv::Inv,
@@ -106,13 +107,13 @@ pub fn walk_fold<I: Inv, V: Visit<I> + ?Sized>(v: &mut V, f: &Fold<I>) {
     let Fold {
         neutral,
         fun: FoldFun { callee: _, args },
-        selection,
+        arr,
     } = f;
     v.visit_use(*neutral);
     for a in args.iter().flatten() {
         v.visit_use(*a);
     }
-    v.visit_tensor(selection);
+    v.visit_use(*arr);
 }
 
 #[cfg(test)]
@@ -153,10 +154,10 @@ pub(crate) mod tests {
              u5 d6 u6 u0 d7 u7 d8 u8 d9 \
              u9 d10 u10 u9 u10 d11 u11 d12 u11"
         );
-        // sum@1: x=0, _1=1, _2=2, lb=3, shape=4, iv=5, e=6, r=7, c=8, y=9.
+        // sum@1: x=0, _1=1, _2=2, lb=3, shape=4, iv=5, e=6, s=7, r=8, c=9, y=10.
         assert_eq!(
             record(&p.fundefs[FundefId::new(1)].body),
-            "d1 d2 u2 d3 u0 d4 u1 u3 u4 d5 u5 u0 d6 u6 d7 u1 u1 d8 u8 u7 u1 d9 u9"
+            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u1 u7 d8 u1 u1 d9 u9 u8 u1 d10 u10"
         );
     }
 
@@ -166,16 +167,16 @@ pub(crate) mod tests {
         let body = &mut p.fundefs[FundefId::new(1)].body;
         let Stmt::Let {
             rhs: Expr::Fold(fold), ..
-        } = &mut body.stmts[4]
+        } = &mut body.stmts[5]
         else {
-            panic!("sum@1's fifth statement is the fold");
+            panic!("sum@1's sixth statement is the fold");
         };
         fold.fun.args = vec![None, Some(VarId::new(2, FundefId::new(1)))];
-        let Stmt::Let { rhs, .. } = &body.stmts[4] else {
+        let Stmt::Let { rhs, .. } = &body.stmts[5] else {
             unreachable!()
         };
         let mut r = Recorder::default();
         r.visit_expr(rhs);
-        assert_eq!(r.0.join(" "), "u1 u2 u3 u4 d5 u5 u0 d6 u6");
+        assert_eq!(r.0.join(" "), "u1 u2 u7");
     }
 }

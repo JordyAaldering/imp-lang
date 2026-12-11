@@ -1,48 +1,51 @@
 # Fold syntax
 
-TODO: previously, the third argument was required to be a tensor.
-I am not sure this is actually necessary.
-The reason was, I think, that we need to determine the shape of the element type: `expr(iv)`.
-However, since we require the neutral element of the same shape, I would think we can use that to determine how the third argument (array) is folded.
-
-```imp
-let x = fold(neutral, foldfun, { expr(iv) | 0*ub <= iv < ub });
-
-where
-
-neutral :: T[d:shp]
-foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]
-expr(iv) :: T[d:shp]
-x :: T[d:shp]
-```
-
-To become, simply:
-
 ```imp
 let x = fold(neutral, foldfun, arr);
 ```
 
-`TI` accepts an element `expr(iv)` whose type is less precise than the accumulator type, as
-long as it is not provably different (ast-refactor Q94). For example, `arr[iv]` of type
-`i32[_:_]` may be folded into an `i32[n]` accumulator.
+The third argument is any array: a variable, a call, a selection, or a tensor comprehension
+(which is just an array value). The neutral element's rank `dn` splits `arr` into a **frame**
+and **cells**: the cells are the trailing `dn` axes and must have the neutral element's shape;
+the frame is the rest. The result folds `foldfun` over all cells, starting from `neutral`.
+
+```
+neutral :: T[d:shp]
+foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]
+arr     :: T[e:frame,d:shp]
+x       :: T[d:shp]
+```
+
+This is notation, not a type pattern: `ATP` rejects two unconstrained rank captures in one
+argument (fold-array Q12), so a function folding a general array writes `arr` as `T[_:_]` or
+names only one segment.
+
+`foldfun` must be associative and commutative, and `neutral` an identity of it; the order of
+the calls is unspecified. `TI` accepts a cell type that is less precise than the accumulator
+type, as long as it is not provably different (ast-refactor Q94), and reports a provable
+mismatch as an error. Anything else is checked at run time. See
+[design/fold-array.md](design/fold-array.md) for the full semantics, typing, and edge cases.
 
 ```
 fn sum(i32[d:shp] arr) -> i32 {
-    return fold(0i32, +, { arr[iv] | 0*shp <= iv < shp });
-    //                 |     |
-    //                 |     Scalar selection (result is i32)
-    //                 Scalar-scalar addition
+    fold(0i32, +, arr)
+    //   |     |
+    //   |     Scalar-scalar addition
+    //   Scalar neutral: every element is a cell
 }
 
 fn sumlast(i32[d:shp,n] arr) -> i32[n] {
-    return fold(zeros(n), +, { arr[iv] | 0*shp <= iv < shp });
-    //                     |     |
-    //                     |     Planar selection (result is i32[n])
-    //                     Vector-vector addition
+    fold({ 0i32 | _ < [n] }, +, arr)
+    //   |                   |
+    //   |                   Vector-vector addition
+    //   Neutral of rank 1: the cells are the rows arr[iv], of type i32[n]
 }
 ```
 
-Is some cases it is useful to have partial application.
+`sumlast` aborts at run time today for an array of rank above 2: see the `ATP`
+segment-binding item in [TODO.md](../TODO.md).
+
+In some cases it is useful to have partial application.
 This is not actually possible in our language, but we can mimic it.
 
 For this, we use a special notation for the fold function: `foldfun(x,_,y,_,z)`.
@@ -53,14 +56,17 @@ Thus, writing `+(_, _)` means the same as just writing `+`.
 
 This is useful in for example the convex hull algorithm, where we want to check which of any two points `u` and `v` is farthest from the line between two locally defined points `p` and `q`.
 
+Here a point is an `f64[2]`, and `dist(p, q, u)` stands for the distance of `u` to the line
+through `p` and `q` (not shown).
+
 ```
-fn frt(point p, point q, point u, point v) -> point {
-    return /* a difficult comparison */ ? u : v;
+fn frt(f64[2] p, f64[2] q, f64[2] u, f64[2] v) -> f64[2] {
+    if dist(p, q, u) > dist(p, q, v) { u } else { v }
 }
 
-fn farthest(point p, point q, point[n] ps) -> point {
+fn farthest(f64[2] p, f64[2] q, f64[n,2] ps) -> f64[2] {
     let neutral = p; // p has distance 0 so will never be the farthest
-    return fold(neutral, frt(p, q, _, _), { ps[iv] | [0] <= iv < [n] });
+    fold(neutral, frt(p, q, _, _), ps)
 }
 ```
 

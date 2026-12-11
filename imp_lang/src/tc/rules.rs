@@ -8,6 +8,8 @@
 //!   call by substituting the bindings into the UDF's return type (Q25).
 //! - `join` is the least precise common type, used for conditionals, dispatch wrappers and a
 //!   fold's accumulator; `provably_differs` tells when two types cannot be one (Q91).
+//! - `fold_cells` splits a folded array into cells of the neutral element's rank, typing a cell
+//!   and telling whether the split is proven, for `TI` and again for `CGC`'s run-time check.
 //! - `satisfies` proves a body annotation (Q32), and a declared return type after
 //!   `erase_pattern_vars` (Q92).
 //!
@@ -68,14 +70,21 @@ pub enum TypeError {
     /// An operand's typing already failed and was reported: report nothing more.
     FromErrorOperand,
     Invalid(String),
+    /// A fold's cells provably differ from its neutral element (`fold_cells`). `TI` formats
+    /// the message, since only it can name the pattern variables.
+    CellsDiffer {
+        cell: Type<VarId>,
+        neutral: Type<VarId>,
+    },
 }
 
 impl TypeError {
     /// The diagnostic for this error at `span`. Panics on `FromErrorOperand`, which was
-    /// already reported.
+    /// already reported, and on `CellsDiffer`, which `TI` formats first.
     pub fn at(self, span: Span) -> Diagnostic {
         match self {
             TypeError::FromErrorOperand => panic!("TypeError::FromErrorOperand was already reported"),
+            TypeError::CellsDiffer { .. } => panic!("TypeError::CellsDiffer is formatted by TI"),
             TypeError::Invalid(message) => Diagnostic::error(span, message),
         }
     }
@@ -352,6 +361,80 @@ pub fn tensor_type<'a, I: Inv>(
     })
 }
 
+/// How a fold splits its array into cells (`fold_cells`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cells {
+    /// The type of one cell.
+    pub ty: Type<VarId>,
+    /// Whether every cell is proven to have the neutral element's shape, so `CGC` emits no
+    /// run-time check.
+    pub proven: bool,
+}
+
+/// The cells of a fold of `arr` with the neutral element `neutral`: the trailing
+/// `rank(neutral)` axes of `arr`, or `T[_:_]` when the neutral's rank is not known. Walking
+/// `arr`'s pattern from the end, an extent gives itself, a constant-rank segment gives up to
+/// its rank in `_` axes, and a variable-rank segment stops the walk, leaving the rest `_`.
+///
+/// An error when the base types differ, when the neutral's rank is above `arr`'s known rank,
+/// or when the cells provably differ from the neutral (`CellsDiffer`). `proven` when
+/// the walk reached every cell axis and each equals the neutral's as the same constant or the
+/// same pattern variable.
+pub fn fold_cells(neutral: &Type<VarId>, arr: &Type<VarId>) -> Result<Cells, TypeError> {
+    if neutral.base != arr.base {
+        return Err(invalid(format!(
+            "the folded array has base type {}, but the neutral element {}",
+            arr.base, neutral.base
+        )));
+    }
+    let Some(dn) = neutral.rank() else {
+        return Ok(Cells {
+            ty: Type::new_aud(arr.base.clone()),
+            proven: false,
+        });
+    };
+    // The cell's axes, last first.
+    let mut axes = Vec::with_capacity(dn);
+    let mut stopped = false;
+    for item in arr.shape.0.iter().rev() {
+        if axes.len() == dn {
+            break;
+        }
+        match item {
+            AxisPattern::Extent(e) => axes.push(e.clone()),
+            AxisPattern::Segment {
+                rank: Rank::Const(k), ..
+            } => axes.extend(std::iter::repeat_n(Extent::Any, (*k).min(dn - axes.len()))),
+            AxisPattern::Segment {
+                rank: Rank::Var { .. }, ..
+            } => {
+                stopped = true;
+                break;
+            }
+        }
+    }
+    if !stopped && axes.len() < dn {
+        return Err(invalid(format!(
+            "the neutral element has rank {dn}, but the folded array only {}",
+            axes.len()
+        )));
+    }
+    axes.resize(dn, Extent::Any);
+    axes.reverse();
+    let ty = Type::new(arr.base.clone(), axes.into_iter().map(AxisPattern::Extent).collect());
+    if provably_differs(&ty, neutral) {
+        return Err(TypeError::CellsDiffer {
+            cell: ty,
+            neutral: neutral.clone(),
+        });
+    }
+    let neutral_axes = axes_of(neutral).expect("the neutral's rank is known");
+    let proven = !stopped
+        && (ty.shape.0.iter().zip(&neutral_axes))
+            .all(|(cell, n)| matches!(cell, AxisPattern::Extent(e) if e == n && !matches!(e, Extent::Any)));
+    Ok(Cells { ty, proven })
+}
+
 /// The least precise common type of `a` and `b`; `None` when their base types or tuple arity
 /// differ.
 pub fn join(a: &ValueType, b: &ValueType) -> Option<ValueType> {
@@ -587,15 +670,18 @@ pub struct Match {
     proven: bool,
 }
 
-/// Binds the callee pattern variables of `sig` against the arguments, left to right.
-pub fn bind(sig: &Signature, args: &[(VarId, &Type<VarId>)]) -> Match {
+/// Binds the callee pattern variables of `sig` against the arguments, left to right. An
+/// argument's `VarId` only lets two bindings be proven equal because they were read from the
+/// same axes of the same variable; an argument without one (`None`, such as a fold's
+/// accumulator) proves nothing equal that way.
+pub fn bind(sig: &Signature, args: &[(Option<VarId>, &Type<VarId>)]) -> Match {
     let mut m = Match::new();
     if sig.params.len() != args.len() {
         m.possible = false;
         return m;
     }
     for (param, (arg, ty)) in sig.params.iter().zip(args) {
-        m.match_param(param, Some(*arg), ty);
+        m.match_param(param, *arg, ty);
     }
     m
 }
@@ -693,7 +779,7 @@ impl Match {
     }
 
     /// Matches one parameter pattern against an argument type. `arg` is `None` for an
-    /// annotation, which has no pattern variables.
+    /// annotation, which has no pattern variables, and for an argument without a `VarId`.
     fn match_param(&mut self, pattern: &Type<VarId>, arg: Option<VarId>, ty: &Type<VarId>) {
         if pattern.base != ty.base {
             self.possible = false;
@@ -895,7 +981,7 @@ fn proven_equal(a: &Occurrence, b: &Occurrence) -> bool {
 
 /// The family's UDFs that can match, in order, up to the first that surely matches (the
 /// selectable set of Q45); and whether that one was found.
-fn selectable(family: FamilyId, sigs: &Signatures, args: &[(VarId, &Type<VarId>)]) -> (Vec<FundefId>, bool) {
+fn selectable(family: FamilyId, sigs: &Signatures, args: &[(Option<VarId>, &Type<VarId>)]) -> (Vec<FundefId>, bool) {
     let mut udfs = Vec::new();
     for &udf in &sigs.families[family] {
         let m = bind(&sigs.fundefs[udf], args);
@@ -911,7 +997,7 @@ fn selectable(family: FamilyId, sigs: &Signatures, args: &[(VarId, &Type<VarId>)
 
 /// The callee of a call to `family`: `None` when no UDF can match, `Udf` when exactly one is
 /// selectable and it surely matches (Q34), otherwise the family's dispatch wrapper.
-pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[(VarId, &Type<VarId>)]) -> Option<Callee> {
+pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[(Option<VarId>, &Type<VarId>)]) -> Option<Callee> {
     match selectable(family, sigs, args) {
         (udfs, _) if udfs.is_empty() => None,
         (udfs, true) if udfs.len() == 1 => Some(Callee::Udf { family, udf: udfs[0] }),
@@ -922,7 +1008,7 @@ pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[(VarId, &Type<VarId>
 /// The type of a call to `target`: the UDF's return type with its bindings substituted (Q25),
 /// or for a dispatch wrapper the join of the selectable UDFs' (Q45). Panics on a wrapper with
 /// no selectable UDF, which `resolve` never returns.
-pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[(VarId, &Type<VarId>)]) -> ValueType {
+pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[(Option<VarId>, &Type<VarId>)]) -> ValueType {
     let ret = |udf: FundefId| {
         let sig = &sigs.fundefs[udf];
         substitute(&sig.ret, &bind(sig, args))
@@ -1302,6 +1388,56 @@ mod tests {
     }
 
     #[test]
+    fn fold_cells_splits_by_the_neutral_rank() {
+        let n = || AxisPattern::Extent(Extent::Var(var(3)));
+        let m = || AxisPattern::Extent(Extent::Var(var(4)));
+        let k = |k| AxisPattern::Extent(Extent::Const(k));
+        let any = || AxisPattern::Extent(Extent::Any);
+        // `k:s` and `d:shp`.
+        let seg = |k| AxisPattern::Segment {
+            rank: Rank::Const(k),
+            shp: Some(var(9)),
+        };
+        let dseg = || segment().shape.0.remove(0);
+        let t = |axes: Vec<AxisPattern<VarId>>| Type::new(I32, axes);
+        let show = |t: &Type<VarId>| t.map_vars(|v| format!("v{}", v.index())).to_string();
+        let cells =
+            |neutral: Type<VarId>, arr: Type<VarId>| fold_cells(&neutral, &arr).map(|c| (show(&c.ty), c.proven));
+        let ok = |ty: &str, proven| Ok((ty.to_owned(), proven));
+        let error = |m: &str| Err(TypeError::Invalid(m.to_owned()));
+
+        assert_eq!(cells(t(vec![]), segment()), ok("i32", true));
+        assert_eq!(cells(t(vec![]), Type::new_aud(I32)), ok("i32", true));
+        assert_eq!(cells(t(vec![n()]), t(vec![m(), n()])), ok("i32[v3]", true));
+        assert_eq!(cells(t(vec![n()]), t(vec![dseg(), n()])), ok("i32[v3]", true));
+        assert_eq!(
+            cells(t(vec![k(5)]), t(vec![any(), k(3)])),
+            Err(TypeError::CellsDiffer {
+                cell: t(vec![k(3)]),
+                neutral: t(vec![k(5)]),
+            })
+        );
+        assert_eq!(
+            cells(t(vec![k(2), k(2)]), t(vec![n()])),
+            error("the neutral element has rank 2, but the folded array only 1")
+        );
+        assert_eq!(
+            cells(t(vec![any(), any(), any()]), t(vec![seg(2)])),
+            error("the neutral element has rank 3, but the folded array only 2")
+        );
+        assert_eq!(
+            cells(Type::scalar(F64), t(vec![])),
+            error("the folded array has base type i32, but the neutral element f64")
+        );
+        assert_eq!(cells(segment(), t(vec![k(3), k(4)])), ok("i32[_:_]", false));
+        assert_eq!(cells(t(vec![n()]), Type::new_aud(I32)), ok("i32[_]", false));
+        assert_eq!(cells(t(vec![k(5)]), t(vec![seg(2)])), ok("i32[_]", false));
+        assert_eq!(cells(t(vec![k(5)]), t(vec![m(), n()])), ok("i32[v3]", false));
+        // A segment taken in part.
+        assert_eq!(cells(t(vec![n(), n()]), t(vec![seg(2), n()])), ok("i32[_,v3]", false));
+    }
+
+    #[test]
     fn erase_pattern_vars_keeps_only_constants() {
         let ty = Type::new(
             I32,
@@ -1365,10 +1501,10 @@ mod tests {
     }
 
     /// The parameters of `caller` at `positions`, as call arguments.
-    fn args<'f>(caller: &'f Fundef<Untyped>, positions: &[usize]) -> Vec<(VarId, &'f Type<VarId>)> {
+    fn args<'f>(caller: &'f Fundef<Untyped>, positions: &[usize]) -> Vec<(Option<VarId>, &'f Type<VarId>)> {
         positions
             .iter()
-            .map(|&i| (caller.params[i].var, &caller.params[i].ty))
+            .map(|&i| (Some(caller.params[i].var), &caller.params[i].ty))
             .collect()
     }
 
@@ -1434,6 +1570,23 @@ fn g(i32[_] a, i32[_] b, i32[k] c, i32[5] d, i32[3] e) -> i32 { 0i32 }",
         let callee = resolve(foo, &sigs, &a).unwrap();
         assert_eq!(callee, udf(&p, "foo", 0));
         assert_eq!(shown(g, &type_of_call(&callee, &sigs, &a)), "i32[k]");
+    }
+
+    #[test]
+    fn arguments_without_a_var_prove_nothing_equal() {
+        let p = program(
+            "\
+fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
+fn g(i32[_] a) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let sig = &sigs.fundefs[FundefId::new(0)];
+        let a = args(fundef(&p, "g"), &[0, 0]);
+        assert!(bind(sig, &a).surely_matches());
+        let anonymous: Vec<_> = a.iter().map(|&(_, ty)| (None, ty)).collect();
+        let m = bind(sig, &anonymous);
+        assert!(m.can_match());
+        assert!(!m.surely_matches());
     }
 
     #[test]

@@ -48,8 +48,16 @@ pub enum Prf<Op> {
     /// Floored modulo of integers: the result has the sign of the divisor (or is zero), so
     /// `@modSxS(-7, 3)` is `2` and `@modSxS(7, -3)` is `-2`. A zero divisor is undefined.
     ///
-    /// `S mod S`
+    /// `S % S`
     ModSxS(Op, Op),
+    // /// TOOD: @andSxS
+    // ///
+    // /// `S && S`
+    // AndSxS(Op, Op),
+    // /// TOOD: @orSxS
+    // ///
+    // /// `S || S`
+    // OrSxS(Op, Op),
     /// @ltSxS
     ///
     /// `S < S`

@@ -14,7 +14,7 @@
 //! ```imp
 //! let y = a + b * c;           // add(a, mul(b, c))
 //! let x = arr[iv];             // sel(iv, arr)
-//! let s = fold(0, +, { .. });  // the bare fold function `+` is add(_, _)
+//! let s = fold(0, +, arr);    // any array; the bare fold function `+` is add(_, _)
 //! fn f(i32[d>0:shp] a)         // Rank::Var { name: d, min: 1 }: at least one axis
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
@@ -110,6 +110,8 @@ mod tests {
         "fn f(usize n) -> usize[n] {\n    {\n        let x = add(iv, 1);\n        x\n    | [1] <= iv < [n] }\n}\n",
         "fn f(i32[n] v) -> i32 {\n    fold(0i32, add(_, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
         "fn f(i32[n] v) -> i32 {\n    fold(0i32, g(1i32, _, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
+        "fn f(i32[n] arr) -> i32 {\n    fold(0i32, add(_, _), arr)\n}\n",
+        "fn f(i32[n] x) -> i32 {\n    fold(0i32, add(_, _), f(x))\n}\n",
         "fn f(boolean b) -> boolean {\n    b\n}\n",
         "fn f(i32 x, i32[_] y) -> (i32, i32[_]) {\n    (x, y)\n}\n",
         "fn f(bool c, i32 x, i32 y) -> (i32, i32) {\n    if c { (x, y) } else { (y, x) }\n}\n",
@@ -131,6 +133,8 @@ mod tests {
         ("a[i][j]", "sel(j, sel(i, a))"),
         ("a == b + c", "eq(a, add(b, c))"),
         ("fold(0, +, { a | iv < n })", "fold(0, add(_, _), { a | iv < n })"),
+        ("fold(0i32, +, arr)", "fold(0i32, add(_, _), arr)"),
+        ("fold(0i32, +, f(x))", "fold(0i32, add(_, _), f(x))"),
     })]
     fn operators_are_calls(body_and_expected: (&str, &str)) {
         let (body, expected) = body_and_expected;
@@ -379,7 +383,6 @@ fn f(i32 x) -> i32 {
         ("fn f() -> i32 { a < b < c }", "comparison operators do not chain; add parentheses"),
         ("fn f() -> i32 { @foo(a) }", "unknown primitive `@foo` with 1 argument(s)"),
         ("fn f() -> i32 { @addSxS(a) }", "unknown primitive `@addSxS` with 1 argument(s)"),
-        ("fn f() -> i32 { fold(0, add, a) }", "the selection of a fold must be a tensor comprehension"),
         ("fn f() -> i32 { { a | [0] < n } }", "expected an index variable before `<`"),
         ("fn f() -> i32 { a", "unexpected end of input"),
         ("x = 1;", "expected a function definition, found Identifier(\"x\")"),

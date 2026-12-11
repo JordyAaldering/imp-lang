@@ -571,19 +571,13 @@ mod tests {
     }
 
     /// A `Typed` fold whose function takes the wrong number of arguments:
-    /// `r = fold(x, g(_, _), iv < x { x })`, while `g` takes 1.
+    /// `r = fold(x, g(_, _), x)`, while `g` takes 1.
     #[test]
     #[should_panic(expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1")]
     fn typed_fold_wrong_argument_count() {
         let mut p = typed(Callee::Wrapper(FamilyId::new(0)), 1);
         let f = &mut p.fundefs[FundefId::new(0)];
         let x = f.params[0].var;
-        let iv = f.vars.fresh_typed(
-            None,
-            VarKind::IndexVar,
-            Span::default(),
-            ValueType::Array(Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Const(1))])),
-        );
         let Stmt::Let { rhs, .. } = &mut f.body.stmts[0] else {
             panic!("g@0's statement is `r = ..`");
         };
@@ -593,12 +587,7 @@ mod tests {
                 callee: Callee::Wrapper(FamilyId::new(0)),
                 args: vec![None, None],
             },
-            selection: Tensor {
-                iv,
-                lb: None,
-                ub: x,
-                body: Block { stmts: vec![], ret: x },
-            },
+            arr: x,
         });
         validate(&p);
     }

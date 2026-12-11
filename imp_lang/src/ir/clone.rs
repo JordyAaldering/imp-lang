@@ -48,12 +48,12 @@ fn defs_in_expr<'a, I: Inv>(e: &'a Expr<I>, map: &mut VarMap<Option<&'a Expr<I>>
             defs_in_block(els, map);
         }
         Expr::Tensor(t) => defs_in_tensor(t, map),
-        Expr::Fold(Fold {
+        Expr::Call { callee: _, args: _ }
+        | Expr::Fold(Fold {
             neutral: _,
             fun: _,
-            selection,
-        }) => defs_in_tensor(selection, map),
-        Expr::Call { callee: _, args: _ }
+            arr: _,
+        })
         | Expr::Prf(_)
         | Expr::Array(_)
         | Expr::Const(_)
@@ -176,14 +176,14 @@ impl<I: Inv> CloneFresh<'_, I> {
             Expr::Fold(Fold {
                 neutral,
                 fun: FoldFun { callee, args },
-                selection,
+                arr,
             }) => Expr::Fold(Fold {
                 neutral: self.use_(*neutral),
                 fun: FoldFun {
                     callee: callee.clone(),
                     args: args.iter().map(|a| a.map(|v| self.use_(v))).collect(),
                 },
-                selection: self.tensor(selection),
+                arr: self.use_(*arr),
             }),
             Expr::Array(elems) => Expr::Array(self.uses(elems)),
             Expr::Const(c) => Expr::Const(*c),
@@ -248,7 +248,8 @@ mod tests {
         assert!(matches!(map[var(12)], Some(Expr::Proj { index: 0, .. })));
     }
 
-    /// A body with a `Let` inside a `Cond` branch and inside a fold's selection body.
+    /// A body with a `Let` inside a `Cond` branch and inside a comprehension's body, which a
+    /// fold then folds.
     struct Nested {
         vars: Vars<Untyped>,
         body: Block<Untyped>,
@@ -258,13 +259,15 @@ mod tests {
         y: VarId,
         iv: VarId,
         b: VarId,
+        w: VarId,
         r: VarId,
     }
 
     fn nested() -> Nested {
         // x = param; c = true;
         // y = if c { a = 1; a } else { x };
-        // r = fold(x, f(_, _), { b = @selVxA(iv, x); b | iv < x });
+        // w = { b = @selVxA(iv, x); b | iv < x };
+        // r = fold(x, f(_, _), w);
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
         let mut var = |name: &str, kind| vars.fresh(Some(Symbol::intern(name)), kind, Span::default());
         let x = var("x", VarKind::Param(0));
@@ -273,6 +276,7 @@ mod tests {
         let y = var("y", VarKind::Local);
         let iv = var("iv", VarKind::IndexVar);
         let b = var("b", VarKind::Local);
+        let w = var("w", VarKind::Local);
         let r = var("r", VarKind::Local);
         let let_ = |lhs, rhs: Expr<Untyped>| Stmt::Let {
             lhs,
@@ -287,6 +291,15 @@ mod tests {
             },
             els: Block { stmts: vec![], ret: x },
         };
+        let tensor = Expr::Tensor(Tensor {
+            iv,
+            lb: None,
+            ub: x,
+            body: Block {
+                stmts: vec![let_(b, Expr::Prf(Prf::SelVxA(iv, x)))],
+                ret: b,
+            },
+        });
         let fold = Expr::Fold(Fold {
             neutral: x,
             fun: FoldFun {
@@ -296,18 +309,15 @@ mod tests {
                 },
                 args: vec![None, None],
             },
-            selection: Tensor {
-                iv,
-                lb: None,
-                ub: x,
-                body: Block {
-                    stmts: vec![let_(b, Expr::Prf(Prf::SelVxA(iv, x)))],
-                    ret: b,
-                },
-            },
+            arr: w,
         });
         let body = Block {
-            stmts: vec![let_(c, Expr::Const(Const::Bool(true))), let_(y, cond), let_(r, fold)],
+            stmts: vec![
+                let_(c, Expr::Const(Const::Bool(true))),
+                let_(y, cond),
+                let_(w, tensor),
+                let_(r, fold),
+            ],
             ret: r,
         };
         Nested {
@@ -319,12 +329,13 @@ mod tests {
             y,
             iv,
             b,
+            w,
             r,
         }
     }
 
     #[test]
-    fn defs_finds_lets_in_cond_branches_and_fold_bodies() {
+    fn defs_finds_lets_in_cond_branches_and_comprehension_bodies() {
         let Nested {
             vars: _,
             body,
@@ -334,12 +345,14 @@ mod tests {
             y,
             iv,
             b,
+            w,
             r,
         } = nested();
         let map = defs(&body);
         assert!(matches!(map[a], Some(Expr::Const(Const::Usize(1)))));
         assert!(matches!(map[b], Some(Expr::Prf(Prf::SelVxA(..)))));
         assert!(matches!(map[y], Some(Expr::Cond { .. })));
+        assert!(matches!(map[w], Some(Expr::Tensor(_))));
         assert!(matches!(map[r], Some(Expr::Fold(_))));
         assert!(map[x].is_none());
         assert!(map[iv].is_none());
@@ -435,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn clone_block_fresh_copies_lets_in_cond_branches_and_fold_bodies() {
+    fn clone_block_fresh_copies_lets_in_cond_branches_and_comprehension_bodies() {
         let Nested {
             vars,
             body,
@@ -445,19 +458,20 @@ mod tests {
             y,
             iv,
             b,
+            w,
             r,
         } = nested();
         let mut dst = vars.clone();
         let (copy, map) = clone_block_fresh(&body, &vars, &mut dst, VarMap::default());
         let mut fresh = Vec::new();
-        for v in [c, a, y, iv, b, r] {
+        for v in [c, a, y, iv, b, w, r] {
             let n = map[v].expect("each def is copied");
             assert!(n.index() >= vars.len(), "{v:?} gets a fresh id");
             fresh.push(n.index());
         }
         fresh.sort();
         fresh.dedup();
-        assert_eq!(fresh.len(), 6, "no two defs share a copy");
+        assert_eq!(fresh.len(), 7, "no two defs share a copy");
         assert_eq!(map[x], None);
         // The copy has the same fields in the same order, each renamed through the map.
         let renamed: Vec<_> = fields(&body)

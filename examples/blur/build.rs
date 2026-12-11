@@ -24,6 +24,8 @@ fn main() {
     cc::Build::new()
         .file(outdir.join(format!("{module_name}.c")))
         .include(&outdir)
+        .flag("-Wno-unused-but-set-variable")
+        .flag("-Wno-unused-variable")
         .compile(module_name);
 
     println!("cargo:rerun-if-changed={infile}");

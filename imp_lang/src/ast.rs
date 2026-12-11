@@ -114,12 +114,12 @@ pub struct Tensor {
     pub body: Block,
 }
 
-/// `fold(neutral, fun, selection)`.
+/// `fold(neutral, fun, arr)`: folds `fun` over the cells of the array `arr`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fold {
     pub neutral: Box<Expr>,
     pub fun: FoldFun,
-    pub selection: Tensor,
+    pub arr: Box<Expr>,
 }
 
 /// `f(a, _, b, _)`: `None` is a placeholder. The bare form `fold(n, f, ...)` is parsed as
@@ -184,7 +184,7 @@ fn validate_expr(expr: &Expr) {
         ExprKind::Fold(fold) => {
             validate_expr(&fold.neutral);
             fold.fun.args.iter().flatten().for_each(validate_expr);
-            validate_tensor(&fold.selection);
+            validate_expr(&fold.arr);
         }
         ExprKind::Var(_) | ExprKind::Const(_) => {}
     }

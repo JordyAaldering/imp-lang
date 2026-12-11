@@ -60,16 +60,16 @@ mod tests {
 
     #[test]
     fn equal_strings_give_equal_symbols() {
-        let a = Symbol::intern("symbol_test_a");
-        assert_eq!(a, Symbol::intern("symbol_test_a"));
-        assert_ne!(a, Symbol::intern("symbol_test_b"));
-        assert_eq!(a.as_str(), "symbol_test_a");
-        assert_eq!(a.to_string(), "symbol_test_a");
+        let a = Symbol::intern("a");
+        assert_eq!(a, Symbol::intern("a"));
+        assert_ne!(a, Symbol::intern("b"));
+        assert_eq!(a.as_str(), "a");
+        assert_eq!(a.to_string(), "a");
     }
 
     #[test]
     fn equal_across_threads() {
-        let names = ["symbol_test_x", "symbol_test_y", "symbol_test_z"];
+        let names = ["x", "y", "z"];
         let per_thread: Vec<Vec<Symbol>> = (0..8)
             .map(|_| thread::spawn(move || names.map(Symbol::intern).to_vec()))
             .collect::<Vec<_>>()

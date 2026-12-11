@@ -174,7 +174,7 @@ impl Printer {
                     }
                 }
                 self.write("), ");
-                self.tensor(&fold.selection);
+                self.expr(&fold.arr);
                 self.write(")");
             }
             ExprKind::Array(elems) => {
@@ -322,7 +322,7 @@ mod tests {
                 args: vec![None, None],
                 span: Span::default(),
             },
-            selection: Tensor {
+            arr: Box::new(e(ExprKind::Tensor(Tensor {
                 iv: sym("iv"),
                 lb: None,
                 ub: upto_n(),
@@ -330,7 +330,7 @@ mod tests {
                     vec![],
                     e(ExprKind::Prf(Prf::SelVxA(Box::new(var("iv")), Box::new(var("w"))))),
                 ),
-            },
+            }))),
         }));
         let tensor = e(ExprKind::Tensor(Tensor {
             iv: sym("iv"),

@@ -643,7 +643,7 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <fold> = "fold" "(" <expr> "," <foldfun> "," <tensor> ")"
+    /// <fold> = "fold" "(" <expr> "," <foldfun> "," <expr> ")"
     /// ```
     fn parse_fold(&mut self, span_from: Span) -> ParseResult<Expr> {
         self.expect(Token::LParen)?;
@@ -654,18 +654,14 @@ impl<'src> Parser<'src> {
         let fun = self.parse_fold_fun()?;
         self.expect(Token::Comma)?;
 
-        let selection = self.parse_expr(None::<Bop>)?;
-        let ExprKind::Tensor(selection) = selection.kind else {
-            let msg = "the selection of a fold must be a tensor comprehension";
-            return Err(Diagnostic::error(selection.span, msg));
-        };
+        let arr = self.parse_expr(None::<Bop>)?;
 
         let span_to = self.expect(Token::RParen)?;
 
         let fold = Fold {
             neutral: Box::new(neutral),
             fun,
-            selection,
+            arr: Box::new(arr),
         };
         Ok(expr(ExprKind::Fold(fold), span_from.to(span_to)))
     }

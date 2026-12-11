@@ -298,12 +298,11 @@ impl<I: ShowInv> Printer<'_, I> {
                     .map(|arg| arg.map_or("_".to_owned(), |arg| self.var(arg)))
                     .collect();
                 self.write(&format!(
-                    "fold({}, {callee}({}), ",
+                    "fold({}, {callee}({}), {})",
                     self.var(fold.neutral),
-                    args.join(", ")
+                    args.join(", "),
+                    self.var(fold.arr)
                 ));
-                self.tensor(&fold.selection);
-                self.write(")");
             }
             Expr::Array(elems) => self.write(&format!("[{}]", self.vars(elems))),
             Expr::Const(c) => self.write(&constant(c)),
@@ -400,8 +399,9 @@ pub(crate) mod tests {
     }
 
     /// `f@0` has a prelude defining `n`, a comprehension, a resolved and an unresolved call, a
-    /// debug print, a tuple and a projection, and an annotation; `sum@1` has a fold through a
-    /// dispatch wrapper and a conditional; `add@2` is the UDF of that wrapper's family.
+    /// debug print, a tuple and a projection, and an annotation; `sum@1` has a comprehension
+    /// with a lower bound, a fold of it through a dispatch wrapper and a conditional; `add@2` is
+    /// the UDF of that wrapper's family.
     pub(crate) fn sample() -> Program<Untyped> {
         let sum_family = FamilyId::new(0);
         let add_family = FamilyId::new(1);
@@ -469,8 +469,17 @@ pub(crate) mod tests {
         let iv = b.var(Some("iv"), VarKind::IndexVar);
         let outer = std::mem::take(&mut b.stmts);
         let elem = b.let_(Some("e"), Expr::Prf(Prf::SelVxA(iv, x)));
-        let selection_body = b.block(elem);
+        let tensor_body = b.block(elem);
         b.stmts = outer;
+        let s = b.let_(
+            Some("s"),
+            Expr::Tensor(Tensor {
+                iv,
+                lb: Some(lb),
+                ub: shape,
+                body: tensor_body,
+            }),
+        );
         let fold = Fold {
             neutral: zero,
             fun: FoldFun {
@@ -480,12 +489,7 @@ pub(crate) mod tests {
                 },
                 args: vec![None, None],
             },
-            selection: Tensor {
-                iv,
-                lb: Some(lb),
-                ub: shape,
-                body: selection_body,
-            },
+            arr: s,
         };
         let r = b.let_(Some("r"), Expr::Fold(fold));
         let c = b.let_(Some("c"), Expr::Prf(Prf::EqSxS(zero, zero)));
@@ -577,10 +581,11 @@ fn sum@1(i32[_] x) -> i32 {
     _2 = 0;
     _3 = [_2];
     _4 = @shapeA(x);
-    r = fold(_1, add@wrapper(_, _), {
+    s = {
         e = @selVxA(iv, x);
         e
-    | _3 <= iv < _4 });
+    | _3 <= iv < _4 };
+    r = fold(_1, add@wrapper(_, _), s);
     c = @eqSxS(_1, _1);
     y: i32 = if c { r } else { _1 };
     y

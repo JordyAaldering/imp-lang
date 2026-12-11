@@ -40,6 +40,8 @@ pub enum Token {
     Mul,
     Div,
     Mod,
+    And,
+    Or,
     Lt,
     Le,
     Gt,
@@ -204,14 +206,13 @@ impl<'source> Iterator for Lexer<'source> {
 
         let token = match self.next_char()? {
             // Symbols
-            '-' if self.match_char('>') => Arrow,
+            '→' | '-' if self.match_char('>') => Arrow,
             '{' => LBrace,
             '}' => RBrace,
             '(' => LParen,
             ')' => RParen,
             '[' => LSquare,
             ']' => RSquare,
-            '|' => Bar,
             '.' => Dot,
             ',' => Comma,
             ':' => Colon,
@@ -222,14 +223,17 @@ impl<'source> Iterator for Lexer<'source> {
             '*' => Mul,
             '/' => Div,
             '%' => Mod,
-            '<' if self.match_char('=') => Le,
+            '&' if self.match_char('&') => And,
+            '|' if self.match_char('|') => Or,
+            '≤' | '<' if self.match_char('=') => Le,
             '<' => Lt,
-            '>' if self.match_char('=') => Ge,
+            '≥' | '>' if self.match_char('=') => Ge,
             '>' => Gt,
             '=' if self.match_char('=') => Eq,
-            '!' if self.match_char('=') => Ne,
+            '≠' | '!' if self.match_char('=') => Ne,
             '!' => Not,
             '=' => Assign,
+            '|' => Bar,
             // Primitive function call
             '@' => {
                 self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');

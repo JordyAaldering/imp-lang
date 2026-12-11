@@ -147,12 +147,12 @@ pub fn rebuild_tensor<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, t: T
     }
 }
 
-/// Rebuilds the callee before the selection.
+/// Rebuilds the callee.
 pub fn rebuild_fold<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, site: VarId, f: Fold<F>) -> Fold<T> {
     let Fold {
         neutral,
         fun: FoldFun { callee, args },
-        selection,
+        arr,
     } = f;
     Fold {
         neutral,
@@ -160,7 +160,7 @@ pub fn rebuild_fold<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, site: 
             callee: r.rebuild_callee(site, callee),
             args,
         },
-        selection: r.rebuild_tensor(selection),
+        arr,
     }
 }
 
@@ -253,8 +253,8 @@ mod tests {
     fn callee_sites_are_let_lhs_and_vars_are_rebuilt_in_order() {
         let mut r = ToTyped::default();
         let typed = r.rebuild_program(sample());
-        // f@0: `x#2 = inc(x)` (8), `s = sum(w)` (10); sum@1: the fold (`r`, 7); add@2: none.
-        assert_eq!(r.sites, [8, 10, 7]);
+        // f@0: `x#2 = inc(x)` (8), `s = sum(w)` (10); sum@1: the fold (`r`, 8); add@2: none.
+        assert_eq!(r.sites, [8, 10, 8]);
         let counts: Vec<usize> = typed.fundefs.iter().map(|f| f.vars.len()).collect();
         let expected: Vec<usize> = (0..counts[0]).chain(0..counts[1]).chain(0..counts[2]).collect();
         assert_eq!(r.var_types, expected);
