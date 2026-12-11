@@ -410,7 +410,7 @@ fn tooBig(i32[n] arr) -> i32[2,2] {
   `examples/blur`/`matmul` to what still blocks them), `doc/architecture.md` if it shows
   `Fold`, `doc/design/ast-per-node.md` (its `Fold` sketch and `defs` note: no selection body;
   a note, not a re-plan, Q10). Done when: the docs match the code.
-- [ ] F3: fix S6 check findings 1, 3 and 4. Files: `doc/fold.md`, `TODO.md`. In doc/fold.md:
+- [x] F3: fix S6 check findings 1, 3 and 4. Files: `doc/fold.md`, `TODO.md`. In doc/fold.md:
   write the examples (`sum`, `sumlast`, `frt`, `farthest`) as valid IMP, with the fold as the
   function's final expression (no `return`, no `;`); say that `arr :: T[e:frame,d:shp]` is
   notation, not a type pattern ATP accepts (Q12); add a one-line pointer from `sumlast` to the
@@ -587,6 +587,17 @@ Deviations:
 - `doc/fold.md`'s `farthest` example folds `ps` directly instead of `{ ps[iv] | [0] <= iv < [n] }`
   (a non-scalar comprehension body, which `CGC` rejects since Q9).
 - `doc/glossary.md`'s **IR** entry no longer lists fold bodies among the nested blocks.
+
+### F3
+Files: `doc/fold.md`, `TODO.md`. Tests: 379 passed, 0 failed, 1 ignored; the `example`
+package is not in the workspace (pre-existing, Q6). `doc/fold.md`: `sum`, `sumlast`, `frt` and
+`farthest` end in the fold as the final expression; `arr :: T[e:frame,d:shp]` is called notation
+(Q12); `sumlast` points to the TODO.md `ATP` segment-binding item; "Is some cases" fixed. All
+four examples parse, and type with stub `add`/`gt`/`dist` overloads. TODO.md: the "`TI` folds"
+item speaks of cells (`rules::fold_cells`) and quotes the signature in doc/fold.md.
+Deviations: `frt`/`farthest` used a `point` type and a `?:` conditional, neither of which IMP
+has: a point is now an `f64[2]` (`ps` an `f64[n,2]`), the conditional an `if`/`else`, and the
+comparison calls a `dist` that the prose says is not shown.
 
 ## Check report
 
