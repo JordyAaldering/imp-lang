@@ -1,0 +1,3 @@
+fn step(bool[2:shp] cells) -> bool[2:shp] {
+    cells
+}
