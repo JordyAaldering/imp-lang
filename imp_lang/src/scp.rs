@@ -2,12 +2,12 @@
 //!
 //! Turns the source text into the AST. The lexer produces tokens with byte-offset spans and
 //! interns every identifier as a `Symbol`; a recursive-descent parser with operator precedence
-//! builds the `ast::Program`, giving every expression, statement, parameter and fundef a span.
+//! builds the `ast::ParseProgram`, giving every expression, statement, parameter and fundef a span.
 //!
 //! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
-//! **Output:** `ast::Program`, with an empty `shape_prelude` in every fundef.
+//! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
-//! every `Assign` has one name: `let a, b = e;` is expanded (Q76).
+//! every `ParseLet` has one name: `let a, b = e;` is expanded (Q76).
 //!
 //! ## Examples
 //!
@@ -69,9 +69,9 @@ mod lexer;
 mod operator;
 mod parser;
 
-use crate::{ast::Program, diag::Diagnostic, driver::Ctx};
+use crate::{ast::ParseProgram, diag::Diagnostic, driver::Ctx};
 
-pub fn scanparse(src: &str, _ctx: &Ctx) -> Result<Program, Vec<Diagnostic>> {
+pub fn scanparse(src: &str, _ctx: &Ctx) -> Result<ParseProgram, Vec<Diagnostic>> {
     parser::Parser::new(src).parse_program().map_err(|d| vec![d])
 }
 
@@ -83,9 +83,8 @@ mod tests {
     };
     use crate::{
         Phase,
-        ast::{Expr, ExprKind, Stmt},
+        ast::{Const, ParseCall, ParseExpr, ParseExprKind, ParseStmt, ParseTuple},
         common::{
-            constval::Const,
             symbol::Symbol,
             ty::{AxisPattern, Rank},
         },
@@ -94,7 +93,7 @@ mod tests {
     };
     use parameterized::parameterized;
 
-    fn parse(src: &str) -> Program {
+    fn parse(src: &str) -> ParseProgram {
         scanparse(src, &Ctx::new("IMPtest")).unwrap()
     }
 
@@ -163,7 +162,7 @@ mod tests {
         let fundef = &program.fundefs[0];
         let ret = &fundef.body.ret;
         assert_eq!(&src[ret.span.range()], "g(a) + 1i32");
-        let ExprKind::Call { args, .. } = &ret.kind else {
+        let ParseExprKind::Call(ParseCall { args, .. }) = &ret.kind else {
             panic!("expected a call")
         };
         assert_eq!(&src[args[0].span.range()], "g(a)");
@@ -183,7 +182,10 @@ mod tests {
     #[test]
     fn one_element_parens_are_grouping() {
         let ret = &parse("fn f(i32 x) -> i32 { (x) }").fundefs[0].body.ret;
-        assert!(matches!(ret.kind, ExprKind::Var(x) if x.as_str() == "x"), "{ret:?}");
+        assert!(
+            matches!(ret.kind, ParseExprKind::Var(x) if x.as_str() == "x"),
+            "{ret:?}"
+        );
     }
 
     /// A tuple is an ordinary expression: as a result, as an operand, and nested in a call.
@@ -205,7 +207,7 @@ mod tests {
         let src = "fn f() -> i32 { g((x, y)) }";
         let ret = &parse(src).fundefs[0].body.ret;
         let args = call_args(ret, "g");
-        assert!(matches!(&args[0].kind, ExprKind::Tuple(elems) if elems.len() == 2));
+        assert!(matches!(&args[0].kind, ParseExprKind::Tuple(ParseTuple { elems }) if elems.len() == 2));
         assert_eq!(&src[args[0].span.range()], "(x, y)");
     }
 
@@ -265,11 +267,11 @@ fn f(i32 x) -> i32 {
         let stmts = &parse(src).fundefs[0].body.stmts;
         assert_eq!(stmts.len(), 3);
         for (stmt, name) in stmts.iter().zip(["f(x)", "a", "bb"]) {
-            let Stmt::Assign(assign) = stmt else {
+            let ParseStmt::Let(l) = stmt else {
                 panic!("expected an assignment, got {stmt:?}")
             };
-            assert_eq!(&src[assign.span.range()], "let a, bb: i32 = f(x);");
-            assert_eq!(&src[assign.rhs.span.range()], name);
+            assert_eq!(&src[l.span.range()], "let a, bb: i32 = f(x);");
+            assert_eq!(&src[l.rhs.span.range()], name);
         }
     }
 
@@ -303,7 +305,7 @@ fn f(i32 x) -> i32 {
     }
 
     /// The result expression of `fn f(i32 x) -> i32 { body }`.
-    fn parse_body(body: &str) -> Expr {
+    fn parse_body(body: &str) -> ParseExpr {
         let mut program = parse(&format!("fn f(i32 x) -> i32 {{ {body} }}"));
         *program.fundefs.remove(0).body.ret
     }
@@ -318,14 +320,17 @@ fn f(i32 x) -> i32 {
     fn negative_literals_are_constants(body_and_expected: (&str, Const)) {
         let (body, expected) = body_and_expected;
         let ret = parse_body(body);
-        assert!(matches!(&ret.kind, ExprKind::Const(c) if *c == expected), "{ret:?}");
+        assert!(
+            matches!(&ret.kind, ParseExprKind::Const(c) if *c == expected),
+            "{ret:?}"
+        );
         assert_eq!(ret.span.range().len(), body.len());
     }
 
     /// A call to `name` and its arguments.
-    fn call_args<'a>(e: &'a Expr, name: &str) -> &'a [Expr] {
+    fn call_args<'a>(e: &'a ParseExpr, name: &str) -> &'a [ParseExpr] {
         match &e.kind {
-            ExprKind::Call { name: n, args } if n.as_str() == name => args,
+            ParseExprKind::Call(ParseCall { name: n, args }) if n.as_str() == name => args,
             other => panic!("expected a call to {name}, got {other:?}"),
         }
     }
@@ -335,8 +340,8 @@ fn f(i32 x) -> i32 {
         let (body, rhs) = body_and_rhs;
         let ret = parse_body(body);
         let args = call_args(&ret, "sub");
-        assert!(matches!(args[0].kind, ExprKind::Var(x) if x.as_str() == "x"));
-        assert!(matches!(args[1].kind, ExprKind::Const(Const::I32(v)) if v == rhs));
+        assert!(matches!(args[0].kind, ParseExprKind::Var(x) if x.as_str() == "x"));
+        assert!(matches!(args[1].kind, ParseExprKind::Const(Const::I32(v)) if v == rhs));
     }
 
     #[parameterized(body = { "-x", "-(1i32)" })]
@@ -362,8 +367,8 @@ fn f(i32 x) -> i32 {
         let (body, rhs) = body_and_rhs;
         let ret = parse_body(body);
         let args = call_args(&ret, "sub");
-        assert!(matches!(args[0].kind, ExprKind::Var(x) if x.as_str() == "x"));
-        assert!(matches!(&args[1].kind, ExprKind::Const(c) if *c == rhs));
+        assert!(matches!(args[0].kind, ParseExprKind::Var(x) if x.as_str() == "x"));
+        assert!(matches!(&args[1].kind, ParseExprKind::Const(c) if *c == rhs));
     }
 
     #[parameterized(body = { "2147483648i32", "-2147483649i32", "9223372036854775808i64" })]

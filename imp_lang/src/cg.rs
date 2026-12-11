@@ -20,9 +20,9 @@ pub use names::{CNames, TupleField, TupleStruct, c_names};
 #[cfg(test)]
 mod test_util {
     use crate::{
+        ast::{Program, Typed},
         common::index_vec::FamilyId,
         driver::Ctx,
-        ir::{Program, Typed},
         scp, tc, tp,
     };
 

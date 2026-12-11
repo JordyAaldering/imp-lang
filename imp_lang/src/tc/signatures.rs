@@ -3,11 +3,11 @@
 //! borrows the caller, which may be the callee itself.
 
 use crate::{
+    ast::{Inv, Program},
     common::{
         index_vec::{FamilyId, FundefId, IndexVec, VarId},
         ty::{Type, ValueType},
     },
-    ir::{Inv, Program},
 };
 
 /// A UDF's parameter and return types, in the callee's `VarId` space.

@@ -35,14 +35,16 @@
 //! ## Limitations
 //!
 //! - Unused variables stay in `vars`.
+//!
+//! TODO: rename to dead_let_elimination
 
 use std::mem;
 
 use crate::{
+    ast::{Block, Let, Node, Program, Stmt, Typed, Visit, VisitMut, each_fundef_mut},
     common::index_vec::{VarId, VarMap},
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Block, Program, Stmt, Typed, Visit, VisitMut, each_fundef_mut, walk_stmt, walk_stmt_mut},
 };
 
 pub fn dead_code_removal(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
@@ -71,15 +73,15 @@ impl Visit<Typed> for HasPrint {
     /// Records `seen` for a `Let`'s rhs, then passes it on to the enclosing `Let`.
     fn visit_stmt(&mut self, s: &Stmt<Typed>) {
         match s {
-            Stmt::Let { lhs, .. } => {
+            Stmt::Let(Let { lhs, .. }) => {
                 let outer = mem::replace(&mut self.seen, false);
-                walk_stmt(self, s);
+                s.walk(self);
                 self.lets[*lhs] = self.seen;
                 self.seen |= outer;
             }
-            Stmt::DebugPrint { .. } => {
+            Stmt::DebugPrint(_) => {
                 self.seen = true;
-                walk_stmt(self, s);
+                s.walk(self);
             }
         }
     }
@@ -99,11 +101,11 @@ impl VisitMut<Typed> for DeadCode {
         let mut kept = Vec::with_capacity(b.stmts.len());
         for mut s in mem::take(&mut b.stmts).into_iter().rev() {
             let live = match &s {
-                Stmt::Let { lhs, .. } => self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs],
-                Stmt::DebugPrint { .. } => true,
+                Stmt::Let(Let { lhs, .. }) => self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs],
+                Stmt::DebugPrint(_) => true,
             };
             if live {
-                walk_stmt_mut(self, &mut s);
+                s.walk_mut(self);
                 kept.push(s);
             }
         }

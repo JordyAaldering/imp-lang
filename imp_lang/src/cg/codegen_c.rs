@@ -88,6 +88,10 @@
 //! - `Tuple`, `Proj` and tuple results are `todo!("tuples in C (Q47)")`.
 
 use crate::{
+    ast::{
+        Array, Block, Call, Callee, Cond, DebugPrint, Expr, Fold, Fundef, Let, Node, Prf, Program, Stmt, Tensor, Typed,
+        Visit,
+    },
     cg::{
         AxisRef, CNames, Len, Measure, Test, c_names,
         codegen_h::{array_type, c_var, prototype},
@@ -95,12 +99,10 @@ use crate::{
     },
     common::{
         index_vec::{FamilyId, FundefId, Idx, VarId},
-        prf::Prf,
         ty::{AxisPattern, BaseType, Extent, Type},
     },
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Block, Callee, Expr, Fold, Fundef, Program, Stmt, Tensor, Typed, Visit, walk_expr, walk_fold},
     tc::rules::fold_cells,
 };
 
@@ -215,14 +217,14 @@ struct Reached(Vec<bool>);
 impl Visit<Typed> for Reached {
     /// Marks the family of a `Call` through a dispatch wrapper.
     fn visit_expr(&mut self, e: &Expr<Typed>) {
-        if let Expr::Call {
+        if let Expr::Call(Call {
             callee: Callee::Wrapper(fam),
             ..
-        } = e
+        }) = e
         {
             self.0[fam.index()] = true;
         }
-        walk_expr(self, e)
+        e.walk(self)
     }
 
     /// Marks the family of a fold function called through a dispatch wrapper.
@@ -230,7 +232,7 @@ impl Visit<Typed> for Reached {
         if let Callee::Wrapper(fam) = f.fun.callee {
             self.0[fam.index()] = true;
         }
-        walk_fold(self, f)
+        f.walk(self)
     }
 }
 
@@ -399,8 +401,8 @@ impl<'a> FunGen<'a> {
     fn stmts(&mut self, b: &Block<Typed>) {
         for s in &b.stmts {
             match s {
-                Stmt::Let { lhs, rhs, span: _ } => self.let_(*lhs, rhs),
-                Stmt::DebugPrint { var, span: _ } => {
+                Stmt::Let(Let { lhs, rhs, span: _ }) => self.let_(*lhs, rhs),
+                Stmt::DebugPrint(DebugPrint { var, span: _ }) => {
                     let v = self.var(*var);
                     self.line(format!("printf(\"Hello, {v}\\n\");"));
                 }
@@ -415,16 +417,16 @@ impl<'a> FunGen<'a> {
         match rhs {
             Expr::Const(c) => self.line(format!("{} {x} = {c};", ty.c_str())),
             Expr::Prf(prf) => self.prf(&x, ty, prf),
-            Expr::Call { callee, args } => {
+            Expr::Call(Call { callee, args }) => {
                 let args: Vec<(String, &Type<VarId>)> = args.iter().map(|&a| (self.var(a), self.ty(a))).collect();
                 let call = self.call(*callee, &args, ty);
                 self.line(format!("{} {x} = {call};", ty.c_str()));
             }
-            Expr::Array(elems) => self.array(&x, ty, elems),
+            Expr::Array(Array { elems }) => self.array(&x, ty, elems),
             Expr::Tensor(t) => self.tensor(&x, ty, t),
             Expr::Fold(f) => self.fold(&x, ty, f),
-            Expr::Cond { cond, then, els } => self.cond(&x, ty, *cond, then, els),
-            Expr::Tuple(_) | Expr::Proj { .. } => todo!("tuples in C (Q47)"),
+            Expr::Cond(Cond { cond, then, els }) => self.cond(&x, ty, *cond, then, els),
+            Expr::Tuple(_) | Expr::Proj(_) => todo!("tuples in C (Q47)"),
         }
     }
 
@@ -1402,11 +1404,16 @@ fn h(i32 z, i32[d:t] a) -> i32 { fold(z, add, a) }
     /// `bad`'s split is not proven; `colsum`'s is, but is checked too (Q13).
     #[test]
     fn fold_split_is_checked_before_the_loop() {
-        let c = c(&format!("{FOLDS}fn bad(i32[5] z, i32[m,n] arr) -> i32[5] {{ fold(z, add, arr) }}\n"));
+        let c = c(&format!(
+            "{FOLDS}fn bad(i32[5] z, i32[m,n] arr) -> i32[5] {{ fold(z, add, arr) }}\n"
+        ));
         let checks = c.matches("has no cells of the neutral element's shape").count();
         assert_eq!(checks, 5, "{c}");
         assert!(c.contains("fprintf(stderr, \"fold in bad: array of shape \");"), "{c}");
-        assert!(c.contains("fprintf(stderr, \"fold in colsum: array of shape \");"), "{c}");
+        assert!(
+            c.contains("fprintf(stderr, \"fold in colsum: array of shape \");"),
+            "{c}"
+        );
         // A scalar neutral needs no check.
         assert!(!c.contains("fold in total"), "{c}");
     }

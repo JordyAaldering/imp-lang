@@ -1,9 +1,7 @@
-//! Leaf types shared by the AST and the IR: interned names, source spans, index types, types,
-//! primitive functions, and constants.
+//! Leaf types shared by both forms of the AST that are not nodes: interned names, source spans,
+//! index types, and types.
 
-pub mod constval;
 pub mod index_vec;
-pub mod prf;
 pub mod span;
 pub mod symbol;
 pub mod ty;

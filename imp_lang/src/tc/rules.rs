@@ -52,16 +52,14 @@ use indexmap::IndexMap;
 
 use super::signatures::{Signature, Signatures};
 use crate::{
+    ast::{Array, Callee, Cond, Const, Expr, Inv, Prf, Proj, Tensor, Tuple},
     common::{
-        constval::Const,
         index_vec::{FamilyId, FundefId, VarId, VarMap},
-        prf::Prf,
         span::Span,
         symbol::Symbol,
         ty::{AxisPattern, BaseType, Extent, Never, Rank, Type, TypePattern, ValueType},
     },
     diag::Diagnostic,
-    ir::{Callee, Expr, Inv, Tensor},
 };
 
 /// Why an expression could not be typed.
@@ -120,7 +118,7 @@ impl Def {
     pub fn of<I: Inv>(e: &Expr<I>) -> Def {
         match e {
             Expr::Const(Const::Usize(k)) => Def::Usize(*k),
-            Expr::Array(elems) => Def::Array(elems.clone()),
+            Expr::Array(Array { elems }) => Def::Array(elems.clone()),
             _ => Def::Other,
         }
     }
@@ -156,7 +154,7 @@ pub fn type_of<'a, I: Inv>(
 ) -> Result<ValueType, TypeError> {
     let arr = |v: VarId| array(ty(v));
     let ty = match e {
-        Expr::Cond { cond, then, els } => {
+        Expr::Cond(Cond { cond, then, els }) => {
             let c = arr(*cond)?;
             if !(c.base == BaseType::Bool && c.is_definitely_scalar()) {
                 return Err(invalid("a condition must be a `bool` scalar"));
@@ -166,12 +164,12 @@ pub fn type_of<'a, I: Inv>(
             return join(then, els)
                 .ok_or_else(|| invalid("the branches of a conditional differ in base type or tuple arity"));
         }
-        Expr::Call { .. } | Expr::Fold(_) => panic!("type_of: a Call or Fold is typed by type_of_call"),
+        Expr::Call(_) | Expr::Fold(_) => panic!("type_of: a Call or Fold is typed by type_of_call"),
         Expr::Prf(prf) => prf_type(prf, arr)?,
         Expr::Tensor(t) => tensor_type(t, &ty, defs)?,
-        Expr::Array(elems) => array_type(elems, arr)?,
+        Expr::Array(Array { elems }) => array_type(elems, arr)?,
         Expr::Const(c) => Type::scalar(const_base(c)),
-        Expr::Tuple(elems) => {
+        Expr::Tuple(Tuple { elems }) => {
             let types = elems
                 .iter()
                 .map(|v| match ty(*v) {
@@ -182,7 +180,7 @@ pub fn type_of<'a, I: Inv>(
                 .collect::<Result<_, _>>()?;
             return Ok(ValueType::Tuple(types));
         }
-        Expr::Proj { tuple, index } => match ty(*tuple) {
+        Expr::Proj(Proj { tuple, index }) => match ty(*tuple) {
             Err(()) => return Err(TypeError::FromErrorOperand),
             Ok(ValueType::Array(_)) => return Err(invalid("only a tuple can be projected")),
             Ok(ValueType::Tuple(types)) => match types.get(*index) {
@@ -1065,9 +1063,9 @@ fn substitute_type(ty: &Type<VarId>, m: &Match) -> Type<VarId> {
 mod tests {
     use super::*;
     use crate::{
+        ast::{Block, Call, Fundef, Program, Untyped},
         common::index_vec::Idx,
         driver::Ctx,
-        ir::{Block, Fundef, Program, Untyped},
         lower, scp,
         tc::signatures::signatures,
         tp,
@@ -1151,14 +1149,45 @@ mod tests {
             arr(I32, &[None]),
             arr(F64, &[]),
         ];
-        assert_eq!(type_in(Expr::Array(vec![]), &env).unwrap(), "usize[0]");
-        assert_eq!(type_in(Expr::Array(vec![var(0), var(1)]), &env).unwrap(), "i32[2]");
-        assert_eq!(type_in(Expr::Array(vec![var(2), var(3)]), &env).unwrap(), "i32[2,_]");
+        assert_eq!(type_in(Expr::Array(Array { elems: vec![] }), &env).unwrap(), "usize[0]");
         assert_eq!(
-            message(type_in(Expr::Array(vec![var(0), var(4)]), &env)),
+            type_in(
+                Expr::Array(Array {
+                    elems: vec![var(0), var(1)]
+                }),
+                &env
+            )
+            .unwrap(),
+            "i32[2]"
+        );
+        assert_eq!(
+            type_in(
+                Expr::Array(Array {
+                    elems: vec![var(2), var(3)]
+                }),
+                &env
+            )
+            .unwrap(),
+            "i32[2,_]"
+        );
+        assert_eq!(
+            message(type_in(
+                Expr::Array(Array {
+                    elems: vec![var(0), var(4)]
+                }),
+                &env
+            )),
             "array element 1 differs from element 0 in base type or rank"
         );
-        assert!(type_in(Expr::Array(vec![var(0), var(2)]), &env).is_err());
+        assert!(
+            type_in(
+                Expr::Array(Array {
+                    elems: vec![var(0), var(2)]
+                }),
+                &env
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1193,7 +1222,7 @@ mod tests {
     }
 
     fn cond(c: usize, then: usize, els: usize) -> Expr<Untyped> {
-        Expr::Cond {
+        Expr::Cond(Cond {
             cond: var(c),
             then: Block {
                 stmts: vec![],
@@ -1203,7 +1232,7 @@ mod tests {
                 stmts: vec![],
                 ret: var(els),
             },
-        }
+        })
     }
 
     #[test]
@@ -1267,7 +1296,9 @@ mod tests {
     fn type_of_tensor_reads_an_array_upper_bound() {
         // `ub = [n, 3, m]`, with `n` (v5) a pattern variable, v6 the constant 3 and `m` (v7) a
         // local; the body is `i32[4]` (v2).
-        let elems = Expr::<Untyped>::Array(vec![var(5), var(6), var(7)]);
+        let elems = Expr::<Untyped>::Array(Array {
+            elems: vec![var(5), var(6), var(7)],
+        });
         let three = Expr::<Untyped>::Const(Const::Usize(3));
         let m = Expr::<Untyped>::Const(Const::I32(3));
         let mut map = VarMap::default();
@@ -1295,16 +1326,29 @@ mod tests {
     fn type_of_tuple_and_proj() {
         let pair = Some(ValueType::Tuple(vec![ty(I32, &[]), ty(F64, &[Some(3)])]));
         let env = [arr(I32, &[]), arr(F64, &[Some(3)]), pair];
-        let proj = |tuple, index| Expr::Proj {
-            tuple: var(tuple),
-            index,
+        let proj = |tuple, index| {
+            Expr::Proj(Proj {
+                tuple: var(tuple),
+                index,
+            })
         };
         assert_eq!(
-            type_in(Expr::Tuple(vec![var(0), var(1)]), &env).unwrap(),
+            type_in(
+                Expr::Tuple(Tuple {
+                    elems: vec![var(0), var(1)]
+                }),
+                &env
+            )
+            .unwrap(),
             "(i32, f64[3])"
         );
         assert_eq!(
-            message(type_in(Expr::Tuple(vec![var(0), var(2)]), &env)),
+            message(type_in(
+                Expr::Tuple(Tuple {
+                    elems: vec![var(0), var(2)]
+                }),
+                &env
+            )),
             "a tuple element cannot be a tuple"
         );
         assert_eq!(type_in(proj(2, 1), &env).unwrap(), "f64[3]");
@@ -1324,13 +1368,23 @@ mod tests {
         let env = [None, arr(Bool, &[])];
         let failed = |e| type_in(e, &env).unwrap_err();
         assert_eq!(failed(Expr::Prf(Prf::NegS(var(0)))), TypeError::FromErrorOperand);
-        assert_eq!(failed(Expr::Array(vec![var(1), var(0)])), TypeError::FromErrorOperand);
-        assert_eq!(failed(Expr::Tuple(vec![var(1), var(0)])), TypeError::FromErrorOperand);
         assert_eq!(
-            failed(Expr::Proj {
+            failed(Expr::Array(Array {
+                elems: vec![var(1), var(0)]
+            })),
+            TypeError::FromErrorOperand
+        );
+        assert_eq!(
+            failed(Expr::Tuple(Tuple {
+                elems: vec![var(1), var(0)]
+            })),
+            TypeError::FromErrorOperand
+        );
+        assert_eq!(
+            failed(Expr::Proj(Proj {
                 tuple: var(0),
                 index: 0
-            }),
+            })),
             TypeError::FromErrorOperand
         );
         assert_eq!(failed(cond(1, 0, 1)), TypeError::FromErrorOperand);
@@ -1339,13 +1393,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "typed by type_of_call")]
     fn type_of_a_call_panics() {
-        let call = Expr::<Untyped>::Call {
-            callee: crate::ir::CallTarget {
+        let call = Expr::<Untyped>::Call(Call {
+            callee: crate::ast::CallTarget {
                 name: crate::common::symbol::Symbol::intern("f"),
                 resolved: None,
             },
             args: vec![],
-        };
+        });
         let _ = type_in(call, &[]);
     }
 

@@ -27,10 +27,10 @@
 //! - Does not reject ambiguous UDFs (see doc/overloading.md). `SO` panics on some of them.
 
 use crate::{
+    ast::{Inv, Program},
     common::ty::{BaseType, ValueType},
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Inv, Program},
 };
 
 pub fn validate_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {

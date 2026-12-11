@@ -41,10 +41,10 @@
 //! - None.
 
 use crate::{
+    ast::{Annotation, CallTarget, Callee, Program, Rebuild, TypeState, Typed, Untyped},
     common::{index_vec::VarId, ty::ValueType},
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Annotation, CallTarget, Callee, Program, Rebuild, TypeState, Typed, Untyped},
 };
 
 pub fn resolve_dispatch(p: Program<Untyped>, _: &Ctx) -> Result<Program<Typed>, Vec<Diagnostic>> {

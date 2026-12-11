@@ -28,6 +28,9 @@ pub struct Type<N> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BaseType {
     Bool,
+    // TODO: think about renaming usize to idx
+    // that more closely matches the intended use:
+    // use explitly sized types for data, and idx just for indexing
     Usize,
     U32,
     U64,

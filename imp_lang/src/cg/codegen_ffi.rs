@@ -59,6 +59,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
+    ast::{Program, Typed},
     cg::{AxisRef, CNames, Len, Measure, Test, TupleStruct, c_names, dispatch_plan},
     common::{
         index_vec::{FamilyId, Idx, VarId},
@@ -67,7 +68,6 @@ use crate::{
     },
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Program, Typed},
 };
 
 pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {

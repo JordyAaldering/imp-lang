@@ -10,6 +10,8 @@ fn sub(usize a, usize b) -> usize {
     @subSxS(a, b)
 }
 
+// TODO: generates a rust function `mod`, which is a keyword
+// For keywords, we need to generate e.g. r#mod (or mod_, need to think which is nicer/more convenient)
 // fn mod(usize a, usize b) -> usize {
 //     @modSxS(a, b)
 // }
@@ -34,18 +36,12 @@ fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
     @selVxA(idx, arr)
 }
 
-fn sel(usize[n] idx, f64[n:shp] arr) -> f64 {
-    @selVxA(idx, arr)
+fn sel(usize idx, usize[n] arr) -> usize {
+    @selVxA([idx], arr)
 }
 
-/// Clamps `i + o - r` to `[0, n)`, without going below zero in `usize`.
-fn clamp_shift(usize i, usize o, usize r, usize n) -> usize {
-    let j = i + o;
-    if @ltSxS(j, r) {
-        0
-    } else {
-        if @ltSxS(j - r, n) { j - r } else { n - 1 }
-    }
+fn sel(usize[n] idx, f64[n:shp] arr) -> f64 {
+    @selVxA(idx, arr)
 }
 
 fn sum(f64[d:shp] arr) -> f64 {
@@ -56,13 +52,18 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
     arr / sum(arr)
 }
 
-/// Weighted 2D stencil; neighbours outside the image are clamped to the border.
+/// Weighted 2D stencil
+///
+/// TODO: currently, uses a modulo. When we have partitions, should leave
+/// the outer `r` trim untouched.
+///
+/// TODO: not yet possible to write [x,y] < shp; future feature
 fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
     { sum({
             w[ov] * arr[[
-                @modSxS(iv[[0]] + ov[[0]] - r, shp[[0]]),
-                @modSxS(iv[[1]] + ov[[1]] - r, shp[[1]])
+                @modSxS(iv[0] + ov[0] - r, shp[0]),
+                @modSxS(iv[1] + ov[1] - r, shp[1])
             ]]
         | ov < [n,n] })
     | iv < shp }

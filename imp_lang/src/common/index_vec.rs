@@ -35,12 +35,12 @@ macro_rules! newtype_index {
 }
 
 newtype_index! {
-    /// A function definition in `ir::Program::fundefs`.
+    /// A function definition in `ast::Program::fundefs`.
     pub struct FundefId;
 }
 
 newtype_index! {
-    /// An overload family: its index in `ir::Program::families`.
+    /// An overload family: its index in `ast::Program::families`.
     pub struct FamilyId;
 }
 

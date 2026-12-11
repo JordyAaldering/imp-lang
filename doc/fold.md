@@ -72,3 +72,5 @@ fn farthest(f64[2] p, f64[2] q, f64[n,2] ps) -> f64[2] {
 
 Since we don't actually have partial application, the underscores are replaced by the actual arguments during code generation (in the generated loop).
 Thus, at that point they are simply function applications.
+
+TODO: in the future, we might be better of implementing lambda functions generally, rather than this weird fix specifically for fold. This would allow us to write `fold(neutral, |x, y| frt(p, q, x, y), ps)` instead of the current `fold(neutral, frt(p, q, _, _), ps)`.

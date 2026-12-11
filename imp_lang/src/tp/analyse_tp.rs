@@ -4,7 +4,7 @@
 //! parameter types, generates an assignment in the fundef's shape prelude that computes its
 //! value from the parameters.
 //!
-//! **Runs:** after `CTP`, before `LOWER`. **Input:** `ast::Program`.
+//! **Runs:** after `CTP`, before `LOWER`. **Input:** `ast::ParseProgram`.
 //! **Requires:** no pattern variable is named like a parameter (`CTP`, Q79), because the
 //! prelude refers to parameters by name.
 //! **Establishes:** every pattern variable of the parameters is assigned, by name, in
@@ -45,10 +45,8 @@
 use std::collections::HashSet;
 
 use crate::{
-    ast::{Assign, Expr, ExprKind, Fundef, Param, Program},
+    ast::{Const, ParseArray, ParseExpr, ParseExprKind, ParseFundef, ParseLet, ParseParam, ParseProgram, Prf},
     common::{
-        constval::Const,
-        prf::Prf,
         symbol::Symbol,
         ty::{AxisPattern, Extent, Rank},
     },
@@ -57,7 +55,7 @@ use crate::{
     phase::phase_log,
 };
 
-pub fn analyse_tp(program: &mut Program, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
+pub fn analyse_tp(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
     for fundef in &mut program.fundefs {
         analyse_fundef(fundef);
     }
@@ -65,7 +63,7 @@ pub fn analyse_tp(program: &mut Program, _ctx: &Ctx) -> Result<(), Vec<Diagnosti
 }
 
 /// Replaces `fundef.shape_prelude` with one assignment per pattern variable of the parameters.
-fn analyse_fundef(fundef: &mut Fundef) {
+fn analyse_fundef(fundef: &mut ParseFundef) {
     phase_log!("analysing type patterns of {}", fundef.name);
 
     let mut defined = HashSet::new();
@@ -73,7 +71,7 @@ fn analyse_fundef(fundef: &mut Fundef) {
     for param in &fundef.params {
         for (name, rhs) in definitions(param) {
             if defined.insert(name) {
-                fundef.shape_prelude.push(Assign {
+                fundef.shape_prelude.push(ParseLet {
                     lhs: name,
                     ty: None,
                     rhs,
@@ -85,26 +83,31 @@ fn analyse_fundef(fundef: &mut Fundef) {
 }
 
 /// The pattern variables of `param`'s type, each with the expression computing it from `param`.
-fn definitions(param: &Param) -> Vec<(Symbol, Expr)> {
+fn definitions(param: &ParseParam) -> Vec<(Symbol, ParseExpr)> {
     let span = param.span;
-    let e = |kind| Expr { kind, span };
-    let var = || Box::new(e(ExprKind::Var(param.name)));
-    let shape = || e(ExprKind::Prf(Prf::ShapeA(var())));
+    let e = |kind| ParseExpr { kind, span };
+    let var = || Box::new(e(ParseExprKind::Var(param.name)));
+    let shape = || e(ParseExprKind::Prf(Prf::ShapeA(var())));
 
     let mut defs = Vec::new();
     for (axis_index, axis) in param.ty.shape.0.iter().enumerate() {
         match axis {
             AxisPattern::Segment { rank, shp } => {
                 if let Rank::Var { name: Some(dim), .. } = rank {
-                    defs.push((*dim, e(ExprKind::Prf(Prf::DimA(var())))));
+                    defs.push((*dim, e(ParseExprKind::Prf(Prf::DimA(var())))));
                 }
                 if let Some(shp) = shp {
                     defs.push((*shp, shape()));
                 }
             }
             AxisPattern::Extent(Extent::Var(len)) => {
-                let idx = e(ExprKind::Array(vec![e(ExprKind::Const(Const::Usize(axis_index)))]));
-                defs.push((*len, e(ExprKind::Prf(Prf::SelVxA(Box::new(idx), Box::new(shape()))))));
+                let idx = e(ParseExprKind::Array(ParseArray {
+                    elems: vec![e(ParseExprKind::Const(Const::Usize(axis_index)))],
+                }));
+                defs.push((
+                    *len,
+                    e(ParseExprKind::Prf(Prf::SelVxA(Box::new(idx), Box::new(shape())))),
+                ));
             }
             AxisPattern::Extent(Extent::Const(_) | Extent::Any) => {}
         }

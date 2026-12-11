@@ -1,0 +1,198 @@
+//! `Visit`: a read-only traversal of an IR body, starting at a `Block` (Q20).
+//!
+//! Every node has a hook (`visit_proj`, ...) whose default calls the node's `Node::walk`
+//! (`node/*.rs`), so an override can work before or after the walk (`n.walk(self)`), or
+//! replace it. Walks destructure every node without `..` (Q10); the one exception is `Prf`,
+//! whose walk goes through `Prf::operands`, itself an exhaustive match. Every `VarId` field is
+//! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
+//! `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Tensor::lb`/`ub`,
+//! `Fold::neutral`, bound `FoldFun` args, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
+//! `Let::lhs` and `Tensor::iv`. Parameters are not in the `Block`.
+//!
+//! Order (a contract later phases rely on, Q85): a `Let`'s rhs before its `lhs`; a
+//! comprehension's `lb`, `ub`, then `iv`, then its body; a fold's `neutral`, then its bound
+//! `FoldFun` args, then `arr`; a block's statements in order, then its `ret`.
+
+use super::{
+    inv::Inv,
+    node::{Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt, Tensor, Tuple},
+};
+use crate::common::index_vec::VarId;
+
+/// One hook per node (Q9). Each default calls the node's `Node::walk`, fully qualified
+/// (Decision 10): a non-generic node such as `Proj` implements `Node<I>` for every `I`.
+pub trait Visit<I: Inv> {
+    fn visit_block(&mut self, n: &Block<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_stmt(&mut self, n: &Stmt<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_let(&mut self, n: &Let<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_debug_print(&mut self, n: &DebugPrint) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_expr(&mut self, n: &Expr<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_cond(&mut self, n: &Cond<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_call(&mut self, n: &Call<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_prf(&mut self, n: &Prf<VarId>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_tensor(&mut self, n: &Tensor<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_fold(&mut self, n: &Fold<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_array(&mut self, n: &Array) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_const(&mut self, n: &Const) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_tuple(&mut self, n: &Tuple) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_proj(&mut self, n: &Proj) {
+        Node::<I>::walk(n, self)
+    }
+
+    /// An operand.
+    fn visit_use(&mut self, _v: VarId) {}
+
+    /// A `Let` lhs or a comprehension's `iv`.
+    fn visit_def(&mut self, _v: VarId) {}
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::{
+        ast::show::tests::sample,
+        common::index_vec::{FundefId, Idx},
+    };
+
+    /// Records every visited `VarId` as `u<index>` (use) or `d<index>` (def), in order.
+    #[derive(Default)]
+    pub(crate) struct Recorder(pub(crate) Vec<String>);
+
+    impl<I: Inv> Visit<I> for Recorder {
+        fn visit_use(&mut self, v: VarId) {
+            self.0.push(format!("u{}", v.index()));
+        }
+
+        fn visit_def(&mut self, v: VarId) {
+            self.0.push(format!("d{}", v.index()));
+        }
+    }
+
+    pub(crate) fn record<I: Inv>(b: &Block<I>) -> String {
+        let mut r = Recorder::default();
+        r.visit_block(b);
+        r.0.join(" ")
+    }
+
+    #[test]
+    fn every_var_field_is_visited_once() {
+        let p = sample();
+        // f@0: v=0, prelude 1..=5 (n=4, ub=5), iv=6, x=7, x#2=8, w=9, s=10, t=11, a=12.
+        assert_eq!(
+            record(&p.fundefs[FundefId::new(0)].body),
+            "d1 u1 d2 u0 d3 u2 u3 d4 u4 d5 \
+             u5 d6 u6 u0 d7 u7 d8 u8 d9 \
+             u9 d10 u10 u9 u10 d11 u11 d12 u11"
+        );
+        // sum@1: x=0, _1=1, _2=2, lb=3, shape=4, iv=5, e=6, s=7, r=8, c=9, y=10.
+        assert_eq!(
+            record(&p.fundefs[FundefId::new(1)].body),
+            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u1 u7 d8 u1 u1 d9 u9 u8 u1 d10 u10"
+        );
+    }
+
+    #[test]
+    fn bound_fold_args_are_uses() {
+        let mut p = sample();
+        let body = &mut p.fundefs[FundefId::new(1)].body;
+        let Stmt::Let(Let {
+            rhs: Expr::Fold(fold), ..
+        }) = &mut body.stmts[5]
+        else {
+            panic!("sum@1's sixth statement is the fold");
+        };
+        fold.fun.args = vec![None, Some(VarId::new(2, FundefId::new(1)))];
+        let Stmt::Let(Let { rhs, .. }) = &body.stmts[5] else {
+            unreachable!()
+        };
+        let mut r = Recorder::default();
+        r.visit_expr(rhs);
+        assert_eq!(r.0.join(" "), "u1 u2 u7");
+    }
+
+    /// Records the name of every hook it is called through, then walks as the default does.
+    #[derive(Default)]
+    struct Hooks(Vec<&'static str>);
+
+    macro_rules! hooks {
+        ($($hook:ident: $node:ty),* $(,)?) => {
+            impl<I: Inv> Visit<I> for Hooks {
+                $(fn $hook(&mut self, n: &$node) {
+                    self.0.push(stringify!($hook));
+                    Node::<I>::walk(n, self)
+                })*
+            }
+
+            const ALL_HOOKS: &[&str] = &[$(stringify!($hook)),*];
+        };
+    }
+
+    hooks! {
+        visit_block: Block<I>, visit_stmt: Stmt<I>, visit_let: Let<I>,
+        visit_debug_print: DebugPrint, visit_expr: Expr<I>, visit_cond: Cond<I>,
+        visit_call: Call<I>, visit_prf: Prf<VarId>, visit_tensor: Tensor<I>, visit_fold: Fold<I>,
+        visit_array: Array, visit_const: Const, visit_tuple: Tuple, visit_proj: Proj,
+    }
+
+    /// Every node is reached through its own hook, from `visit_block` on.
+    #[test]
+    fn every_hook_is_reached() {
+        let p = sample();
+        let mut h = Hooks::default();
+        for (_, f) in p.fundefs.iter_enumerated() {
+            h.visit_block(&f.body);
+        }
+        for hook in ALL_HOOKS {
+            assert!(h.0.contains(hook), "{hook} is never called");
+        }
+    }
+
+    /// A `Let` goes through `visit_stmt`, then `visit_let`, then its rhs through `visit_expr`
+    /// and the rhs's own hook.
+    #[test]
+    fn hooks_nest_stmt_let_expr_node() {
+        let p = sample();
+        let mut h = Hooks::default();
+        h.visit_stmt(&p.fundefs[FundefId::new(0)].body.stmts[0]);
+        assert_eq!(h.0, ["visit_stmt", "visit_let", "visit_expr", "visit_const"]);
+    }
+}

@@ -46,11 +46,11 @@
 use std::collections::HashMap;
 
 use crate::{
+    ast::{Program, Typed},
     common::{
         index_vec::{FamilyId, FundefId, Idx, VarId},
         ty::{AxisPattern, Extent, Rank},
     },
-    ir::{Program, Typed},
 };
 
 /// A family's UDFs in `SO` order, each with its tests.

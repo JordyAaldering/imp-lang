@@ -14,7 +14,9 @@
 
 use super::{
     inv::Inv,
-    program::{Block, Expr, Fold, FoldFun, Fundef, Program, Stmt, Tensor},
+    node::{
+        Array, Block, Call, Cond, DebugPrint, Expr, Fold, FoldFun, Fundef, Let, Program, Proj, Stmt, Tensor, Tuple,
+    },
 };
 use crate::common::index_vec::{IndexVec, VarId};
 
@@ -107,33 +109,33 @@ pub fn rebuild_block<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, b: Bl
 
 pub fn rebuild_stmt<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, s: Stmt<F>) -> Stmt<T> {
     match s {
-        Stmt::Let { lhs, rhs, span } => Stmt::Let {
+        Stmt::Let(Let { lhs, rhs, span }) => Stmt::Let(Let {
             lhs,
             rhs: r.rebuild_expr(lhs, rhs),
             span,
-        },
-        Stmt::DebugPrint { var, span } => Stmt::DebugPrint { var, span },
+        }),
+        Stmt::DebugPrint(DebugPrint { var, span }) => Stmt::DebugPrint(DebugPrint { var, span }),
     }
 }
 
 pub fn rebuild_expr<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, site: VarId, e: Expr<F>) -> Expr<T> {
     match e {
-        Expr::Cond { cond, then, els } => Expr::Cond {
+        Expr::Cond(Cond { cond, then, els }) => Expr::Cond(Cond {
             cond,
             then: r.rebuild_block(then),
             els: r.rebuild_block(els),
-        },
-        Expr::Call { callee, args } => Expr::Call {
+        }),
+        Expr::Call(Call { callee, args }) => Expr::Call(Call {
             callee: r.rebuild_callee(site, callee),
             args,
-        },
+        }),
         Expr::Prf(prf) => Expr::Prf(prf),
         Expr::Tensor(t) => Expr::Tensor(r.rebuild_tensor(t)),
         Expr::Fold(f) => Expr::Fold(r.rebuild_fold(site, f)),
-        Expr::Array(elems) => Expr::Array(elems),
+        Expr::Array(Array { elems }) => Expr::Array(Array { elems }),
         Expr::Const(c) => Expr::Const(c),
-        Expr::Tuple(elems) => Expr::Tuple(elems),
-        Expr::Proj { tuple, index } => Expr::Proj { tuple, index },
+        Expr::Tuple(Tuple { elems }) => Expr::Tuple(Tuple { elems }),
+        Expr::Proj(Proj { tuple, index }) => Expr::Proj(Proj { tuple, index }),
     }
 }
 
@@ -168,13 +170,13 @@ pub fn rebuild_fold<F: Inv, T: Inv, R: Rebuild<F, T> + ?Sized>(r: &mut R, site: 
 mod tests {
     use super::*;
     use crate::{
+        ast::{
+            Annotation, CallTarget, Callee, TypeState, Typed, Untyped,
+            show::{show, tests::sample},
+        },
         common::{
             index_vec::{FamilyId, FundefId, Idx},
             ty::{BaseType, Type, ValueType},
-        },
-        ir::{
-            Annotation, CallTarget, Callee, TypeState, Typed, Untyped,
-            show::{show, tests::sample},
         },
     };
 

@@ -35,14 +35,10 @@
 //!   arrays, or calls.
 
 use crate::{
-    common::{
-        constval::Const,
-        index_vec::{VarId, VarMap},
-        prf::Prf,
-    },
+    ast::{Const, Expr, Let, Node, Prf, Program, Proj, Stmt, Tuple, Typed, VisitMut, each_fundef_mut},
+    common::index_vec::{VarId, VarMap},
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Expr, Program, Stmt, Typed, VisitMut, each_fundef_mut, walk_expr_mut},
 };
 
 pub fn constant_fold(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
@@ -65,11 +61,11 @@ impl VisitMut<Typed> for ConstantFold {
     /// of a recorded tuple is deleted, and its variable substituted by the element.
     fn rewrite_stmt(&mut self, mut s: Stmt<Typed>, out: &mut Vec<Stmt<Typed>>) {
         self.visit_stmt_mut(&mut s);
-        if let Stmt::Let { lhs, rhs, .. } = &s {
+        if let Stmt::Let(Let { lhs, rhs, .. }) = &s {
             match rhs {
                 Expr::Const(c) => self.known[*lhs] = Some(*c),
-                Expr::Tuple(xs) => self.tuples[*lhs] = Some(xs.clone()),
-                Expr::Proj { tuple, index } => {
+                Expr::Tuple(Tuple { elems: xs }) => self.tuples[*lhs] = Some(xs.clone()),
+                Expr::Proj(Proj { tuple, index }) => {
                     if let Some(xs) = &self.tuples[*tuple] {
                         self.subst[*lhs] = Some(xs[*index]);
                         return;
@@ -84,7 +80,7 @@ impl VisitMut<Typed> for ConstantFold {
     /// Replaces a `Prf` whose operands are known constants with its result. Operands are
     /// substituted first, so a projection of a constant folds too.
     fn visit_expr_mut(&mut self, e: &mut Expr<Typed>) {
-        walk_expr_mut(self, e);
+        e.walk_mut(self);
         if let Expr::Prf(p) = e
             && let Some(c) = fold_prf(p, &self.known)
         {
@@ -102,6 +98,9 @@ impl VisitMut<Typed> for ConstantFold {
 
 /// The result of `p` when its operands are `u32` constants and it is `add`, `sub`, `mul`, or
 /// `div` or `mod` by a non-zero value. Overflow wraps, as in C's `uint32_t`.
+///
+/// TODO: other types and primtives.
+/// TODO: Provide user with a human-readable error for, e.g., zero-division
 fn fold_prf(p: &Prf<VarId>, known: &VarMap<Option<Const>>) -> Option<Const> {
     let u32_of = |v: &VarId| match known[*v] {
         Some(Const::U32(x)) => Some(x),

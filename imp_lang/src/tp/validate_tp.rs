@@ -3,7 +3,7 @@
 //! Rejects signatures whose type patterns cannot be resolved, before `ATP` generates code for
 //! them.
 //!
-//! **Runs:** after `SCP`, before `ATP`. **Input:** `ast::Program`. Only signatures are
+//! **Runs:** after `SCP`, before `ATP`. **Input:** `ast::ParseProgram`. Only signatures are
 //! inspected. **Establishes:** each function has at most one unconstrained rank capture in its
 //! parameters, each parameter pattern leaves at most one item between its front and back
 //! parts (Q97), every rank variable in the return type is defined by a parameter, no pattern
@@ -58,7 +58,7 @@
 //! an unconstrained rank capture. Before each parameter, `has_unplaceable_middle` replays the
 //! front-then-back placement with the variables bound so far. Errors are diagnostics: a second
 //! capture at the parameter that holds it, a parameter whose middle cannot be placed, an
-//! unconstrained return rank at the return type (`Fundef::ret_span`), a pattern variable named
+//! unconstrained return rank at the return type (`ParseFundef::ret_span`), a pattern variable named
 //! like a parameter at the parameter whose type names it, a misused parameter name at the
 //! return type.
 //!
@@ -79,7 +79,7 @@
 use std::collections::HashSet;
 
 use crate::{
-    ast::{Fundef, Program, Type},
+    ast::{ParseFundef, ParseProgram, ParseType},
     common::{
         symbol::Symbol,
         ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
@@ -91,7 +91,7 @@ use crate::{
 
 /// Not all patterns that can be constructed from the grammar are resolvable. This phase
 /// rejects unresolved variable-rank patterns (`d:shp`) at compile time.
-pub fn validate_tp(program: &mut Program, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
+pub fn validate_tp(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let mut diags = Vec::new();
     for fundef in &program.fundefs {
         validate_fundef(fundef, &mut diags);
@@ -99,7 +99,7 @@ pub fn validate_tp(program: &mut Program, _ctx: &Ctx) -> Result<(), Vec<Diagnost
     if diags.is_empty() { Ok(()) } else { Err(diags) }
 }
 
-fn validate_fundef(fundef: &Fundef, diags: &mut Vec<Diagnostic>) {
+fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
     phase_log!("validating type patterns of {}", fundef.name);
 
     let param_names: HashSet<Symbol> = fundef.params.iter().map(|p| p.name).collect();
@@ -272,7 +272,7 @@ impl Misuse {
 /// parameter (exactly one extent axis, or exactly one segment of constant rank 1) as a
 /// segment's shape. A parameter as a segment's rank is never allowed. A wrong rank is reported
 /// instead of a wrong base type.
-fn misused_params(ty: &Type, fundef: &Fundef) -> Vec<(Symbol, Misuse)> {
+fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Symbol, Misuse)> {
     let param_ty = |name: Symbol| fundef.params.iter().find(|p| p.name == name).map(|p| &p.ty);
     let is_vector = |shape: &[AxisPattern<Symbol>]| {
         matches!(
@@ -319,7 +319,7 @@ fn misused_params(ty: &Type, fundef: &Fundef) -> Vec<(Symbol, Misuse)> {
 }
 
 /// The pattern variables a type names, in order, with repeats.
-fn pattern_vars(ty: &Type) -> impl Iterator<Item = Symbol> + '_ {
+fn pattern_vars(ty: &ParseType) -> impl Iterator<Item = Symbol> + '_ {
     ty.shape.0.iter().flat_map(|axis| match axis {
         AxisPattern::Extent(Extent::Var(len)) => vec![*len],
         AxisPattern::Extent(Extent::Const(_) | Extent::Any) => vec![],

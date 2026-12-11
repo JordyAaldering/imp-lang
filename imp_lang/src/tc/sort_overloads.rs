@@ -34,9 +34,9 @@
 use std::cmp::Ordering;
 
 use crate::{
+    ast::{Fundef, Inv, Param, Program},
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Fundef, Inv, Param, Program},
     phase::phase_log,
 };
 

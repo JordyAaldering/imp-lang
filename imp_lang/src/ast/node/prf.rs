@@ -1,9 +1,59 @@
-//! Primitive functions, generic over the operand: `Prf<Box<ast::Expr>>` in the AST,
-//! `Prf<VarId>` in the IR.
+//! `@addSxS(a, b)`: a primitive function, generic over the operand: `Prf<Box<ParseExpr>>` in
+//! the parse form, `Prf<VarId>` in the flat form.
+
+use super::{Block, Node};
+use crate::{
+    ast::{
+        Inv, Visit, VisitMut,
+        clone::CloneFresh,
+        show::{Printer, ShowInv},
+    },
+    common::index_vec::VarId,
+};
 
 /// Primitive function call
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prf<Op> {
+    //
+    // Type conversions
+    //
+
+    // /// @tobool
+    // ///
+    // /// Convert the operand to a boolean.
+    // ToBool(Op),
+    // /// @tousize
+    // ///
+    // /// Convert the operand to a usize.
+    // ToUsize(Op),
+    // /// @tou32
+    // ///
+    // /// Convert the operand to an u32.
+    // ToU32(Op),
+    // /// @tou64
+    // ///
+    // /// Convert the operand to an u64.
+    // ToU64(Op),
+    // /// @toi32
+    // ///
+    // /// Convert the operand to an i32.
+    // ToI32(Op),
+    // /// @toi64
+    // ///
+    // /// Convert the operand to an i64.
+    // ToI64(Op),
+    // /// @tof32
+    // ///
+    // /// Convert the operand to an f32.
+    // ToF32(Op),
+    // /// @tof64
+    // ///
+    // /// Convert the operand to an f64.
+    // ToF64(Op),
+
+    //
+    // Array operations
+    //
     /// @dimA
     ///
     /// Rank (dimension count) of an array.
@@ -27,6 +77,14 @@ pub enum Prf<Op> {
     /// The number of elements must remain the same ($prod(shape) == prod(shape(arr))$);
     /// this is assumed, not checked.
     ReshapeVxA(Op, Op),
+
+    // Arithmetic
+    /// @negS
+    ///
+    /// Unary negation
+    ///
+    /// `-S`
+    NegS(Op),
     /// @addSxS
     ///
     /// `S + S`
@@ -50,6 +108,11 @@ pub enum Prf<Op> {
     ///
     /// `S % S`
     ModSxS(Op, Op),
+
+    //
+    // Logical
+    //
+
     // /// TOOD: @andSxS
     // ///
     // /// `S && S`
@@ -58,6 +121,16 @@ pub enum Prf<Op> {
     // ///
     // /// `S || S`
     // OrSxS(Op, Op),
+
+    //
+    // Comparison
+    //
+    /// @notS
+    ///
+    /// Logical negation
+    ///
+    /// `!S`
+    NotS(Op),
     /// @ltSxS
     ///
     /// `S < S`
@@ -82,18 +155,6 @@ pub enum Prf<Op> {
     ///
     /// `S != S`
     NeSxS(Op, Op),
-    /// @negS
-    ///
-    /// Unary negation
-    ///
-    /// `-S`
-    NegS(Op),
-    /// @notS
-    ///
-    /// Logical negation
-    ///
-    /// `!S`
-    NotS(Op),
 }
 
 impl<Op> Prf<Op> {
@@ -200,6 +261,39 @@ impl<Op> Prf<Op> {
             | EqSxS(a, b)
             | NeSxS(a, b) => (a, Some(b)),
         }
+    }
+}
+
+impl<I: Inv> Node<I> for Prf<VarId> {
+    /// Uses each operand, in order.
+    fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
+        for a in self.operands() {
+            v.visit_use(*a);
+        }
+    }
+
+    /// Uses each operand, in order.
+    fn walk_mut<V: VisitMut<I> + ?Sized>(&mut self, v: &mut V) {
+        for a in self.operands_mut() {
+            v.visit_use_mut(a);
+        }
+    }
+
+    fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
+        self.clone().map(|v| c.use_(v))
+    }
+
+    /// `@addSxS(a, b)`: the primitive's name and its operands.
+    fn show(&self, p: &mut Printer<'_, I>)
+    where
+        I: ShowInv,
+    {
+        let args: Vec<VarId> = self.operands().copied().collect();
+        p.write(&format!("{}({})", self.nameof(), p.vars(&args)));
+    }
+
+    fn blocks(&self) -> Vec<&Block<I>> {
+        Vec::new()
     }
 }
 

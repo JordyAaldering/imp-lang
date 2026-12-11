@@ -4,7 +4,6 @@ mod cg;
 mod common;
 pub mod diag;
 pub mod driver;
-mod ir;
 mod lower;
 mod opt;
 mod phase;

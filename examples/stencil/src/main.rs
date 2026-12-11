@@ -1,7 +1,7 @@
-//! Reads the image from examples/assets/nether.png, blurs each colour channel with an IMP
-//! stencil, and writes the result to examples/assets/blurred.png.
+//! Stencils are not only useful for blurring, but also for, for example, edge detection.
+//! Show both examples here.
 
-include!(concat!(env!("OUT_DIR"), "/IMPblur.rs"));
+include!(concat!(env!("OUT_DIR"), "/stencil.rs"));
 
 use std::{fs::File, io::BufWriter, path::Path};
 

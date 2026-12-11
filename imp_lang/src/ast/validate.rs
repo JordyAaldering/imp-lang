@@ -33,17 +33,25 @@
 //! `visit_tensor` open a scope and close it after the walk, so an `iv` and a block's `Let`s go
 //! out of scope at the end of their region. The walk order (Q85: a `Let`'s rhs before its lhs)
 //! makes `x = f(x)` a use out of scope.
+//!
+//! The parse form has only one check, `impl Repr for ParseProgram`: every `ParseTuple` and every
+//! tuple return type has at least two elements (Q76). It panics with a plain message, not a
+//! named rule.
 
 use super::{
     inv::{CallTarget, Callee, Inv, Typed, Untyped},
-    program::{Block, Expr, Fundef, Program, Tensor},
-    show::{ShowInv, show},
-    visit::{Visit, walk_block, walk_expr, walk_tensor},
+    node::{
+        Block, Call, Expr, Fundef, Node, ParseArray, ParseBlock, ParseCall, ParseCond, ParseExpr, ParseExprKind,
+        ParseLet, ParseProgram, ParseProj, ParseStmt, ParseTensor, ParseTuple, Program, Tensor,
+    },
+    show::{ShowInv, show, show_parse},
+    visit::Visit,
 };
 use crate::{
     common::{
         index_vec::{FundefId, Idx, VarId, VarMap},
         symbol::Symbol,
+        ty::ValueType,
     },
     driver::Repr,
 };
@@ -193,7 +201,7 @@ impl<I: ValidateInv> Validator<'_, I> {
         }
         // Not `visit_block`: the pattern variables are checked before the body's scope closes.
         self.open();
-        walk_block(self, body);
+        body.walk(self);
         for (name, &v) in pattern_vars {
             self.check_var(v);
             if !self.in_scope[v] {
@@ -251,7 +259,7 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
     /// A block's `Let`s are in scope until its end.
     fn visit_block(&mut self, b: &Block<I>) {
         self.open();
-        walk_block(self, b);
+        b.walk(self);
         self.close();
     }
 
@@ -259,14 +267,14 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
     /// new scope too, which is harmless: it holds nothing yet when they are visited.
     fn visit_tensor(&mut self, t: &Tensor<I>) {
         self.open();
-        walk_tensor(self, t);
+        t.walk(self);
         self.close();
     }
 
     /// Checks a `Call`'s or `Fold`'s callee (`ValidateInv::check_callee`), then walks.
     fn visit_expr(&mut self, e: &Expr<I>) {
         let callee = match e {
-            Expr::Call { callee, args } => Some((callee, args.len())),
+            Expr::Call(Call { callee, args }) => Some((callee, args.len())),
             Expr::Fold(fold) => Some((&fold.fun.callee, fold.fun.args.len())),
             _ => None,
         };
@@ -275,7 +283,7 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
         {
             self.fail(rule, detail);
         }
-        walk_expr(self, e);
+        e.walk(self);
     }
 
     fn visit_use(&mut self, v: VarId) {
@@ -297,12 +305,82 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
     }
 }
 
+impl Repr for ParseProgram {
+    /// Every `Tuple` and every tuple `ValueType` has at least two elements (Q76).
+    fn validate(&self) {
+        for fundef in &self.fundefs {
+            if let ValueType::Tuple(types) = &fundef.ret {
+                assert!(
+                    types.len() >= 2,
+                    "{}: a tuple type has at least two elements",
+                    fundef.name
+                );
+            }
+            fundef.shape_prelude.iter().for_each(validate_let);
+            validate_block(&fundef.body);
+        }
+    }
+
+    fn show(&self) -> String {
+        show_parse(self)
+    }
+}
+
+fn validate_block(block: &ParseBlock) {
+    for stmt in &block.stmts {
+        match stmt {
+            ParseStmt::Let(l) => validate_let(l),
+            ParseStmt::DebugPrint(_) => {}
+        }
+    }
+    validate_expr(&block.ret);
+}
+
+fn validate_let(l: &ParseLet) {
+    validate_expr(&l.rhs);
+}
+
+fn validate_expr(expr: &ParseExpr) {
+    match &expr.kind {
+        ParseExprKind::Cond(ParseCond { cond, then, els }) => {
+            validate_expr(cond);
+            validate_block(then);
+            validate_block(els);
+        }
+        ParseExprKind::Call(ParseCall { args, .. }) | ParseExprKind::Array(ParseArray { elems: args }) => {
+            args.iter().for_each(validate_expr)
+        }
+        ParseExprKind::Tuple(ParseTuple { elems }) => {
+            assert!(elems.len() >= 2, "a tuple has at least two elements");
+            elems.iter().for_each(validate_expr);
+        }
+        ParseExprKind::Proj(ParseProj { tuple, .. }) => validate_expr(tuple),
+        ParseExprKind::Prf(prf) => prf.operands().for_each(|op| validate_expr(op)),
+        ParseExprKind::Tensor(tensor) => validate_tensor(tensor),
+        ParseExprKind::Fold(fold) => {
+            validate_expr(&fold.neutral);
+            fold.fun.args.iter().flatten().for_each(validate_expr);
+            validate_expr(&fold.arr);
+        }
+        ParseExprKind::Var(_) | ParseExprKind::Const(_) => {}
+    }
+}
+
+fn validate_tensor(tensor: &ParseTensor) {
+    if let Some(lb) = &tensor.lb {
+        validate_expr(lb);
+    }
+    validate_expr(&tensor.ub);
+    validate_block(&tensor.body);
+}
+
 #[cfg(test)]
 mod tests {
     use indexmap::IndexMap;
 
     use super::*;
     use crate::{
+        ast::{Array, Fold, FoldFun, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind, Vars, show::tests::sample},
         common::{
             index_vec::{FamilyId, IndexVec},
             span::Span,
@@ -310,7 +388,6 @@ mod tests {
             ty::{AxisPattern, BaseType, Extent, Type, ValueType},
         },
         driver::{Ctx, Driver, Stop},
-        ir::{Fold, FoldFun, Param, Stmt, TypeState, VarKind, Vars, show::tests::sample},
         phase::Phase,
     };
 
@@ -370,12 +447,14 @@ mod tests {
     fn defined_twice() {
         let mut p = sample();
         let f = f0(&mut p);
-        let rhs = Expr::Tuple(vec![var(9), var(9)]);
-        f.body.stmts.push(Stmt::Let {
+        let rhs = Expr::Tuple(Tuple {
+            elems: vec![var(9), var(9)],
+        });
+        f.body.stmts.push(Stmt::Let(Let {
             lhs: var(12),
             rhs,
             span: Span::default(),
-        });
+        }));
         validate(&p);
     }
 
@@ -409,13 +488,13 @@ mod tests {
     fn use_before_definition() {
         let mut p = sample();
         // `a = t.0` becomes `a = a.0`.
-        let Some(Stmt::Let { rhs, .. }) = f0(&mut p).body.stmts.last_mut() else {
+        let Some(Stmt::Let(Let { rhs, .. })) = f0(&mut p).body.stmts.last_mut() else {
             panic!("f@0 ends with `a = t.0`");
         };
-        *rhs = Expr::Proj {
+        *rhs = Expr::Proj(Proj {
             tuple: var(12),
             index: 0,
-        };
+        });
         validate(&p);
     }
 
@@ -464,19 +543,19 @@ mod tests {
     fn pattern_variable_defined_in_a_comprehension() {
         let mut p = sample();
         let f = f0(&mut p);
-        let lhs_is = |s: &Stmt<Untyped>, v: VarId| matches!(s, Stmt::Let { lhs, .. } if *lhs == v);
+        let lhs_is = |s: &Stmt<Untyped>, v: VarId| matches!(s, Stmt::Let(Let { lhs, .. }) if *lhs == v);
         let at = f.body.stmts.iter().position(|s| lhs_is(s, var(4))).expect("n = ..");
         let def_n = f.body.stmts.remove(at);
         for s in &mut f.body.stmts {
             match s {
-                Stmt::Let {
+                Stmt::Let(Let {
                     lhs,
-                    rhs: Expr::Array(elems),
+                    rhs: Expr::Array(Array { elems }),
                     ..
-                } if *lhs == var(5) => *elems = vec![var(1)],
-                Stmt::Let {
+                }) if *lhs == var(5) => *elems = vec![var(1)],
+                Stmt::Let(Let {
                     rhs: Expr::Tensor(t), ..
-                } => t.body.stmts.insert(0, def_n.clone()),
+                }) => t.body.stmts.insert(0, def_n.clone()),
                 _ => {}
             }
         }
@@ -518,14 +597,14 @@ mod tests {
         let x = vars.fresh_typed(None, VarKind::Param(0), Span::default(), i32_());
         let r = vars.fresh_typed(None, VarKind::Local, Span::default(), i32_());
         let body = Block {
-            stmts: vec![Stmt::Let {
+            stmts: vec![Stmt::Let(Let {
                 lhs: r,
-                rhs: Expr::Call {
+                rhs: Expr::Call(Call {
                     callee,
                     args: vec![x; nargs],
-                },
+                }),
                 span: Span::default(),
-            }],
+            })],
             ret: r,
         };
         let mut fundefs = IndexVec::new();
@@ -578,7 +657,7 @@ mod tests {
         let mut p = typed(Callee::Wrapper(FamilyId::new(0)), 1);
         let f = &mut p.fundefs[FundefId::new(0)];
         let x = f.params[0].var;
-        let Stmt::Let { rhs, .. } = &mut f.body.stmts[0] else {
+        let Stmt::Let(Let { rhs, .. }) = &mut f.body.stmts[0] else {
             panic!("g@0's statement is `r = ..`");
         };
         *rhs = Expr::Fold(Fold {
@@ -595,10 +674,10 @@ mod tests {
     /// The `Let` in `f@0` that calls `sum`, with its `CallTarget::resolved` set to `resolved`.
     fn resolve_sum_call(p: &mut Program<Untyped>, resolved: Callee) {
         for s in &mut f0(p).body.stmts {
-            if let Stmt::Let {
-                rhs: Expr::Call { callee, .. },
+            if let Stmt::Let(Let {
+                rhs: Expr::Call(Call { callee, .. }),
                 ..
-            } = s
+            }) = s
             {
                 callee.resolved = Some(resolved);
                 return;
@@ -633,9 +712,9 @@ mod tests {
         stmts
             .iter_mut()
             .find_map(|s| match s {
-                Stmt::Let {
+                Stmt::Let(Let {
                     rhs: Expr::Fold(fold), ..
-                } => Some(fold),
+                }) => Some(fold),
                 _ => None,
             })
             .expect("sum@1 has a fold")

@@ -28,6 +28,7 @@
 //! - Dispatch wrappers are declared only in the `.c` file, as before.
 
 use crate::{
+    ast::{Fundef, Program, Typed},
     cg::{CNames, c_names},
     common::{
         index_vec::{FundefId, VarId},
@@ -35,7 +36,6 @@ use crate::{
     },
     diag::Diagnostic,
     driver::Ctx,
-    ir::{Fundef, Program, Typed},
 };
 
 const HEADER: &str = r#"#pragma once

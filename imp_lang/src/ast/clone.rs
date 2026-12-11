@@ -12,10 +12,14 @@
 //! copied fresh, so it never goes in `outer`; in debug builds a key of `outer` that is also a
 //! def of the block panics. An outer variable not in `outer` is left alone. Body annotations
 //! are off-tree and not copied (Q32).
+//!
+//! Each node copies itself (`Node::clone_fresh`) through `CloneFresh`, which holds the renaming
+//! state, and `defs` finds nested blocks through `Node::blocks`, so neither names an `Expr`
+//! variant (Q18).
 
 use super::{
     inv::Inv,
-    program::{Block, Expr, Fold, FoldFun, Stmt, Tensor},
+    node::{Block, DebugPrint, Expr, Let, Node, Stmt},
     vars::{VarInfo, Vars},
 };
 use crate::common::index_vec::{VarId, VarMap};
@@ -32,44 +36,15 @@ fn defs_in_block<'a, I: Inv>(b: &'a Block<I>, map: &mut VarMap<Option<&'a Expr<I
     let Block { stmts, ret: _ } = b;
     for s in stmts {
         match s {
-            Stmt::Let { lhs, rhs, span: _ } => {
-                defs_in_expr(rhs, map);
+            Stmt::Let(Let { lhs, rhs, span: _ }) => {
+                for nested in rhs.blocks() {
+                    defs_in_block(nested, map);
+                }
                 map[*lhs] = Some(rhs);
             }
-            Stmt::DebugPrint { var: _, span: _ } => {}
+            Stmt::DebugPrint(DebugPrint { var: _, span: _ }) => {}
         }
     }
-}
-
-fn defs_in_expr<'a, I: Inv>(e: &'a Expr<I>, map: &mut VarMap<Option<&'a Expr<I>>>) {
-    match e {
-        Expr::Cond { cond: _, then, els } => {
-            defs_in_block(then, map);
-            defs_in_block(els, map);
-        }
-        Expr::Tensor(t) => defs_in_tensor(t, map),
-        Expr::Call { callee: _, args: _ }
-        | Expr::Fold(Fold {
-            neutral: _,
-            fun: _,
-            arr: _,
-        })
-        | Expr::Prf(_)
-        | Expr::Array(_)
-        | Expr::Const(_)
-        | Expr::Tuple(_)
-        | Expr::Proj { tuple: _, index: _ } => {}
-    }
-}
-
-fn defs_in_tensor<'a, I: Inv>(t: &'a Tensor<I>, map: &mut VarMap<Option<&'a Expr<I>>>) {
-    let Tensor {
-        iv: _,
-        lb: _,
-        ub: _,
-        body,
-    } = t;
-    defs_in_block(body, map);
 }
 
 /// A copy of `src` (from the fundef owning `src_vars`) with fresh variables in `dst`, and the
@@ -90,7 +65,7 @@ pub fn clone_block_fresh<I: Inv>(
         map: outer,
         fresh: Vec::new(),
     };
-    let block = c.block(src);
+    let block = src.clone_fresh(&mut c);
     // Types are renamed once every def has its copy, so their order does not matter.
     let CloneFresh { dst, map, fresh, .. } = c;
     for v in fresh {
@@ -99,7 +74,8 @@ pub fn clone_block_fresh<I: Inv>(
     (block, map)
 }
 
-struct CloneFresh<'a, I: Inv> {
+/// The renaming state of `clone_block_fresh`, used by each node's `Node::clone_fresh`.
+pub(crate) struct CloneFresh<'a, I: Inv> {
     src_vars: &'a Vars<I>,
     dst: &'a mut Vars<I>,
     map: VarMap<Option<VarId>>,
@@ -109,7 +85,7 @@ struct CloneFresh<'a, I: Inv> {
 
 impl<I: Inv> CloneFresh<'_, I> {
     /// A fresh copy of the def `v`.
-    fn def(&mut self, v: VarId) -> VarId {
+    pub(crate) fn def(&mut self, v: VarId) -> VarId {
         debug_assert!(
             self.map[v].is_none(),
             "{v:?} is a def of the copied block, so it must not be in `outer`"
@@ -126,84 +102,14 @@ impl<I: Inv> CloneFresh<'_, I> {
         copy
     }
 
-    fn use_(&self, v: VarId) -> VarId {
+    /// The copy of the use `v`: its def's copy, its value in `outer`, or `v` itself.
+    pub(crate) fn use_(&self, v: VarId) -> VarId {
         self.map[v].unwrap_or(v)
     }
 
-    fn uses(&self, vs: &[VarId]) -> Vec<VarId> {
+    /// `use_` of each of `vs`, in order.
+    pub(crate) fn uses(&self, vs: &[VarId]) -> Vec<VarId> {
         vs.iter().map(|v| self.use_(*v)).collect()
-    }
-
-    fn block(&mut self, b: &Block<I>) -> Block<I> {
-        let Block { stmts, ret } = b;
-        let stmts = stmts.iter().map(|s| self.stmt(s)).collect();
-        Block {
-            stmts,
-            ret: self.use_(*ret),
-        }
-    }
-
-    fn stmt(&mut self, s: &Stmt<I>) -> Stmt<I> {
-        match s {
-            Stmt::Let { lhs, rhs, span } => {
-                let rhs = self.expr(rhs);
-                Stmt::Let {
-                    lhs: self.def(*lhs),
-                    rhs,
-                    span: *span,
-                }
-            }
-            Stmt::DebugPrint { var, span } => Stmt::DebugPrint {
-                var: self.use_(*var),
-                span: *span,
-            },
-        }
-    }
-
-    fn expr(&mut self, e: &Expr<I>) -> Expr<I> {
-        match e {
-            Expr::Cond { cond, then, els } => Expr::Cond {
-                cond: self.use_(*cond),
-                then: self.block(then),
-                els: self.block(els),
-            },
-            Expr::Call { callee, args } => Expr::Call {
-                callee: callee.clone(),
-                args: self.uses(args),
-            },
-            Expr::Prf(prf) => Expr::Prf(prf.clone().map(|v| self.use_(v))),
-            Expr::Tensor(t) => Expr::Tensor(self.tensor(t)),
-            Expr::Fold(Fold {
-                neutral,
-                fun: FoldFun { callee, args },
-                arr,
-            }) => Expr::Fold(Fold {
-                neutral: self.use_(*neutral),
-                fun: FoldFun {
-                    callee: callee.clone(),
-                    args: args.iter().map(|a| a.map(|v| self.use_(v))).collect(),
-                },
-                arr: self.use_(*arr),
-            }),
-            Expr::Array(elems) => Expr::Array(self.uses(elems)),
-            Expr::Const(c) => Expr::Const(*c),
-            Expr::Tuple(elems) => Expr::Tuple(self.uses(elems)),
-            Expr::Proj { tuple, index } => Expr::Proj {
-                tuple: self.use_(*tuple),
-                index: *index,
-            },
-        }
-    }
-
-    fn tensor(&mut self, t: &Tensor<I>) -> Tensor<I> {
-        let Tensor { iv, lb, ub, body } = t;
-        // Fields in walk order (Q85): `lb`, `ub`, then the def `iv`, then the body.
-        Tensor {
-            lb: lb.map(|v| self.use_(v)),
-            ub: self.use_(*ub),
-            iv: self.def(*iv),
-            body: self.block(body),
-        }
     }
 }
 
@@ -211,15 +117,16 @@ impl<I: Inv> CloneFresh<'_, I> {
 mod tests {
     use super::*;
     use crate::{
+        ast::{
+            CallTarget, Cond, Const, Fold, FoldFun, Prf, Proj, Tensor, TypeState, Untyped, VarKind, Vars, Visit,
+            show::tests::sample,
+        },
         common::{
-            constval::Const,
             index_vec::{FundefId, Idx, VarId},
-            prf::Prf,
             span::Span,
             symbol::Symbol,
             ty::{AxisPattern, BaseType, Extent, Type, ValueType},
         },
-        ir::{CallTarget, FoldFun, TypeState, Untyped, VarKind, Vars, Visit, show::tests::sample},
     };
 
     #[test]
@@ -245,7 +152,7 @@ mod tests {
         assert!(matches!(map[var(7)], Some(Expr::Prf(Prf::SelVxA(..)))));
         // `w` and `a`.
         assert!(matches!(map[var(9)], Some(Expr::Tensor(_))));
-        assert!(matches!(map[var(12)], Some(Expr::Proj { index: 0, .. })));
+        assert!(matches!(map[var(12)], Some(Expr::Proj(Proj { index: 0, .. }))));
     }
 
     /// A body with a `Let` inside a `Cond` branch and inside a comprehension's body, which a
@@ -278,19 +185,21 @@ mod tests {
         let b = var("b", VarKind::Local);
         let w = var("w", VarKind::Local);
         let r = var("r", VarKind::Local);
-        let let_ = |lhs, rhs: Expr<Untyped>| Stmt::Let {
-            lhs,
-            rhs,
-            span: Span::default(),
+        let let_ = |lhs, rhs: Expr<Untyped>| {
+            Stmt::Let(Let {
+                lhs,
+                rhs,
+                span: Span::default(),
+            })
         };
-        let cond = Expr::Cond {
+        let cond = Expr::Cond(Cond {
             cond: c,
             then: Block {
                 stmts: vec![let_(a, Expr::Const(Const::Usize(1)))],
                 ret: a,
             },
             els: Block { stmts: vec![], ret: x },
-        };
+        });
         let tensor = Expr::Tensor(Tensor {
             iv,
             lb: None,
@@ -351,11 +260,29 @@ mod tests {
         let map = defs(&body);
         assert!(matches!(map[a], Some(Expr::Const(Const::Usize(1)))));
         assert!(matches!(map[b], Some(Expr::Prf(Prf::SelVxA(..)))));
-        assert!(matches!(map[y], Some(Expr::Cond { .. })));
+        assert!(matches!(map[y], Some(Expr::Cond(_))));
         assert!(matches!(map[w], Some(Expr::Tensor(_))));
         assert!(matches!(map[r], Some(Expr::Fold(_))));
         assert!(map[x].is_none());
         assert!(map[iv].is_none());
+    }
+
+    /// `Cond` and `Tensor` report their blocks, `Stmt` and `Let` forward to the rhs, and the
+    /// rest (`Fold`, `Const`, `Block`) report none.
+    #[test]
+    fn blocks_are_the_directly_nested_ones() {
+        let Nested { body, .. } = nested();
+        let counts: Vec<_> = body.stmts.iter().map(|s| s.blocks().len()).collect();
+        assert_eq!(counts, [0, 2, 1, 0]);
+        let Stmt::Let(Let { rhs: cond, .. }) = &body.stmts[1] else {
+            panic!("the second statement is a let");
+        };
+        let Expr::Cond(Cond { then, els, .. }) = cond else {
+            panic!("its rhs is a cond");
+        };
+        let blocks = cond.blocks();
+        assert!(std::ptr::eq(blocks[0], then) && std::ptr::eq(blocks[1], els));
+        assert!(body.blocks().is_empty());
     }
 
     /// Every `VarId` field in walk order, `true` for a def.

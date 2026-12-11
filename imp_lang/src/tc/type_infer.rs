@@ -80,6 +80,10 @@ use super::{
     signatures::{Signatures, signatures},
 };
 use crate::{
+    ast::{
+        BaseSignature, Call, CallTarget, Expr, Fold, Let, Node, Program, Stmt, Tensor, TypeState, Untyped, Vars,
+        VisitMut, each_fundef_mut,
+    },
     common::{
         index_vec::{FamilyId, Idx, VarId, VarMap},
         symbol::Symbol,
@@ -87,10 +91,6 @@ use crate::{
     },
     diag::Diagnostic,
     driver::Ctx,
-    ir::{
-        BaseSignature, CallTarget, Expr, Fold, Program, Stmt, Tensor, TypeState, Untyped, Vars, VisitMut,
-        each_fundef_mut, walk_stmt_mut, walk_tensor_mut,
-    },
     phase::phase_log,
 };
 
@@ -206,7 +206,7 @@ impl TypeInfer<'_> {
     /// The type of a `Let`'s `rhs`. Resolves a `Call`'s or `Fold`'s callee.
     fn infer(&self, rhs: &mut Expr<Untyped>) -> Result<ValueType, TypeError> {
         match rhs {
-            Expr::Call { callee, args } => {
+            Expr::Call(Call { callee, args }) => {
                 let args = (args.iter())
                     .map(|&v| Ok((Some(v), array(self.ty(v))?)))
                     .collect::<Result<Vec<_>, TypeError>>()?;
@@ -307,8 +307,8 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
     /// `defs`. A failure is reported at the `Let`'s span, unless an operand already failed, and
     /// the lhs becomes `TypeState::Error`.
     fn visit_stmt_mut(&mut self, s: &mut Stmt<Untyped>) {
-        walk_stmt_mut(self, s);
-        let Stmt::Let { lhs, rhs, span } = s else {
+        s.walk_mut(self);
+        let Stmt::Let(Let { lhs, rhs, span }) = s else {
             return;
         };
         self.defs.defs[*lhs] = Def::of(rhs);
@@ -330,7 +330,7 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
             Ok(ValueType::Array(ub)) => TypeState::Known(ValueType::Array(iv_type(ub))),
             Ok(ValueType::Tuple(_)) | Err(()) => TypeState::Error,
         };
-        walk_tensor_mut(self, t);
+        t.walk_mut(self);
     }
 }
 

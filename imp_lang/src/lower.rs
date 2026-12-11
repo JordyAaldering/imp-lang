@@ -6,8 +6,8 @@
 //! overload families, turns the shape prelude into ordinary statements, and records the body
 //! annotations for `TI` to prove.
 //!
-//! **Runs:** after `ATP`, before `VO`. **Input:** `ast::Program`.
-//! **Output:** `ir::Program<Untyped>`, with every type `Unknown` and every call unresolved.
+//! **Runs:** after `ATP`, before `VO`. **Input:** `ast::ParseProgram`.
+//! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
 //! **Establishes:** the IR validator's rules; `pattern_vars` holds every pattern variable of
 //! the signature; types name only `pattern_vars`; no `DebugPrint` without `--debug-print`.
 //!
@@ -51,6 +51,10 @@ use indexmap::IndexMap;
 
 use crate::{
     ast,
+    ast::{
+        Annotation, Array, BaseSignature, Block, Call, CallTarget, Cond, DebugPrint, Expr, Fold, FoldFun, Fundef, Let,
+        Param, Program, Proj, Stmt, Tensor, Tuple, Untyped, VarKind, Vars,
+    },
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
         span::Span,
@@ -59,16 +63,12 @@ use crate::{
     },
     diag::Diagnostic,
     driver::Ctx,
-    ir::{
-        Annotation, BaseSignature, Block, CallTarget, Expr, Fold, FoldFun, Fundef, Param, Program, Stmt, Tensor,
-        Untyped, VarKind, Vars,
-    },
     phase::phase_log,
 };
 
 /// Lowers every fundef, in source order, and groups them into families by name and base
 /// signature.
-pub fn lower(program: ast::Program, ctx: &Ctx) -> Result<Program<Untyped>, Vec<Diagnostic>> {
+pub fn lower(program: ast::ParseProgram, ctx: &Ctx) -> Result<Program<Untyped>, Vec<Diagnostic>> {
     let mut fundefs = IndexVec::new();
     let mut families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>> = IndexMap::new();
     let mut diags = Vec::new();
@@ -105,7 +105,7 @@ struct Lower<'a> {
 }
 
 impl Lower<'_> {
-    fn fundef(mut self, f: ast::Fundef) -> Fundef<Untyped> {
+    fn fundef(mut self, f: ast::ParseFundef) -> Fundef<Untyped> {
         phase_log!("lowering {}", f.name);
         self.env.push(IndexMap::new());
         let param_vars: Vec<VarId> = (f.params.iter().enumerate())
@@ -121,9 +121,9 @@ impl Lower<'_> {
             .collect();
 
         let mut stmts = Vec::new();
-        for assign in f.shape_prelude {
-            let name = assign.lhs;
-            let v = self.assign(assign, &mut stmts);
+        for l in f.shape_prelude {
+            let name = l.lhs;
+            let v = self.let_(l, &mut stmts);
             self.pattern_vars.insert(name, v);
         }
 
@@ -155,7 +155,7 @@ impl Lower<'_> {
 
     /// Resolves a signature type: a name in `pattern_vars` becomes its `VarId`, any other name
     /// becomes `_`, an unknown rank, or an unknown shape (Q28).
-    fn signature_type(&self, ty: &ast::Type) -> Type<VarId> {
+    fn signature_type(&self, ty: &ast::ParseType) -> Type<VarId> {
         let pattern_var = |name: &Symbol| self.pattern_vars.get(name).copied();
         let axes = (ty.shape.0.iter())
             .map(|axis| match axis {
@@ -180,7 +180,7 @@ impl Lower<'_> {
     }
 
     /// Lowers a nested block in its own scope.
-    fn block(&mut self, b: ast::Block) -> Block<Untyped> {
+    fn block(&mut self, b: ast::ParseBlock) -> Block<Untyped> {
         self.env.push(IndexMap::new());
         let mut stmts = Vec::new();
         let ret = self.block_items(b, &mut stmts);
@@ -189,16 +189,16 @@ impl Lower<'_> {
     }
 
     /// Lowers `b`'s statements into `out` in the current scope, and returns its result.
-    fn block_items(&mut self, b: ast::Block, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+    fn block_items(&mut self, b: ast::ParseBlock, out: &mut Vec<Stmt<Untyped>>) -> VarId {
         for stmt in b.stmts {
             match stmt {
-                ast::Stmt::Assign(assign) => {
-                    self.assign(assign, out);
+                ast::ParseStmt::Let(l) => {
+                    self.let_(l, out);
                 }
-                ast::Stmt::DebugPrint { var, span } => {
+                ast::ParseStmt::DebugPrint(ast::ParseDebugPrint { var, span }) => {
                     let var = self.lookup(var, span);
                     if self.debug_print {
-                        out.push(Stmt::DebugPrint { var, span });
+                        out.push(Stmt::DebugPrint(DebugPrint { var, span }));
                     }
                 }
             }
@@ -208,9 +208,9 @@ impl Lower<'_> {
 
     /// `let y = x;` binds `y` to `x`'s variable. Otherwise the rhs's fresh temporary takes the
     /// name `y`, so no copy is made. An annotation is recorded for `TI` (Q32).
-    fn assign(&mut self, a: ast::Assign, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+    fn let_(&mut self, a: ast::ParseLet, out: &mut Vec<Stmt<Untyped>>) -> VarId {
         let var = match a.rhs.kind {
-            ast::ExprKind::Var(name) => self.lookup(name, a.rhs.span),
+            ast::ParseExprKind::Var(name) => self.lookup(name, a.rhs.span),
             _ => {
                 let v = self.lower_expr(a.rhs, out);
                 self.vars[v].name = Some(a.lhs);
@@ -226,7 +226,7 @@ impl Lower<'_> {
 
     /// Records the annotation `ty` on `var`, or reports the first name in it (Q35, Q43). A name
     /// counts as a local when it resolves to a variable other than its pattern variable.
-    fn annotate(&mut self, var: VarId, ty: &ast::Type, span: Span) {
+    fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span) {
         match ty.try_map_vars(|name| Err::<Never, Symbol>(*name)) {
             Ok(ty) => self.annotations.push(Annotation { var, ty, span }),
             Err(name) => {
@@ -245,28 +245,32 @@ impl Lower<'_> {
 
     /// Lowers `e` into `out` and returns the variable holding its value: the bound variable for
     /// a name, otherwise a fresh temporary defined by a new `Let`.
-    fn lower_expr(&mut self, e: ast::Expr, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+    fn lower_expr(&mut self, e: ast::ParseExpr, out: &mut Vec<Stmt<Untyped>>) -> VarId {
         let rhs = match e.kind {
-            ast::ExprKind::Var(name) => return self.lookup(name, e.span),
-            ast::ExprKind::Const(c) => Expr::Const(c),
-            ast::ExprKind::Prf(prf) => Expr::Prf(prf.map(|a| self.lower_expr(*a, out))),
-            ast::ExprKind::Call { name, args } => Expr::Call {
+            ast::ParseExprKind::Var(name) => return self.lookup(name, e.span),
+            ast::ParseExprKind::Const(c) => Expr::Const(c),
+            ast::ParseExprKind::Prf(prf) => Expr::Prf(prf.map(|a| self.lower_expr(*a, out))),
+            ast::ParseExprKind::Call(ast::ParseCall { name, args }) => Expr::Call(Call {
                 callee: unresolved(name),
                 args: self.lower_exprs(args, out),
-            },
-            ast::ExprKind::Array(elems) => Expr::Array(self.lower_exprs(elems, out)),
-            ast::ExprKind::Tuple(elems) => Expr::Tuple(self.lower_exprs(elems, out)),
-            ast::ExprKind::Proj { tuple, index } => Expr::Proj {
+            }),
+            ast::ParseExprKind::Array(ast::ParseArray { elems }) => Expr::Array(Array {
+                elems: self.lower_exprs(elems, out),
+            }),
+            ast::ParseExprKind::Tuple(ast::ParseTuple { elems }) => Expr::Tuple(Tuple {
+                elems: self.lower_exprs(elems, out),
+            }),
+            ast::ParseExprKind::Proj(ast::ParseProj { tuple, index }) => Expr::Proj(Proj {
                 tuple: self.lower_expr(*tuple, out),
                 index,
-            },
-            ast::ExprKind::Cond { cond, then, els } => Expr::Cond {
+            }),
+            ast::ParseExprKind::Cond(ast::ParseCond { cond, then, els }) => Expr::Cond(Cond {
                 cond: self.lower_expr(*cond, out),
                 then: self.block(then),
                 els: self.block(els),
-            },
-            ast::ExprKind::Tensor(t) => Expr::Tensor(self.tensor(t, e.span, out)),
-            ast::ExprKind::Fold(f) => {
+            }),
+            ast::ParseExprKind::Tensor(t) => Expr::Tensor(self.tensor(t, e.span, out)),
+            ast::ParseExprKind::Fold(f) => {
                 let neutral = self.lower_expr(*f.neutral, out);
                 let args = (f.fun.args.into_iter())
                     .map(|arg| arg.map(|arg| self.lower_expr(arg, out)))
@@ -282,17 +286,17 @@ impl Lower<'_> {
             }
         };
         let lhs = self.vars.fresh(None, VarKind::Local, e.span);
-        out.push(Stmt::Let { lhs, rhs, span: e.span });
+        out.push(Stmt::Let(Let { lhs, rhs, span: e.span }));
         lhs
     }
 
-    fn lower_exprs(&mut self, es: Vec<ast::Expr>, out: &mut Vec<Stmt<Untyped>>) -> Vec<VarId> {
+    fn lower_exprs(&mut self, es: Vec<ast::ParseExpr>, out: &mut Vec<Stmt<Untyped>>) -> Vec<VarId> {
         es.into_iter().map(|e| self.lower_expr(e, out)).collect()
     }
 
     /// The bounds go into `out`; the body is its own scope, with `iv` bound in it. The AST has
     /// no span for `iv`, so it gets `span`, the comprehension's.
-    fn tensor(&mut self, t: ast::Tensor, span: Span, out: &mut Vec<Stmt<Untyped>>) -> Tensor<Untyped> {
+    fn tensor(&mut self, t: ast::ParseTensor, span: Span, out: &mut Vec<Stmt<Untyped>>) -> Tensor<Untyped> {
         let lb = t.lb.map(|lb| self.lower_expr(*lb, out));
         let ub = self.lower_expr(*t.ub, out);
         self.env.push(IndexMap::new());
@@ -433,12 +437,12 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[_], i32[d:shp], usize[_], i32[d:_]) {  /
     fn unknown_rank_name_becomes_unnamed() {
         use super::Lower;
         use crate::{
+            ast::Vars,
             common::{
                 index_vec::{FundefId, Idx},
                 symbol::Symbol,
                 ty::{AxisPattern, BaseType, Rank, Type},
             },
-            ir::Vars,
         };
         use indexmap::IndexMap;
 

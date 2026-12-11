@@ -21,11 +21,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
+    ast::{Fundef, Program, Typed},
     common::{
         index_vec::{FamilyId, FundefId, IndexVec, VarId},
         ty::{AxisPattern, BaseType, Extent, Rank, Type, ValueType},
     },
-    ir::{Fundef, Program, Typed},
 };
 
 #[derive(Clone, Debug)]
