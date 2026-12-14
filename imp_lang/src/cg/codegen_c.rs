@@ -476,6 +476,15 @@ impl<'a> FunGen<'a> {
         let bin =
             |op: &str, a: &VarId, b: &VarId| format!("{} {op} {}", self.var(*a), self.var(*b));
         let rhs = match prf {
+            // A C cast to the result type; `(bool)a` is `a != 0`.
+            Prf::ToBool(a)
+            | Prf::ToUsize(a)
+            | Prf::ToU32(a)
+            | Prf::ToU64(a)
+            | Prf::ToI32(a)
+            | Prf::ToI64(a)
+            | Prf::ToF32(a)
+            | Prf::ToF64(a) => format!("({}){}", ty.c_str(), self.var(*a)),
             Prf::DimA(a) => format!("{}.dim", self.var(*a)),
             Prf::ShapeA(a) => {
                 let a = self.var(*a);
