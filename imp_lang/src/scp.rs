@@ -122,6 +122,8 @@ mod tests {
         "fn f(usize n) -> usize[n] {\n    { (iv, iv) | iv < [n] }\n}\n",
         "fn f(i32 x) -> i32 {\n    let t = (x, [x]);\n    add(t.0, g((x, x)).1)\n}\n",
         "fn f(i32 x) -> i32 {\n    sel(0, add((x, x), 1)).0\n}\n",
+        "fn f(usize n) -> usize[_] {\n    { 0 | [1] <= i < [n];\n            let x = add(i, 1);\n            x\n        | i < [n] }\n}\n",
+        "fn f(usize n) -> usize[_] {\n    {\n        let x = add(i, 1);\n        x\n    | i < [n];\n        0 | [1] <= i < [n];\n        2 | i < [3] }\n}\n",
     })]
     fn round_trip(src: &str) {
         assert_eq!(run_to(src, Phase::SCP).unwrap(), src);
@@ -279,6 +281,21 @@ fn f(i32 x) -> i32 {
         }
     }
 
+    /// Partitions in source order, each with its own index variable name and optional `lb`.
+    #[test]
+    fn comprehension_with_several_partitions() {
+        let ret = parse_body("{ 0 | [1] <= i < [x]; let y = i; y | i < [x]; 2 | j < [3] }");
+        let ParseExprKind::Tensor(t) = ret.kind else {
+            panic!("expected a comprehension, got {ret:?}")
+        };
+        let summary: Vec<_> = t
+            .parts
+            .iter()
+            .map(|p| (p.iv.as_str(), p.lb.is_some(), p.body.stmts.len()))
+            .collect();
+        assert_eq!(summary, [("i", true, 0), ("i", false, 1), ("j", false, 0)]);
+    }
+
     #[parameterized(src_and_expected = {
         ("iffy", Token::Identifier(Symbol::intern("iffy"))),
         ("fnord", Token::Identifier(Symbol::intern("fnord"))),
@@ -402,6 +419,7 @@ fn f(i32 x) -> i32 {
         ("fn f() -> i32 { let a: i32[>] = x; a }", "expected an axis pattern, found Gt"),
         ("fn f() -> i32 { let i32 a = x; a }", "expected an identifier, found I32Type"),
         ("fn f() -> i32 { let let = x; x }", "expected an identifier, found Let"),
+        ("fn f() -> i32 { { 1 | i < [2]; } }", "expected an expression, found RBrace"),
     })]
     fn syntax_errors(src_and_message: (&str, &str)) {
         let (src, message) = src_and_message;

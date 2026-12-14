@@ -34,8 +34,9 @@
 //! (the callee rules in `Call` and `Fold`), which `visit_block`, `visit_stmt` and `visit_expr`
 //! call before walking the node, so each node is checked exactly once. The fundef rules, which
 //! read the validator's scope state, stay here. The scope check uses a stack of variables in
-//! scope: `visit_block` and `visit_tensor` open a scope and close it after the walk, so an `iv`
-//! and a block's `Let`s go out of scope at the end of their region. The walk order (Q85: a
+//! scope: `visit_block` and `visit_partition` open a scope and close it after the walk, so an
+//! `iv` is in scope only in its own partition's body and a block's `Let`s go out of scope at
+//! the end of their region. The walk order (Q85: a
 //! `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
 //!
 //! The parse form has two checks, in its node files: a `ParseTuple` and a tuple return type
@@ -45,7 +46,7 @@
 
 use super::{
     inv::{CallTarget, Callee, Inv, Typed, Untyped},
-    node::{Block, Expr, Fundef, Node, ParseProgram, Program, Stmt, Tensor},
+    node::{Block, Expr, Fundef, Node, ParseProgram, Partition, Program, Stmt},
     show::{ShowInv, show, show_parse},
     visit::Visit,
 };
@@ -305,12 +306,12 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
         self.close();
     }
 
-    /// The `iv` is in scope only inside the comprehension. `lb` and `ub` are checked inside the
+    /// The `iv` is in scope only inside its partition. `lb` and `ub` are checked inside the
     /// new scope too, which is harmless: it holds nothing yet when they are visited. No
-    /// `validate`: `visit_expr` already checked the `Tensor`.
-    fn visit_tensor(&mut self, t: &Tensor<I>) {
+    /// `validate`: a `Partition` has no checks of its own.
+    fn visit_partition(&mut self, p: &Partition<I>) {
         self.open();
-        t.walk(self);
+        p.walk(self);
         self.close();
     }
 
@@ -556,7 +557,7 @@ mod tests {
                 Stmt::Let(Let {
                     rhs: Expr::Tensor(t),
                     ..
-                }) => t.body.stmts.insert(0, def_n.clone()),
+                }) => t.parts[0].body.stmts.insert(0, def_n.clone()),
                 _ => {}
             }
         }
@@ -798,7 +799,7 @@ mod tests {
                 Stmt::Let(Let {
                     rhs: Expr::Tensor(t),
                     ..
-                }) => Some(&mut t.body),
+                }) => Some(&mut t.parts[0].body),
                 _ => None,
             })
             .expect("f@0 has a comprehension");
@@ -807,6 +808,53 @@ mod tests {
             rhs: bad_call(),
             span: Span::default(),
         }));
+        validate(&p);
+    }
+
+    /// `f@0`'s comprehension loses its partitions.
+    #[test]
+    #[should_panic(expected = "rule `comprehension has a partition` broken in fn f@0")]
+    fn tensor_without_partitions() {
+        let mut p = sample();
+        for s in &mut f0(&mut p).body.stmts {
+            if let Stmt::Let(Let {
+                rhs: Expr::Tensor(t),
+                ..
+            }) = s
+            {
+                t.parts.clear();
+            }
+        }
+        validate(&p);
+    }
+
+    /// A second partition whose body uses the first partition's `iv` (v6): each `iv` is in
+    /// scope only in its own partition's body.
+    #[test]
+    #[should_panic(expected = "rule `use in scope` broken in fn f@0: v6")]
+    fn index_var_of_another_partition() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        let iv = f.vars.fresh(None, VarKind::IndexVar, Span::default());
+        for s in &mut f.body.stmts {
+            if let Stmt::Let(Let {
+                rhs: Expr::Tensor(t),
+                ..
+            }) = s
+            {
+                let first = &t.parts[0];
+                let second = Partition {
+                    iv,
+                    lb: None,
+                    ub: first.ub,
+                    body: Block {
+                        stmts: vec![],
+                        ret: first.iv,
+                    },
+                };
+                t.parts.push(second);
+            }
+        }
         validate(&p);
     }
 

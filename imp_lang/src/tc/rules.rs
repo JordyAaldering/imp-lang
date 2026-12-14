@@ -33,10 +33,11 @@
 //!
 //! ## Comprehensions
 //!
-//! The leading axes of a comprehension come from its upper bound: one `_` per element when the
-//! bound's type has a constant length. Given `Defs` (Q90), a bound defined by an `Array` gives
-//! each element's value instead: a `usize` constant, or a pattern variable, so
-//! `{ .. | iv < [n] }` is `[n]`; any other element stays `_`.
+//! The leading axes of a comprehension come from its partitions' upper bounds: one `_` per
+//! element when some bound's type has a constant length. Given `Defs` (Q90), when every upper
+//! bound is defined by an `Array`, axis `d` is the max of the `ub`s' elements `d` when all are
+//! `usize` constants, that variable when all are the same pattern variable, else `_`. So
+//! `{ .. | iv < [n] }` is `[n]`. The cell is the join of the partitions' bodies.
 //!
 //! ## Limitations
 //!
@@ -54,7 +55,7 @@ use indexmap::IndexMap;
 
 use super::signatures::{Signature, Signatures};
 use crate::{
-    ast::{Array, Callee, Cond, Const, Expr, Inv, Prf, Proj, Tensor, Tuple},
+    ast::{Array, Callee, Cond, Const, Expr, Inv, Partition, Prf, Proj, Tensor, Tuple},
     common::{
         index_vec::{FamilyId, FundefId, VarId, VarMap},
         span::Span,
@@ -76,17 +77,27 @@ pub enum TypeError {
         cell: Type<VarId>,
         neutral: Type<VarId>,
     },
+    /// Two bodies of a comprehension provably differ (Q12, `tensor_type`): `first` is the
+    /// earlier one in source order. `TI` is the only place that formats the message, as for
+    /// `CellsDiffer`; `TypeError::at` panics on it.
+    BodiesDiffer {
+        first: Type<VarId>,
+        other: Type<VarId>,
+    },
 }
 
 impl TypeError {
     /// The diagnostic for this error at `span`. Panics on `FromErrorOperand`, which was
-    /// already reported, and on `CellsDiffer`, which `TI` formats first.
+    /// already reported, and on `CellsDiffer` and `BodiesDiffer`, which `TI` formats first.
     pub fn at(self, span: Span) -> Diagnostic {
         match self {
             TypeError::FromErrorOperand => {
                 panic!("TypeError::FromErrorOperand was already reported")
             }
             TypeError::CellsDiffer { .. } => panic!("TypeError::CellsDiffer is formatted by TI"),
+            TypeError::BodiesDiffer { .. } => {
+                panic!("TypeError::BodiesDiffer is formatted by TI")
+            }
             TypeError::Invalid(message) => Diagnostic::error(span, message),
         }
     }
@@ -336,15 +347,15 @@ pub fn iv_type(ub: &Type<VarId>) -> Type<VarId> {
     Type::new(ub.base.clone(), vec![AxisPattern::Extent(extent)])
 }
 
-/// The type of `t`'s upper bound, after checking that both bounds are arrays, that neither's
+/// The type of `p`'s upper bound, after checking that both bounds are arrays, that neither's
 /// rank provably differs from 1 (a known rank other than 1, or a minimum rank above 1), and that
 /// their lengths do not provably differ (two different constants, Q109).
 pub fn bounds<'a, I: Inv>(
-    t: &Tensor<I>,
+    p: &Partition<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
 ) -> Result<&'a Type<VarId>, TypeError> {
-    let lb = t.lb.map(|lb| array(ty(lb))).transpose()?;
-    let ub = array(ty(t.ub))?;
+    let lb = p.lb.map(|lb| array(ty(lb))).transpose()?;
+    let ub = array(ty(p.ub))?;
     for (name, bound) in [("lower", lb), ("upper", Some(ub))] {
         let Some(bound) = bound else {
             continue;
@@ -370,39 +381,102 @@ pub fn bounds<'a, I: Inv>(
     Ok(ub)
 }
 
-/// The type of a comprehension: one axis per element of `ub` (when its length is a constant),
-/// followed by the body's axes; otherwise `_:_`. Each leading axis is `_`, unless `defs`
-/// shows `ub` is defined by an `Array`, whose elements then give the extents (Q90). A
-/// tuple-valued body is not supported yet (Q75).
+/// The type of a comprehension: one axis per element of the upper bounds (when some `ub`'s
+/// length is a constant `k`), followed by the cell's axes; otherwise `_:_`. Each partition's
+/// bounds are checked by `bounds`, and all bounds of all partitions must not have two
+/// different constant lengths (Q8). The bodies must not provably differ (Q12, `BodiesDiffer`);
+/// the cell is their `join_type`. Leading axis `d` is `_`, unless `defs` shows every `ub` is
+/// defined by an `Array`: then it is the max of their elements `d` when all are constants, the
+/// pattern variable when all are the same one (Q90), else `_`. A tuple-valued body is not
+/// supported yet (Q75).
 pub fn tensor_type<'a, I: Inv>(
     t: &Tensor<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
     defs: Option<&Defs>,
 ) -> Result<Type<VarId>, TypeError> {
-    let ub = bounds(t, &ty)?;
-    let body = match ty(t.body.ret) {
-        Err(()) => return Err(TypeError::FromErrorOperand),
-        Ok(ValueType::Tuple(_)) => {
-            return Err(invalid(
-                "a tuple-valued comprehension body is not supported yet",
-            ));
+    let ubs = (t.parts.iter())
+        .map(|p| bounds(p, &ty))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Q8: the constant lengths of all bounds, `lb` before `ub`, in source order.
+    let mut lengths = Vec::new();
+    for (p, ub) in t.parts.iter().zip(&ubs) {
+        let lb = p.lb.map(|lb| array(ty(lb))).transpose()?;
+        for bound in lb.into_iter().chain([*ub]) {
+            if let Some(AxisPattern::Extent(Extent::Const(n))) = bound.get_vector() {
+                lengths.push(*n);
+            }
         }
-        Ok(ValueType::Array(body)) => body,
+    }
+    if let Some(&m) = lengths.first()
+        && let Some(&n) = lengths.iter().find(|&&n| n != m)
+    {
+        return Err(invalid(format!(
+            "the bounds of a comprehension must have equal lengths, but they have lengths {m} and {n}"
+        )));
+    }
+    let mut bodies = Vec::with_capacity(t.parts.len());
+    for p in &t.parts {
+        match ty(p.body.ret) {
+            Err(()) => return Err(TypeError::FromErrorOperand),
+            Ok(ValueType::Tuple(_)) => {
+                return Err(invalid(
+                    "a tuple-valued comprehension body is not supported yet",
+                ));
+            }
+            Ok(ValueType::Array(body)) => bodies.push(body),
+        }
+    }
+    let mut cell = bodies[0].clone();
+    for (i, body) in bodies.iter().enumerate().skip(1) {
+        if let Some(first) = bodies[..i].iter().find(|b| provably_differs(b, body)) {
+            return Err(TypeError::BodiesDiffer {
+                first: (*first).clone(),
+                other: (*body).clone(),
+            });
+        }
+        cell = join_type(&cell, body).expect("the base types are equal");
+    }
+    let Some(k) = ubs.iter().find_map(|ub| match ub.get_vector() {
+        Some(AxisPattern::Extent(Extent::Const(k))) => Some(*k),
+        _ => None,
+    }) else {
+        return Ok(Type::new_aud(cell.base));
     };
-    Ok(match ub.get_vector() {
-        Some(AxisPattern::Extent(Extent::Const(k))) => {
-            let mut axes = match defs.map(|d| (d, &d.defs[t.ub])) {
-                Some((d, Def::Array(elems))) => elems
-                    .iter()
-                    .map(|&v| AxisPattern::Extent(d.extent(v)))
-                    .collect(),
-                _ => vec![AxisPattern::Extent(Extent::Any); *k],
+    let elems: Option<Vec<&Vec<VarId>>> = defs.and_then(|d| {
+        (t.parts.iter())
+            .map(|p| match &d.defs[p.ub] {
+                Def::Array(elems) => Some(elems),
+                _ => None,
+            })
+            .collect()
+    });
+    let mut axes: Vec<AxisPattern<VarId>> = (0..k)
+        .map(|d| {
+            let extent = match (defs, &elems) {
+                (Some(defs), Some(elems)) => max_extent(
+                    elems
+                        .iter()
+                        .map(|es| es.get(d).map_or(Extent::Any, |&v| defs.extent(v))),
+                ),
+                _ => Extent::Any,
             };
-            axes.extend(body.shape.0.iter().cloned());
-            Type::new(body.base.clone(), axes)
-        }
-        _ => Type::new_aud(body.base.clone()),
-    })
+            AxisPattern::Extent(extent)
+        })
+        .collect();
+    axes.extend(cell.shape.0);
+    Ok(Type::new(cell.base, axes))
+}
+
+/// The max of `extents` (not empty): a constant when all are constants, the pattern variable
+/// when all are the same one, else `_`.
+fn max_extent(extents: impl Iterator<Item = Extent<VarId>>) -> Extent<VarId> {
+    extents
+        .reduce(|a, b| match (a, b) {
+            (Extent::Const(i), Extent::Const(j)) => Extent::Const(i.max(j)),
+            (Extent::Var(v), Extent::Var(w)) if v == w => Extent::Var(v),
+            _ => Extent::Any,
+        })
+        .unwrap_or(Extent::Any)
 }
 
 /// How a fold splits its array into cells (`fold_cells`).
@@ -1407,13 +1481,15 @@ mod tests {
 
     fn tensor(ub: usize, body: usize) -> Expr<Untyped> {
         Expr::Tensor(Tensor {
-            iv: var(9),
-            lb: None,
-            ub: var(ub),
-            body: Block {
-                stmts: vec![],
-                ret: var(body),
-            },
+            parts: vec![Partition {
+                iv: var(9),
+                lb: None,
+                ub: var(ub),
+                body: Block {
+                    stmts: vec![],
+                    ret: var(body),
+                },
+            }],
         })
     }
 
@@ -1475,6 +1551,102 @@ mod tests {
             ),
             "i32[_,4]"
         );
+    }
+
+    /// A comprehension of one partition per `(ub, body)`, without `lb`.
+    fn tensor_of(parts: &[(usize, usize)]) -> Expr<Untyped> {
+        Expr::Tensor(Tensor {
+            parts: (parts.iter())
+                .map(|&(ub, body)| Partition {
+                    iv: var(20),
+                    lb: None,
+                    ub: var(ub),
+                    body: Block {
+                        stmts: vec![],
+                        ret: var(body),
+                    },
+                })
+                .collect(),
+        })
+    }
+
+    #[test]
+    fn type_of_tensor_with_several_partitions() {
+        // Upper bounds: v0 = [3, 3], v1 = [2, 2], v2 = [n] (`n` is v5), v3 = [4], v4 not an
+        // `Array`. Bodies: v6 `i32`, v7 `i32[2]`, v8 `i32[n]`, v9 `i32[_]`.
+        let mut map = VarMap::default();
+        map[var(0)] = Def::Array(vec![var(10), var(10)]);
+        map[var(1)] = Def::Array(vec![var(11), var(11)]);
+        map[var(2)] = Def::Array(vec![var(5)]);
+        map[var(3)] = Def::Array(vec![var(12)]);
+        map[var(10)] = Def::Usize(3);
+        map[var(11)] = Def::Usize(2);
+        map[var(12)] = Def::Usize(4);
+        let pattern_vars = IndexMap::from([(Symbol::intern("n"), var(5))]);
+        let defs = Defs {
+            defs: map,
+            pattern_vars: &pattern_vars,
+        };
+        let n = Type::new(
+            BaseType::I32,
+            vec![AxisPattern::Extent(Extent::Var(var(5)))],
+        );
+        let env = [
+            arr(Usize, &[Some(2)]),
+            arr(Usize, &[Some(2)]),
+            arr(Usize, &[Some(1)]),
+            arr(Usize, &[Some(1)]),
+            arr(Usize, &[Some(1)]),
+            None,
+            arr(I32, &[]),
+            arr(I32, &[Some(2)]),
+            Some(ValueType::Array(n.clone())),
+            arr(I32, &[None]),
+            // v10..v12 are the constants above. Bodies: v13 `i32[d:s]`, v14 `i32[5]`,
+            // v15 `i32[6]`.
+            None,
+            None,
+            None,
+            Some(ValueType::Array(segment())),
+            arr(I32, &[Some(5)]),
+            arr(I32, &[Some(6)]),
+        ];
+        let typed = |parts: &[(usize, usize)]| {
+            type_of(
+                &tensor_of(parts),
+                |v| env[v.index()].as_ref().ok_or(()),
+                Some(&defs),
+            )
+            .map(|t| show_with(&t, |v| format!("v{}", v.index())))
+        };
+        // Per axis, the max of constants, one pattern variable, or `_`.
+        assert_eq!(typed(&[(0, 6), (1, 6)]).unwrap(), "i32[3,3]");
+        assert_eq!(typed(&[(2, 6), (2, 6)]).unwrap(), "i32[v5]");
+        assert_eq!(typed(&[(2, 6), (3, 6)]).unwrap(), "i32[_]");
+        assert_eq!(typed(&[(3, 6), (4, 6)]).unwrap(), "i32[_]");
+        // Q8: bounds of different constant lengths.
+        assert_eq!(
+            message(typed(&[(2, 6), (0, 6)])),
+            "the bounds of a comprehension must have equal lengths, but they have lengths 1 and 2"
+        );
+        // Q12: bodies that provably differ; the cell is the join of the bodies.
+        assert_eq!(
+            typed(&[(2, 6), (2, 7)]),
+            Err(TypeError::BodiesDiffer {
+                first: ty(I32, &[]),
+                other: ty(I32, &[Some(2)]),
+            })
+        );
+        // Every pair of bodies is compared, not only the first with the rest.
+        assert_eq!(
+            typed(&[(2, 13), (2, 14), (2, 15)]),
+            Err(TypeError::BodiesDiffer {
+                first: ty(I32, &[Some(5)]),
+                other: ty(I32, &[Some(6)]),
+            })
+        );
+        assert_eq!(typed(&[(2, 8), (2, 9)]).unwrap(), "i32[v5,_]");
+        assert_eq!(typed(&[(2, 8), (2, 8)]).unwrap(), "i32[v5,v5]");
     }
 
     #[test]

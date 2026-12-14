@@ -6,7 +6,7 @@ fn add(f64 a, f64 b) -> f64 {
     @addSxS(a, b)
 }
 
-fn sub(usize a, usize b) -> f64 {
+fn sub(usize a, usize b) -> usize {
     @subSxS(a, b)
 }
 
@@ -54,9 +54,8 @@ fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
 }
 
 fn reverse(usize[n] shp) -> usize[n] {
-    { let i = iv[0];
-      let idx = @subSxS(@subSxS(n, 1), i);
-      shp[idx]
+    { let i = @selVxA([0], iv);
+      shp[n - i - 1]
     | iv < [n] }
 }
 

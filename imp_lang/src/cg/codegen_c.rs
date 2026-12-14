@@ -43,8 +43,13 @@
 //! - An axis with `lb > ub` has extent 0, so the index space is empty: a comprehension
 //!   writes nothing. The flat loop clamps each extent to 0 (`ub - lb` would wrap around as
 //!   `size_t`); a per-axis loop `lb <= i < ub` never runs.
-//! - A comprehension's result has shape `ub`, also with a lower bound: it is zero-filled and the
-//!   element for `iv` is written at position `iv`, so the elements below `lb` stay zero.
+//! - A comprehension's result has the element-wise max of its partitions' `ub`s as its shape.
+//!   It is zero-filled unless it has a single partition without `lb`. Partitions are emitted in
+//!   reverse source order, one loop nest each, so earlier partitions overwrite later ones (Q5).
+//!   Each element is written at the row-major position of `iv` in the result's shape.
+//! - Unless the types show it, a run-time check aborts if two partitions' bounds differ in
+//!   length (Q8).
+//! - With static length 0, only the first partition's body is emitted.
 //! - Unless the types show that `lb` and `ub` have equal lengths (one constant or pattern
 //!   variable), the loop is preceded by a run-time check that prints the function name and both
 //!   lengths to `stderr` and calls `abort()` if they differ (Q109).
@@ -72,7 +77,8 @@
 //! declares its lhs as a C variable named by `c_var`; helper variables are named after the
 //! variable they belong to (`x_3__data`, `iv_5__ub0`), so they cannot clash. A fold's cell
 //! type comes from `rules::fold_cells`, as in `TI`. Comprehensions become loops over the
-//! index space, with the result allocated up front. If the index vector's length is
+//! index space, with the result allocated up front: one loop nest per partition, in reverse
+//! source order. If a partition's index vector length is
 //! statically known, that is one loop per axis; otherwise it is one flat loop over the number
 //! of indices (the product of the extents), and `iv` is unravelled from the flat counter in
 //! row-major order, so any rank is iterated in full.
@@ -89,8 +95,8 @@
 
 use crate::{
     ast::{
-        Array, Block, Call, Callee, Cond, DebugPrint, Expr, Fold, Fundef, Let, Node, Prf, Program,
-        Stmt, Tensor, Typed, Visit,
+        Array, Block, Call, Callee, Cond, DebugPrint, Expr, Fold, Fundef, Let, Node, Partition,
+        Prf, Program, Stmt, Tensor, Typed, Visit,
     },
     cg::{
         AxisRef, CNames, Len, Measure, Test, c_names,
@@ -116,6 +122,9 @@ const HEADER: &str = r#"#include <stdio.h>
 // uninitialised or zero-filled.
 #define IMP_ALLOC_DATA(TYPE, LEN) ((TYPE *)malloc((LEN) * sizeof(TYPE)))
 #define IMP_ALLOC_ZEROED(TYPE, LEN) ((TYPE *)calloc((LEN), sizeof(TYPE)))
+
+// The larger of two extents.
+#define IMP_MAX(A, B) ((A) > (B) ? (A) : (B))
 
 #define IMP_MK_ARRAY(LEN, DIM, SHP, DATA) ((ImpArrayRaw){ .len=(LEN), .dim=(DIM), .shp=(SHP), .data=(void *)(DATA) })
 
@@ -576,85 +585,127 @@ impl<'a> FunGen<'a> {
         ));
     }
 
-    /// A comprehension: the result, of shape `ub`, is allocated up front (zero-filled if there
-    /// is a lower bound), then filled in a loop nest at the row-major position of each `iv`.
-    /// With a single flat loop (see `bounds`) and no lower bound, that position is the loop
-    /// counter itself.
+    /// A comprehension: the result is allocated up front, with the element-wise max of the
+    /// partitions' `ub`s as its shape, and zero-filled unless it has a single partition
+    /// without a lower bound. Each partition then fills its index space in its own loop nest,
+    /// in reverse source order, so that earlier partitions overwrite later ones (Q5). The
+    /// leading rank is the first statically known `iv` length; if there is none, it is the
+    /// first `ub`'s length at run time. With static length 0 only the first partition's body
+    /// is emitted.
     fn tensor(&mut self, x: &str, ty: &Type<VarId>, t: &Tensor<Typed>) {
-        let base = ty.base.c_str();
-        let alloc = match t.lb {
-            Some(_) => "IMP_ALLOC_ZEROED",
-            None => "IMP_ALLOC_DATA",
-        };
-        let (iv, len) = self.bounds(t);
-        let Some(rank) = len else {
-            self.line(format!("size_t {x}__len = 1;"));
-            self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({iv}__n);"));
-            self.line(format!(
-                "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {x}__shp[{iv}__k] = {iv}__ub[{iv}__k]; {x}__len *= {iv}__ub[{iv}__k]; }}"
-            ));
-            self.line(format!("{base} *{x}__data = {alloc}({base}, {x}__len);"));
-            self.open_loops(t, &iv, len);
-            let pos = match t.lb {
-                Some(_) => {
-                    self.line(format!("size_t {iv}__pos = 0;"));
-                    self.line(format!(
-                        "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {iv}__pos = {iv}__pos * {iv}__ub[{iv}__k] + {iv}__data[{iv}__k]; }}"
-                    ));
-                    format!("{iv}__pos")
-                }
-                None => format!("{iv}__flat"),
-            };
-            self.stmts(&t.body);
-            self.require_scalar(t.body.ret, "comprehension");
-            let ret = self.var(t.body.ret);
-            self.line(format!("{x}__data[{pos}] = {ret};"));
-            self.close_loops(len);
-            self.line(format!(
-                "ImpArrayRaw {x} = IMP_MK_ARRAY({x}__len, {iv}__n, {x}__shp, {x}__data);"
-            ));
-            return;
-        };
-        if rank == 0 {
+        let bounds: Vec<(String, Option<usize>)> = t.parts.iter().map(|p| self.bounds(p)).collect();
+        self.partition_length_checks(t);
+        let first = &t.parts[0];
+        let k = bounds.iter().find_map(|&(_, len)| len);
+        if k == Some(0) {
             // One index, `[]`: the result is the body's value itself, as `TI` types it.
-            self.open_loops(t, &iv, len);
-            self.stmts(&t.body);
-            let ret = self.value(t.body.ret, ty);
+            self.open_loops(first, &bounds[0].0, Some(0));
+            self.stmts(&first.body);
+            let ret = self.value(first.body.ret, ty);
             self.line(format!("{} {x} = {ret};", ty.c_str()));
             return;
         }
-        let extents: Vec<String> = (0..rank).map(|d| format!("{iv}__ub{d}")).collect();
-        let product = |es: &[String]| {
-            if es.is_empty() {
-                "1".to_string()
-            } else {
-                es.join(" * ")
+        // The result's extent on axis `d` (a C expression): the max of the partitions' `ub`s.
+        let extent = |d: &str| {
+            (bounds.iter())
+                .map(|(iv, len)| match len {
+                    Some(_) => format!("{iv}__ub{d}"),
+                    None => format!("{iv}__ub[{d}]"),
+                })
+                .reduce(|a, b| format!("IMP_MAX({a}, {b})"))
+                .expect("a comprehension has a partition")
+        };
+        let dim = match k {
+            Some(k) => {
+                self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({k});"));
+                for d in 0..k {
+                    self.line(format!("{x}__shp[{d}] = {};", extent(&d.to_string())));
+                }
+                let shp: Vec<String> = (0..k).map(|d| format!("{x}__shp[{d}]")).collect();
+                self.line(format!("size_t {x}__len = {};", shp.join(" * ")));
+                k.to_string()
+            }
+            None => {
+                let ub = self.var(first.ub);
+                self.line(format!("size_t {x}__n = {ub}.len;"));
+                self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({x}__n);"));
+                self.line(format!("size_t {x}__len = 1;"));
+                let e = extent(&format!("{x}__d"));
+                self.line(format!(
+                    "for (size_t {x}__d = 0; {x}__d < {x}__n; {x}__d++) {{ {x}__shp[{x}__d] = {e}; {x}__len *= {x}__shp[{x}__d]; }}"
+                ));
+                format!("{x}__n")
             }
         };
-        self.line(format!("size_t {x}__len = {};", product(&extents)));
-        self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({rank});"));
-        for (d, e) in extents.iter().enumerate() {
-            self.line(format!("{x}__shp[{d}] = {e};"));
-        }
-        self.line(format!("{base} *{x}__data = {alloc}({base}, {x}__len);"));
-        self.open_loops(t, &iv, len);
-        let terms: Vec<String> = (0..rank)
-            .map(|d| format!("{iv}__i{d} * {}", product(&extents[d + 1..])))
-            .collect();
-        let flat = if terms.is_empty() {
-            "0".to_string()
+        let single = t.parts.len() == 1 && first.lb.is_none();
+        let alloc = if single {
+            "IMP_ALLOC_DATA"
         } else {
-            terms.join(" + ")
+            "IMP_ALLOC_ZEROED"
         };
-        self.line(format!("size_t {iv}__flat = {flat};"));
-        self.stmts(&t.body);
-        self.require_scalar(t.body.ret, "comprehension");
-        let ret = self.var(t.body.ret);
-        self.line(format!("{x}__data[{iv}__flat] = {ret};"));
-        self.close_loops(len);
+        let base = ty.base.c_str();
+        self.line(format!("{base} *{x}__data = {alloc}({base}, {x}__len);"));
+        for (p, (iv, len)) in t.parts.iter().zip(&bounds).rev() {
+            self.open_loops(p, iv, *len);
+            let pos = self.position(x, iv, *len, single);
+            self.stmts(&p.body);
+            self.require_scalar(p.body.ret, "comprehension");
+            let ret = self.var(p.body.ret);
+            self.line(format!("{x}__data[{pos}] = {ret};"));
+            self.close_loops(*len);
+        }
         self.line(format!(
-            "ImpArrayRaw {x} = IMP_MK_ARRAY({x}__len, {rank}, {x}__shp, {x}__data);"
+            "ImpArrayRaw {x} = IMP_MK_ARRAY({x}__len, {dim}, {x}__shp, {x}__data);"
         ));
+    }
+
+    /// Unless the types show it, a run-time check per partition after the first that prints
+    /// the function name and both lengths to `stderr` and aborts if its `ub` differs in length
+    /// from the first partition's (Q8). With the `lb`/`ub` checks of `bounds`, all bounds of
+    /// the comprehension then have one length.
+    fn partition_length_checks(&mut self, t: &Tensor<Typed>) {
+        let ub0 = t.parts[0].ub;
+        for p in &t.parts[1..] {
+            if same_length(self.ty(ub0), self.ty(p.ub)) {
+                continue;
+            }
+            let (a, b, name) = (self.var(ub0), self.var(p.ub), self.f.name);
+            self.line(format!("if ({b}.len != {a}.len) {{"));
+            self.line(format!(
+                "    fprintf(stderr, \"bounds of different lengths in {name}: %zu and %zu\\n\", {a}.len, {b}.len);"
+            ));
+            self.line("    abort();");
+            self.line("}");
+        }
+    }
+
+    /// Declares, inside the loops that `open_loops` opened for `iv`, the row-major position of
+    /// `iv` in the shape of the comprehension `x`, and returns its C name. For a flat loop of
+    /// a `single` partition without a lower bound, the position is the loop counter itself.
+    fn position(&mut self, x: &str, iv: &str, len: Option<usize>, single: bool) -> String {
+        let Some(rank) = len else {
+            if single {
+                return format!("{iv}__flat");
+            }
+            self.line(format!("size_t {iv}__pos = 0;"));
+            self.line(format!(
+                "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {iv}__pos = {iv}__pos * {x}__shp[{iv}__k] + {iv}__data[{iv}__k]; }}"
+            ));
+            return format!("{iv}__pos");
+        };
+        let terms: Vec<String> = (0..rank)
+            .map(|d| {
+                let stride: Vec<String> = (d + 1..rank).map(|e| format!("{x}__shp[{e}]")).collect();
+                let stride = if stride.is_empty() {
+                    "1".to_string()
+                } else {
+                    stride.join(" * ")
+                };
+                format!("{iv}__i{d} * {stride}")
+            })
+            .collect();
+        self.line(format!("size_t {iv}__flat = {};", terms.join(" + ")));
+        format!("{iv}__flat")
     }
 
     /// A fold: the accumulator `x` starts as the neutral element, and the fold function is
@@ -787,21 +838,21 @@ impl<'a> FunGen<'a> {
         self.indent -= 1;
     }
 
-    /// Declares the bounds of `t`'s index space and returns `iv`'s C name and its length, if
+    /// Declares the bounds of `p`'s index space and returns `iv`'s C name and its length, if
     /// statically known. If it is, each axis `d` gets scalar bounds `<iv>__lb<d>` and
     /// `<iv>__ub<d>`. If not, `<iv>__n` is the number of axes, `<iv>__lb` and `<iv>__ub` point
     /// at the bound vectors' elements, and `<iv>__count` is the number of indices. Unless the
     /// types show that `lb` and `ub` have equal lengths, a run-time check aborts if they differ.
     /// Before that, each bound whose type does not show rank 1 is checked to be a vector.
-    fn bounds(&mut self, t: &Tensor<Typed>) -> (String, Option<usize>) {
-        let iv = self.var(t.iv);
-        let ub = self.var(t.ub);
-        if let Some(lb) = t.lb {
+    fn bounds(&mut self, p: &Partition<Typed>) -> (String, Option<usize>) {
+        let iv = self.var(p.iv);
+        let ub = self.var(p.ub);
+        if let Some(lb) = p.lb {
             self.vector_check(lb, "lower");
         }
-        self.vector_check(t.ub, "upper");
-        if let Some(lb) = t.lb
-            && !same_length(self.ty(lb), self.ty(t.ub))
+        self.vector_check(p.ub, "upper");
+        if let Some(lb) = p.lb
+            && !same_length(self.ty(lb), self.ty(p.ub))
         {
             let (lb, name) = (self.var(lb), self.f.name);
             self.line(format!("if ({lb}.len != {ub}.len) {{"));
@@ -811,26 +862,26 @@ impl<'a> FunGen<'a> {
             self.line("    abort();");
             self.line("}");
         }
-        let len = match self.ty(t.iv).shape.shape().as_deref() {
+        let len = match self.ty(p.iv).shape.shape().as_deref() {
             Some(&[len]) => Some(len),
             _ => None,
         };
         let Some(rank) = len else {
             self.line(format!("size_t {iv}__n = {ub}.len;"));
-            if let Some(lb) = t.lb {
+            if let Some(lb) = p.lb {
                 let lb = self.var(lb);
                 self.line(format!("size_t *{iv}__lb = (size_t *){lb}.data;"));
             }
             self.line(format!("size_t *{iv}__ub = (size_t *){ub}.data;"));
             self.line(format!("size_t {iv}__count = 1;"));
-            let e = self.flat_extent(t, &iv);
+            let e = self.flat_extent(p, &iv);
             self.line(format!(
                 "for (size_t {iv}__k = 0; {iv}__k < {iv}__n; {iv}__k++) {{ {iv}__count *= {e}; }}"
             ));
             return (iv, None);
         };
         for d in 0..rank {
-            if let Some(lb) = t.lb {
+            if let Some(lb) = p.lb {
                 let lb = self.var(lb);
                 self.line(format!("size_t {iv}__lb{d} = ((size_t *){lb}.data)[{d}];"));
             }
@@ -856,8 +907,8 @@ impl<'a> FunGen<'a> {
 
     /// The extent of axis `<iv>__k` of a flat index space (see `bounds`), as a C expression.
     /// With a lower bound it is clamped to 0 when `lb > ub`, where `ub - lb` would wrap around.
-    fn flat_extent(&self, t: &Tensor<Typed>, iv: &str) -> String {
-        match t.lb {
+    fn flat_extent(&self, p: &Partition<Typed>, iv: &str) -> String {
+        match p.lb {
             Some(_) => format!(
                 "({iv}__ub[{iv}__k] > {iv}__lb[{iv}__k] ? {iv}__ub[{iv}__k] - {iv}__lb[{iv}__k] : 0)"
             ),
@@ -865,12 +916,12 @@ impl<'a> FunGen<'a> {
         }
     }
 
-    /// Opens the loops over `t`'s index space and builds `iv` in the innermost one. With a
+    /// Opens the loops over `p`'s index space and builds `iv` in the innermost one. With a
     /// statically known length (see `bounds`), one loop per axis with counter `<iv>__i<d>`;
     /// otherwise one flat loop with counter `<iv>__flat`, whose value is unravelled into `iv`
     /// in row-major order (the last axis varies fastest).
-    fn open_loops(&mut self, t: &Tensor<Typed>, iv: &str, len: Option<usize>) {
-        let elem = self.ty(t.iv).base.c_str();
+    fn open_loops(&mut self, p: &Partition<Typed>, iv: &str, len: Option<usize>) {
+        let elem = self.ty(p.iv).base.c_str();
         let Some(rank) = len else {
             self.line(format!(
                 "{elem} *{iv}__data = IMP_ALLOC_DATA({elem}, {iv}__n);"
@@ -883,9 +934,9 @@ impl<'a> FunGen<'a> {
             self.line(format!("size_t {iv}__rest = {iv}__flat;"));
             self.line(format!("for (size_t {iv}__k = {iv}__n; {iv}__k-- > 0;) {{"));
             self.indent += 1;
-            let e = self.flat_extent(t, iv);
+            let e = self.flat_extent(p, iv);
             self.line(format!("size_t {iv}__e = {e};"));
-            let start = match t.lb {
+            let start = match p.lb {
                 Some(_) => format!("{iv}__lb[{iv}__k] + "),
                 None => String::new(),
             };
@@ -901,7 +952,7 @@ impl<'a> FunGen<'a> {
             return;
         };
         for d in 0..rank {
-            let start = match t.lb {
+            let start = match p.lb {
                 Some(_) => format!("{iv}__lb{d}"),
                 None => "0".to_string(),
             };
@@ -1034,6 +1085,17 @@ fn f(i32[d:s] n, i32[k] arr) -> i32[d:s] { fold(n, +, arr) }
     }
 
     #[test]
+    fn non_scalar_body_of_a_later_partition_is_reported() {
+        let src = "
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn f(i32[_:_] x) -> i32 { fold(0i32, add, { 1i32 | i < [2]; x | i < [2] }) }
+";
+        let errors = errors_at(src);
+        let msg = "comprehension elements that are not surely scalars are not yet supported";
+        assert_eq!(errors, vec![(msg.to_string(), "i32[_:_] x")]);
+    }
+
+    #[test]
     fn reshape_shares_data_and_copies_the_shape() {
         let c = c("fn r(usize[n] shp, f64[d:ashp] a) -> f64[n:shp] { @reshapeVxA(shp, a) }");
         assert!(
@@ -1120,9 +1182,9 @@ fn g(i32[_:_] x) -> i32 { foo(x) }
         assert_eq!(
             &c[start..],
             "    size_t iv_2__ub0 = ((size_t *)_1.data)[0];
-    size_t _6__len = iv_2__ub0;
     size_t *_6__shp = IMP_ALLOC_SHAPE_VEC(1);
     _6__shp[0] = iv_2__ub0;
+    size_t _6__len = _6__shp[0];
     size_t *_6__data = IMP_ALLOC_DATA(size_t, _6__len);
     for (size_t iv_2__i0 = 0; iv_2__i0 < iv_2__ub0; iv_2__i0++) {
         size_t iv_2__data[1] = { (size_t)iv_2__i0 };
@@ -1156,9 +1218,10 @@ fn g(i32[_:_] x) -> i32 { foo(x) }
     size_t *iv_3__ub = (size_t *)shp_2.data;
     size_t iv_3__count = 1;
     for (size_t iv_3__k = 0; iv_3__k < iv_3__n; iv_3__k++) { iv_3__count *= iv_3__ub[iv_3__k]; }
+    size_t _5__n = shp_2.len;
+    size_t *_5__shp = IMP_ALLOC_SHAPE_VEC(_5__n);
     size_t _5__len = 1;
-    size_t *_5__shp = IMP_ALLOC_SHAPE_VEC(iv_3__n);
-    for (size_t iv_3__k = 0; iv_3__k < iv_3__n; iv_3__k++) { _5__shp[iv_3__k] = iv_3__ub[iv_3__k]; _5__len *= iv_3__ub[iv_3__k]; }
+    for (size_t _5__d = 0; _5__d < _5__n; _5__d++) { _5__shp[_5__d] = iv_3__ub[_5__d]; _5__len *= _5__shp[_5__d]; }
     int32_t *_5__data = IMP_ALLOC_DATA(int32_t, _5__len);
     size_t *iv_3__data = IMP_ALLOC_DATA(size_t, iv_3__n);
     size_t iv_3__shp[1] = { iv_3__n };
@@ -1173,7 +1236,7 @@ fn g(i32[_:_] x) -> i32 { foo(x) }
         int32_t _4 = ((int32_t *)arr_0.data)[imp_flat_index(arr_0, iv_3)];
         _5__data[iv_3__flat] = _4;
     }
-    ImpArrayRaw _5 = IMP_MK_ARRAY(_5__len, iv_3__n, _5__shp, _5__data);
+    ImpArrayRaw _5 = IMP_MK_ARRAY(_5__len, _5__n, _5__shp, _5__data);
     return _5;
 }
 "
@@ -1252,7 +1315,7 @@ fn f(usize[d:shp] arr) -> usize[d:shp] { { 1 | iv < shp } }
 ");
         // Per-axis: the inner loop `i1 < 0` never runs, and the result has length 0.
         assert!(
-            c.contains("    size_t _5__len = iv_3__ub0 * iv_3__ub1;\n"),
+            c.contains("    size_t _5__len = _5__shp[0] * _5__shp[1];\n"),
             "{c}"
         );
         assert!(
@@ -1274,25 +1337,25 @@ fn c(usize[2] lb) -> usize[4, 3] { { 1 | lb <= iv < [4, 3] } }
 fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
 ");
         let start = c
-            .find("    size_t _6__len = iv_4__ub0")
-            .expect("static length");
+            .find("    size_t *_6__shp = IMP_ALLOC_SHAPE_VEC(2)")
+            .expect("static shape");
         let end = start
             + c[start..]
                 .find("    ImpArrayRaw _6")
                 .expect("static result");
         assert_eq!(
             &c[start..end],
-            "    size_t _6__len = iv_4__ub0 * iv_4__ub1;
-    size_t *_6__shp = IMP_ALLOC_SHAPE_VEC(2);
+            "    size_t *_6__shp = IMP_ALLOC_SHAPE_VEC(2);
     _6__shp[0] = iv_4__ub0;
     _6__shp[1] = iv_4__ub1;
+    size_t _6__len = _6__shp[0] * _6__shp[1];
     size_t *_6__data = IMP_ALLOC_ZEROED(size_t, _6__len);
     for (size_t iv_4__i0 = iv_4__lb0; iv_4__i0 < iv_4__ub0; iv_4__i0++) {
         for (size_t iv_4__i1 = iv_4__lb1; iv_4__i1 < iv_4__ub1; iv_4__i1++) {
             size_t iv_4__data[2] = { (size_t)iv_4__i0, (size_t)iv_4__i1 };
             size_t iv_4__shp[1] = { 2 };
             ImpArrayRaw iv_4 = IMP_MK_ARRAY(2, 1, iv_4__shp, iv_4__data);
-            size_t iv_4__flat = iv_4__i0 * iv_4__ub1 + iv_4__i1 * 1;
+            size_t iv_4__flat = iv_4__i0 * _6__shp[1] + iv_4__i1 * 1;
             size_t _5 = 1;
             _6__data[iv_4__flat] = _5;
         }
@@ -1300,9 +1363,9 @@ fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
 "
         );
         let flat = [
-            "{ _6__shp[iv_4__k] = iv_4__ub[iv_4__k]; _6__len *= iv_4__ub[iv_4__k]; }\n",
+            "{ _6__shp[_6__d] = iv_4__ub[_6__d]; _6__len *= _6__shp[_6__d]; }\n",
             "    size_t *_6__data = IMP_ALLOC_ZEROED(size_t, _6__len);\n",
-            "{ iv_4__pos = iv_4__pos * iv_4__ub[iv_4__k] + iv_4__data[iv_4__k]; }\n",
+            "{ iv_4__pos = iv_4__pos * _6__shp[iv_4__k] + iv_4__data[iv_4__k]; }\n",
             "        _6__data[iv_4__pos] = _5;\n",
         ];
         for line in flat {
@@ -1420,6 +1483,77 @@ fn count2(usize[d:s] lb, usize[_] ub) -> usize { fold(0, add, { 1 | lb <= iv < u
         assert!(c.contains("    size_t _3 = _2;\n    return _3;\n"), "{c}");
         let (status, stderr) = run_c("seven", src, "    return IMP_seven__void() == 7 ? 0 : 1;");
         assert!(status.success(), "{stderr}");
+    }
+
+    const PARTITIONS: &str = "
+fn same() -> i32[4] { { 1i32 | i < [4]; 2i32 | i < [4] } }
+fn prefix() -> i32[4] { { 1i32 | i < [2]; 2i32 | i < [4] } }
+fn empty() -> i32[3] { { 1i32 | [5] <= i < [3]; 2i32 | i < [1] } }
+fn cat(i32[n] a, i32[m] b) -> i32[_] {
+    { @selVxA(iv, a) | iv < [n];
+      @selVxA([@subSxS(@selVxA([0], iv), n)], b) | [n] <= iv < [@addSxS(n, m)] }
+}
+fn stencil(i32[3,3] a) -> i32[3,3] { { 0i32 | [1,1] <= i < [2,2]; @selVxA(i, a) | i < [3,3] } }
+fn one() -> i32 { { 1i32 | i < []; 2i32 | i < [] } }
+fn none() -> i32[0,3] { { 1i32 | i < [0, 3]; 2i32 | i < [0, 0] } }
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn h(usize[_] s, usize[_] t) -> i32 { fold(0i32, add, { 1i32 | i < s; 2i32 | i < t }) }
+fn mixed(usize[_] t) -> i32[_] { { 1i32 | i < [2]; 2i32 | i < t } }
+fn low(usize[1] lb) -> i32[_] { { 7i32 | lb <= i < [4] } }
+";
+
+    /// Each case returns its own exit code on a wrong result.
+    #[test]
+    fn partitions_fill_the_max_shape_in_priority_order() {
+        let main = "
+#define CHECK(R, CODE, DIM, ...) do { \\
+        int32_t want[] = { __VA_ARGS__ }; \\
+        size_t n = sizeof(want) / sizeof(want[0]); \\
+        ImpArrayRaw r = (R); \\
+        if (r.dim != DIM || r.len != n || (DIM == 1 && r.shp[0] != n)) { return CODE; } \\
+        for (size_t i = 0; i < n; i++) { if (((int32_t *)r.data)[i] != want[i]) { return CODE; } } \\
+    } while (0)
+    int32_t a[2] = { 1, 2 }, b[1] = { 3 }, m[9] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    size_t s1[1] = { 1 }, s2[1] = { 2 }, s3[1] = { 3 }, s33[2] = { 3, 3 };
+    size_t two[1] = { 2 }, three[1] = { 3 };
+    CHECK(IMP_same__void(), 1, 1, 1, 1, 1, 1);
+    CHECK(IMP_prefix__void(), 2, 1, 1, 1, 2, 2);
+    CHECK(IMP_empty__void(), 3, 1, 2, 0, 0);
+    CHECK(IMP_cat__i32_n__i32_m(IMP_MK_ARRAY(2, 1, s2, a), IMP_MK_ARRAY(1, 1, s1, b)), 4, 1, 1, 2, 3);
+    ImpArrayRaw st = IMP_stencil__i32_3_3(IMP_MK_ARRAY(9, 2, s33, m));
+    if (st.shp[0] != 3 || st.shp[1] != 3) { return 5; }
+    CHECK(st, 5, 2, 1, 2, 3, 4, 0, 6, 7, 8, 9);
+    if (IMP_one__void() != 1) { return 6; }
+    ImpArrayRaw z = IMP_none__void();
+    if (z.dim != 2 || z.len != 0 || z.shp[0] != 0 || z.shp[1] != 3) { return 7; }
+    ImpArrayRaw s = IMP_MK_ARRAY(1, 1, s1, two), t = IMP_MK_ARRAY(1, 1, s1, three);
+    // `[1, 1, 2]`, summed: a result of unknown rank cannot be returned yet.
+    if (IMP_h__usize_X__usize_X(s, t) != 4) { return 8; }
+    CHECK(IMP_mixed__usize_X(t), 9, 1, 1, 1, 2);
+    CHECK(IMP_low__usize_1(s), 10, 1, 0, 0, 7, 7);
+    return 0;";
+        let (status, stderr) = run_c("partitions", PARTITIONS, main);
+        assert!(status.success(), "{status} {stderr}");
+    }
+
+    #[test]
+    fn partition_bounds_of_different_lengths_abort_at_run_time() {
+        let main = "
+    size_t s[1] = { 2 }, s_shp[1] = { 1 }, t[2] = { 3, 1 }, t_shp[1] = { 2 };
+    IMP_h__usize_X__usize_X(IMP_MK_ARRAY(1, 1, s_shp, s), IMP_MK_ARRAY(2, 1, t_shp, t));
+    return 0;";
+        let (status, stderr) = run_c("partition_lengths", PARTITIONS, main);
+        assert!(!status.success(), "{stderr}");
+        assert_eq!(stderr, "bounds of different lengths in h: 1 and 2\n");
+
+        // Against a static `ub` (`[2]`) in the first partition.
+        let main = "
+    size_t t[2] = { 3, 1 }, t_shp[1] = { 2 };
+    IMP_mixed__usize_X(IMP_MK_ARRAY(2, 1, t_shp, t));
+    return 0;";
+        let (status, stderr) = run_c("partition_lengths_static", PARTITIONS, main);
+        assert!(!status.success(), "{stderr}");
+        assert_eq!(stderr, "bounds of different lengths in mixed: 1 and 2\n");
     }
 
     #[test]

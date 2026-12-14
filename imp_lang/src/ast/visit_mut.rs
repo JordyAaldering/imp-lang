@@ -10,8 +10,8 @@
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt,
-        Tensor, Tuple,
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Partition, Prf, Proj,
+        Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -59,6 +59,10 @@ pub trait VisitMut<I: Inv> {
     }
 
     fn visit_tensor_mut(&mut self, n: &mut Tensor<I>) {
+        Node::<I>::walk_mut(n, self)
+    }
+
+    fn visit_partition_mut(&mut self, n: &mut Partition<I>) {
         Node::<I>::walk_mut(n, self)
     }
 
@@ -140,7 +144,7 @@ mod tests {
         else {
             panic!("w is a comprehension");
         };
-        assert_eq!(shape(&t.body.stmts), "l7 p7 l8");
+        assert_eq!(shape(&t.parts[0].body.stmts), "l7 p7 l8");
     }
 
     /// Replaces every use of `from` by `to`.
@@ -191,7 +195,7 @@ mod tests {
         visit_block_mut: Block<I>, visit_stmt_mut: Stmt<I>, visit_let_mut: Let<I>,
         visit_debug_print_mut: DebugPrint, visit_expr_mut: Expr<I>, visit_cond_mut: Cond<I>,
         visit_call_mut: Call<I>, visit_prf_mut: Prf<VarId>, visit_tensor_mut: Tensor<I>,
-        visit_fold_mut: Fold<I>, visit_array_mut: Array, visit_const_mut: Const,
+        visit_partition_mut: Partition<I>, visit_fold_mut: Fold<I>, visit_array_mut: Array, visit_const_mut: Const,
         visit_tuple_mut: Tuple, visit_proj_mut: Proj,
     }
 

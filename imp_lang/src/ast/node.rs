@@ -37,7 +37,7 @@ pub use prf::Prf;
 pub use program::{BaseSignature, ParseProgram, Program};
 pub use proj::{ParseProj, Proj};
 pub use stmt::{ParseStmt, Stmt};
-pub use tensor::{ParseTensor, Tensor};
+pub use tensor::{ParsePartition, ParseTensor, Partition, Tensor};
 pub use tuple::{ParseTuple, Tuple};
 
 use super::{
@@ -80,13 +80,13 @@ pub trait Node<I: Inv>: Sized {
         I: ValidateInv;
 
     /// The blocks directly nested in this node's expression: `Cond`'s `then` and `els`,
-    /// `Tensor`'s `body`. `Stmt` and `Let` forward to their rhs; every other node has none.
-    /// Used by `defs` (Q18).
+    /// the `body` of a `Partition` or of each of a `Tensor`'s partitions. `Stmt` and `Let`
+    /// forward to their rhs; every other node has none. Used by `defs` (Q18).
     fn blocks(&self) -> Vec<&Block<I>>;
 }
 
-/// Conversion of a node outside `Expr` (`Block`, `Stmt`, `Let`, `DebugPrint`), and of `Program`
-/// and `Fundef`, from invariant `F` to invariant `T`.
+/// Conversion of a node outside `Expr` (`Block`, `Partition`, `Stmt`, `Let`, `DebugPrint`), and
+/// of `Program` and `Fundef`, from invariant `F` to invariant `T`.
 pub trait RebuildNode<F: Inv, T: Inv> {
     /// The node in invariant `T`; `Self` for a node that does not depend on the invariant.
     type Out;

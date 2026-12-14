@@ -1,6 +1,7 @@
-//! `{ body | lb <= iv < ub }`: a tensor comprehension.
+//! `{ body | lb <= iv < ub; ... }`: a tensor comprehension of one or more partitions. The first
+//! partition (in source order) whose range contains an index gives its value.
 
-use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode};
+use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode, RebuildNode};
 use crate::{
     ast::{
         Inv, Rebuild, Visit, VisitMut,
@@ -11,18 +12,30 @@ use crate::{
     common::{index_vec::VarId, symbol::Symbol},
 };
 
-/// `{ body | lb <= iv < ub }`. Without `lb`, the lower bound is zero times the upper bound.
+/// `{ body | lb <= iv < ub; ... }`: one or more partitions, never none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseTensor {
+    pub parts: Vec<ParsePartition>,
+}
+
+/// `body | lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParsePartition {
     pub iv: Symbol,
     pub lb: Option<Box<ParseExpr>>,
     pub ub: Box<ParseExpr>,
     pub body: ParseBlock,
 }
 
-/// `{ body | lb <= iv < ub }`. Without `lb`, the lower bound is zero times the upper bound.
+/// `{ body | lb <= iv < ub; ... }`: one or more partitions, never none.
 #[derive(Clone, Debug)]
 pub struct Tensor<I: Inv> {
+    pub parts: Vec<Partition<I>>,
+}
+
+/// `body | lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
+#[derive(Clone, Debug)]
+pub struct Partition<I: Inv> {
     pub iv: VarId,
     pub lb: Option<VarId>,
     pub ub: VarId,
@@ -30,11 +43,41 @@ pub struct Tensor<I: Inv> {
 }
 
 impl ParseNode for ParseTensor {
-    /// `{ body | lb <= iv < ub }`. The `| ..` part goes on its own line when the body has
+    /// `{ .. }` around the partitions, separated by `;`. A later partition goes on its own line,
+    /// one level deeper; one whose body has statements starts that line itself.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseTensor { parts } = self;
+        p.write("{");
+        for (i, part) in parts.iter().enumerate() {
+            if i == 0 {
+                part.show(p);
+                continue;
+            }
+            p.write(";");
+            if part.body.stmts.is_empty() {
+                // One level deeper: the body's own leading space completes the indent.
+                p.write("\n");
+                p.indent();
+                p.write("   ");
+            }
+            p.nested(|p| part.show(p));
+        }
+        p.write(" }");
+    }
+
+    /// `parts` is not empty, then each partition.
+    fn validate(&self) {
+        let ParseTensor { parts } = self;
+        assert!(!parts.is_empty(), "a comprehension has no partitions");
+        parts.iter().for_each(ParseNode::validate);
+    }
+}
+
+impl ParseNode for ParsePartition {
+    /// `body | lb <= iv < ub`. The `| ..` part goes on its own line when the body has
     /// statements.
     fn show(&self, p: &mut ParsePrinter) {
-        let ParseTensor { iv, lb, ub, body } = self;
-        p.write("{");
+        let ParsePartition { iv, lb, ub, body } = self;
         body.show(p);
         if body.stmts.is_empty() {
             p.write(" | ");
@@ -49,12 +92,11 @@ impl ParseNode for ParseTensor {
         }
         p.write(&format!("{iv} < "));
         ub.show(p);
-        p.write(" }");
     }
 
     /// None of its own: `lb`, `ub`, `body`.
     fn validate(&self) {
-        let ParseTensor {
+        let ParsePartition {
             iv: _,
             lb,
             ub,
@@ -69,9 +111,76 @@ impl ParseNode for ParseTensor {
 }
 
 impl<I: Inv> Node<I> for Tensor<I> {
+    /// Each partition through `visit_partition`, in source order.
+    fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
+        let Tensor { parts } = self;
+        for p in parts {
+            v.visit_partition(p);
+        }
+    }
+
+    /// Each partition through `visit_partition_mut`, in source order.
+    fn walk_mut<V: VisitMut<I> + ?Sized>(&mut self, v: &mut V) {
+        let Tensor { parts } = self;
+        for p in parts {
+            v.visit_partition_mut(p);
+        }
+    }
+
+    /// Copies the partitions in walk order.
+    fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
+        let Tensor { parts } = self;
+        Tensor {
+            parts: parts.iter().map(|p| p.clone_fresh(c)).collect(),
+        }
+    }
+
+    /// `{ .. }` around the partitions, separated by `;`, laid out as `ParseTensor::show`.
+    fn show(&self, p: &mut Printer<'_, I>)
+    where
+        I: ShowInv,
+    {
+        let Tensor { parts } = self;
+        p.write("{");
+        for (i, part) in parts.iter().enumerate() {
+            if i == 0 {
+                part.show(p);
+                continue;
+            }
+            p.write(";");
+            if part.body.stmts.is_empty() {
+                // One level deeper: the body's own leading space completes the indent.
+                p.write("\n");
+                p.indent();
+                p.write("   ");
+            }
+            p.nested(|p| part.show(p));
+        }
+        p.write(" }");
+    }
+
+    /// `parts` is not empty. The `Validator` scopes each `iv` in `visit_partition`.
+    fn validate(&self, v: &mut Validator<'_, I>)
+    where
+        I: ValidateInv,
+    {
+        let Tensor { parts } = self;
+        if parts.is_empty() {
+            v.fail("comprehension has a partition", "no partitions".to_string());
+        }
+    }
+
+    /// Each partition's `body`, in source order.
+    fn blocks(&self) -> Vec<&Block<I>> {
+        let Tensor { parts } = self;
+        parts.iter().flat_map(Node::blocks).collect()
+    }
+}
+
+impl<I: Inv> Node<I> for Partition<I> {
     /// Uses `lb` (if any) and `ub`, defines `iv`, then `body` through `visit_block` (Q85).
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
-        let Tensor { iv, lb, ub, body } = self;
+        let Partition { iv, lb, ub, body } = self;
         if let Some(lb) = lb {
             v.visit_use(*lb);
         }
@@ -82,7 +191,7 @@ impl<I: Inv> Node<I> for Tensor<I> {
 
     /// Uses `lb` (if any) and `ub`, defines `iv`, then `body` through `visit_block_mut`.
     fn walk_mut<V: VisitMut<I> + ?Sized>(&mut self, v: &mut V) {
-        let Tensor { iv, lb, ub, body } = self;
+        let Partition { iv, lb, ub, body } = self;
         if let Some(lb) = lb {
             v.visit_use_mut(lb);
         }
@@ -93,8 +202,8 @@ impl<I: Inv> Node<I> for Tensor<I> {
 
     /// Copies the fields in walk order (Q85): `lb`, `ub`, then the def `iv`, then `body`.
     fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
-        let Tensor { iv, lb, ub, body } = self;
-        Tensor {
+        let Partition { iv, lb, ub, body } = self;
+        Partition {
             lb: lb.map(|v| c.use_(v)),
             ub: c.use_(*ub),
             iv: c.def(*iv),
@@ -102,13 +211,12 @@ impl<I: Inv> Node<I> for Tensor<I> {
         }
     }
 
-    /// `{ body | lb <= iv: type < ub }`; `| ..` gets its own line if `body` has statements.
+    /// `body | lb <= iv: type < ub`; `| ..` gets its own line if `body` has statements.
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
     {
-        let Tensor { iv, lb, ub, body } = self;
-        p.write("{");
+        let Partition { iv, lb, ub, body } = self;
         body.show(p);
         if body.stmts.is_empty() {
             p.write(" | ");
@@ -120,10 +228,10 @@ impl<I: Inv> Node<I> for Tensor<I> {
         if let Some(lb) = lb {
             p.write(&format!("{} <= ", p.var(*lb)));
         }
-        p.write(&format!("{} < {} }}", p.typed_var(*iv), p.var(*ub)));
+        p.write(&format!("{} < {}", p.typed_var(*iv), p.var(*ub)));
     }
 
-    /// None: no checks of its own (Q13). The `Validator` scopes `iv` in `visit_tensor`.
+    /// None: no checks of its own (Q13). The `Validator` scopes `iv` in `visit_partition`.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,
@@ -132,7 +240,7 @@ impl<I: Inv> Node<I> for Tensor<I> {
 
     /// `body`.
     fn blocks(&self) -> Vec<&Block<I>> {
-        let Tensor {
+        let Partition {
             iv: _,
             lb: _,
             ub: _,
@@ -145,10 +253,23 @@ impl<I: Inv> Node<I> for Tensor<I> {
 impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Tensor<F> {
     type Out = Tensor<T>;
 
-    /// `body` through `rebuild_block`.
+    /// Each partition, in source order.
     fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R, _: VarId) -> Tensor<T> {
-        let Tensor { iv, lb, ub, body } = self;
+        let Tensor { parts } = self;
         Tensor {
+            parts: parts.into_iter().map(|p| p.rebuild(r)).collect(),
+        }
+    }
+}
+
+impl<F: Inv, T: Inv> RebuildNode<F, T> for Partition<F> {
+    type Out = Partition<T>;
+
+    /// `body` through `rebuild_block`. There is no `rebuild_partition` hook: `iv`, `lb` and
+    /// `ub` pass through unchanged.
+    fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Partition<T> {
+        let Partition { iv, lb, ub, body } = self;
+        Partition {
             iv,
             lb,
             ub,

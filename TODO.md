@@ -79,6 +79,22 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       fold-array the comprehension is built before the fold (fold-array Q9). Lifting it needs
       the comprehension's result shape before the first body is evaluated, and a rule for an
       empty index space with a non-scalar body (SaC's default element): a language decision.
+- [ ] Comprehension coverage is not checked (tensor-partitions Q2, Q6, Q7): an element that no
+      partition covers is 0. A statically uncovered element, as in `{ 7 | [2] <= i < [4] }`,
+      should be a compile-time error, with one rule for any number of partitions; and once
+      coverage is checked, uncovered elements become an error. Needs a coverage proof in `TI`.
+- [ ] A comprehension bound such as `[n - 1, n - 1]` with `n = 0` wraps around to `SIZE_MAX`;
+      under the max-of-ubs shape that bound then fixes the shape, so the result needs a huge
+      allocation. Unspecified for now, like any other wraparound (tensor-partitions Q13).
+- [ ] `CGC` zero-fills every comprehension except one with a single partition without `lb`,
+      so the stencil idiom (an interior partition plus a fallback `iv < shp`) is always
+      zero-filled, although the fallback covers everything. Skipping the fill needs a proof
+      that a partition without `lb` has the max `ub`; the other `ub`s (`[n - 1, ...]`) are not
+      provably smaller because of wraparound (tensor-partitions D8.4, Q13).
+- [ ] A function cannot return a comprehension result of unknown rank: with bounds of unknown
+      length (`{ 1 | i < s; 2 | i < t }`, `s, t: usize[_]`) `TI` types the result `i32[_:_]`,
+      but `i32[_]` is not provable and `_:_` is an unconstrained rank capture. Needs a rank
+      capture for such results (tensor-partitions Q15).
 - [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
       folds it, so `fold(0i32, +, { arr[iv] | iv < shp })` copies `arr`. Fuse the two loops
       (fold-array, Performance model).

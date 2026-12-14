@@ -53,7 +53,8 @@ use crate::{
     ast,
     ast::{
         Annotation, Array, BaseSignature, Block, Call, CallTarget, Cond, DebugPrint, Expr, Fold,
-        FoldFun, Fundef, Let, Param, Program, Proj, Stmt, Tensor, Tuple, Untyped, VarKind, Vars,
+        FoldFun, Fundef, Let, Param, Partition, Program, Proj, Stmt, Tensor, Tuple, Untyped,
+        VarKind, Vars,
     },
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
@@ -308,23 +309,38 @@ impl Lower<'_> {
         es.into_iter().map(|e| self.lower_expr(e, out)).collect()
     }
 
-    /// The bounds go into `out`; the body is its own scope, with `iv` bound in it. The AST has
-    /// no span for `iv`, so it gets `span`, the comprehension's.
+    /// Each partition in source order (`partition`).
     fn tensor(
         &mut self,
         t: ast::ParseTensor,
         span: Span,
         out: &mut Vec<Stmt<Untyped>>,
     ) -> Tensor<Untyped> {
-        let lb = t.lb.map(|lb| self.lower_expr(*lb, out));
-        let ub = self.lower_expr(*t.ub, out);
+        let parts = t
+            .parts
+            .into_iter()
+            .map(|p| self.partition(p, span, out))
+            .collect();
+        Tensor { parts }
+    }
+
+    /// The bounds go into `out`; the body is its own scope, with `iv` bound in it. The AST has
+    /// no span for `iv`, so it gets `span`, the comprehension's.
+    fn partition(
+        &mut self,
+        p: ast::ParsePartition,
+        span: Span,
+        out: &mut Vec<Stmt<Untyped>>,
+    ) -> Partition<Untyped> {
+        let lb = p.lb.map(|lb| self.lower_expr(*lb, out));
+        let ub = self.lower_expr(*p.ub, out);
         self.env.push(IndexMap::new());
-        let iv = self.vars.fresh(Some(t.iv), VarKind::IndexVar, span);
-        self.bind(t.iv, iv);
+        let iv = self.vars.fresh(Some(p.iv), VarKind::IndexVar, span);
+        self.bind(p.iv, iv);
         let mut stmts = Vec::new();
-        let ret = self.block_items(t.body, &mut stmts);
+        let ret = self.block_items(p.body, &mut stmts);
         self.env.pop();
-        Tensor {
+        Partition {
             iv,
             lb,
             ub,
@@ -441,6 +457,38 @@ fn f@0(i32[n] v, i32 x, bool c) -> i32 {  // pattern vars: n=n
 }
 ";
         assert_eq!(lowered(src), expected);
+    }
+
+    /// Each partition's bounds are lowered into the enclosing block, in source order, and each
+    /// body is its own scope: the second `i` is a new variable.
+    #[test]
+    fn partitions_are_separate_scopes() {
+        let src = "fn f(usize n) -> usize[_] { { 0 | [1] <= i < [n]; i[0] | i < [n] } }";
+        let expected = "\
+fn f@0(usize n) -> usize[_] {
+    _1 = 1;
+    _2 = [_1];
+    _3 = [n];
+    _6 = [n];
+    _10 = {
+        _5 = 0;
+        _5
+    | _2 <= i < _3;
+            _8 = 0;
+            _9 = sel?(_8, i#2);
+            _9
+        | i#2 < _6 };
+    _10
+}
+";
+        assert_eq!(lowered(src), expected);
+    }
+
+    /// A later partition's bounds are outside every earlier partition's body.
+    #[test]
+    fn earlier_index_variable_is_not_in_a_later_bound() {
+        let src = "fn f(usize n) -> usize[_] { { 0 | i < [n]; 1 | i <= j < [n] } }";
+        assert_eq!(errors(src, Phase::LOWER), ["`i` is not defined"]);
     }
 
     /// The prelude defines `pattern_vars`, and the signature types name them. A parameter name

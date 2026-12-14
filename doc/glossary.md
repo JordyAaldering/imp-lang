@@ -156,10 +156,19 @@ See [architecture.md](architecture.md) for how these fit together.
 
 ## Expressions
 
-- **Tensor comprehension** *(code: `Tensor`)*: `{ expr | lb <= iv < ub }`, which builds an
-  array by evaluating `expr` at every index vector `iv` in the range. It plays the role of SaC's
-  genarray with-loop. The result has shape `ub`. `lb` is optional, and elements at an `iv`
-  that is not `>= lb` on every axis are zero.
+- **Tensor comprehension** *(code: `Tensor`)*: `{ expr | lb <= iv < ub; ... }`, which builds
+  an array from one or more partitions. It plays the role of SaC's genarray with-loop. The
+  result's shape is the element-wise maximum of the partitions' `ub`s. The element at `iv` is
+  the value of the first partition (in source order) whose range contains `iv` (priority). An
+  element that no partition covers is zero (coverage is not checked yet). See
+  [tensor.md](tensor.md) and [design/tensor-partitions.md](design/tensor-partitions.md).
+- **Partition** *(code: `Partition`)*: one `expr | lb <= iv < ub` unit of a tensor
+  comprehension: a body, evaluated at every index vector `iv` in its range, and the range.
+  Each partition binds its own `iv`. Not SaC's "generator" or "part", whose meanings differ
+  slightly.
+- **Range**: the `lb <= iv < ub` of a partition, the index vectors `iv` with `lb <= iv < ub`
+  on every axis. `lb` is optional and defaults to zeros. A range with `lb >= ub` on some axis
+  is empty.
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `arr` may be any
   array expression, including a tensor comprehension. See [fold.md](fold.md) and

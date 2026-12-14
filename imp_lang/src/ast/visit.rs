@@ -5,19 +5,20 @@
 //! replace it. Walks destructure every node without `..` (Q10); the one exception is `Prf`,
 //! whose walk goes through `Prf::operands`, itself an exhaustive match. Every `VarId` field is
 //! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
-//! `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Tensor::lb`/`ub`,
+//! `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
 //! `Fold::neutral`, bound `FoldFun` args, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
-//! `Let::lhs` and `Tensor::iv`. Parameters are not in the `Block`.
+//! `Let::lhs` and `Partition::iv`. Parameters are not in the `Block`.
 //!
 //! Order (a contract later phases rely on, Q85): a `Let`'s rhs before its `lhs`; a
-//! comprehension's `lb`, `ub`, then `iv`, then its body; a fold's `neutral`, then its bound
-//! `FoldFun` args, then `arr`; a block's statements in order, then its `ret`.
+//! comprehension's partitions in source order, each its `lb`, `ub`, then `iv`, then its body;
+//! a fold's `neutral`, then its bound `FoldFun` args, then `arr`; a block's statements in
+//! order, then its `ret`.
 
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt,
-        Tensor, Tuple,
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Partition, Prf, Proj,
+        Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -58,6 +59,10 @@ pub trait Visit<I: Inv> {
     }
 
     fn visit_tensor(&mut self, n: &Tensor<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_partition(&mut self, n: &Partition<I>) {
         Node::<I>::walk(n, self)
     }
 
@@ -173,8 +178,8 @@ pub(crate) mod tests {
     hooks! {
         visit_block: Block<I>, visit_stmt: Stmt<I>, visit_let: Let<I>,
         visit_debug_print: DebugPrint, visit_expr: Expr<I>, visit_cond: Cond<I>,
-        visit_call: Call<I>, visit_prf: Prf<VarId>, visit_tensor: Tensor<I>, visit_fold: Fold<I>,
-        visit_array: Array, visit_const: Const, visit_tuple: Tuple, visit_proj: Proj,
+        visit_call: Call<I>, visit_prf: Prf<VarId>, visit_tensor: Tensor<I>,
+        visit_partition: Partition<I>, visit_fold: Fold<I>, visit_array: Array, visit_const: Const, visit_tuple: Tuple, visit_proj: Proj,
     }
 
     /// Every node is reached through its own hook, from `visit_block` on.

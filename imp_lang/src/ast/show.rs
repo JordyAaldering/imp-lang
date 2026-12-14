@@ -255,8 +255,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Cond, Const, DebugPrint, Expr, Fold, FoldFun, FundefMut, Let, Param, Prf,
-            Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
+            Array, Call, Cond, Const, DebugPrint, Expr, Fold, FoldFun, FundefMut, Let, Param,
+            Partition, Prf, Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
         },
         common::{
             index_vec::{FamilyId, IndexVec},
@@ -343,10 +343,12 @@ pub(crate) mod tests {
         let w = b.let_(
             Some("w"),
             Expr::Tensor(Tensor {
-                iv,
-                lb: None,
-                ub,
-                body: tensor_body,
+                parts: vec![Partition {
+                    iv,
+                    lb: None,
+                    ub,
+                    body: tensor_body,
+                }],
             }),
         );
         let udf = Callee::Udf {
@@ -400,10 +402,12 @@ pub(crate) mod tests {
         let s = b.let_(
             Some("s"),
             Expr::Tensor(Tensor {
-                iv,
-                lb: Some(lb),
-                ub: shape,
-                body: tensor_body,
+                parts: vec![Partition {
+                    iv,
+                    lb: Some(lb),
+                    ub: shape,
+                    body: tensor_body,
+                }],
             }),
         );
         let fold = Fold {
@@ -740,13 +744,15 @@ fn f@0(i32 x) -> i32 {{
         );
         let w = vars.fresh_typed(Some(sym("w")), VarKind::Local, Span::default(), vector(3));
         let tensor = Tensor {
-            iv,
-            lb: None,
-            ub,
-            body: Block {
-                stmts: vec![],
-                ret: x,
-            },
+            parts: vec![Partition {
+                iv,
+                lb: None,
+                ub,
+                body: Block {
+                    stmts: vec![],
+                    ret: x,
+                },
+            }],
         };
         let let_ = |lhs, rhs| {
             Stmt::Let(Let {
@@ -786,6 +792,98 @@ fn f@0(i32 x) -> i32 {{
 fn g@0(usize[_] x: usize[3]) -> usize[3] {
     _1: usize[1] = @shapeA(x);
     w: usize[3] = { x | iv: usize[1] < _1 };
+    w
+}
+";
+        assert_eq!(show(&p), expected);
+    }
+
+    /// Two partitions (D9): `;` and a newline after the first, the later one a level deeper,
+    /// starting after the `;` when its body has statements; each `iv` with its own type.
+    #[test]
+    fn show_typed_prints_several_partitions() {
+        let mut vars = Vars::<Typed>::new(FundefId::new(0));
+        let vector = |extent| {
+            ValueType::Array(Type::new(
+                BaseType::Usize,
+                vec![AxisPattern::Extent(extent)],
+            ))
+        };
+        let mut fresh = |name: Option<&str>, kind, extent| {
+            vars.fresh_typed(name.map(sym), kind, Span::default(), vector(extent))
+        };
+        let x = fresh(Some("x"), VarKind::Param(0), Extent::Const(3));
+        let bound = fresh(None, VarKind::Local, Extent::Const(1));
+        let i = fresh(Some("i"), VarKind::IndexVar, Extent::Const(1));
+        let ub = fresh(None, VarKind::Local, Extent::Any);
+        let j = fresh(Some("j"), VarKind::IndexVar, Extent::Any);
+        let y = fresh(Some("y"), VarKind::Local, Extent::Const(3));
+        let w = fresh(Some("w"), VarKind::Local, Extent::Const(3));
+        let let_ = |lhs, rhs| {
+            Stmt::Let(Let {
+                lhs,
+                rhs,
+                span: Span::default(),
+            })
+        };
+        let tensor = Tensor {
+            parts: vec![
+                Partition {
+                    iv: i,
+                    lb: Some(bound),
+                    ub: bound,
+                    body: Block {
+                        stmts: vec![],
+                        ret: x,
+                    },
+                },
+                Partition {
+                    iv: j,
+                    lb: None,
+                    ub,
+                    body: Block {
+                        stmts: vec![let_(y, Expr::Prf(Prf::ShapeA(x)))],
+                        ret: y,
+                    },
+                },
+            ],
+        };
+        let body = Block {
+            stmts: vec![
+                let_(bound, Expr::Prf(Prf::ShapeA(x))),
+                let_(ub, Expr::Prf(Prf::ShapeA(x))),
+                let_(w, Expr::Tensor(tensor)),
+            ],
+            ret: w,
+        };
+        let mut fundefs = IndexVec::new();
+        fundefs.push(Fundef {
+            name: sym("g"),
+            params: vec![Param {
+                var: x,
+                ty: Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Any)]),
+                span: Span::default(),
+            }],
+            ret: vector(Extent::Const(3)),
+            ret_span: Span::default(),
+            vars,
+            pattern_vars: IndexMap::new(),
+            annotations: (),
+            body,
+            span: Span::default(),
+        });
+        let p = Program::<Typed> {
+            fundefs,
+            families: IndexMap::new(),
+        };
+        let expected = "\
+fn g@0(usize[_] x: usize[3]) -> usize[3] {
+    _1: usize[1] = @shapeA(x);
+    _3: usize[_] = @shapeA(x);
+    w: usize[3] = { x | _1 <= i: usize[1] < _1;
+            y: usize[3] = @shapeA(x);
+            y
+        | j: usize[_] < _3 };
     w
 }
 ";
@@ -879,8 +977,8 @@ mod parse_tests {
     use crate::{
         ast::{
             Const, ParseArray, ParseCall, ParseCond, ParseDebugPrint, ParseExprKind, ParseFold,
-            ParseFoldFun, ParseFundef, ParseLet, ParseParam, ParseProj, ParseStmt, ParseTensor,
-            ParseTuple, Prf,
+            ParseFoldFun, ParseFundef, ParseLet, ParseParam, ParsePartition, ParseProj, ParseStmt,
+            ParseTensor, ParseTuple, Prf,
         },
         common::{
             span::Span,
@@ -976,35 +1074,39 @@ mod parse_tests {
                 span: Span::default(),
             },
             arr: Box::new(e(ParseExprKind::Tensor(ParseTensor {
-                iv: sym("iv"),
-                lb: None,
-                ub: upto_n(),
-                body: block(
-                    vec![],
-                    e(ParseExprKind::Prf(Prf::SelVxA(
-                        Box::new(var("iv")),
-                        Box::new(var("w")),
-                    ))),
-                ),
+                parts: vec![ParsePartition {
+                    iv: sym("iv"),
+                    lb: None,
+                    ub: upto_n(),
+                    body: block(
+                        vec![],
+                        e(ParseExprKind::Prf(Prf::SelVxA(
+                            Box::new(var("iv")),
+                            Box::new(var("w")),
+                        ))),
+                    ),
+                }],
             }))),
         }));
         let tensor = e(ParseExprKind::Tensor(ParseTensor {
-            iv: sym("iv"),
-            lb: Some(Box::new(e(ParseExprKind::Array(ParseArray {
-                elems: vec![e(ParseExprKind::Const(Const::Usize(1)))],
-            })))),
-            ub: upto_n(),
-            body: block(
-                vec![ParseStmt::Let(let_(
-                    "x",
-                    None,
-                    call(
-                        "add",
-                        vec![var("iv"), e(ParseExprKind::Const(Const::U32(1)))],
-                    ),
-                ))],
-                var("x"),
-            ),
+            parts: vec![ParsePartition {
+                iv: sym("iv"),
+                lb: Some(Box::new(e(ParseExprKind::Array(ParseArray {
+                    elems: vec![e(ParseExprKind::Const(Const::Usize(1)))],
+                })))),
+                ub: upto_n(),
+                body: block(
+                    vec![ParseStmt::Let(let_(
+                        "x",
+                        None,
+                        call(
+                            "add",
+                            vec![var("iv"), e(ParseExprKind::Const(Const::U32(1)))],
+                        ),
+                    ))],
+                    var("x"),
+                ),
+            }],
         }));
         let cond = e(ParseExprKind::Cond(ParseCond {
             cond: Box::new(var("b")),
@@ -1173,7 +1275,7 @@ fn g(i32[_] a) -> i32[_] {
         let ParseExprKind::Tensor(tensor) = &mut t.rhs.kind else {
             unreachable!()
         };
-        let ParseStmt::Let(x) = &mut tensor.body.stmts[0] else {
+        let ParseStmt::Let(x) = &mut tensor.parts[0].body.stmts[0] else {
             unreachable!()
         };
         x.rhs = e(ParseExprKind::Tuple(ParseTuple {

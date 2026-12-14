@@ -67,15 +67,8 @@ fn sum(i32[d:shp] arr) -> i32 {
 }
 
 fn cat(usize[n] a, usize[m] b) -> usize[nm] {
-    // In future, using partitions:
-    //return { a[iv] | [0] <= iv < [n];
-    //         b[iv-n] | [n] <= iv < [n+m] };
-    { if @ltSxS(iv[[0]], n) {
-            a[iv]
-        } else {
-            b[[@subSxS(iv[[0]],n)]]
-        }
-    | iv < [n+m] }
+    { a[iv]                    | iv < [n];
+      b[[@subSxS(iv[[0]], n)]] | [n] <= iv < [n+m] }
 }
 
 // Planar selection (i.e., non-scalar result)

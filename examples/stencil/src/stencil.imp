@@ -53,9 +53,9 @@ fn sum(f64[d:shp] arr) -> f64 {
 }
 
 fn outer_product(f64[n] arr) -> f64[n,n] {
-    { arr[iv[0]] * arr[iv[1]] | iv < [n,n] }
-    // Not yet supported:
-    // { arr[i] * arr[j] | [i,j] < [n,n] }
+    { let i = @selVxA([0], iv);
+      let j = @selVxA([1], iv);
+      arr[[i]] * arr[[j]] | iv < [n,n] }
 }
 
 fn normalize(f64[d:shp] arr) -> f64[d:shp] {

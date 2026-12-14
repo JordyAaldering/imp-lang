@@ -13,6 +13,33 @@ The index variable `iv` is bound by the comprehension and can be used in the exp
 Bounds are specified using half-open intervals: the lower bound is inclusive, and the upper bound is exclusive.
 If no lower bound is specified, it defaults to zero.
 
+## Tensor body
+
+Each partition ends with an expression, but may be preceded by multiple let-bindings.
+
+```imp
+arr = { let x = 1;
+        let y = 2;
+        x + y
+      | iv < shp };
+```
+
+## Index vector unpacking
+
+Often, we want to unpack the index vector into its components for use in the expression.
+
+```imp
+arr = { expr(i, j) | [i,j] < [n,m] };
+```
+
+Which is syntactic sugar for:
+
+```imp
+arr = { let i = @selVxA([0], iv);
+        let j = @selVxA([1], iv);
+        expr(i, j) | iv < [n,m] };
+```
+
 ## Partitions
 
 A tensor comprehension can be partitioned into multiple segments, each with its own bounds and expression.
@@ -28,9 +55,16 @@ Partitions may overlap.
 If multiple partitions include the same index, the expression of the **first matching partition** (in source order) determines the value of that output element.
 Thus, earlier partitions take precedence over later ones.
 
+The resulting tensor's shape is the element-wise maximum of the upper bounds of all partitions.
+A partition whose range is empty (`lb >= ub` on some axis) still counts in this maximum.
+All bounds of all partitions must have the same length, which is the rank of the resulting tensor's leading axes.
+
 It is required that the union of all partitions covers the entire range of the resulting tensor.
 Every output element must be assigned a value by at least one partition.
 The resulting tensor's shape determines the range that must be covered.
+
+Coverage is not enforced yet: an element that no partition covers is 0.
+This is not the intended final semantics; uncovered elements will become an error.
 
 For example, overlapping partitions are useful when implementing non-wrapping stencil operations.
 Rather than explicitly defining separate partitions for the edges of a matrix, we can provide a fallback partition that covers the entire range:

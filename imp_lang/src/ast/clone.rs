@@ -125,8 +125,8 @@ mod tests {
     use super::*;
     use crate::{
         ast::{
-            CallTarget, Cond, Const, Fold, FoldFun, Prf, Proj, Tensor, TypeState, Untyped, VarKind,
-            Vars, Visit, show::tests::sample,
+            CallTarget, Cond, Const, Fold, FoldFun, Partition, Prf, Proj, Tensor, TypeState,
+            Untyped, VarKind, Vars, Visit, show::tests::sample,
         },
         common::{
             index_vec::{FundefId, Idx, VarId},
@@ -215,13 +215,15 @@ mod tests {
             },
         });
         let tensor = Expr::Tensor(Tensor {
-            iv,
-            lb: None,
-            ub: x,
-            body: Block {
-                stmts: vec![let_(b, Expr::Prf(Prf::SelVxA(iv, x)))],
-                ret: b,
-            },
+            parts: vec![Partition {
+                iv,
+                lb: None,
+                ub: x,
+                body: Block {
+                    stmts: vec![let_(b, Expr::Prf(Prf::SelVxA(iv, x)))],
+                    ret: b,
+                },
+            }],
         });
         let fold = Expr::Fold(Fold {
             neutral: x,

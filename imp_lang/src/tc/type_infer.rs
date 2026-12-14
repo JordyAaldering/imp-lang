@@ -41,6 +41,12 @@
 //!   error (Q109). Lengths not known equal are checked at run time by `CGC`.
 //! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
 //!   above 1) is an error. A bound whose rank is not known is checked at run time by `CGC`.
+//! - The bounds of all partitions of a comprehension must have equal lengths: two different
+//!   constants are an error, other lengths are checked at run time by `CGC` (Q8).
+//! - The bodies of a comprehension's partitions must not provably differ in base type, rank or
+//!   a constant extent (Q12); the cell is their `join_type`.
+//! - A comprehension's leading extent on axis `d` is the max of the partitions' `ub` elements
+//!   when all are constants, the pattern variable when all are the same one, else `_`.
 //! - The accumulator starts as the neutral element's type. A function result that provably
 //!   differs from it (base type, rank, a constant extent) is an error (Q93). A less precise
 //!   cell is accepted as it is; a less precise result widens the accumulator to the join and
@@ -51,9 +57,9 @@
 //! ## Implementation
 //!
 //! Per fundef (`each_fundef_mut`), with `signatures` built once before (collect, then apply).
-//! Parameters get their declared types. A forward `VisitMut`: `visit_tensor_mut` types the `iv`
-//! from `ub` before the body; `visit_stmt_mut` walks nested blocks first, then types the
-//! `Let`'s rhs with `rules::type_of`, or with `resolve` + `type_of_call` for `Call`/`Fold`
+//! Parameters get their declared types. A forward `VisitMut`: `visit_partition_mut` types each
+//! `iv` from its own `ub` before its body; `visit_stmt_mut` walks nested blocks first, then
+//! types the `Let`'s rhs with `rules::type_of`, or with `resolve` + `type_of_call` for `Call`/`Fold`
 //! (a fold computes its cell type with `fold_cells` before resolving its function), writing
 //! the callee into `CallTarget::resolved`, and records the definition in a `VarMap`
 //! (`rules::Defs`), from which a comprehension's leading axes are read. After the body, each
@@ -81,8 +87,8 @@ use super::{
 };
 use crate::{
     ast::{
-        BaseSignature, Call, CallTarget, Expr, Fold, Let, Node, Program, Stmt, Tensor, TypeState,
-        Untyped, Vars, VisitMut, each_fundef_mut,
+        BaseSignature, Call, CallTarget, Expr, Fold, Let, Node, Partition, Program, Stmt,
+        TypeState, Untyped, Vars, VisitMut, each_fundef_mut,
     },
     common::{
         index_vec::{FamilyId, Idx, VarId, VarMap},
@@ -228,7 +234,14 @@ impl TypeInfer<'_> {
                 self.call(callee, &args)
             }
             Expr::Fold(fold) => self.fold(fold),
-            rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)),
+            rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)).map_err(|e| match e {
+                TypeError::BodiesDiffer { first, other } => TypeError::Invalid(format!(
+                    "the bodies of a comprehension differ in shape or base type: `{}` and `{}`",
+                    show_type(self.vars, &first),
+                    show_type(self.vars, &other)
+                )),
+                e => e,
+            }),
         }
     }
 
@@ -349,14 +362,14 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
         self.vars[*lhs].ty = ty;
     }
 
-    /// Types the `iv` from `ub` before the body (`iv_type`). A `ub` that failed or is a tuple
-    /// makes the `iv` `Error`; the comprehension's `Let` reports the tuple.
-    fn visit_tensor_mut(&mut self, t: &mut Tensor<Untyped>) {
-        self.vars[t.iv].ty = match self.ty(t.ub) {
+    /// Types the partition's `iv` from its own `ub` before its body (`iv_type`). A `ub` that
+    /// failed or is a tuple makes the `iv` `Error`; the comprehension's `Let` reports the tuple.
+    fn visit_partition_mut(&mut self, p: &mut Partition<Untyped>) {
+        self.vars[p.iv].ty = match self.ty(p.ub) {
             Ok(ValueType::Array(ub)) => TypeState::Known(ValueType::Array(iv_type(ub))),
             Ok(ValueType::Tuple(_)) | Err(()) => TypeState::Error,
         };
-        t.walk_mut(self);
+        p.walk_mut(self);
     }
 }
 
@@ -724,6 +737,34 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
         );
         // Not provably different: left to the run-time check in `CGC`.
         typed("fn f(usize[k] lb, usize[3] ub) -> usize[_, _, _] { { 1 | lb <= iv < ub } }");
+    }
+
+    #[test]
+    fn comprehension_with_several_partitions() {
+        // The stencil with a fallback: the shape is the max of the `ub`s.
+        typed(
+            "fn g(i32[3,3] a) -> i32[3,3] { { 0i32 | [1,1] <= i < [2,2]; @selVxA(i, a) | i < [3,3] } }",
+        );
+        // Each `iv` is typed from its own `ub`, even when another partition fixes the rank.
+        let text = typed("fn h(usize[_] t) -> i32[_] { { 1i32 | i < [2]; 2i32 | j < t } }");
+        assert!(text.contains("| i: usize[1] < _2;"), "{text}");
+        assert!(text.contains("| j: usize[_] < t }"), "{text}");
+        assert_eq!(
+            errors(
+                "fn f() -> usize[_] { { 1 | i < [2]; 2 | j < [2, 2] } }",
+                Phase::TI
+            ),
+            [
+                "the bounds of a comprehension must have equal lengths, but they have lengths 1 and 2"
+            ]
+        );
+        assert_eq!(
+            errors(
+                "fn f(i32[n] x) -> i32[_] { { 1i32 | i < [2]; x | j < [2] } }",
+                Phase::TI
+            ),
+            ["the bodies of a comprehension differ in shape or base type: `i32` and `i32[n]`"]
+        );
     }
 
     #[test]

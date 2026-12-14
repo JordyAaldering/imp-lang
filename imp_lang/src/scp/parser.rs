@@ -391,11 +391,28 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <tensor> = "{" <body> "|" (<expr> "<=")? <id> "<" <expr> "}"
+    /// <tensor> = "{" <partition> (";" <partition>)* "}"
     /// ```
+    ///
+    /// A `;` always separates two partitions: there is no trailing `;` (Q10).
     fn parse_tensor(&mut self) -> ParseResult<ParseExpr> {
         let span_from = self.expect(Token::LBrace)?;
 
+        let mut parts = vec![self.parse_partition()?];
+        while self.matches(&Token::Semicolon).is_some() {
+            parts.push(self.parse_partition()?);
+        }
+
+        let span_to = self.expect(Token::RBrace)?;
+
+        let tensor = ParseTensor { parts };
+        Ok(expr(ParseExprKind::Tensor(tensor), span_from.to(span_to)))
+    }
+
+    /// ```bnf
+    /// <partition> = <body> "|" (<expr> "<=")? <id> "<" <expr>
+    /// ```
+    fn parse_partition(&mut self) -> ParseResult<ParsePartition> {
         let body = self.parse_body()?;
 
         self.expect(Token::Bar)?;
@@ -425,15 +442,12 @@ impl<'src> Parser<'src> {
             }
         };
 
-        let span_to = self.expect(Token::RBrace)?;
-
-        let tensor = ParseTensor {
+        Ok(ParsePartition {
             iv,
             lb,
             ub: Box::new(ub),
             body,
-        };
-        Ok(expr(ParseExprKind::Tensor(tensor), span_from.to(span_to)))
+        })
     }
 
     fn parse_binary(&mut self, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
