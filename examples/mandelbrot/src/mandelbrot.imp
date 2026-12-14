@@ -1,3 +1,110 @@
+//
+// Mini-stdlib
+//
+
+fn add(usize a, usize b) -> usize {
+    @addSxS(a, b)
+}
+
+fn add(f64 a, f64 b) -> f64 {
+    @addSxS(a, b)
+}
+
+fn add(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+}
+
+fn sub(usize a, usize b) -> usize {
+    @subSxS(a, b)
+}
+
+fn sub(f64 a, f64 b) -> f64 {
+    @subSxS(a, b)
+}
+
+fn sub(f64 a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    { @subSxS(a, @selVxA(iv, b)) | iv < shp }
+}
+
+fn mul(f64 a, f64 b) -> f64 {
+    @mulSxS(a, b)
+}
+
+fn mul(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    { @mulSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+}
+
+fn div(f64 a, f64 b) -> f64 {
+    @divSxS(a, b)
+}
+
+fn div(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    { @divSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+}
+
+fn and(bool a, bool b) -> bool {
+    @andSxS(a, b)
+}
+
+fn lt(usize a, usize b) -> bool {
+    @ltSxS(a, b)
+}
+
+fn le(f64 a, f64 b) -> bool {
+    @leSxS(a, b)
+}
+
+/// Concatenate two vectors
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
+    { @selVxA([i], a)   | [0] <= [i] < [n];
+      @selVxA([i-n], b) | [n] <= [i] < [o] }
+}
+
+fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {
+    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+}
+
+fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
+    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+}
+
+fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
+    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+}
+
+fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
+    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+}
+
+//
+// Math
+//
+
+fn sqrt(f64 x) -> f64 {
+    // TODO: @sqrt, or external functions
+    x
+}
+
+fn sqrt(f64[d>0:shp] x) -> f64[d>0:shp] {
+    // TODO: @sqrt, or external functions
+    { x[iv] | iv < shp }
+}
+
+fn log2(f64 x) -> f64 {
+    // TODO: @log2, or external functions
+    x
+}
+
+fn log2(f64[d>0:shp] x) -> f64[d>0:shp] {
+    // TODO: @log2, or external functions
+    { x[iv] | iv < shp }
+}
+
+//
+// Complex
+//
+
 /// The real component
 fn real(f64[2] c) -> f64 {
     @selVxA([0], c)
@@ -8,24 +115,36 @@ fn imag(f64[2] c) -> f64 {
     @selVxA([1], c)
 }
 
+fn norm_sq(f64[2] c) -> f64 {
+    let r = real(c);
+    let i = imag(c);
+    let x = r * r;
+    let y = i * i;
+    x + y
+}
+
+fn norm(f64[2] c) -> f64 {
+    sqrt(norm_sq(c))
+}
+
+//
+// Mandelbrot
+//
+
 fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yres,xres,2] {
     let dr = real(cmax) - real(cmin);
     let di = imag(cmax) - imag(cmin);
 
-    { cmin + toc((tod(iv[[1]]) / tod(xres)) * dr,
-                 (tod(iv[[0]]) / tod(yres)) * di)
-    | iv < [yres,xres] }
-    // FUTURE: allow unpacking iv in [...].
-    // This is just syntactic sugar: we can create
-    // x and y in the tensor body
-    // [y,x] < [yres,xres]
+    { cmin + [(@tof64(x) / @tof64(xres)) * dr,
+              (@tof64(y) / @tof64(yres)) * di]
+    | [y,x] < [yres,xres] }
 }
 
 /// We don't have loops yet, so we'll have to make do with a recursive implementation
 fn escape_time_and_value_helper(f64[2] c, usize depth, usize t, f64[2] v) -> (usize, f64[2]) {
     if t < depth && norm_sq(v) <= 4f64 {
-        v = v * v + c;
-        t += 1;
+        let v = v * v + c;
+        let t = t + 1;
         escape_time_and_value_helper(c, depth, t, v)
     } else {
         (t, v)
@@ -41,10 +160,12 @@ fn escape_time_and_value(f64[2:shp,2] arr, usize depth) -> (usize[2:shp], f64[2:
 }
 
 fn normalize_values(usize[2:shp] ts, f64[2:shp,2] vs) -> f64[2:shp,2] {
-    { if norm_sq(vs[iv]) <= 4f64 {
+    { let t = ts[iv];
+      let v = vs[iv];
+      if norm_sq(v) <= 4f64 {
           [0f64, 0f64]
       } else {
-          @tof64(ts[iv] + 1) - log2(log2(norm(vs[iv])))
+          @tof64(t + 1) - log2(log2(norm(v)))
       }
     | iv < shp }
 }

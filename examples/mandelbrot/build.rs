@@ -4,7 +4,7 @@ use imp_lang::driver::{Ctx, Driver, Stop, write_output};
 
 fn main() {
     let infile = "src/mandelbrot.imp";
-    let module_name = "IMPmandelbrot";
+    let module_name = "mandelbrot";
 
     let outdir = env::var("OUT_DIR").unwrap();
     let outdir = PathBuf::from(&outdir);

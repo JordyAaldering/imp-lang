@@ -1,4 +1,4 @@
-include!(concat!(env!("OUT_DIR"), "/IMPmandelbrot.rs"));
+include!(concat!(env!("OUT_DIR"), "/mandelbrot.rs"));
 
 use imp_core::*;
 
