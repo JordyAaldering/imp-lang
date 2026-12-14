@@ -6,6 +6,10 @@ fn add(f64 a, f64 b) -> f64 {
     @addSxS(a, b)
 }
 
+fn sub(usize a, usize b) -> f64 {
+    @subSxS(a, b)
+}
+
 fn sub(f64 a, f64 b) -> f64 {
     @subSxS(a, b)
 }
@@ -19,19 +23,10 @@ fn mul(f64[n] a, f64[n] b) -> f64[n] {
 }
 
 /// Concatenate two vectors
-///
-/// In future, should be implemented using partitions:
-/// ```
-/// { a[iv]   | [0] <= iv < [n];
-///   b[iv-n] | [n] <= iv < [n+m] }
-/// ```
-fn cat(usize[n] a, usize[m] b) -> usize[nm] {
-    { if @ltSxS(@selVxA([0], iv), n) {
-          a[iv]
-      } else {
-          b[[@subSxS(@selVxA([0], iv), n)]]
-      }
-    | iv < [n+m] }
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
+    { @selVxA(iv, a)                     | [0] <= iv < [n];
+      @selVxA([@selVxA([0], iv) - n], b) | [n] <= iv < [o] }
 }
 
 fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {

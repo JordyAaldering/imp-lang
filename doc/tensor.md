@@ -37,11 +37,11 @@ Rather than explicitly defining separate partitions for the edges of a matrix, w
 
 ```imp
 arr = { stencil(iv) | [1,1] <= iv < [n-1,n-1];
-        arr[iv]       | iv < [n,n]
+        input[iv]   | iv < [n,n]
       };
 ```
 
-The first partition computes the stencil for interior elements, while the second copies the remaining elements from the input array.
+The first partition computes the stencil for interior elements, while the second copies the remaining elements from the array `input`.
 Although both partitions cover the interior, the first partition takes precedence.
 
 This is particularly useful for rank-polymorphic implementations.
@@ -60,8 +60,8 @@ Later partitions initialise the output first, and earlier partitions overwrite t
 For example:
 
 ```imp
-arr = { expr1(iv) | [1,1] <= iv < [n-1,n-1];
-        arr[iv]       | iv < [n,n]
+arr = { stencil(iv) | [1,1] <= iv < [n-1,n-1];
+        input[iv]   | iv < [n,n]
       };
 ```
 

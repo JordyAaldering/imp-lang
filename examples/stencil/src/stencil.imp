@@ -54,7 +54,6 @@ fn sum(f64[d:shp] arr) -> f64 {
 
 fn outer_product(f64[n] arr) -> f64[n,n] {
     { arr[iv[0]] * arr[iv[1]] | iv < [n,n] }
-
     // Not yet supported:
     // { arr[i] * arr[j] | [i,j] < [n,n] }
 }
@@ -65,17 +64,32 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
 
 /// Weighted 2D stencil
 ///
-/// TODO: currently, uses a modulo. When we have partitions, should leave
-/// the outer `r` trim untouched.
+/// Assumes that `n` is odd.
 ///
-/// TODO: not yet possible to write [x,y] < shp; future feature
+/// TODO: not yet possible to write [x,y] < shp
+fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
+    let r = n / 2;
+    { sum({ w[ov] * arr[[@modSxS(iv[0] + ov[0] - r, shp[0]),
+                         @modSxS(iv[1] + ov[1] - r, shp[1])]]
+              | ov < [n,n] })
+          | iv < shp
+    }
+}
+
+/// Weighted 2D stencil
+///
+/// Assumes that `n` is odd.
+///
+/// TODO: Correct? Probably not. Need to check
+///
+/// TODO: not yet possible to write [x,y] < shp
 fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    { sum({
-            w[ov] * arr[[
-                @modSxS(iv[0] + ov[0] - r, shp[0]),
-                @modSxS(iv[1] + ov[1] - r, shp[1])
-            ]]
-        | ov < [n,n] })
-    | iv < shp }
+    { sum({ w[ov] * arr[[iv[0] + ov[0] - r,
+                         iv[1] + ov[1] - r]]
+              | ov < [n,n] })
+          | [r,r] <= iv < [shp[0]-r, shp[1]-r];
+      // Default clause: outer ring unchanged
+      arr[iv] | iv < shp
+    }
 }
