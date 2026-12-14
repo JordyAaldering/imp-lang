@@ -1,9 +1,9 @@
 fn add(usize a, usize b) -> usize {
-    @mulSxS(a, b)
+    @addSxS(a, b)
 }
 
 fn add(f64 a, f64 b) -> f64 {
-    @mulSxS(a, b)
+    @addSxS(a, b)
 }
 
 fn sub(f64 a, f64 b) -> f64 {
@@ -26,10 +26,10 @@ fn mul(f64[n] a, f64[n] b) -> f64[n] {
 ///   b[iv-n] | [n] <= iv < [n+m] }
 /// ```
 fn cat(usize[n] a, usize[m] b) -> usize[nm] {
-    { if @ltSxS(iv[0], n) {
+    { if @ltSxS(@selVxA([0], iv), n) {
           a[iv]
       } else {
-          b[[@subSxS(iv[0], n)]]
+          b[[@subSxS(@selVxA([0], iv), n)]]
       }
     | iv < [n+m] }
 }
