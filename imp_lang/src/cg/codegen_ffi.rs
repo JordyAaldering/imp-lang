@@ -26,7 +26,8 @@
 //! ## Edge cases
 //!
 //! - The function is named `<name>`, or `<name>_<base sig>` (`void` for no parameters) when
-//!   the name has several families.
+//!   the name has several families. A name in `RUST_KEYWORDS` (such as `mod`) gets a `_`
+//!   suffix (`mod_`); `NoMatchingUdf` still reports the IMP name.
 //! - A parameter position that is surely a scalar in every UDF of the family is exposed as
 //!   `T`, any other as `ImpArray<T>`; a scalar UDF parameter receives `unwrap_scalar()`, which
 //!   the plan's rank test has proven safe. The array result works the same way, and a scalar
@@ -54,7 +55,8 @@
 //! - The C side of tuples is not generated yet (Q47), so a program with a tuple result does
 //!   not link.
 //! - A generated name may clash with another family's (`foo_i32` for `foo(i32)` next to
-//!   `foo(u32)`, and a UDF named `foo_i32`) or be a Rust keyword; neither is checked.
+//!   `foo(u32)`, and a UDF named `foo_i32`, or `mod_` next to `mod`); this is not checked.
+//!   Only the Rust keywords in `RUST_KEYWORDS` are escaped.
 
 use std::collections::{HashMap, HashSet};
 
@@ -69,6 +71,9 @@ use crate::{
     diag::Diagnostic,
     driver::Ctx,
 };
+
+/// Names that are Rust keywords and so cannot name a wrapper; they get a `_` suffix.
+const RUST_KEYWORDS: &[&str] = &["mod"];
 
 pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let names = c_names(p);
@@ -119,6 +124,8 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
                 bases.join("_")
             };
             format!("{name}_{bases}")
+        } else if RUST_KEYWORDS.contains(&name.as_str()) {
+            format!("{name}_")
         } else {
             name.to_string()
         };
@@ -455,6 +462,14 @@ fn foo(i32[d:s] a, i32[d:s] b) -> usize { 4 }
             out.contains("    Err(ImpError::NoMatchingUdf { function: \"foo\" })\n}\n"),
             "{out}"
         );
+    }
+
+    /// A Rust keyword cannot name the wrapper, so it gets a `_` suffix.
+    #[test]
+    fn rust_keyword_gets_a_suffix() {
+        let out = rs("fn mod(i32 a, i32 b) -> i32 { a }");
+        assert!(out.contains("pub fn mod_(arg0: i32, arg1: i32)"), "{out}");
+        assert!(out.contains("function: \"mod\""), "{out}");
     }
 
     #[test]

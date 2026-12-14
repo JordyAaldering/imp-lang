@@ -30,3 +30,5 @@ I've been working on a synthesizer. I think there might be some stuff in there t
 Any other cool things we might want???
 - Some sort of simulation might be cool
 - In Green Software some students worked on a Cell Simulation, that might be a good fit.
+
+Astar? (Pathfinding)
