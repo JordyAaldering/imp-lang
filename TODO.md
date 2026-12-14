@@ -48,7 +48,7 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       unread prelude variables or `DCR` drops unused prelude statements (ast-refactor F33
       check, finding 1).
 - [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
-      `Type` in `ir/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
+      `Type` in `ast/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
       the cfg'd tests (ast-refactor F33 check, finding 2).
 - [ ] `SCP` overflow edge cases (deferred, ast-refactor Q72): a rank bound `d>k` with
       `k = usize::MAX` panics on `k + 1`; an overflowing literal outside an expression (for
@@ -141,3 +141,5 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       `opt/dead_code_removal.rs` `HasPrint::visit_stmt` to `visit_let` and `visit_debug_print`;
       `tc/type_infer.rs` `visit_stmt_mut` (only handles `Stmt::Let`) to `visit_let_mut`.
       `opt/constant_fold.rs` `visit_expr_mut` stays: it replaces the whole `Expr`.
+- [ ] CLAUDE.md points to `tutorial/` for human-readable explanations, but that directory does
+      not exist. Create it or drop the references (ast-per-node S12 check).

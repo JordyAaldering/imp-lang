@@ -181,15 +181,21 @@ family, used by both the C dispatch wrappers and the Rust host interface.
 
 **Adding an `Expr` node**
 
-1. A node file `ast/node/<node>.rs` with every form of the node, implementing `Node<I>`,
+1. A variant in `Expr` (flat form) and in `ParseExprKind` (parse form), both in
+   `node/expr.rs`.
+2. A node file `ast/node/<node>.rs` with every form of the node, implementing `Node<I>`,
    `RebuildExprNode<F, T>` and `ParseNode`.
-2. One arm per operation in `node/expr.rs` (each missing arm is a compile error).
-3. One hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`.
-4. A `mod` line and re-export in `node.rs`.
+3. One arm per operation in `node/expr.rs`, for both forms: the `Node`/`RebuildExprNode`
+   dispatch on `Expr` and the `ParseNode` dispatch on `ParseExpr`. After step 1, each missing
+   arm is a compile error.
+4. One hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`.
+5. A `mod` line and re-export in `node.rs`.
 
 After that, only the phases that treat it specially, and those with an exhaustive `match`:
 `LOWER`, the typing rules, and the code generators (`CGC`, and `CGH`/`CGRS` if the node
 affects signatures).
 
-**Adding a representation**: its types, `Visit`/`VisitMut` with walks if a phase walks it,
-`show`, a validator (`impl Repr`), a lowering phase, and `Phase` variants for its phases.
+**Adding a form** (for example a codegen form, Q12/Q19 of ast-per-node): a new form goes into
+the existing node files (the placement rule), next to the parse and flat forms, with a node
+trait of its own for its walks, `show` and checks. Add a validator (`impl Repr`), a lowering
+phase, and `Phase` variants for its phases.

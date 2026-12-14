@@ -14,9 +14,10 @@
 //! `rebuild.rs`, with the Q85 order contract in `visit.rs`), the printers (`show.rs`), the
 //! validator (`validate.rs`), `defs` and `clone_block_fresh` (`clone.rs`), and `Vars`.
 //!
-//! Adding an `Expr` node: a node file, one arm per operation in `node/expr.rs` (each missing
-//! arm is a compile error), one hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`, and
-//! a `mod` line and re-export in `node.rs`. After that, only the phases that treat it specially.
+//! Adding an `Expr` node: a variant in `Expr` and `ParseExprKind`, a node file, one arm per
+//! operation in `node/expr.rs` for both forms (each missing arm is then a compile error), one
+//! hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`, and a `mod` line and re-export
+//! in `node.rs`. After that, only the phases that treat it specially (doc/architecture.md).
 
 #[allow(dead_code)] // no phase copies a body or reads `defs` yet; the flat-form tests do
 mod clone;

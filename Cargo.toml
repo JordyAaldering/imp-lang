@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
-    "examples/conway",
+    # "examples/conway",
     # "examples/mandelbrot",
-    # "examples/matmul",
+    "examples/matmul",
     # "examples/nbody",
     # "examples/perlin",
     # "examples/stencil",

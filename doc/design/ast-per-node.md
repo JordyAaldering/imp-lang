@@ -1,6 +1,6 @@
 # ast-per-node
 
-**Stage:** implement
+**Stage:** done
 
 ## Summary
 
@@ -611,7 +611,7 @@ in S12.
   that matches it is updated (user, 2026-12-11, S9 check). Done when:
   `grep -rn '\bIR\b\|\bir/\|crate::ir\|ast::\(Program\|Fundef\|Expr\)\b' imp_lang/src doc CLAUDE.md .claude` finds only intended
   uses.
-- [ ] S13: Acceptance, verification only, nothing kept: the dummy-variant experiment from the
+- [x] S13: Acceptance, verification only, nothing kept: the dummy-variant experiment from the
   test plan, a final snapshot diff, and a test comparison. Files: none. Done when: the
   implementation log records the compile errors and an empty diff.
 
@@ -912,9 +912,30 @@ files): identical to the baseline. Build: 0 warnings. The Done-when grep finds o
 uses: "LLVM IR" in `CLAUDE.md`, "Formerly called the IR" in the glossary, and `ast::Program`
 meaning the flat-form `Program` in `lower.rs` and `common/index_vec.rs`. Design docs of
 earlier features (`doc/design/*.md`) keep their "IR" wording as history.
-Deviations: (1) Also updated `.claude/skills/design/SKILL.md` and `doc/design/_template.md`,
+Deviations (both accepted, user, 2026-12-14): (1) Also updated `.claude/skills/design/SKILL.md` and `doc/design/_template.md`,
 which the grep finds but the step does not list (same "IR" wording). (2) Rewrapped the comment
 lines that the renames pushed past 100 columns.
+
+### S13
+Files: none kept. Experiment: `node/dummy.rs` (`pub struct Dummy;`), `mod dummy` and its
+re-export in `node.rs`, and `Expr::Dummy(Dummy)` in `node/expr.rs`; then reverted by restoring
+both files and deleting `dummy.rs` (`grep -rn Dummy imp_lang/src` finds only the unrelated test
+type in `driver.rs`). `cargo build --lib`, in two stages:
+(a) Variant only: 9 errors, all E0004 (non-exhaustive match on `Expr::Dummy`). Seven in
+`node/expr.rs`, one per operation (`walk`, `walk_mut`, `clone_fresh`, `show`, `validate`,
+`blocks`, `rebuild`: lines 104, 119, 133, 151, 169, 184, 203), and two exhaustive matches in
+phases: `cg/codegen_c.rs:417` and `tc/rules.rs:156`. Phases with a `_` arm compile unchanged.
+(b) With the seven arms written like the `Proj` arms: 9 errors. E0599 in `node/expr.rs` for
+the missing hooks `visit_dummy`, `visit_dummy_mut` and `rebuild_dummy` (`visit.rs`,
+`visit_mut.rs`, `rebuild.rs`), and for the missing `Node` methods `clone_fresh`, `show`,
+`validate` and `blocks` on `&Dummy` (the missing `impl Node<I> for Dummy`). The two phase
+E0004s stay. Nothing else in a phase.
+Snapshot (210 files): the 180 files of the baseline are identical; the 30 extra files are
+`examples/conway`, added after the baseline was taken (commit 76e869a). Tests: 392 passed,
+0 failed (baseline 384; the extra 8 were added by earlier steps); `example` FAILED (expected,
+not in the workspace), as in the test baseline.
+Deviations: none. Stage (b) is an addition to the test plan, so that the missing hooks and
+trait impls show up (with only the variant, `rustc` reports the missing arms only).
 
 ## Check report
 
@@ -1205,3 +1226,68 @@ Findings (most severe first):
 After review (2026-12-11, user agreed): S11 deviations accepted; `is_bare_operand` doc rewrapped;
 the inherent `ParseProgram::validate` renamed to `check`, so `Repr::validate` calls `self.check()`
 (finding 3).
+
+### S12 2026-12-14
+
+Verdict: pass (two small doc fixes and one process gap, listed below)
+Tests: scripts/test.sh: unit tests 392 passed, 0 failed. The baseline had 384; the extra tests came from S5 to S7. `example` FAILED with "package(s) `example` not found in workspace". This failure is pre-existing and also in target/ast-per-node/test-baseline.txt.
+
+Note on scope: the working tree is clean. S12 has no separate diff: it is part of commit 340ac57 ("prepare module restructuring") together with S10 and S11. I reviewed only the S12 parts of that commit: the docs, `.claude/`, the `//!` headers and `///` docs, phase.rs, the validator panic text and main.rs.
+
+The step's "Done when" grep is met. Outside doc/design/ it finds only intended uses: "LLVM IR" in CLAUDE.md, "Formerly called the IR" in the glossary, and `ast::Program` meaning the flat form in lower.rs:10 and common/index_vec.rs:38,43.
+
+What I checked and found correct:
+- CLAUDE.md Layout, and the glossary entries AST, parse form, flat form and node.
+- The architecture.md pipeline, table, Layout, parse-form and flat-form sketches. The types and fields match ast/node/*.rs: ParseLet.ty is `Option<ParseType>`, ParseExprKind has Tuple and Proj, and each_fundef_mut is in node/fundef.rs.
+- conventions.md Traversals, and the phase headers changed from `IR<X>` to `Program<X>`.
+- The "AST validator" panic text in ast/validate.rs:172, and the main.rs:116 test that matches it.
+- The TODO.md Decision 12 entry. Its claims match the code: `Reached::visit_expr`, `HasPrint::visit_stmt`, and the type_infer `visit_stmt_mut` exist, and constant_fold's `visit_expr_mut` stays.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/TODO.md:51 still names "`ir/vars.rs:144`". That path no longer exists, and TODO.md is one of S12's files. The step's grep pattern `\bir/` only scans imp_lang/src, doc, CLAUDE.md and .claude, so it missed this. Fix: change it to `ast/vars.rs:144`. Line 144 still has the `BaseType`/`Type` test import.
+2. [docs] /home/jordy/Documents/imp-lang/doc/architecture.md:182-191, the "Adding an `Expr` node" checklist (copied from the ast.rs header):
+   - It never says to add the variant to `Expr` and `ParseExprKind`. The "each missing arm is a compile error" in item 2 only holds after that.
+   - Items 1-3 cover only the flat form's hooks. They do not mention the parse-form dispatch arms in node/expr.rs (`ParseNode` show/validate).
+   - Fix: add item 0, "a variant in `Expr` and `ParseExprKind`", and say that the arms in item 2 are for both forms.
+3. [docs] /home/jordy/Documents/imp-lang/doc/architecture.md:194, "Adding a representation", was not updated for this design:
+   - It still reads as if a new representation is a separate module with its own walks.
+   - Q12/Q19 say a future codegen form becomes a third form in the node files, with a node trait of its own.
+   - Fix: one sentence saying "a new form goes into the existing node files (placement rule), with its own node trait".
+4. [process] doc/design/ast-per-node.md, Implementation log S12: two deviations have no answered question and are not marked accepted, unlike the S5 deviations ("accepted, user, 2026-12-11"):
+   - (1) extra files `.claude/skills/design/SKILL.md` and `doc/design/_template.md`;
+   - (2) rewrapped comment lines.
+   Both are harmless and in the step's spirit, but they should be recorded as accepted.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/phase.rs:35: `SHOW` is documented as "Print AST structure". This is still accurate under the new meaning of "AST", so no change is needed. Noted only because I checked it.
+
+Pre-existing, not caused by S12: CLAUDE.md refers to `tutorial/`, but that directory does not exist.
+
+After review (2026-12-14, user agreed): S12 deviations accepted; findings 1-3 fixed by hand
+(TODO.md path, the architecture.md node checklist and "Adding a form", and the matching
+`ast.rs` header lines); the missing `tutorial/` directory added to TODO.md.
+
+### S13 2026-12-14
+
+Verdict: pass
+Tests: scripts/test.sh gives 392 unit tests passed and 0 failed. `example` FAILED with "package(s) `example` not found in workspace". That failure is pre-existing: the package is out of the workspace on purpose, and the failure is also in the test baseline.
+
+Done when: met.
+- Snapshot: I ran `scripts/snapshot.sh` into a scratch dir. All 180 files of target/ast-per-node/baseline are identical. The 30 extra files are all `examples/conway`, which commit 76e869a added after the baseline was taken.
+- Dummy-variant experiment: I ran it again in a scratch copy of the repo (`/tmp/claude-1000/s/895447503951/scratchpad/rep`), not in the working tree.
+  - (a) With only `Expr::Dummy`, I got the same 9 E0004 errors the log lists: 7 in node/expr.rs (lines 104, 119, 133, 151, 169, 184, 203), plus cg/codegen_c.rs:417 and tc/rules.rs:156.
+  - (b) After adding the arms, the E0599 errors for the missing hooks and the missing `Node` methods match the log.
+
+Findings (most severe first):
+1. [test] doc/design/ast-per-node.md, S13 log: the experiment added only the flat variant `Expr::Dummy`. The checklist that S12 just fixed (architecture.md:184, ast.rs header) says to add the variant to `ParseExprKind` as well, and that path was not tested.
+   - I added `ParseExprKind::Dummy` too. It gives E0004 at node/expr.rs:57 and :73 (the `ParseNode` show/validate dispatch) and at lower.rs:249.
+   - So the design holds: LOWER is a phase with an exhaustive match. But the log does not show it.
+   - Fix: add one sentence on the parse form to the S13 log, and none to the code.
+2. [design] The acceptance criterion says the errors "point at the missing trait impls". In practice no error names a trait.
+   - A missing `impl Node<I>` or `ParseNode` shows up only as E0599 "no method `show`/`validate`/... found for `&Dummy`".
+   - A missing `RebuildExprNode` impl is not reported at all until `rebuild_dummy` exists.
+   - The errors still land in the right file, so this is acceptable. A newcomer has to infer which trait is missing, though. architecture.md's "Adding an `Expr` node" could say that the E0599 "no method" errors mean the `Node`/`ParseNode` impl is missing.
+3. [design] The log says "Phases with a `_` arm compile unchanged". That is the intended limit of Q10, but it means a new node falls through `_` arms without any error. I did not list those arms: the guard hook blocked my grep, apparently a false positive on the pattern. If you want this covered, a TODO entry or a line in the architecture.md checklist ("check `_` arms in TI/CF/DCR") would make it explicit.
+4. [nit] Cargo.lock is modified in the working tree (a `conway` package entry was added). S13 says "Files: none kept". This is a side effect of any build since 76e869a added `examples/conway` to the workspace without updating Cargo.lock, so it is harmless. The user should know it is in the diff and is not part of the S12 hand fixes.
+
+The other working-tree changes (TODO.md, doc/architecture.md, imp_lang/src/ast.rs, and the S12 check report / "After review" note) are the S12 hand fixes the log records. They are consistent with the S12 findings, and I did not review them further.
+
+Implementation log: it lists no deviations. Stage (b) adds to the plan, so it is not a deviation, and none needs a question.
