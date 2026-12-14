@@ -69,6 +69,6 @@ fn transpose(f64[d:shp] arr) -> f64[d:shp_t] {
 
 fn matmul(f64[p,q] a, f64[q,r] b) -> f64[p,r] {
     let bt = transpose(b);
+    { sum(a[[iv[[0]]]] * bt[[iv[[1]]]]) | iv < [p,r] }
     // [i,j] < [p,r] not yet possible
-    { sum(a[[@selVxA([0], iv)]] * bt[[@selVxA([1], iv)]]) | iv < [p,r] }
 }

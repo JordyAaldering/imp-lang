@@ -1,6 +1,3 @@
-//! Stencils are not only useful for blurring, but also for, for example, edge detection.
-//! Show both examples here.
-
 include!(concat!(env!("OUT_DIR"), "/stencil.rs"));
 
 use std::{
@@ -10,7 +7,6 @@ use std::{
 };
 
 use imp_core::*;
-use png::{BitDepth, Decoder, Encoder, OutputInfo};
 
 fn pixels_to_channels(pixels: &[u8], samples: usize, w: usize, h: usize) -> Vec<ImpArray<f64>> {
     (0..samples)
@@ -26,11 +22,11 @@ fn pixels_to_channels(pixels: &[u8], samples: usize, w: usize, h: usize) -> Vec<
         .collect()
 }
 
-fn read() -> (Vec<ImpArray<f64>>, OutputInfo) {
+fn read() -> (Vec<ImpArray<f64>>, png::OutputInfo) {
     let assets = Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets");
 
     let file = File::open(assets.join("netherrack.png")).unwrap();
-    let mut decoder = Decoder::new(BufReader::new(file));
+    let mut decoder = png::Decoder::new(BufReader::new(file));
     // Expand the image to RGB if it's grayscale or has a palette
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut rdr = decoder.read_info().unwrap();
@@ -43,8 +39,11 @@ fn read() -> (Vec<ImpArray<f64>>, OutputInfo) {
     let info = rdr.next_frame(&mut buf).unwrap();
     println!("Image info: {:?}", info);
 
-    assert_eq!(info.bit_depth, BitDepth::Eight, "Expected an 8-bit image");
-    // assert_eq!(info.color_type, ColorType::Rgb, "Expected an RGB image");
+    assert_eq!(
+        info.bit_depth,
+        png::BitDepth::Eight,
+        "Expected an 8-bit image"
+    );
 
     let pixels = &buf[..info.buffer_size()];
 
@@ -82,7 +81,7 @@ fn channels_to_pixels(channels: Vec<ImpArray<f64>>, samples: usize, w: usize, h:
     pixels
 }
 
-fn write(channels: Vec<ImpArray<f64>>, info: OutputInfo) {
+fn write(channels: Vec<ImpArray<f64>>, info: png::OutputInfo) {
     let assets = Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets");
 
     let w = info.width as usize;
@@ -96,7 +95,7 @@ fn write(channels: Vec<ImpArray<f64>>, info: OutputInfo) {
     );
 
     let file = File::create(assets.join("blurred.png")).unwrap();
-    let mut encoder = Encoder::new(BufWriter::new(file), w as u32, h as u32);
+    let mut encoder = png::Encoder::new(BufWriter::new(file), w as u32, h as u32);
     encoder.set_color(info.color_type);
     encoder.set_depth(info.bit_depth);
 
