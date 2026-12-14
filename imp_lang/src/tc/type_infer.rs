@@ -74,15 +74,15 @@ use indexmap::IndexMap;
 
 use super::{
     rules::{
-        Def, Defs, TypeError, array, erase_pattern_vars, fold_cells, iv_type, join_type, normal_form, provably_differs,
-        resolve, satisfies, type_of, type_of_call,
+        Def, Defs, TypeError, array, erase_pattern_vars, fold_cells, iv_type, join_type,
+        normal_form, provably_differs, resolve, satisfies, type_of, type_of_call,
     },
     signatures::{Signatures, signatures},
 };
 use crate::{
     ast::{
-        BaseSignature, Call, CallTarget, Expr, Fold, Let, Node, Program, Stmt, Tensor, TypeState, Untyped, Vars,
-        VisitMut, each_fundef_mut,
+        BaseSignature, Call, CallTarget, Expr, Fold, Let, Node, Program, Stmt, Tensor, TypeState,
+        Untyped, Vars, VisitMut, each_fundef_mut,
     },
     common::{
         index_vec::{FamilyId, Idx, VarId, VarMap},
@@ -118,21 +118,29 @@ pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnosti
         }
         .visit_block_mut(f.body);
         debug_assert!(
-            diags.len() > before || f.vars.iter_enumerated().all(|(_, v)| !matches!(v.ty, TypeState::Error)),
+            diags.len() > before
+                || f.vars
+                    .iter_enumerated()
+                    .all(|(_, v)| !matches!(v.ty, TypeState::Error)),
             "TI: `{}` has an `Error` type without a diagnostic",
             f.name
         );
 
         for ann in f.annotations {
             let message = match &f.vars[ann.var].ty {
-                TypeState::Known(ValueType::Array(ty)) if satisfies(ty, &normal_form(&ann.ty)) => continue,
+                TypeState::Known(ValueType::Array(ty)) if satisfies(ty, &normal_form(&ann.ty)) => {
+                    continue;
+                }
                 TypeState::Known(ValueType::Array(ty)) => format!(
                     "cannot prove the annotation `{}`: the value has type `{}`",
                     ann.ty,
                     show_type(f.vars, ty)
                 ),
                 TypeState::Known(ValueType::Tuple(_)) => {
-                    format!("cannot prove the annotation `{}`: the value is a tuple", ann.ty)
+                    format!(
+                        "cannot prove the annotation `{}`: the value is a tuple",
+                        ann.ty
+                    )
                 }
                 TypeState::Error => continue,
                 TypeState::Unknown => panic!("TI: an annotated variable is typed with its body"),
@@ -154,7 +162,9 @@ pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnosti
 fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Option<String> {
     let pairs: Vec<_> = match (body, ret) {
         (ValueType::Array(b), ValueType::Array(r)) => vec![(b, r)],
-        (ValueType::Tuple(b), ValueType::Tuple(r)) if b.len() == r.len() => b.iter().zip(r).collect(),
+        (ValueType::Tuple(b), ValueType::Tuple(r)) if b.len() == r.len() => {
+            b.iter().zip(r).collect()
+        }
         _ => {
             let describe = |t: &ValueType| match t {
                 ValueType::Array(_) => "an array".to_owned(),
@@ -167,7 +177,8 @@ fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Opti
             ));
         }
     };
-    let (b, r) = (pairs.into_iter()).find(|(b, r)| !satisfies(b, &normal_form(&erase_pattern_vars(r))))?;
+    let (b, r) =
+        (pairs.into_iter()).find(|(b, r)| !satisfies(b, &normal_form(&erase_pattern_vars(r))))?;
     Some(format!(
         "cannot prove the return type `{}`: the body has type `{}`",
         show_type(vars, r),
@@ -177,8 +188,12 @@ fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Opti
 
 /// `ty` with the fundef's names for its pattern variables.
 fn show_type(vars: &Vars<Untyped>, ty: &Type<VarId>) -> String {
-    ty.map_vars(|v| vars[*v].name.map_or_else(|| "?".to_owned(), |s| s.to_string()))
-        .to_string()
+    ty.map_vars(|v| {
+        vars[*v]
+            .name
+            .map_or_else(|| "?".to_owned(), |s| s.to_string())
+    })
+    .to_string()
 }
 
 /// Types one fundef's body.
@@ -219,7 +234,11 @@ impl TypeInfer<'_> {
 
     /// Looks up the family by name and argument base types, resolves the callee and types the
     /// call.
-    fn call(&self, target: &mut CallTarget, args: &[(Option<VarId>, &Type<VarId>)]) -> Result<ValueType, TypeError> {
+    fn call(
+        &self,
+        target: &mut CallTarget,
+        args: &[(Option<VarId>, &Type<VarId>)],
+    ) -> Result<ValueType, TypeError> {
         let name = target.name;
         let bases: BaseSignature = args.iter().map(|(_, ty)| ty.base.clone()).collect();
         let Some(&family) = self.families.get(&(name, bases.clone())) else {
@@ -230,7 +249,10 @@ impl TypeInfer<'_> {
             )));
         };
         let Some(callee) = resolve(family, self.sigs, args) else {
-            let types: Vec<String> = args.iter().map(|(_, ty)| show_type(self.vars, ty)).collect();
+            let types: Vec<String> = args
+                .iter()
+                .map(|(_, ty)| show_type(self.vars, ty))
+                .collect();
             return Err(TypeError::Invalid(format!(
                 "no matching instance of `{name}` for ({})",
                 types.join(", ")
@@ -273,7 +295,8 @@ impl TypeInfer<'_> {
             }
             Err(e) => return Err(e),
         };
-        let changes = || TypeError::Invalid("the fold function changes the accumulator's type".to_owned());
+        let changes =
+            || TypeError::Invalid("the fold function changes the accumulator's type".to_owned());
         let mut acc = neutral.clone();
         loop {
             let result = {
@@ -296,7 +319,10 @@ impl TypeInfer<'_> {
             if joined == acc {
                 return Ok(ValueType::Array(acc));
             }
-            phase_log!("fold accumulator widened to {}", show_type(self.vars, &joined));
+            phase_log!(
+                "fold accumulator widened to {}",
+                show_type(self.vars, &joined)
+            );
             acc = joined;
         }
     }
@@ -360,11 +386,17 @@ fn f(i32[_] x, i32[_:_] v) -> i32 {
 }";
         typed(src);
         assert_eq!(
-            errors("fn f(i32[_] x) -> i32 { let a: i32[5] = x; 0i32 }", Phase::TI),
+            errors(
+                "fn f(i32[_] x) -> i32 { let a: i32[5] = x; 0i32 }",
+                Phase::TI
+            ),
             ["cannot prove the annotation `i32[5]`: the value has type `i32[_]`"]
         );
         assert_eq!(
-            errors("fn f(i32[_:_] v) -> i32 { let b: i32[_] = v; 0i32 }", Phase::TI),
+            errors(
+                "fn f(i32[_:_] v) -> i32 { let b: i32[_] = v; 0i32 }",
+                Phase::TI
+            ),
             ["cannot prove the annotation `i32[_]`: the value has type `i32[_:_]`"]
         );
     }
@@ -376,7 +408,11 @@ fn foo(i32[5] a) -> i32[5] { a }
 fn foo(i32[n] a) -> i32[n] { a }
 fn foo(i32[d:s] a) -> i32[d:s] { a }
 fn g(i32[_] x) -> i32[_] { foo(x) }";
-        assert!(typed(src).contains("_1: i32[_] = foo@wrapper(x);"), "{}", typed(src));
+        assert!(
+            typed(src).contains("_1: i32[_] = foo@wrapper(x);"),
+            "{}",
+            typed(src)
+        );
     }
 
     #[test]
@@ -384,7 +420,10 @@ fn g(i32[_] x) -> i32[_] { foo(x) }";
         let src = "\
 fn foo(i32[n] a) -> i32[n] { a }
 fn g(i32[_,_] y) -> i32[_] { foo(y) }";
-        assert_eq!(errors(src, Phase::TI), ["no matching instance of `foo` for (i32[_,_])"]);
+        assert_eq!(
+            errors(src, Phase::TI),
+            ["no matching instance of `foo` for (i32[_,_])"]
+        );
     }
 
     /// Q53: two constant vectors of different lengths match no `add`, even though the
@@ -470,7 +509,10 @@ fn g(i32 a) -> i32 { a }
             ("fn f(i32 x, i32 y) -> i32 { (x, y) + 1i32 }", operand),
             ("fn f(i32 x, i32 y) -> i32 { g((x, y)) }", operand),
             ("fn f(i32 x, i32 y) -> i32[1] { [(x, y)] }", operand),
-            ("fn f(i32 x) -> i32 { x.0 }", "only a tuple can be projected"),
+            (
+                "fn f(i32 x) -> i32 { x.0 }",
+                "only a tuple can be projected",
+            ),
             (
                 "fn f(i32 x) -> i32[3] { { (x, x) | iv < [3] } }",
                 "a tuple-valued comprehension body is not supported yet",
@@ -486,7 +528,11 @@ fn g(i32 a) -> i32 { a }
             ),
         ];
         for (f, message) in cases {
-            assert_eq!(errors(&format!("{prelude}{f}"), Phase::TI), [message], "{f}");
+            assert_eq!(
+                errors(&format!("{prelude}{f}"), Phase::TI),
+                [message],
+                "{f}"
+            );
         }
     }
 
@@ -500,8 +546,14 @@ fn f(i32[n] x) -> i32 {
     fold(s, mad(s, _, _), { @selVxA(iv, x) | iv < [n] })
 }";
         let text = typed(src);
-        assert!(text.contains("s: i32 = fold(_5, add@0(_, _), _9);"), "{text}");
-        assert!(text.contains("_15: i32 = fold(s, mad@1(s, _, _), _14);"), "{text}");
+        assert!(
+            text.contains("s: i32 = fold(_5, add@0(_, _), _9);"),
+            "{text}"
+        );
+        assert!(
+            text.contains("_15: i32 = fold(s, mad@1(s, _, _), _14);"),
+            "{text}"
+        );
         assert_eq!(
             errors(
                 "fn add(i32 a, i32 b) -> i32 { a }\nfn f(i32 x) -> i32 { fold(x, add(_, _, _), { x | iv < [3] }) }",
@@ -531,7 +583,10 @@ fn foo(i32[5] a, i32[5] b) -> i32[_] { a }
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
 fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
         let text = typed(src);
-        assert!(text.contains("_5: i32[_] = fold(x, foo@wrapper(_, _), _4);"), "{text}");
+        assert!(
+            text.contains("_5: i32[_] = fold(x, foo@wrapper(_, _), _4);"),
+            "{text}"
+        );
     }
 
     /// Scalar and vector `add`, for folds with `+` (tests have no stdlib).
@@ -553,14 +608,26 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
         );
         let text = typed(&src);
         // total: scalar cells of an array of any rank.
-        assert!(text.contains("_4: i32 = fold(_3, add@0(_, _), arr);"), "{text}");
+        assert!(
+            text.contains("_4: i32 = fold(_3, add@0(_, _), arr);"),
+            "{text}"
+        );
         // colsum: cells i32[n] of an i32[m,n].
-        assert!(text.contains("_13: i32[n] = fold(_12, add@1(_, _), arr);"), "{text}");
+        assert!(
+            text.contains("_13: i32[n] = fold(_12, add@1(_, _), arr);"),
+            "{text}"
+        );
         // sumlast: cells i32[n] of an i32[d:shp,n].
-        assert!(text.contains("_11: i32[n] = fold(_10, add@1(_, _), arr);"), "{text}");
+        assert!(
+            text.contains("_11: i32[n] = fold(_10, add@1(_, _), arr);"),
+            "{text}"
+        );
         // stacked: cells i32[2] of the comprehension's i32[3,2,2].
         assert!(text.contains("_15: i32[3,2,2] = {"), "{text}");
-        assert!(text.contains("_16: i32[2] = fold(_4, add@1(_, _), _15);"), "{text}");
+        assert!(
+            text.contains("_16: i32[2] = fold(_4, add@1(_, _), _15);"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -587,7 +654,10 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
 fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
         let text = typed(src);
-        assert!(text.contains(": i32[5] = fold(x, foo@wrapper(_, _), "), "{text}");
+        assert!(
+            text.contains(": i32[5] = fold(x, foo@wrapper(_, _), "),
+            "{text}"
+        );
     }
 
     #[test]
@@ -629,7 +699,9 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
             ["the body is an array, but the declared return type is a tuple of 2 elements"]
         );
         // Erased to `i32[_:_]`, which the comprehension's `i32[_:_]` proves.
-        typed("fn f(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] { { @addSxS(a, @selVxA(iv, b)) | iv < shp } }");
+        typed(
+            "fn f(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] { { @addSxS(a, @selVxA(iv, b)) | iv < shp } }",
+        );
     }
 
     #[test]
@@ -657,7 +729,10 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
     #[test]
     fn bounds_of_a_rank_other_than_1_are_an_error() {
         assert_eq!(
-            errors("fn f(usize lb) -> usize[_] { { 1 | lb <= iv < [4] } }", Phase::TI),
+            errors(
+                "fn f(usize lb) -> usize[_] { { 1 | lb <= iv < [4] } }",
+                Phase::TI
+            ),
             ["the lower bound must be a vector, but its rank is 0"]
         );
         assert_eq!(

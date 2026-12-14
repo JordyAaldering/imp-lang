@@ -35,7 +35,9 @@
 //!   arrays, or calls.
 
 use crate::{
-    ast::{Const, Expr, Let, Node, Prf, Program, Proj, Stmt, Tuple, Typed, VisitMut, each_fundef_mut},
+    ast::{
+        Const, Expr, Let, Node, Prf, Program, Proj, Stmt, Tuple, Typed, VisitMut, each_fundef_mut,
+    },
     common::index_vec::{VarId, VarMap},
     diag::Diagnostic,
     driver::Ctx,

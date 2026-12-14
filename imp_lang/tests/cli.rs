@@ -17,7 +17,11 @@ fn lower_breakpoint_on_stdlib_shows_the_ir() {
         .expect("run imp_lang");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "exit {:?}, stderr:\n{stderr}", out.status);
+    assert!(
+        out.status.success(),
+        "exit {:?}, stderr:\n{stderr}",
+        out.status
+    );
     assert!(stdout.starts_with("fn "), "{stdout}");
     assert!(stderr.is_empty(), "{stderr}");
 }

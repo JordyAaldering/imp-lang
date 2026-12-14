@@ -46,7 +46,10 @@ fn is_signed_literal(token: &Token) -> bool {
 /// one is a parse error (Q73).
 fn is_unsigned_literal(token: &Token) -> bool {
     use Token::*;
-    matches!(token, NatValue(_) | UsizeValue(_) | U32Value(_) | U64Value(_))
+    matches!(
+        token,
+        NatValue(_) | UsizeValue(_) | U32Value(_) | U64Value(_)
+    )
 }
 
 /// The base type of a base-type keyword. A user-defined base type is an identifier instead.
@@ -82,7 +85,9 @@ impl<'src> Parser<'src> {
     }
 
     fn matches(&mut self, expected: &Token) -> Option<Span> {
-        self.lexer.next_if(|(token, _)| token == expected).map(|(_, span)| span)
+        self.lexer
+            .next_if(|(token, _)| token == expected)
+            .map(|(_, span)| span)
     }
 
     fn expect(&mut self, expected: Token) -> ParseResult<Span> {
@@ -104,7 +109,11 @@ impl<'src> Parser<'src> {
     /// ```bnf
     /// <items> = <item> ("sep" <item>)*
     /// ```
-    fn parse_items<T>(&mut self, sep: Token, parse_item: impl Fn(&mut Self) -> ParseResult<T>) -> ParseResult<Vec<T>> {
+    fn parse_items<T>(
+        &mut self,
+        sep: Token,
+        parse_item: impl Fn(&mut Self) -> ParseResult<T>,
+    ) -> ParseResult<Vec<T>> {
         let mut items = vec![parse_item(self)?];
         while self.matches(&sep).is_some() {
             items.push(parse_item(self)?);
@@ -158,7 +167,12 @@ impl<'src> Parser<'src> {
         let span_from = self.expect(Token::Fn)?;
         let (name, _) = self.parse_id()?;
 
-        let (params, _) = self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, Self::parse_param)?;
+        let (params, _) = self.parse_items_enclosed(
+            Token::LParen,
+            Token::RParen,
+            Token::Comma,
+            Self::parse_param,
+        )?;
 
         self.expect(Token::Arrow)?;
 
@@ -190,9 +204,14 @@ impl<'src> Parser<'src> {
         }
 
         let (types, span) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| Ok(p.parse_type()?.0))?;
+            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
+                Ok(p.parse_type()?.0)
+            })?;
         if types.len() < 2 {
-            return Err(Diagnostic::error(span, "a tuple type has at least two elements"));
+            return Err(Diagnostic::error(
+                span,
+                "a tuple type has at least two elements",
+            ));
         }
         Ok((ValueType::Tuple(types), span))
     }
@@ -226,7 +245,9 @@ impl<'src> Parser<'src> {
         let ret = self.parse_expr(None::<Bop>)?;
         let msg = match self.lexer.peek() {
             Some((Token::Assign | Token::Colon, _)) => "an assignment starts with `let`",
-            Some((Token::Comma, _)) => "an assignment starts with `let`; a tuple result needs parentheses, `(a, b)`",
+            Some((Token::Comma, _)) => {
+                "an assignment starts with `let`; a tuple result needs parentheses, `(a, b)`"
+            }
             _ => {
                 return Ok(ParseBlock {
                     stmts,
@@ -250,7 +271,10 @@ impl<'src> Parser<'src> {
             let mut elems = vec![first];
             elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(None::<Bop>))?);
             let span_to = self.expect(Token::RParen)?;
-            return Ok(expr(ParseExprKind::Tuple(ParseTuple { elems }), span_from.to(span_to)));
+            return Ok(expr(
+                ParseExprKind::Tuple(ParseTuple { elems }),
+                span_from.to(span_to),
+            ));
         }
         let span_to = self.expect(Token::RParen)?;
         first.span = span_from.to(span_to);
@@ -272,7 +296,10 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             let span_to = self.expect(Token::Semicolon)?;
             let span = span_from.to(span_to);
-            return Ok(Some(vec![ParseStmt::DebugPrint(ParseDebugPrint { var, span })]));
+            return Ok(Some(vec![ParseStmt::DebugPrint(ParseDebugPrint {
+                var,
+                span,
+            })]));
         }
 
         let Some(span_from) = self.matches(&Token::Let) else {
@@ -385,7 +412,10 @@ impl<'src> Parser<'src> {
             }
             Token::Lt => {
                 let ParseExprKind::Var(iv) = lb.kind else {
-                    return Err(Diagnostic::error(lb.span, "expected an index variable before `<`"));
+                    return Err(Diagnostic::error(
+                        lb.span,
+                        "expected an index variable before `<`",
+                    ));
                 };
                 let ub = self.parse_expr(Some(PrecedenceFloor(2)))?;
                 (None, iv, ub)
@@ -419,15 +449,31 @@ impl<'src> Parser<'src> {
                     expr(ParseExprKind::Var(name), span_from)
                 }
             }
-            Token::Sub if self.lexer.peek().is_some_and(|(token, _)| is_signed_literal(token)) => {
+            Token::Sub
+                if self
+                    .lexer
+                    .peek()
+                    .is_some_and(|(token, _)| is_signed_literal(token)) =>
+            {
                 let (literal, span_to) = self.next()?;
                 let span = span_from.to(span_to);
-                expr(ParseExprKind::Const(self.signed_const(literal, true, span)?), span)
+                expr(
+                    ParseExprKind::Const(self.signed_const(literal, true, span)?),
+                    span,
+                )
             }
-            Token::Sub if self.lexer.peek().is_some_and(|(token, _)| is_unsigned_literal(token)) => {
+            Token::Sub
+                if self
+                    .lexer
+                    .peek()
+                    .is_some_and(|(token, _)| is_unsigned_literal(token)) =>
+            {
                 let (_, span_to) = self.next()?;
                 let span = span_from.to(span_to);
-                let msg = format!("an unsigned literal cannot be negative: `{}`", &self.src[span.range()]);
+                let msg = format!(
+                    "an unsigned literal cannot be negative: `{}`",
+                    &self.src[span.range()]
+                );
                 return Err(Diagnostic::error(span, msg));
             }
             token if is_signed_literal(&token) => expr(
@@ -459,7 +505,11 @@ impl<'src> Parser<'src> {
 
     /// Continues an expression whose first operand `left` is already parsed: selections on it,
     /// then binary operators that bind tighter than `prev_op`.
-    fn parse_operators(&mut self, left: ParseExpr, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
+    fn parse_operators(
+        &mut self,
+        left: ParseExpr,
+        prev_op: Option<impl Operator>,
+    ) -> ParseResult<ParseExpr> {
         let mut left = self.parse_postfix(left)?;
 
         while let Some(op) = self.parse_binary_operator(prev_op)? {
@@ -479,16 +529,27 @@ impl<'src> Parser<'src> {
     /// after the sign is known, so `-2147483648i32` fits and `2147483648i32` does not.
     fn signed_const(&self, literal: Token, negative: bool, span: Span) -> ParseResult<Const> {
         let overflow = || {
-            let msg = format!("integer literal `{}` does not fit its type", &self.src[span.range()]);
+            let msg = format!(
+                "integer literal `{}` does not fit its type",
+                &self.src[span.range()]
+            );
             Diagnostic::error(span, msg)
         };
         let constant = match literal {
             Token::I32Value(m) => {
-                let v = if negative { -i64::from(m) } else { i64::from(m) };
+                let v = if negative {
+                    -i64::from(m)
+                } else {
+                    i64::from(m)
+                };
                 Const::I32(i32::try_from(v).map_err(|_| overflow())?)
             }
             Token::I64Value(m) => {
-                let v = if negative { -i128::from(m) } else { i128::from(m) };
+                let v = if negative {
+                    -i128::from(m)
+                } else {
+                    i128::from(m)
+                };
                 Const::I64(i64::try_from(v).map_err(|_| overflow())?)
             }
             Token::RealValue(v) | Token::F32Value(v) => Const::F32(if negative { -v } else { v }),
@@ -547,9 +608,10 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_call(&mut self, name: Symbol, span_from: Span) -> ParseResult<ParseExpr> {
-        let (args, span_to) = self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-            p.parse_expr(None::<Bop>)
-        })?;
+        let (args, span_to) =
+            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
+                p.parse_expr(None::<Bop>)
+            })?;
         Ok(expr(
             ParseExprKind::Call(ParseCall { name, args }),
             span_from.to(span_to),
@@ -557,9 +619,10 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_prf_call(&mut self, name: &str, span_from: Span) -> ParseResult<ParseExpr> {
-        let (args, span_to) = self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-            p.parse_expr(None::<Bop>)
-        })?;
+        let (args, span_to) =
+            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
+                p.parse_expr(None::<Bop>)
+            })?;
         let span = span_from.to(span_to);
 
         let arity = args.len();
@@ -625,8 +688,12 @@ impl<'src> Parser<'src> {
             });
         };
 
-        let (args, span_to) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, Self::parse_fold_fun_arg)?;
+        let (args, span_to) = self.parse_items_enclosed(
+            Token::LParen,
+            Token::RParen,
+            Token::Comma,
+            Self::parse_fold_fun_arg,
+        )?;
 
         Ok(ParseFoldFun {
             name,
@@ -669,9 +736,10 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_array(&mut self) -> ParseResult<ParseExpr> {
-        let (elems, span) = self.parse_items_enclosed(Token::LSquare, Token::RSquare, Token::Comma, |p| {
-            p.parse_expr(None::<Bop>)
-        })?;
+        let (elems, span) =
+            self.parse_items_enclosed(Token::LSquare, Token::RSquare, Token::Comma, |p| {
+                p.parse_expr(None::<Bop>)
+            })?;
         Ok(expr(ParseExprKind::Array(ParseArray { elems }), span))
     }
 
@@ -690,7 +758,10 @@ impl<'src> Parser<'src> {
     }
 
     /// Consumes the next token if it is a binary operator that binds tighter than `previous`.
-    fn parse_binary_operator(&mut self, previous: Option<impl Operator>) -> ParseResult<Option<Bop>> {
+    fn parse_binary_operator(
+        &mut self,
+        previous: Option<impl Operator>,
+    ) -> ParseResult<Option<Bop>> {
         let Some((token, span)) = self.lexer.peek() else {
             return Ok(None);
         };
@@ -734,7 +805,9 @@ impl<'src> Parser<'src> {
         let (token, span) = self.next()?;
         let base = match token {
             Token::Identifier(udt) => BaseType::Udt(udt),
-            token => base_type_keyword(&token).ok_or_else(|| unexpected("a base type", &token, span))?,
+            token => {
+                base_type_keyword(&token).ok_or_else(|| unexpected("a base type", &token, span))?
+            }
         };
 
         Ok((base, span))
@@ -764,7 +837,8 @@ impl<'src> Parser<'src> {
             Token::Identifier(id) => {
                 let name = pattern_var(id);
                 if let Some(ge) = self.matches(&Token::Ge) {
-                    let msg = "a rank bound is written `d>k` (at least k+1 axes); `>=` is not allowed";
+                    let msg =
+                        "a rank bound is written `d>k` (at least k+1 axes); `>=` is not allowed";
                     return Err(Diagnostic::error(ge, msg));
                 } else if self.matches(&Token::Gt).is_some() {
                     let k = match self.next()? {

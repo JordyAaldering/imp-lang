@@ -38,7 +38,10 @@ pub struct Vars<I: Inv> {
 
 impl<I: Inv> Vars<I> {
     pub fn new(owner: FundefId) -> Self {
-        Vars { raw: Vec::new(), owner }
+        Vars {
+            raw: Vec::new(),
+            owner,
+        }
     }
 
     pub fn owner(&self) -> FundefId {
@@ -83,12 +86,22 @@ impl<I: Inv> Vars<I> {
             .raw
             .into_iter()
             .enumerate()
-            .map(|(i, VarInfo { name, ty, kind, span })| VarInfo {
-                name,
-                ty: f(VarId::new(i, owner), ty),
-                kind,
-                span,
-            })
+            .map(
+                |(
+                    i,
+                    VarInfo {
+                        name,
+                        ty,
+                        kind,
+                        span,
+                    },
+                )| VarInfo {
+                    name,
+                    ty: f(VarId::new(i, owner), ty),
+                    kind,
+                    span,
+                },
+            )
             .collect();
         Vars { raw, owner }
     }
@@ -109,8 +122,19 @@ impl Vars<Untyped> {
 impl Vars<Typed> {
     /// A new variable of type `ty`.
     #[allow(dead_code)] // no `Typed` phase creates variables yet; the flat-form tests do
-    pub fn fresh_typed(&mut self, name: Option<Symbol>, kind: VarKind, span: Span, ty: ValueType) -> VarId {
-        self.push(VarInfo { name, ty, kind, span })
+    pub fn fresh_typed(
+        &mut self,
+        name: Option<Symbol>,
+        kind: VarKind,
+        span: Span,
+        ty: ValueType,
+    ) -> VarId {
+        self.push(VarInfo {
+            name,
+            ty,
+            kind,
+            span,
+        })
     }
 }
 
@@ -121,7 +145,11 @@ impl<I: Inv> Index<VarId> for Vars<I> {
     fn index(&self, v: VarId) -> &VarInfo<I> {
         // `VarId::owner()` exists only in debug builds.
         #[cfg(debug_assertions)]
-        debug_assert_eq!(v.owner(), self.owner, "a VarId indexes only its owner's `Vars`");
+        debug_assert_eq!(
+            v.owner(),
+            self.owner,
+            "a VarId indexes only its owner's `Vars`"
+        );
         &self.raw[v.index()]
     }
 }
@@ -131,7 +159,11 @@ impl<I: Inv> IndexMut<VarId> for Vars<I> {
     fn index_mut(&mut self, v: VarId) -> &mut VarInfo<I> {
         // `VarId::owner()` exists only in debug builds.
         #[cfg(debug_assertions)]
-        debug_assert_eq!(v.owner(), self.owner, "a VarId indexes only its owner's `Vars`");
+        debug_assert_eq!(
+            v.owner(),
+            self.owner,
+            "a VarId indexes only its owner's `Vars`"
+        );
         &mut self.raw[v.index()]
     }
 }
@@ -147,7 +179,11 @@ mod tests {
     #[test]
     fn fresh_ids_are_consecutive_and_unknown() {
         let mut vars = Vars::<Untyped>::new(FundefId::new(2));
-        let a = vars.fresh(Some(Symbol::intern("a")), VarKind::Param(0), Span::default());
+        let a = vars.fresh(
+            Some(Symbol::intern("a")),
+            VarKind::Param(0),
+            Span::default(),
+        );
         let t = vars.fresh(None, VarKind::Local, Span::default());
         assert_eq!((a.index(), t.index()), (0, 1));
         assert!(matches!(vars[t].ty, TypeState::Unknown));

@@ -45,7 +45,10 @@
 use std::collections::HashSet;
 
 use crate::{
-    ast::{Const, ParseArray, ParseExpr, ParseExprKind, ParseFundef, ParseLet, ParseParam, ParseProgram, Prf},
+    ast::{
+        Const, ParseArray, ParseExpr, ParseExprKind, ParseFundef, ParseLet, ParseParam,
+        ParseProgram, Prf,
+    },
     common::{
         symbol::Symbol,
         ty::{AxisPattern, Extent, Rank},
@@ -93,7 +96,10 @@ fn definitions(param: &ParseParam) -> Vec<(Symbol, ParseExpr)> {
     for (axis_index, axis) in param.ty.shape.0.iter().enumerate() {
         match axis {
             AxisPattern::Segment { rank, shp } => {
-                if let Rank::Var { name: Some(dim), .. } = rank {
+                if let Rank::Var {
+                    name: Some(dim), ..
+                } = rank
+                {
                     defs.push((*dim, e(ParseExprKind::Prf(Prf::DimA(var())))));
                 }
                 if let Some(shp) = shp {
@@ -106,7 +112,10 @@ fn definitions(param: &ParseParam) -> Vec<(Symbol, ParseExpr)> {
                 }));
                 defs.push((
                     *len,
-                    e(ParseExprKind::Prf(Prf::SelVxA(Box::new(idx), Box::new(shape())))),
+                    e(ParseExprKind::Prf(Prf::SelVxA(
+                        Box::new(idx),
+                        Box::new(shape()),
+                    ))),
                 ));
             }
             AxisPattern::Extent(Extent::Const(_) | Extent::Any) => {}

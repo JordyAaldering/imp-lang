@@ -261,8 +261,12 @@ impl Misuse {
             Misuse::Extent => format!("parameter `{var}` is used as an extent but is not a scalar"),
             Misuse::Shape => format!("parameter `{var}` is used as a shape but is not a vector"),
             Misuse::Rank => format!("parameter `{var}` cannot be a segment's rank"),
-            Misuse::ExtentNotUsize => format!("parameter `{var}` is used as an extent but is not `usize`"),
-            Misuse::ShapeNotUsize => format!("parameter `{var}` is used as a shape but is not `usize`"),
+            Misuse::ExtentNotUsize => {
+                format!("parameter `{var}` is used as an extent but is not `usize`")
+            }
+            Misuse::ShapeNotUsize => {
+                format!("parameter `{var}` is used as a shape but is not `usize`")
+            }
         }
     }
 }
@@ -298,7 +302,9 @@ fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Symbol, Misuse)>
             }
             AxisPattern::Extent(Extent::Const(_) | Extent::Any) => {}
             AxisPattern::Segment { rank, shp } => {
-                if let Rank::Var { name: Some(dim), .. } = rank
+                if let Rank::Var {
+                    name: Some(dim), ..
+                } = rank
                     && param_ty(*dim).is_some()
                 {
                     misused.push((*dim, Misuse::Rank));

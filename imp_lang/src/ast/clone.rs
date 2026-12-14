@@ -67,7 +67,9 @@ pub fn clone_block_fresh<I: Inv>(
     };
     let block = src.clone_fresh(&mut c);
     // Types are renamed once every def has its copy, so their order does not matter.
-    let CloneFresh { dst, map, fresh, .. } = c;
+    let CloneFresh {
+        dst, map, fresh, ..
+    } = c;
     for v in fresh {
         dst[v].ty = I::map_var_type(&dst[v].ty, |u| map[u].unwrap_or(u));
     }
@@ -90,7 +92,12 @@ impl<I: Inv> CloneFresh<'_, I> {
             self.map[v].is_none(),
             "{v:?} is a def of the copied block, so it must not be in `outer`"
         );
-        let VarInfo { name, ty, kind, span } = &self.src_vars[v];
+        let VarInfo {
+            name,
+            ty,
+            kind,
+            span,
+        } = &self.src_vars[v];
         let copy = self.dst.push(VarInfo {
             name: *name,
             ty: ty.clone(),
@@ -118,8 +125,8 @@ mod tests {
     use super::*;
     use crate::{
         ast::{
-            CallTarget, Cond, Const, Fold, FoldFun, Prf, Proj, Tensor, TypeState, Untyped, VarKind, Vars, Visit,
-            show::tests::sample,
+            CallTarget, Cond, Const, Fold, FoldFun, Prf, Proj, Tensor, TypeState, Untyped, VarKind,
+            Vars, Visit, show::tests::sample,
         },
         common::{
             index_vec::{FundefId, Idx, VarId},
@@ -152,7 +159,10 @@ mod tests {
         assert!(matches!(map[var(7)], Some(Expr::Prf(Prf::SelVxA(..)))));
         // `w` and `a`.
         assert!(matches!(map[var(9)], Some(Expr::Tensor(_))));
-        assert!(matches!(map[var(12)], Some(Expr::Proj(Proj { index: 0, .. }))));
+        assert!(matches!(
+            map[var(12)],
+            Some(Expr::Proj(Proj { index: 0, .. }))
+        ));
     }
 
     /// A body with a `Let` inside a `Cond` branch and inside a comprehension's body, which a
@@ -176,7 +186,8 @@ mod tests {
         // w = { b = @selVxA(iv, x); b | iv < x };
         // r = fold(x, f(_, _), w);
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
-        let mut var = |name: &str, kind| vars.fresh(Some(Symbol::intern(name)), kind, Span::default());
+        let mut var =
+            |name: &str, kind| vars.fresh(Some(Symbol::intern(name)), kind, Span::default());
         let x = var("x", VarKind::Param(0));
         let c = var("c", VarKind::Local);
         let a = var("a", VarKind::Local);
@@ -198,7 +209,10 @@ mod tests {
                 stmts: vec![let_(a, Expr::Const(Const::Usize(1)))],
                 ret: a,
             },
-            els: Block { stmts: vec![], ret: x },
+            els: Block {
+                stmts: vec![],
+                ret: x,
+            },
         });
         let tensor = Expr::Tensor(Tensor {
             iv,
@@ -328,10 +342,18 @@ mod tests {
                     assert_eq!(n, map[o].unwrap_or(o), "{id:?}: uses follow the map");
                 }
             }
-            assert_eq!(dst.len(), f.vars.len() + fresh.len(), "{id:?}: one variable per def");
+            assert_eq!(
+                dst.len(),
+                f.vars.len() + fresh.len(),
+                "{id:?}: one variable per def"
+            );
             fresh.sort_by_key(|v| v.index());
             fresh.dedup();
-            assert_eq!(f.vars.len() + fresh.len(), dst.len(), "{id:?}: no def copied twice");
+            assert_eq!(
+                f.vars.len() + fresh.len(),
+                dst.len(),
+                "{id:?}: no def copied twice"
+            );
         }
         // The params (`v` of f@0, `x` of sum@1) are outer variables: not mapped, uses kept.
         let f = &p.fundefs[FundefId::new(0)];
@@ -357,7 +379,11 @@ mod tests {
         // Into a fresh fundef's `Vars`, as inlining would, but with `v` deliberately not in
         // `outer`, so it is left alone.
         let mut dst = Vars::<Untyped>::new(FundefId::new(5));
-        dst.fresh(Some(Symbol::intern("caller")), VarKind::Param(0), Span::default());
+        dst.fresh(
+            Some(Symbol::intern("caller")),
+            VarKind::Param(0),
+            Span::default(),
+        );
         let (copy, map) = clone_block_fresh(&f.body, &f.vars, &mut dst, VarMap::default());
         let (n2, t2, w2) = (map[n].unwrap(), map[t].unwrap(), map[w].unwrap());
         assert_eq!(copy.ret, t2);
@@ -422,12 +448,19 @@ mod tests {
 
         // `VarId` equality ignores the owner, so `arg` must not have `v`'s index.
         let mut dst = Vars::<Untyped>::new(FundefId::new(5));
-        dst.fresh(Some(Symbol::intern("caller")), VarKind::Param(0), Span::default());
+        dst.fresh(
+            Some(Symbol::intern("caller")),
+            VarKind::Param(0),
+            Span::default(),
+        );
         let arg = dst.fresh(Some(Symbol::intern("arg")), VarKind::Local, Span::default());
         let outer: VarMap<Option<VarId>> = [(v, Some(arg))].into_iter().collect();
         let (copy, map) = clone_block_fresh(&f.body, &f.vars, &mut dst, outer);
         assert_eq!(map[v], Some(arg), "the returned map includes `outer`");
-        let uses: Vec<_> = fields(&copy).into_iter().filter(|(is_def, _)| !is_def).collect();
+        let uses: Vec<_> = fields(&copy)
+            .into_iter()
+            .filter(|(is_def, _)| !is_def)
+            .collect();
         assert!(uses.contains(&(false, arg)), "uses of `v` are renamed");
         assert!(!uses.contains(&(false, v)), "no use of `v` is left");
         let TypeState::Known(w_ty) = &dst[map[w].unwrap()].ty else {

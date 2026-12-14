@@ -53,7 +53,11 @@ pub fn c_names(p: &Program<Typed>) -> CNames {
     let mut used = HashSet::new();
     let mut udfs = IndexVec::new();
     for f in p.fundefs.iter() {
-        let args: Vec<String> = f.params.iter().map(|param| mangle_type(f, &param.ty)).collect();
+        let args: Vec<String> = f
+            .params
+            .iter()
+            .map(|param| mangle_type(f, &param.ty))
+            .collect();
         udfs.push(unique(
             &mut used,
             format!("IMP_{}__{}", f.name, join_or_void(args, "__")),
@@ -62,7 +66,10 @@ pub fn c_names(p: &Program<Typed>) -> CNames {
     let mut wrappers = IndexVec::new();
     for (name, sig) in p.families.keys() {
         let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
-        wrappers.push(unique(&mut used, format!("IMP_{name}__{}", join_or_void(bases, "_"))));
+        wrappers.push(unique(
+            &mut used,
+            format!("IMP_{name}__{}", join_or_void(bases, "_")),
+        ));
     }
     // Families with one layout share a struct, so each layout is renamed once.
     let mut renamed: HashMap<String, String> = HashMap::new();
@@ -76,7 +83,11 @@ pub fn c_names(p: &Program<Typed>) -> CNames {
             t
         }));
     }
-    CNames { udfs, wrappers, tuples }
+    CNames {
+        udfs,
+        wrappers,
+        tuples,
+    }
 }
 
 /// `name`, or on a clash with a name in `used` the first free `name_2`, `name_3`, ... (Q98).
@@ -122,7 +133,11 @@ fn tuple_struct(p: &Program<Typed>, members: &[FundefId]) -> Option<TupleStruct>
         .iter()
         .map(|field| {
             let base = field.base.rs_str();
-            if field.array { format!("{base}_arr") } else { base }
+            if field.array {
+                format!("{base}_arr")
+            } else {
+                base
+            }
         })
         .collect();
     Some(TupleStruct {
@@ -250,10 +265,17 @@ fn h(i32 x) -> i32 { x }
         );
         let n = c_names(&p);
         let field = |base, array| TupleField { base, array };
-        let f = n.tuples[family(&p, "f")].clone().expect("f returns a tuple");
+        let f = n.tuples[family(&p, "f")]
+            .clone()
+            .expect("f returns a tuple");
         assert_eq!(f.name, "IMP_tuple__i32_arr__i32");
-        assert_eq!(f.fields, [field(BaseType::I32, true), field(BaseType::I32, false)]);
-        let g = n.tuples[family(&p, "g")].clone().expect("g returns a tuple");
+        assert_eq!(
+            f.fields,
+            [field(BaseType::I32, true), field(BaseType::I32, false)]
+        );
+        let g = n.tuples[family(&p, "g")]
+            .clone()
+            .expect("g returns a tuple");
         assert_eq!(g.name, "IMP_tuple__i32__i32_arr");
         assert_eq!(n.tuples[family(&p, "h")], None);
     }
@@ -286,7 +308,9 @@ fn z() -> usize { 6 }
             ]
         );
         assert_eq!(n.wrappers[family(&p, "z")], "IMP_z__void_2");
-        let h = n.tuples[family(&p, "h")].clone().expect("h returns a tuple");
+        let h = n.tuples[family(&p, "h")]
+            .clone()
+            .expect("h returns a tuple");
         assert_eq!(h.name, "IMP_tuple__i32_arr__i32_arr_2");
     }
 }

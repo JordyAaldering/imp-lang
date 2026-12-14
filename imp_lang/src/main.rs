@@ -78,9 +78,15 @@ fn compile(options: &Options) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Err(Stop::Breakpoint { text, validator_failed }) => {
-            report_breakpoint(&text, validator_failed.as_deref(), &mut io::stdout(), &mut io::stderr())
-        }
+        Err(Stop::Breakpoint {
+            text,
+            validator_failed,
+        }) => report_breakpoint(
+            &text,
+            validator_failed.as_deref(),
+            &mut io::stdout(),
+            &mut io::stderr(),
+        ),
         Err(Stop::Errors(diags)) => {
             eprint!("{}", imp_lang::diag::render(&diags, &file_name, &src));
             ExitCode::FAILURE

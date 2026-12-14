@@ -184,7 +184,12 @@ fn keyword_or_identifier(word: &str) -> Token {
 
 /// A natural-number literal of type `T`, or an error token when `digits` is real or does
 /// not fit `T`. `literal` is the whole literal, suffix included, for the error.
-fn natural<T: FromStr>(digits: &str, is_real: bool, literal: &str, make: impl FnOnce(T) -> Token) -> Token {
+fn natural<T: FromStr>(
+    digits: &str,
+    is_real: bool,
+    literal: &str,
+    make: impl FnOnce(T) -> Token,
+) -> Token {
     if is_real {
         Token::NotANaturalNumber(digits.to_string())
     } else {

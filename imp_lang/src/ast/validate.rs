@@ -72,14 +72,22 @@ const ARGS: &str = "argument count";
 pub trait ValidateInv: ShowInv {
     /// Checks a `Call` or `Fold` callee given `nargs` arguments. `Err` holds the broken rule
     /// and the details.
-    fn check_callee(callee: &Self::Callee, nargs: usize, p: &Program<Self>) -> Result<(), (&'static str, String)>;
+    fn check_callee(
+        callee: &Self::Callee,
+        nargs: usize,
+        p: &Program<Self>,
+    ) -> Result<(), (&'static str, String)>;
 }
 
 /// A callee is resolved only once `TI` writes `CallTarget::resolved`; then it must exist, so a
 /// bad id written by `TI` is reported right after `TI`. A wrong argument count is a user error
 /// for `TI`.
 impl ValidateInv for Untyped {
-    fn check_callee(callee: &CallTarget, _: usize, p: &Program<Self>) -> Result<(), (&'static str, String)> {
+    fn check_callee(
+        callee: &CallTarget,
+        _: usize,
+        p: &Program<Self>,
+    ) -> Result<(), (&'static str, String)> {
         match &callee.resolved {
             Some(callee) => callee_exists(callee, p).map(|_| ()),
             None => Ok(()),
@@ -88,10 +96,17 @@ impl ValidateInv for Untyped {
 }
 
 impl ValidateInv for Typed {
-    fn check_callee(callee: &Callee, nargs: usize, p: &Program<Self>) -> Result<(), (&'static str, String)> {
+    fn check_callee(
+        callee: &Callee,
+        nargs: usize,
+        p: &Program<Self>,
+    ) -> Result<(), (&'static str, String)> {
         let (name, expected) = callee_exists(callee, p)?;
         if nargs != expected {
-            return Err((ARGS, format!("{nargs} arguments to `{name}`, which takes {expected}")));
+            return Err((
+                ARGS,
+                format!("{nargs} arguments to `{name}`, which takes {expected}"),
+            ));
         }
         Ok(())
     }
@@ -99,7 +114,10 @@ impl ValidateInv for Typed {
 
 /// The `callee exists` rule. Returns the family's name and the number of arguments the callee
 /// takes.
-fn callee_exists<I: Inv>(callee: &Callee, p: &Program<I>) -> Result<(Symbol, usize), (&'static str, String)> {
+fn callee_exists<I: Inv>(
+    callee: &Callee,
+    p: &Program<I>,
+) -> Result<(Symbol, usize), (&'static str, String)> {
     let (Callee::Udf { family, .. } | Callee::Wrapper(family)) = callee;
     let Some(((name, sig), udfs)) = p.families.get_index(family.index()) else {
         return Err((CALLEE, format!("no family {}", family.index())));
@@ -107,7 +125,10 @@ fn callee_exists<I: Inv>(callee: &Callee, p: &Program<I>) -> Result<(Symbol, usi
     let expected = match callee {
         Callee::Udf { udf, .. } => {
             if udf.index() >= p.fundefs.len() || !udfs.contains(udf) {
-                return Err((CALLEE, format!("fundef {} is not a UDF of `{name}`", udf.index())));
+                return Err((
+                    CALLEE,
+                    format!("fundef {} is not a UDF of `{name}`", udf.index()),
+                ));
             }
             p.fundefs[*udf].params.len()
         }
@@ -196,7 +217,10 @@ impl<I: ValidateInv> Validator<'_, I> {
             span: _,
         } = self.f;
         if vars.owner() != self.id {
-            self.fail(OWNER, format!("its `Vars` belong to fundef {}", vars.owner().index()));
+            self.fail(
+                OWNER,
+                format!("its `Vars` belong to fundef {}", vars.owner().index()),
+            );
         }
         for param in params {
             self.visit_def(param.var);
@@ -242,7 +266,10 @@ impl<I: ValidateInv> Validator<'_, I> {
         // `VarId::owner()` exists only in debug builds.
         #[cfg(debug_assertions)]
         if v.owner() != self.id {
-            self.fail(OWNER, format!("v{} belongs to fundef {}", v.index(), v.owner().index()));
+            self.fail(
+                OWNER,
+                format!("v{} belongs to fundef {}", v.index(), v.owner().index()),
+            );
         }
     }
 
@@ -250,7 +277,10 @@ impl<I: ValidateInv> Validator<'_, I> {
     fn type_var(&self, v: VarId) {
         self.check_var(v);
         if !self.f.pattern_vars.values().any(|&p| p == v) {
-            self.fail(TYPE_VARS, format!("v{} is not in `pattern_vars`", v.index()));
+            self.fail(
+                TYPE_VARS,
+                format!("v{} is not in `pattern_vars`", v.index()),
+            );
         }
     }
 
@@ -299,7 +329,10 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
     fn visit_use(&mut self, v: VarId) {
         self.check_var(v);
         if !self.in_scope[v] {
-            self.fail(SCOPE, format!("v{} is used where it is not defined", v.index()));
+            self.fail(
+                SCOPE,
+                format!("v{} is used where it is not defined", v.index()),
+            );
         }
     }
 
@@ -332,8 +365,8 @@ mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Cond, Fold, FoldFun, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind, Vars,
-            show::tests::sample,
+            Array, Call, Cond, Fold, FoldFun, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind,
+            Vars, show::tests::sample,
         },
         common::{
             index_vec::{FamilyId, IndexVec},
@@ -376,7 +409,9 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
-    #[should_panic(expected = "rule `VarId owned by its fundef` broken in fn f@0: v0 belongs to fundef 1")]
+    #[should_panic(
+        expected = "rule `VarId owned by its fundef` broken in fn f@0: v0 belongs to fundef 1"
+    )]
     fn var_of_another_fundef() {
         let mut p = sample();
         f0(&mut p).body.ret = VarId::new(0, FundefId::new(1));
@@ -384,7 +419,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "rule `VarId owned by its fundef` broken in fn f@0: its `Vars` belong to fundef 1")]
+    #[should_panic(
+        expected = "rule `VarId owned by its fundef` broken in fn f@0: its `Vars` belong to fundef 1"
+    )]
     fn vars_of_another_fundef() {
         let mut p = sample();
         // As many variables as `f@0`'s own, so its `VarId`s stay in range.
@@ -473,7 +510,10 @@ mod tests {
             vars,
             pattern_vars: IndexMap::from([(n_sym, n)]),
             annotations: vec![],
-            body: Block { stmts: vec![], ret: n },
+            body: Block {
+                stmts: vec![],
+                ret: n,
+            },
             span: Span::default(),
         });
         let families = IndexMap::from([((Symbol::intern("f"), vec![BaseType::Usize]), vec![id])]);
@@ -497,8 +537,14 @@ mod tests {
     fn pattern_variable_defined_in_a_comprehension() {
         let mut p = sample();
         let f = f0(&mut p);
-        let lhs_is = |s: &Stmt<Untyped>, v: VarId| matches!(s, Stmt::Let(Let { lhs, .. }) if *lhs == v);
-        let at = f.body.stmts.iter().position(|s| lhs_is(s, var(4))).expect("n = ..");
+        let lhs_is =
+            |s: &Stmt<Untyped>, v: VarId| matches!(s, Stmt::Let(Let { lhs, .. }) if *lhs == v);
+        let at = f
+            .body
+            .stmts
+            .iter()
+            .position(|s| lhs_is(s, var(4)))
+            .expect("n = ..");
         let def_n = f.body.stmts.remove(at);
         for s in &mut f.body.stmts {
             match s {
@@ -508,7 +554,8 @@ mod tests {
                     ..
                 }) if *lhs == var(5) => *elems = vec![var(1)],
                 Stmt::Let(Let {
-                    rhs: Expr::Tensor(t), ..
+                    rhs: Expr::Tensor(t),
+                    ..
                 }) => t.body.stmts.insert(0, def_n.clone()),
                 _ => {}
             }
@@ -520,7 +567,10 @@ mod tests {
     #[should_panic(expected = "rule `types name only pattern variables` broken in fn f@0: v0")]
     fn type_names_a_parameter() {
         let mut p = sample();
-        let ty = Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Var(var(0)))]);
+        let ty = Type::new(
+            BaseType::I32,
+            vec![AxisPattern::Extent(Extent::Var(var(0)))],
+        );
         f0(&mut p).params[0].ty = ty;
         validate(&p);
     }
@@ -529,7 +579,10 @@ mod tests {
     #[should_panic(expected = "rule `types name only pattern variables` broken in fn f@0: v9")]
     fn var_type_names_a_local() {
         let mut p = sample();
-        let ty = Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Var(var(9)))]);
+        let ty = Type::new(
+            BaseType::I32,
+            vec![AxisPattern::Extent(Extent::Var(var(9)))],
+        );
         f0(&mut p).vars[var(12)].ty = TypeState::Known(ValueType::Array(ty));
         validate(&p);
     }
@@ -588,7 +641,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "rule `callee exists` broken in fn g@0: fundef 4 is not a UDF of `g`")]
+    #[should_panic(
+        expected = "rule `callee exists` broken in fn g@0: fundef 4 is not a UDF of `g`"
+    )]
     fn udf_outside_its_family() {
         let callee = Callee::Udf {
             family: FamilyId::new(0),
@@ -598,7 +653,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1")]
+    #[should_panic(
+        expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1"
+    )]
     fn wrong_argument_count() {
         validate(&typed(Callee::Wrapper(FamilyId::new(0)), 2));
     }
@@ -606,7 +663,9 @@ mod tests {
     /// A `Typed` fold whose function takes the wrong number of arguments:
     /// `r = fold(x, g(_, _), x)`, while `g` takes 1.
     #[test]
-    #[should_panic(expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1")]
+    #[should_panic(
+        expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1"
+    )]
     fn typed_fold_wrong_argument_count() {
         let mut p = typed(Callee::Wrapper(FamilyId::new(0)), 1);
         let f = &mut p.fundefs[FundefId::new(0)];
@@ -649,7 +708,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "rule `callee exists` broken in fn f@0: fundef 2 is not a UDF of `sum`")]
+    #[should_panic(
+        expected = "rule `callee exists` broken in fn f@0: fundef 2 is not a UDF of `sum`"
+    )]
     fn untyped_resolved_to_a_udf_outside_its_family() {
         let mut p = sample();
         let callee = Callee::Udf {
@@ -667,7 +728,8 @@ mod tests {
             .iter_mut()
             .find_map(|s| match s {
                 Stmt::Let(Let {
-                    rhs: Expr::Fold(fold), ..
+                    rhs: Expr::Fold(fold),
+                    ..
                 }) => Some(fold),
                 _ => None,
             })
@@ -734,7 +796,8 @@ mod tests {
             .iter_mut()
             .find_map(|s| match s {
                 Stmt::Let(Let {
-                    rhs: Expr::Tensor(t), ..
+                    rhs: Expr::Tensor(t),
+                    ..
                 }) => Some(&mut t.body),
                 _ => None,
             })
@@ -757,11 +820,17 @@ mod tests {
         let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::LOWER));
         d.ctx.validate = true;
         match d.run_into(Phase::LOWER, p, |p, _| Ok(p)) {
-            Err(Stop::Breakpoint { text, validator_failed }) => {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed,
+            }) => {
                 assert_eq!(text, expected_text);
                 let msg = validator_failed.expect("validator failure");
                 assert!(msg.contains("after LOWER"), "{msg}");
-                assert!(msg.contains("rule `use in scope` broken in fn f@0: v6"), "{msg}");
+                assert!(
+                    msg.contains("rule `use in scope` broken in fn f@0: v6"),
+                    "{msg}"
+                );
             }
             Err(Stop::Errors(_)) => panic!("expected a breakpoint, got errors"),
             Ok(_) => panic!("expected a breakpoint"),

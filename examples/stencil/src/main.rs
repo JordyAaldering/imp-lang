@@ -3,91 +3,130 @@
 
 include!(concat!(env!("OUT_DIR"), "/stencil.rs"));
 
-use std::{fs::File, io::BufWriter, path::Path};
+use std::{
+    fs::File,
+    io::{BufReader, BufWriter},
+    path::Path,
+};
 
 use imp_core::*;
+use png::{BitDepth, Decoder, Encoder, OutputInfo};
 
-fn main() {
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
+fn pixels_to_channels(pixels: &[u8], samples: usize, w: usize, h: usize) -> Vec<ImpArray<f64>> {
+    (0..samples)
+        .map(|c| {
+            let data = pixels
+                .iter()
+                .skip(c)
+                .step_by(samples)
+                .map(|&p| p as f64)
+                .collect();
+            ImpArray::new(vec![w, h], data)
+        })
+        .collect()
+}
 
-    let decoder = png::Decoder::new(std::io::BufReader::new(File::open(assets.join("nether.png")).unwrap()));
-    let mut reader = decoder.read_info().unwrap();
-    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut buf).unwrap();
-    assert_eq!(info.bit_depth, png::BitDepth::Eight, "expected an 8-bit image");
-    let channels = info.color_type.samples();
-    let (w, h) = (info.width as usize, info.height as usize);
+fn read() -> (Vec<ImpArray<f64>>, OutputInfo) {
+    let assets = Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets");
+
+    let file = File::open(assets.join("netherrack.png")).unwrap();
+    let mut decoder = Decoder::new(BufReader::new(file));
+    // Expand the image to RGB if it's grayscale or has a palette
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut rdr = decoder.read_info().unwrap();
+
+    let buf_size = rdr
+        .output_buffer_size()
+        .expect("Failed to get output buffer size");
+    let mut buf = vec![0; buf_size];
+
+    let info = rdr.next_frame(&mut buf).unwrap();
+    println!("Image info: {:?}", info);
+
+    assert_eq!(info.bit_depth, BitDepth::Eight, "Expected an 8-bit image");
+    // assert_eq!(info.color_type, ColorType::Rgb, "Expected an RGB image");
+
     let pixels = &buf[..info.buffer_size()];
 
-    // 5x5 binomial kernel, the outer product of [1, 4, 6, 4, 1].
-    let row = [1.0, 4.0, 6.0, 4.0, 1.0];
-    let kernel = row.iter().flat_map(|a| row.iter().map(move |b| a * b)).collect();
-    let weights = normalize(ImpArray::new(vec![5, 5], kernel)).unwrap();
+    let w = info.width as usize;
+    let h = info.height as usize;
+    let samples = info.color_type.samples();
+    let channels = pixels_to_channels(pixels, samples, w, h);
+    println!(
+        "Read {} channels with {} elements each",
+        channels.len(),
+        w * h
+    );
 
-    let mut out = vec![0u8; pixels.len()];
-    for c in 0..channels {
-        let channel = pixels.iter().skip(c).step_by(channels).map(|&p| p as f64).collect();
-        let blurred = stencil(ImpArray::new(vec![h, w], channel), weights.clone()).unwrap();
-        for (i, &v) in blurred.data().iter().enumerate() {
-            out[i * channels + c] = v.round().clamp(0.0, 255.0) as u8;
+    (channels, info)
+}
+
+fn channels_to_pixels(channels: Vec<ImpArray<f64>>, samples: usize, w: usize, h: usize) -> Vec<u8> {
+    let mut pixels = vec![0u8; samples * w * h];
+
+    for (c, channel) in channels.iter().enumerate() {
+        println!(
+            "Channel {}: shape = {:?}, elements = {}",
+            c,
+            channel.shape(),
+            channel.len()
+        );
+
+        for (i, &v) in channel.data().iter().enumerate() {
+            let idx = i * samples + c;
+            let v = v.round().clamp(0.0, 255.0);
+            pixels[idx] = v as u8;
         }
     }
 
-    let file = File::create(assets.join("blurred.png")).unwrap();
-    let mut encoder = png::Encoder::new(BufWriter::new(file), w as u32, h as u32);
-    encoder.set_color(info.color_type);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header().unwrap().write_image_data(&out).unwrap();
+    pixels
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn write(channels: Vec<ImpArray<f64>>, info: OutputInfo) {
+    let assets = Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets");
 
-    fn my_stencil(arr: Vec<Vec<f64>>, w: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
-        (0..arr.len())
-            .map(|i| {
-                (0..arr[0].len())
-                    .map(|j| {
-                        let mut sum = 0.0;
-                        for ki in 0..w.len() {
-                            for kj in 0..w[0].len() {
-                                let ii = (i + ki + arr.len() - w.len() / 2) % arr.len();
-                                let jj = (j + kj + arr[0].len() - w[0].len() / 2) % arr[0].len();
-                                sum += w[ki][kj] * arr[ii][jj];
-                            }
-                        }
-                        sum
-                    })
-                    .collect()
-            })
-            .collect()
+    let w = info.width as usize;
+    let h = info.height as usize;
+    let samples = info.color_type.samples();
+
+    debug_assert_eq!(
+        samples,
+        channels.len(),
+        "Number of samples does not match the number of channels"
+    );
+
+    let file = File::create(assets.join("blurred.png")).unwrap();
+    let mut encoder = Encoder::new(BufWriter::new(file), w as u32, h as u32);
+    encoder.set_color(info.color_type);
+    encoder.set_depth(info.bit_depth);
+
+    let pixels = channels_to_pixels(channels, samples, w, h);
+
+    let mut wtr = encoder.write_header().unwrap();
+    wtr.write_image_data(&pixels).unwrap();
+}
+
+fn main() -> Result<(), ImpError> {
+    let row = ImpArray::vector(vec![1.0, 4.0, 6.0, 4.0, 1.0]);
+
+    let kernel = outer_product(row)?;
+    println!("kernel = {:?}", kernel);
+    let weights = normalize(kernel)?;
+    println!("weights = {:?}", weights);
+
+    // TODO: Shouldn't need to be clone; read-only argument could be an `&ImpArray`
+    debug_assert_eq!(sum(weights.clone())?, 1.0, "Weights should sum to 1.0");
+
+    let (channels, info) = read();
+    let mut blurred = Vec::with_capacity(channels.len());
+
+    for channel in channels {
+        println!("Channel shape = {:?}", channel.shape());
+        let res = stencil(channel, weights.clone())?;
+        blurred.push(res);
     }
 
-    #[test]
-    fn test_blur() {
-        let weights = normalize(ImpArray::new(
-            vec![3, 3],
-            vec![1.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0, 2.0, 1.0],
-        ))
-        .unwrap();
+    write(blurred, info);
 
-        assert_eq!(sum(weights.clone()).unwrap(), 1.0);
-
-        let n = 10;
-        let arr = ImpArray::new(vec![n, n], (0..n * n).map(|i| i as f64).collect());
-
-        let blurred = stencil(arr, weights).unwrap();
-
-        // panic!(
-        //     "blurred = {:?}\nexpected = {:?}",
-        //     blurred,
-        //     my_stencil(
-        //         (0..n)
-        //             .map(|i| (0..n).map(|j| i as f64 * n as f64 + j as f64).collect())
-        //             .collect(),
-        //         vec![vec![1.0/ 16.0, 2.0/ 16.0, 1.0/ 16.0], vec![2.0/ 16.0, 4.0/ 16.0, 2.0/ 16.0], vec![1.0/ 16.0, 2.0/ 16.0, 1.0/ 16.0]]
-        //     )
-        // );
-    }
+    Ok(())
 }

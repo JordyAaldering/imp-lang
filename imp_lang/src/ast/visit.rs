@@ -15,7 +15,10 @@
 
 use super::{
     inv::Inv,
-    node::{Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt, Tensor, Tuple},
+    node::{
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt,
+        Tensor, Tuple,
+    },
 };
 use crate::common::index_vec::VarId;
 
@@ -135,7 +138,8 @@ pub(crate) mod tests {
         let mut p = sample();
         let body = &mut p.fundefs[FundefId::new(1)].body;
         let Stmt::Let(Let {
-            rhs: Expr::Fold(fold), ..
+            rhs: Expr::Fold(fold),
+            ..
         }) = &mut body.stmts[5]
         else {
             panic!("sum@1's sixth statement is the fold");
@@ -193,6 +197,9 @@ pub(crate) mod tests {
         let p = sample();
         let mut h = Hooks::default();
         h.visit_stmt(&p.fundefs[FundefId::new(0)].body.stmts[0]);
-        assert_eq!(h.0, ["visit_stmt", "visit_let", "visit_expr", "visit_const"]);
+        assert_eq!(
+            h.0,
+            ["visit_stmt", "visit_let", "visit_expr", "visit_const"]
+        );
     }
 }

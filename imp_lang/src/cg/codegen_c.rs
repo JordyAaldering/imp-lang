@@ -89,8 +89,8 @@
 
 use crate::{
     ast::{
-        Array, Block, Call, Callee, Cond, DebugPrint, Expr, Fold, Fundef, Let, Node, Prf, Program, Stmt, Tensor, Typed,
-        Visit,
+        Array, Block, Call, Callee, Cond, DebugPrint, Expr, Fold, Fundef, Let, Node, Prf, Program,
+        Stmt, Tensor, Typed, Visit,
     },
     cg::{
         AxisRef, CNames, Len, Measure, Test, c_names,
@@ -204,7 +204,11 @@ pub fn codegen_c(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic
         out.push('\n');
         out.push_str(&wrapper(p, &names, fam));
     }
-    if errors.is_empty() { Ok(out) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(out)
+    } else {
+        Err(errors)
+    }
 }
 
 fn section(out: &mut String, title: &str) {
@@ -262,14 +266,18 @@ fn convert(expr: String, base: &BaseType, from_scalar: bool, to_scalar: bool) ->
 }
 
 fn wrapper_prototype(p: &Program<Typed>, names: &CNames, fam: FamilyId) -> String {
-    let ((_, sig), _) = (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
-    let params: Vec<String> = (0..sig.len()).map(|i| format!("ImpArrayRaw arg{i}")).collect();
+    let ((_, sig), _) =
+        (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
+    let params: Vec<String> = (0..sig.len())
+        .map(|i| format!("ImpArrayRaw arg{i}"))
+        .collect();
     format!("ImpArrayRaw {}({})", names.wrappers[fam], params.join(", "))
 }
 
 /// The dispatch wrapper of `fam`: one `if` per UDF of its plan, in plan order, then `abort()`.
 fn wrapper(p: &Program<Typed>, names: &CNames, fam: FamilyId) -> String {
-    let ((name, _), _) = (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
+    let ((name, _), _) =
+        (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
     let mut out = format!("{} {{\n", wrapper_prototype(p, names, fam));
     for (udf, tests) in dispatch_plan(p, fam) {
         let cond: Vec<String> = tests.iter().map(test).collect();
@@ -304,8 +312,17 @@ fn test(t: &Test) -> String {
         Test::RankEq(arg, l) => format!("arg{arg}.dim == {}", len(l)),
         Test::RankGe(arg, l) => format!("arg{arg}.dim >= {}", len(l)),
         Test::LenGe(l, k) => format!("{} >= {k}", len(l)),
-        Test::ExtentEq { arg, axis, value } => format!("arg{arg}.shp[{}] == {value}", pos(*arg, axis)),
-        Test::Equal(x @ Measure::Segment { arg: a, start: sa, .. }, y @ Measure::Segment { arg: b, start: sb, .. }) => {
+        Test::ExtentEq { arg, axis, value } => {
+            format!("arg{arg}.shp[{}] == {value}", pos(*arg, axis))
+        }
+        Test::Equal(
+            x @ Measure::Segment {
+                arg: a, start: sa, ..
+            },
+            y @ Measure::Segment {
+                arg: b, start: sb, ..
+            },
+        ) => {
             let n = num(x);
             format!(
                 "({n} == {} && imp_shape_eq(arg{a}.shp + {}, arg{b}.shp + {}, {n}))",
@@ -345,7 +362,9 @@ fn num(m: &Measure) -> String {
     match m {
         Measure::Rank(arg) => format!("arg{arg}.dim"),
         Measure::Extent(arg, r) => format!("arg{arg}.shp[{}]", pos(*arg, r)),
-        Measure::Segment { arg, start, end } => format!("({} - {})", pos(*arg, end), pos(*arg, start)),
+        Measure::Segment { arg, start, end } => {
+            format!("({} - {})", pos(*arg, end), pos(*arg, start))
+        }
     }
 }
 
@@ -378,7 +397,8 @@ impl<'a> FunGen<'a> {
     fn require_scalar(&mut self, v: VarId, what: &str) {
         if !scalar(self.ty(v)) {
             let msg = format!("{what} elements that are not surely scalars are not yet supported");
-            self.errors.push(Diagnostic::error(self.f.vars[v].span, msg));
+            self.errors
+                .push(Diagnostic::error(self.f.vars[v].span, msg));
         }
     }
 
@@ -418,7 +438,8 @@ impl<'a> FunGen<'a> {
             Expr::Const(c) => self.line(format!("{} {x} = {c};", ty.c_str())),
             Expr::Prf(prf) => self.prf(&x, ty, prf),
             Expr::Call(Call { callee, args }) => {
-                let args: Vec<(String, &Type<VarId>)> = args.iter().map(|&a| (self.var(a), self.ty(a))).collect();
+                let args: Vec<(String, &Type<VarId>)> =
+                    args.iter().map(|&a| (self.var(a), self.ty(a))).collect();
                 let call = self.call(*callee, &args, ty);
                 self.line(format!("{} {x} = {call};", ty.c_str()));
             }
@@ -443,11 +464,17 @@ impl<'a> FunGen<'a> {
         let args: Vec<String> = (args.iter().zip(params))
             .map(|((e, ty), to_scalar)| convert(e.clone(), &ty.base, scalar(ty), to_scalar))
             .collect();
-        convert(format!("{name}({})", args.join(", ")), &to.base, ret_scalar, scalar(to))
+        convert(
+            format!("{name}({})", args.join(", ")),
+            &to.base,
+            ret_scalar,
+            scalar(to),
+        )
     }
 
     fn prf(&mut self, x: &str, ty: &Type<VarId>, prf: &Prf<VarId>) {
-        let bin = |op: &str, a: &VarId, b: &VarId| format!("{} {op} {}", self.var(*a), self.var(*b));
+        let bin =
+            |op: &str, a: &VarId, b: &VarId| format!("{} {op} {}", self.var(*a), self.var(*b));
         let rhs = match prf {
             Prf::DimA(a) => format!("{}.dim", self.var(*a)),
             Prf::ShapeA(a) => {
@@ -489,7 +516,9 @@ impl<'a> FunGen<'a> {
         let (a, b) = (self.var(a), self.var(b));
         self.line(format!("{} {x} = {a} % {b};", ty.c_str()));
         if matches!(ty.base, BaseType::I32 | BaseType::I64) {
-            self.line(format!("if ({x} != 0 && (({x} < 0) != ({b} < 0))) {{ {x} += {b}; }}"));
+            self.line(format!(
+                "if ({x} != 0 && (({x} < 0) != ({b} < 0))) {{ {x} += {b}; }}"
+            ));
         }
     }
 
@@ -509,8 +538,12 @@ impl<'a> FunGen<'a> {
     /// `x = @reshapeVxA(shp, a)`: `a`'s data under a copy of `shp` as its shape. The data is
     /// shared, not copied; `prod(shp) == a.len` is assumed, not checked.
     fn reshape(&mut self, x: &str, shp: &str, a: &str) {
-        self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({shp}.len);"));
-        self.line(format!("memcpy({x}__shp, {shp}.data, {shp}.len * sizeof(size_t));"));
+        self.line(format!(
+            "size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({shp}.len);"
+        ));
+        self.line(format!(
+            "memcpy({x}__shp, {shp}.data, {shp}.len * sizeof(size_t));"
+        ));
         self.line(format!(
             "ImpArrayRaw {x} = IMP_MK_ARRAY({a}.len, {shp}.len, {x}__shp, {a}.data);"
         ));
@@ -519,7 +552,9 @@ impl<'a> FunGen<'a> {
     fn array(&mut self, x: &str, ty: &Type<VarId>, elems: &[VarId]) {
         let base = ty.base.c_str();
         self.line(format!("size_t {x}__len = {};", elems.len()));
-        self.line(format!("{base} *{x}__data = IMP_ALLOC_DATA({base}, {x}__len);"));
+        self.line(format!(
+            "{base} *{x}__data = IMP_ALLOC_DATA({base}, {x}__len);"
+        ));
         for (i, &e) in elems.iter().enumerate() {
             self.require_scalar(e, "array literal");
             let e = self.var(e);
@@ -580,7 +615,13 @@ impl<'a> FunGen<'a> {
             return;
         }
         let extents: Vec<String> = (0..rank).map(|d| format!("{iv}__ub{d}")).collect();
-        let product = |es: &[String]| if es.is_empty() { "1".to_string() } else { es.join(" * ") };
+        let product = |es: &[String]| {
+            if es.is_empty() {
+                "1".to_string()
+            } else {
+                es.join(" * ")
+            }
+        };
         self.line(format!("size_t {x}__len = {};", product(&extents)));
         self.line(format!("size_t *{x}__shp = IMP_ALLOC_SHAPE_VEC({rank});"));
         for (d, e) in extents.iter().enumerate() {
@@ -619,7 +660,9 @@ impl<'a> FunGen<'a> {
         let neutral = self.value(f.neutral, ty);
         self.line(format!("{} {x} = {neutral};", ty.c_str()));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
-        let cell_ty = fold_cells(neutral_ty, arr_ty).expect("TI checked the split").ty;
+        let cell_ty = fold_cells(neutral_ty, arr_ty)
+            .expect("TI checked the split")
+            .ty;
         let base = arr_ty.base.c_str();
         let arr = if scalar(arr_ty) {
             let a = self.var(f.arr);
@@ -647,10 +690,14 @@ impl<'a> FunGen<'a> {
         self.line(format!(
             "for (size_t {x}__k = {x}__da - {x}__dn; {x}__k < {x}__da; {x}__k++) {{ {x}__clen *= {arr}.shp[{x}__k]; }}"
         ));
-        self.line(format!("for (size_t {x}__k = 0; {x}__k < {x}__frame; {x}__k++) {{"));
+        self.line(format!(
+            "for (size_t {x}__k = 0; {x}__k < {x}__frame; {x}__k++) {{"
+        ));
         self.indent += 1;
         if scalar(&cell_ty) {
-            self.line(format!("{base} {x}__cell = (({base} *){arr}.data)[{x}__k];"));
+            self.line(format!(
+                "{base} {x}__cell = (({base} *){arr}.data)[{x}__k];"
+            ));
         } else {
             // A rank-0 cell gets `NULL` as its shape: `NULL + 0` is undefined before C23.
             self.line(format!(
@@ -688,16 +735,27 @@ impl<'a> FunGen<'a> {
         self.line(format!(
             "if ({x}__da < {x}__dn || ({x}__dn && !imp_shape_eq({arr}.shp + ({x}__da - {x}__dn), {neutral}.shp, {x}__dn))) {{"
         ));
-        self.line(format!("    fprintf(stderr, \"fold in {name}: array of shape \");"));
+        self.line(format!(
+            "    fprintf(stderr, \"fold in {name}: array of shape \");"
+        ));
         self.line(format!("    imp_eprint_shape({arr}.dim, {arr}.shp);"));
         self.line("    fprintf(stderr, \" has no cells of the neutral element's shape \");");
-        self.line(format!("    imp_eprint_shape({neutral}.dim, {neutral}.shp);"));
+        self.line(format!(
+            "    imp_eprint_shape({neutral}.dim, {neutral}.shp);"
+        ));
         self.line("    fprintf(stderr, \"\\n\");");
         self.line("    abort();");
         self.line("}");
     }
 
-    fn cond(&mut self, x: &str, ty: &Type<VarId>, cond: VarId, then: &Block<Typed>, els: &Block<Typed>) {
+    fn cond(
+        &mut self,
+        x: &str,
+        ty: &Type<VarId>,
+        cond: VarId,
+        then: &Block<Typed>,
+        els: &Block<Typed>,
+    ) {
         let c = self.var(cond);
         if then.stmts.is_empty() && els.stmts.is_empty() {
             let (t, e) = (self.value(then.ret, ty), self.value(els.ret, ty));
@@ -791,7 +849,9 @@ impl<'a> FunGen<'a> {
     /// With a lower bound it is clamped to 0 when `lb > ub`, where `ub - lb` would wrap around.
     fn flat_extent(&self, t: &Tensor<Typed>, iv: &str) -> String {
         match t.lb {
-            Some(_) => format!("({iv}__ub[{iv}__k] > {iv}__lb[{iv}__k] ? {iv}__ub[{iv}__k] - {iv}__lb[{iv}__k] : 0)"),
+            Some(_) => format!(
+                "({iv}__ub[{iv}__k] > {iv}__lb[{iv}__k] ? {iv}__ub[{iv}__k] - {iv}__lb[{iv}__k] : 0)"
+            ),
             None => format!("{iv}__ub[{iv}__k]"),
         }
     }
@@ -803,7 +863,9 @@ impl<'a> FunGen<'a> {
     fn open_loops(&mut self, t: &Tensor<Typed>, iv: &str, len: Option<usize>) {
         let elem = self.ty(t.iv).base.c_str();
         let Some(rank) = len else {
-            self.line(format!("{elem} *{iv}__data = IMP_ALLOC_DATA({elem}, {iv}__n);"));
+            self.line(format!(
+                "{elem} *{iv}__data = IMP_ALLOC_DATA({elem}, {iv}__n);"
+            ));
             self.line(format!("size_t {iv}__shp[1] = {{ {iv}__n }};"));
             self.line(format!(
                 "for (size_t {iv}__flat = 0; {iv}__flat < {iv}__count; {iv}__flat++) {{"
@@ -818,7 +880,9 @@ impl<'a> FunGen<'a> {
                 Some(_) => format!("{iv}__lb[{iv}__k] + "),
                 None => String::new(),
             };
-            self.line(format!("{iv}__data[{iv}__k] = ({elem})({start}{iv}__rest % {iv}__e);"));
+            self.line(format!(
+                "{iv}__data[{iv}__k] = ({elem})({start}{iv}__rest % {iv}__e);"
+            ));
             self.line(format!("{iv}__rest /= {iv}__e;"));
             self.indent -= 1;
             self.line("}");
@@ -838,7 +902,10 @@ impl<'a> FunGen<'a> {
             self.indent += 1;
         }
         let comps: Vec<String> = (0..rank).map(|d| format!("({elem}){iv}__i{d}")).collect();
-        self.line(format!("{elem} {iv}__data[{rank}] = {{ {} }};", comps.join(", ")));
+        self.line(format!(
+            "{elem} {iv}__data[{rank}] = {{ {} }};",
+            comps.join(", ")
+        ));
         self.line(format!("size_t {iv}__shp[1] = {{ {rank} }};"));
         self.line(format!(
             "ImpArrayRaw {iv} = IMP_MK_ARRAY({rank}, 1, {iv}__shp, {iv}__data);"
@@ -879,8 +946,14 @@ fn h(i32 x) -> i32 { bar(x) }
     #[test]
     fn wrapper_only_for_families_reached_through_it() {
         let c = c(FOO);
-        assert!(c.contains("ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0);\n"), "{c}");
-        assert!(c.contains("ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0) {\n"), "{c}");
+        assert!(
+            c.contains("ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0);\n"),
+            "{c}"
+        );
+        assert!(
+            c.contains("ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0) {\n"),
+            "{c}"
+        );
         assert!(!c.contains("IMP_bar__i32("), "{c}");
         assert!(c.contains("int32_t _1 = IMP_bar__i32_0(x_0);\n"), "{c}");
     }
@@ -888,7 +961,9 @@ fn h(i32 x) -> i32 { bar(x) }
     #[test]
     fn wrapper_tests_the_plan_in_order_and_aborts() {
         let c = c(FOO);
-        let start = c.find("ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0) {").expect("wrapper");
+        let start = c
+            .find("ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0) {")
+            .expect("wrapper");
         assert_eq!(
             &c[start..],
             "ImpArrayRaw IMP_foo__i32(ImpArrayRaw arg0) {
@@ -936,7 +1011,10 @@ fn f(i32[d:s] n, i32[k] arr) -> i32[d:s] { fold(n, +, arr) }
     fn non_scalar_array_literal_elements_are_reported() {
         let errors = errors_at("fn nest(i32 x) -> i32[2,2] { [[x,x],[x,x]] }");
         let msg = "array literal elements that are not surely scalars are not yet supported";
-        assert_eq!(errors, vec![(msg.to_string(), "[x,x]"), (msg.to_string(), "[x,x]")]);
+        assert_eq!(
+            errors,
+            vec![(msg.to_string(), "[x,x]"), (msg.to_string(), "[x,x]")]
+        );
     }
 
     #[test]
@@ -972,7 +1050,10 @@ fn f(i32[d:s] n, i32[k] arr) -> i32[d:s] { fold(n, +, arr) }
     #[test]
     fn scalar_result_of_a_wrapper_call_is_unboxed() {
         let c = c(FOO);
-        assert!(c.contains("size_t _5 = (*(size_t *)IMP_foo__i32(x_0).data);\n"), "{c}");
+        assert!(
+            c.contains("size_t _5 = (*(size_t *)IMP_foo__i32(x_0).data);\n"),
+            "{c}"
+        );
     }
 
     #[test]
@@ -983,7 +1064,9 @@ fn foo(i32[d>0:shp] a, i32 b) -> i32 { b }
 fn g(i32[_:_] x, i32 y) -> i32 { foo(x, y) }
 ");
         assert!(
-            c.contains("int32_t _2 = (*(int32_t *)IMP_foo__i32_i32(x_0, imp_box_int32_t(y_1)).data);\n"),
+            c.contains(
+                "int32_t _2 = (*(int32_t *)IMP_foo__i32_i32(x_0, imp_box_int32_t(y_1)).data);\n"
+            ),
             "{c}"
         );
         assert!(
@@ -1094,12 +1177,18 @@ fn g(i32[_:_] x) -> i32 { foo(x) }
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
 fn f(usize[k] lb, usize[k] ub) -> usize { fold(0, +, { @selVxA([0], iv) | lb <= iv < ub }) }
 ");
-        let e = "(iv_7__ub[iv_7__k] > iv_7__lb[iv_7__k] ? iv_7__ub[iv_7__k] - iv_7__lb[iv_7__k] : 0)";
-        assert!(c.contains("    size_t *iv_7__lb = (size_t *)lb_0.data;\n"), "{c}");
+        let e =
+            "(iv_7__ub[iv_7__k] > iv_7__lb[iv_7__k] ? iv_7__ub[iv_7__k] - iv_7__lb[iv_7__k] : 0)";
+        assert!(
+            c.contains("    size_t *iv_7__lb = (size_t *)lb_0.data;\n"),
+            "{c}"
+        );
         assert!(c.contains(&format!("{{ iv_7__count *= {e}; }}\n")), "{c}");
         assert!(c.contains(&format!("size_t iv_7__e = {e};\n")), "{c}");
         assert!(
-            c.contains("iv_7__data[iv_7__k] = (size_t)(iv_7__lb[iv_7__k] + iv_7__rest % iv_7__e);\n"),
+            c.contains(
+                "iv_7__data[iv_7__k] = (size_t)(iv_7__lb[iv_7__k] + iv_7__rest % iv_7__e);\n"
+            ),
             "{c}"
         );
     }
@@ -1115,7 +1204,8 @@ fn f(usize[k] lb, usize[k] ub) -> usize { fold(0, +, { 1 | lb <= iv < ub }) }
         let static_loop = "for (size_t iv_3__i0 = iv_3__lb0; iv_3__i0 < iv_3__ub0; iv_3__i0++) {\n";
         assert!(c.contains(static_loop), "{c}");
         // Flat loop: the extent is clamped, so the count is 0 rather than wrapping around.
-        let e = "(iv_7__ub[iv_7__k] > iv_7__lb[iv_7__k] ? iv_7__ub[iv_7__k] - iv_7__lb[iv_7__k] : 0)";
+        let e =
+            "(iv_7__ub[iv_7__k] > iv_7__lb[iv_7__k] ? iv_7__ub[iv_7__k] - iv_7__lb[iv_7__k] : 0)";
         assert!(c.contains(&format!("{{ iv_7__count *= {e}; }}\n")), "{c}");
     }
 
@@ -1130,7 +1220,10 @@ fn e() -> usize { fold(0, +, { 1 | iv < [] }) }
         // The comprehension has no loop; the fold boxes its scalar result to fold it.
         let fold = body.find("    size_t _5 = _0;\n").expect("the fold");
         assert!(!body[..fold].contains("for ("), "{body}");
-        assert!(body.contains("    size_t iv_2__shp[1] = { 0 };\n"), "{body}");
+        assert!(
+            body.contains("    size_t iv_2__shp[1] = { 0 };\n"),
+            "{body}"
+        );
         assert!(body.contains("    size_t _4 = _3;\n"), "{body}");
         assert!(
             body.contains("    ImpArrayRaw _5__arr = imp_box_size_t(_4);\n"),
@@ -1149,7 +1242,10 @@ fn z(usize n) -> usize[n, 0] { { 1 | iv < [n, 0] } }
 fn f(usize[d:shp] arr) -> usize[d:shp] { { 1 | iv < shp } }
 ");
         // Per-axis: the inner loop `i1 < 0` never runs, and the result has length 0.
-        assert!(c.contains("    size_t _5__len = iv_3__ub0 * iv_3__ub1;\n"), "{c}");
+        assert!(
+            c.contains("    size_t _5__len = iv_3__ub0 * iv_3__ub1;\n"),
+            "{c}"
+        );
         assert!(
             c.contains("for (size_t iv_3__i1 = 0; iv_3__i1 < iv_3__ub1; iv_3__i1++) {\n"),
             "{c}"
@@ -1168,8 +1264,13 @@ fn f(usize[d:shp] arr) -> usize[d:shp] { { 1 | iv < shp } }
 fn c(usize[2] lb) -> usize[4, 3] { { 1 | lb <= iv < [4, 3] } }
 fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
 ");
-        let start = c.find("    size_t _6__len = iv_4__ub0").expect("static length");
-        let end = start + c[start..].find("    ImpArrayRaw _6").expect("static result");
+        let start = c
+            .find("    size_t _6__len = iv_4__ub0")
+            .expect("static length");
+        let end = start
+            + c[start..]
+                .find("    ImpArrayRaw _6")
+                .expect("static result");
         assert_eq!(
             &c[start..end],
             "    size_t _6__len = iv_4__ub0 * iv_4__ub1;
@@ -1220,10 +1321,17 @@ fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
             .arg(&dir))
         .output()
         .expect("run cc");
-        assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+        assert!(
+            cc.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
         let run = Command::new(&exe).output().expect("run the program");
         fs::remove_dir_all(&dir).unwrap();
-        (run.status, String::from_utf8_lossy(&run.stderr).into_owned())
+        (
+            run.status,
+            String::from_utf8_lossy(&run.stderr).into_owned(),
+        )
     }
 
     const BOUNDS: &str = "
@@ -1255,7 +1363,10 @@ fn fixed(usize[2] lb, usize[2] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }
     return 0;";
         let (status, stderr) = run_c("bounds", BOUNDS, main);
         assert!(!status.success(), "{stderr}");
-        assert_eq!(stderr, "bounds of different lengths in count: lower 2, upper 3\n");
+        assert_eq!(
+            stderr,
+            "bounds of different lengths in count: lower 2, upper 3\n"
+        );
     }
 
     const RANKS: &str = "
@@ -1407,9 +1518,14 @@ fn h(i32 z, i32[d:t] a) -> i32 { fold(z, add, a) }
         let c = c(&format!(
             "{FOLDS}fn bad(i32[5] z, i32[m,n] arr) -> i32[5] {{ fold(z, add, arr) }}\n"
         ));
-        let checks = c.matches("has no cells of the neutral element's shape").count();
+        let checks = c
+            .matches("has no cells of the neutral element's shape")
+            .count();
         assert_eq!(checks, 5, "{c}");
-        assert!(c.contains("fprintf(stderr, \"fold in bad: array of shape \");"), "{c}");
+        assert!(
+            c.contains("fprintf(stderr, \"fold in bad: array of shape \");"),
+            "{c}"
+        );
         assert!(
             c.contains("fprintf(stderr, \"fold in colsum: array of shape \");"),
             "{c}"
@@ -1448,7 +1564,8 @@ fn k(i32[d:s] z) -> i32[d:s] {{ fold(z, add, [1i32, 2i32, 3i32]) }}\n"
             ),
         ];
         for (test, call, want) in cases {
-            let (status, stderr) = run_c(test, &src, &format!("{prelude}    {call}\n    return 0;"));
+            let (status, stderr) =
+                run_c(test, &src, &format!("{prelude}    {call}\n    return 0;"));
             assert!(!status.success(), "{test}: {stderr}");
             assert_eq!(stderr, want, "{test}");
         }

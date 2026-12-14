@@ -30,7 +30,10 @@ mod tests {
     fn ctp_rejects_ambiguous_split_at_param() {
         let src = "fn foo(i32[d1:shp1,d2:shp2] a) -> i32 { 1i32 }";
         let (msg, at) = error_at(src, Phase::CTP);
-        assert!(msg.contains("`foo` has 2 unconstrained rank captures"), "{msg}");
+        assert!(
+            msg.contains("`foo` has 2 unconstrained rank captures"),
+            "{msg}"
+        );
         assert_eq!(at, "i32[d1:shp1,d2:shp2] a");
     }
 
@@ -78,7 +81,10 @@ mod tests {
     #[test]
     fn ctp_param_names_are_not_bound_pattern_variables() {
         let msgs = errors("fn f(usize d, i32[d:s] a) -> i32 { 1i32 }", Phase::CTP);
-        assert_eq!(msgs, ["pattern variable `d` has the same name as a parameter"]);
+        assert_eq!(
+            msgs,
+            ["pattern variable `d` has the same name as a parameter"]
+        );
         let msgs = errors("fn f(i32 d) -> i32[d:s] { 1i32 }", Phase::CTP);
         assert_eq!(msgs, ["parameter `d` cannot be a segment's rank"]);
     }
@@ -101,7 +107,10 @@ mod tests {
         let (src, expected_msg) = src_msg;
         let (msg, at) = error_at(src, Phase::CTP);
         assert_eq!(msg, expected_msg);
-        assert_eq!(at, &src[src.find("->").unwrap() + 3..src.find(" {").unwrap()]);
+        assert_eq!(
+            at,
+            &src[src.find("->").unwrap() + 3..src.find(" {").unwrap()]
+        );
     }
 
     /// Q81, Q82: the return type may use a scalar `usize` parameter as an extent and a vector
@@ -124,7 +133,8 @@ mod tests {
 
     #[test]
     fn ctp_accepts_bound_ranks() {
-        let src = "fn f(i32[d:shp] a, i32[d:t] b, i32[5:u] c) -> (i32[d:shp], i32[d>0:_]) { (a, b) }";
+        let src =
+            "fn f(i32[d:shp] a, i32[d:t] b, i32[5:u] c) -> (i32[d:shp], i32[d>0:_]) { (a, b) }";
         run_to(src, Phase::CTP).unwrap();
     }
 
@@ -141,7 +151,10 @@ mod tests {
             msg.contains("can be placed neither from the front nor from the back"),
             "{msg}"
         );
-        assert_eq!(at, &src[src.find("i32[").unwrap()..src.find(") ->").unwrap()]);
+        assert_eq!(
+            at,
+            &src[src.find("i32[").unwrap()..src.find(") ->").unwrap()]
+        );
     }
 
     /// Q97: items after the capture are placed from the back, also when they bind variables.

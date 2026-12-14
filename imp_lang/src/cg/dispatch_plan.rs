@@ -61,7 +61,11 @@ pub type DispatchPlan = Vec<(FundefId, Vec<Test>)>;
 pub enum Test {
     RankEq(usize, Len),
     RankGe(usize, Len),
-    ExtentEq { arg: usize, axis: AxisRef, value: usize },
+    ExtentEq {
+        arg: usize,
+        axis: AxisRef,
+        value: usize,
+    },
     Equal(Measure, Measure),
     LenGe(Len, usize),
 }
@@ -83,12 +87,19 @@ pub enum AxisRef {
 pub enum Measure {
     Rank(usize),
     Extent(usize, AxisRef),
-    Segment { arg: usize, start: AxisRef, end: AxisRef },
+    Segment {
+        arg: usize,
+        start: AxisRef,
+        end: AxisRef,
+    },
 }
 
 impl Len {
     fn axes(axes: usize) -> Self {
-        Len { axes, plus: Vec::new() }
+        Len {
+            axes,
+            plus: Vec::new(),
+        }
     }
 
     fn add(&self, other: &Len) -> Len {
@@ -120,7 +131,8 @@ impl Measure {
 
 /// The plan for `family`: its UDFs in the order `SO` left them, with their tests.
 pub fn dispatch_plan(p: &Program<Typed>, family: FamilyId) -> DispatchPlan {
-    let (_, udfs) = (p.families.get_index(family.index())).expect("a FamilyId indexes Program::families");
+    let (_, udfs) =
+        (p.families.get_index(family.index())).expect("a FamilyId indexes Program::families");
     udfs.iter()
         .map(|&f| {
             let mut tests = Tests::default();
@@ -157,7 +169,8 @@ impl Tests {
         match item {
             AxisPattern::Extent(_) => Some(Len::axes(1)),
             AxisPattern::Segment {
-                rank: Rank::Const(k), ..
+                rank: Rank::Const(k),
+                ..
             } => Some(Len::axes(*k)),
             AxisPattern::Segment {
                 rank: Rank::Var { name, .. },
@@ -247,14 +260,23 @@ impl Tests {
     }
 
     /// The tests of one item placed between the boundaries `start` and `end` of `arg`.
-    fn item(&mut self, arg: usize, item: &AxisPattern<VarId>, start: AxisRef, end: AxisRef, reads: &mut Vec<Test>) {
+    fn item(
+        &mut self,
+        arg: usize,
+        item: &AxisPattern<VarId>,
+        start: AxisRef,
+        end: AxisRef,
+        reads: &mut Vec<Test>,
+    ) {
         match item {
             AxisPattern::Extent(Extent::Const(value)) => reads.push(Test::ExtentEq {
                 arg,
                 axis: start,
                 value: *value,
             }),
-            AxisPattern::Extent(Extent::Var(v)) => self.occurrence(*v, Measure::Extent(arg, start), reads),
+            AxisPattern::Extent(Extent::Var(v)) => {
+                self.occurrence(*v, Measure::Extent(arg, start), reads)
+            }
             AxisPattern::Extent(Extent::Any) => {}
             // A rank variable here is already bound: it fixed the segment's length.
             AxisPattern::Segment { shp, .. } => {
@@ -319,7 +341,11 @@ mod tests {
     }
 
     fn num(l: &Len, shapes: &[&[usize]]) -> usize {
-        l.axes + l.plus.iter().map(|m| measure(m, shapes).num()).sum::<usize>()
+        l.axes
+            + l.plus
+                .iter()
+                .map(|m| measure(m, shapes).num())
+                .sum::<usize>()
     }
 
     fn pos(a: &AxisRef, arg: usize, shapes: &[&[usize]]) -> usize {
@@ -413,7 +439,10 @@ mod tests {
 
     #[test]
     fn repeated_segment_fixes_the_rank_and_compares_shapes() {
-        let plans = plan("fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> usize { 1 }", "add");
+        let plans = plan(
+            "fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> usize { 1 }",
+            "add",
+        );
         let whole_a = Segment {
             arg: 0,
             start: at(0),
@@ -449,7 +478,10 @@ mod tests {
             "sel",
         );
         let o = Extent(0, at(0));
-        assert_eq!(plans, [vec![RankEq(0, Len::axes(1)), RankGe(1, len(0, vec![o]))]]);
+        assert_eq!(
+            plans,
+            [vec![RankEq(0, Len::axes(1)), RankGe(1, len(0, vec![o]))]]
+        );
         assert!(eval(&plans[0], &[&[2], &[4, 5, 6]]));
         assert!(eval(&plans[0], &[&[2], &[4, 5]]));
         // `idx: [5]` with `arr` of rank 2 is rejected.
@@ -463,7 +495,10 @@ mod tests {
             "take",
         );
         let o = Extent(0, at(0));
-        assert_eq!(plans, [vec![RankEq(0, Len::axes(1)), RankGe(1, len(0, vec![o]))]]);
+        assert_eq!(
+            plans,
+            [vec![RankEq(0, Len::axes(1)), RankGe(1, len(0, vec![o]))]]
+        );
         assert!(eval(&plans[0], &[&[2], &[4, 5, 6]]));
         assert!(!eval(&plans[0], &[&[2], &[4]]));
     }
@@ -511,11 +546,18 @@ mod tests {
 
     #[test]
     fn bound_rank_minimum_is_tested() {
-        let plans = plan("fn sel(usize[n] idx, u32[n>0:shp] arr) -> u32 { 1u32 }", "sel");
+        let plans = plan(
+            "fn sel(usize[n] idx, u32[n>0:shp] arr) -> u32 { 1u32 }",
+            "sel",
+        );
         let n = len(0, vec![Extent(0, at(0))]);
         assert_eq!(
             plans,
-            [vec![RankEq(0, Len::axes(1)), LenGe(n.clone(), 1), RankEq(1, n)]]
+            [vec![
+                RankEq(0, Len::axes(1)),
+                LenGe(n.clone(), 1),
+                RankEq(1, n)
+            ]]
         );
         assert!(!eval(&plans[0], &[&[0], &[]]));
         assert!(eval(&plans[0], &[&[2], &[3, 4]]));
@@ -525,7 +567,10 @@ mod tests {
     fn guard_before_reading_the_own_argument() {
         let plans = plan("fn f(i32[n, n:s] a) -> usize { 1 }", "f");
         let n = Extent(0, at(0));
-        assert_eq!(plans, [vec![RankGe(0, Len::axes(1)), RankEq(0, len(1, vec![n]))]]);
+        assert_eq!(
+            plans,
+            [vec![RankGe(0, Len::axes(1)), RankEq(0, len(1, vec![n]))]]
+        );
         assert!(eval(&plans[0], &[&[2, 7, 8]]));
         assert!(!eval(&plans[0], &[&[2, 7]]));
         assert!(!eval(&plans[0], &[&[]]));
@@ -537,7 +582,10 @@ mod tests {
     fn guard_from_the_back_counts_the_front() {
         let plans = plan("fn f(i32[n, d:s, n:t] a) -> usize { 1 }", "f");
         let n = Extent(0, at(0));
-        assert_eq!(plans, [vec![RankGe(0, Len::axes(1)), RankGe(0, len(1, vec![n]))]]);
+        assert_eq!(
+            plans,
+            [vec![RankGe(0, Len::axes(1)), RankGe(0, len(1, vec![n]))]]
+        );
         assert!(!eval(&plans[0], &[&[]]));
         assert!(!eval(&plans[0], &[&[2, 7]]));
         assert!(eval(&plans[0], &[&[2, 7, 8, 9]]));

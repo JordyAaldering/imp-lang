@@ -52,8 +52,8 @@ use indexmap::IndexMap;
 use crate::{
     ast,
     ast::{
-        Annotation, Array, BaseSignature, Block, Call, CallTarget, Cond, DebugPrint, Expr, Fold, FoldFun, Fundef, Let,
-        Param, Program, Proj, Stmt, Tensor, Tuple, Untyped, VarKind, Vars,
+        Annotation, Array, BaseSignature, Block, Call, CallTarget, Cond, DebugPrint, Expr, Fold,
+        FoldFun, Fundef, Let, Param, Program, Proj, Stmt, Tensor, Tuple, Untyped, VarKind, Vars,
     },
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
@@ -75,7 +75,10 @@ pub fn lower(program: ast::ParseProgram, ctx: &Ctx) -> Result<Program<Untyped>, 
     for fundef in program.fundefs {
         let id = FundefId::new(fundefs.len());
         let signature = fundef.params.iter().map(|p| p.ty.base.clone()).collect();
-        families.entry((fundef.name, signature)).or_default().push(id);
+        families
+            .entry((fundef.name, signature))
+            .or_default()
+            .push(id);
         let lower = Lower {
             vars: Vars::new(id),
             env: Vec::new(),
@@ -111,8 +114,10 @@ impl Lower<'_> {
         let param_vars: Vec<VarId> = (f.params.iter().enumerate())
             .map(|(i, p)| {
                 if self.find(p.name).is_some() {
-                    self.diags
-                        .push(Diagnostic::error(p.span, format!("duplicate parameter `{}`", p.name)));
+                    self.diags.push(Diagnostic::error(
+                        p.span,
+                        format!("duplicate parameter `{}`", p.name),
+                    ));
                 }
                 let v = self.vars.fresh(Some(p.name), VarKind::Param(i), p.span);
                 self.bind(p.name, v);
@@ -136,7 +141,9 @@ impl Lower<'_> {
             .collect();
         let ret = match &f.ret {
             ValueType::Array(ty) => ValueType::Array(self.signature_type(ty)),
-            ValueType::Tuple(tys) => ValueType::Tuple(tys.iter().map(|ty| self.signature_type(ty)).collect()),
+            ValueType::Tuple(tys) => {
+                ValueType::Tuple(tys.iter().map(|ty| self.signature_type(ty)).collect())
+            }
         };
 
         let ret_var = self.block_items(f.body, &mut stmts);
@@ -148,7 +155,10 @@ impl Lower<'_> {
             vars: self.vars,
             pattern_vars: self.pattern_vars,
             annotations: self.annotations,
-            body: Block { stmts, ret: ret_var },
+            body: Block {
+                stmts,
+                ret: ret_var,
+            },
             span: f.span,
         }
     }
@@ -286,7 +296,11 @@ impl Lower<'_> {
             }
         };
         let lhs = self.vars.fresh(None, VarKind::Local, e.span);
-        out.push(Stmt::Let(Let { lhs, rhs, span: e.span }));
+        out.push(Stmt::Let(Let {
+            lhs,
+            rhs,
+            span: e.span,
+        }));
         lhs
     }
 
@@ -296,7 +310,12 @@ impl Lower<'_> {
 
     /// The bounds go into `out`; the body is its own scope, with `iv` bound in it. The AST has
     /// no span for `iv`, so it gets `span`, the comprehension's.
-    fn tensor(&mut self, t: ast::ParseTensor, span: Span, out: &mut Vec<Stmt<Untyped>>) -> Tensor<Untyped> {
+    fn tensor(
+        &mut self,
+        t: ast::ParseTensor,
+        span: Span,
+        out: &mut Vec<Stmt<Untyped>>,
+    ) -> Tensor<Untyped> {
         let lb = t.lb.map(|lb| self.lower_expr(*lb, out));
         let ub = self.lower_expr(*t.ub, out);
         self.env.push(IndexMap::new());
@@ -314,11 +333,17 @@ impl Lower<'_> {
     }
 
     fn bind(&mut self, name: Symbol, v: VarId) {
-        self.env.last_mut().expect("a scope is open").insert(name, v);
+        self.env
+            .last_mut()
+            .expect("a scope is open")
+            .insert(name, v);
     }
 
     fn find(&self, name: Symbol) -> Option<VarId> {
-        self.env.iter().rev().find_map(|scope| scope.get(&name).copied())
+        self.env
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&name).copied())
     }
 
     /// The variable bound to `name`. An unbound name is reported and gets a fresh variable, so
@@ -333,7 +358,10 @@ impl Lower<'_> {
 }
 
 fn unresolved(name: Symbol) -> CallTarget {
-    CallTarget { name, resolved: None }
+    CallTarget {
+        name,
+        resolved: None,
+    }
 }
 
 #[cfg(test)]
@@ -459,7 +487,10 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[_], i32[d:shp], usize[_], i32[d:_]) {  /
         let ty = Type::new(
             BaseType::I32,
             vec![AxisPattern::Segment {
-                rank: Rank::Var { name: Some(k), min: 2 },
+                rank: Rank::Var {
+                    name: Some(k),
+                    min: 2,
+                },
                 shp: Some(k),
             }],
         );
@@ -590,7 +621,10 @@ fn f@0(i32 x) -> i32 {
     #[test]
     fn unbound_names_are_reported() {
         let src = "fn f(bool c) -> i32 { debug_print(p); let y = if c { let z = 1i32; z } else { 2i32 }; add(y, z) }";
-        assert_eq!(errors(src, Phase::LOWER), ["`p` is not defined", "`z` is not defined"]);
+        assert_eq!(
+            errors(src, Phase::LOWER),
+            ["`p` is not defined", "`z` is not defined"]
+        );
     }
 
     #[test]
@@ -605,7 +639,13 @@ fn f(usize x) -> usize { x }";
         let ast = crate::scp::scanparse(src, &d.ctx).unwrap();
         let p = d.run_into(Phase::LOWER, ast, super::lower).ok().unwrap();
         let families: Vec<_> = (p.families.iter())
-            .map(|((name, sig), udfs)| (name.to_string(), sig.clone(), udfs.iter().map(|u| u.index()).collect()))
+            .map(|((name, sig), udfs)| {
+                (
+                    name.to_string(),
+                    sig.clone(),
+                    udfs.iter().map(|u| u.index()).collect(),
+                )
+            })
             .collect();
         let expected: Vec<(String, Vec<BaseType>, Vec<usize>)> = vec![
             ("f".to_owned(), vec![BaseType::I32], vec![0, 1]),

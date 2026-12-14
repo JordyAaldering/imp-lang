@@ -46,7 +46,10 @@ mod tests {
     fn compile_stops_at_rd_with_source() {
         let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::RD));
         match compile(&mut d, "fn f() {}\n") {
-            Err(Stop::Breakpoint { text, validator_failed }) => {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed,
+            }) => {
                 assert_eq!(text, "fn f() {}\n");
                 assert_eq!(validator_failed, None);
             }

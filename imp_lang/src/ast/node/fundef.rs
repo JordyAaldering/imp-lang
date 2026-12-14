@@ -120,7 +120,13 @@ impl<I: Inv> Fundef<I> {
         let params: Vec<String> = self
             .params
             .iter()
-            .map(|param| format!("{} {}", param.ty.map_vars(|v| p.var(*v)), p.typed_var(param.var)))
+            .map(|param| {
+                format!(
+                    "{} {}",
+                    param.ty.map_vars(|v| p.var(*v)),
+                    p.typed_var(param.var)
+                )
+            })
             .collect();
         let ret = p.value_type(&self.ret);
         p.write(&format!(

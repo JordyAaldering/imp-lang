@@ -43,8 +43,11 @@ pub fn render(diags: &[Diagnostic], file_name: &str, src: &str) -> String {
                 .iter()
                 .map(|(span, msg)| Label::secondary((), span.range()).with_message(msg)),
         );
-        let d = cs::Diagnostic::error().with_message(&d.message).with_labels(labels);
-        term::emit_to_string(&mut out, &config, &file, &d).expect("diagnostic span lies outside its source file");
+        let d = cs::Diagnostic::error()
+            .with_message(&d.message)
+            .with_labels(labels);
+        term::emit_to_string(&mut out, &config, &file, &d)
+            .expect("diagnostic span lies outside its source file");
     }
     out
 }
@@ -57,8 +60,8 @@ mod tests {
     fn render_shows_line_and_label() {
         let src = "fn f() -> i32 {\n    x + 1\n}\n";
         let x = src.find('x').unwrap() as u32;
-        let d =
-            Diagnostic::error(Span::new(x, x + 5), "type mismatch").with_label(Span::new(x, x + 1), "`x` is unbound");
+        let d = Diagnostic::error(Span::new(x, x + 5), "type mismatch")
+            .with_label(Span::new(x, x + 1), "`x` is unbound");
         let out = render(&[d], "t.imp", src);
         assert!(out.contains("error: type mismatch"), "{out}");
         assert!(out.contains("t.imp:2:5"), "{out}");

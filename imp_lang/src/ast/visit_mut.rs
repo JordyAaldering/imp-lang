@@ -9,7 +9,10 @@
 
 use super::{
     inv::Inv,
-    node::{Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt, Tensor, Tuple},
+    node::{
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Prf, Proj, Stmt,
+        Tensor, Tuple,
+    },
 };
 use crate::common::index_vec::VarId;
 
@@ -131,7 +134,8 @@ mod tests {
         PrintPrfs.visit_block_mut(body);
         assert_eq!(shape(&body.stmts), "l1 l2 l3 p3 l4 p4 l5 l9 l10 l11 l12");
         let Stmt::Let(Let {
-            rhs: Expr::Tensor(t), ..
+            rhs: Expr::Tensor(t),
+            ..
         }) = &body.stmts[7]
         else {
             panic!("w is a comprehension");
@@ -211,7 +215,12 @@ mod tests {
         h.visit_stmt_mut(&mut p.fundefs[FundefId::new(0)].body.stmts[0]);
         assert_eq!(
             h.0,
-            ["visit_stmt_mut", "visit_let_mut", "visit_expr_mut", "visit_const_mut"]
+            [
+                "visit_stmt_mut",
+                "visit_let_mut",
+                "visit_expr_mut",
+                "visit_const_mut"
+            ]
         );
     }
 }

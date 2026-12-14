@@ -170,7 +170,10 @@ impl Driver {
                 validator_failed = Some(format!("validator failed after {phase:?}: {msg}"));
             }
         }
-        Err(Stop::Breakpoint { text, validator_failed })
+        Err(Stop::Breakpoint {
+            text,
+            validator_failed,
+        })
     }
 }
 
@@ -204,7 +207,10 @@ mod tests {
         d.ctx.validate = true;
         let mut p = Dummy(1);
         match d.run(Phase::CF, &mut p, incr) {
-            Err(Stop::Breakpoint { text, validator_failed }) => {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed,
+            }) => {
                 assert_eq!(text, "dummy 2");
                 assert_eq!(validator_failed, None);
             }
@@ -245,7 +251,10 @@ mod tests {
         let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::LOWER));
         d.ctx.validate = true;
         match d.run_into(Phase::LOWER, (), |(), _| Ok(Dummy(-1))) {
-            Err(Stop::Breakpoint { text, validator_failed }) => {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed,
+            }) => {
                 assert_eq!(text, "dummy -1");
                 let msg = validator_failed.expect("validator failure");
                 assert!(msg.contains("after LOWER"), "{msg}");
@@ -267,8 +276,13 @@ mod tests {
     #[test]
     fn emit_stops_at_breakpoint_with_text() {
         let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CGC));
-        match d.emit(Phase::CGC, &Dummy(0), |_, ctx| Ok(format!("// {}", ctx.module_name))) {
-            Err(Stop::Breakpoint { text, validator_failed }) => {
+        match d.emit(Phase::CGC, &Dummy(0), |_, ctx| {
+            Ok(format!("// {}", ctx.module_name))
+        }) {
+            Err(Stop::Breakpoint {
+                text,
+                validator_failed,
+            }) => {
                 assert_eq!(text, "// IMPtest");
                 assert_eq!(validator_failed, None);
             }

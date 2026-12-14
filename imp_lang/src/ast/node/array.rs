@@ -56,7 +56,9 @@ impl<I: Inv> Node<I> for Array {
 
     fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
         let Array { elems } = self;
-        Array { elems: c.uses(elems) }
+        Array {
+            elems: c.uses(elems),
+        }
     }
 
     /// `[a, b]`.

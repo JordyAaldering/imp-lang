@@ -54,7 +54,12 @@ impl ParseNode for ParseTensor {
 
     /// None of its own: `lb`, `ub`, `body`.
     fn validate(&self) {
-        let ParseTensor { iv: _, lb, ub, body } = self;
+        let ParseTensor {
+            iv: _,
+            lb,
+            ub,
+            body,
+        } = self;
         if let Some(lb) = lb {
             lb.validate();
         }

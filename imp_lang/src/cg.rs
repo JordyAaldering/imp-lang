@@ -44,7 +44,11 @@ mod test_util {
 
     /// The family named `name`; panics unless there is exactly one.
     pub fn family(p: &Program<Typed>, name: &str) -> FamilyId {
-        let mut ids = p.families.keys().enumerate().filter(|(_, (n, _))| n.as_str() == name);
+        let mut ids = p
+            .families
+            .keys()
+            .enumerate()
+            .filter(|(_, (n, _))| n.as_str() == name);
         let (i, _) = ids.next().unwrap_or_else(|| panic!("no family {name}"));
         assert!(ids.next().is_none(), "several families named {name}");
         <FamilyId as crate::common::index_vec::Idx>::new(i)

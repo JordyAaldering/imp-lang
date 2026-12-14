@@ -94,12 +94,19 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
         let ret = match &f.ret {
             ValueType::Array(ty) => ty.rs_str(),
             ValueType::Tuple(_) => {
-                let fam =
-                    (p.families.values().position(|members| members.contains(&id))).expect("every UDF is in a family");
+                let fam = (p
+                    .families
+                    .values()
+                    .position(|members| members.contains(&id)))
+                .expect("every UDF is in a family");
                 tuple_of(&names, FamilyId::new(fam)).name.clone()
             }
         };
-        out.push_str(&format!("    fn {}({}) -> {ret};\n", names.udfs[id], params.join(", ")));
+        out.push_str(&format!(
+            "    fn {}({}) -> {ret};\n",
+            names.udfs[id],
+            params.join(", ")
+        ));
     }
     out.push_str("}\n");
 
@@ -123,7 +130,10 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
 
 /// The `#[repr(C)]` struct a tuple result is returned in.
 fn tuple_struct(t: &TupleStruct) -> String {
-    let mut out = format!("#[repr(C)]\n#[allow(non_camel_case_types)]\nstruct {} {{\n", t.name);
+    let mut out = format!(
+        "#[repr(C)]\n#[allow(non_camel_case_types)]\nstruct {} {{\n",
+        t.name
+    );
     for (i, field) in t.fields.iter().enumerate() {
         let ty = if field.array {
             "ImpArrayRaw".to_string()
@@ -238,7 +248,10 @@ fn family_fn(p: &Program<Typed>, names: &CNames, fam: FamilyId, fn_name: &str) -
                 let fields: Vec<String> = (tuple_of(names, fam).fields.iter().enumerate())
                     .map(|(i, field)| {
                         if field.array {
-                            format!("unsafe {{ ImpArray::<{}>::from_raw(r.f{i}) }}", field.base.rs_str())
+                            format!(
+                                "unsafe {{ ImpArray::<{}>::from_raw(r.f{i}) }}",
+                                field.base.rs_str()
+                            )
                         } else {
                             format!("r.f{i}")
                         }
@@ -374,7 +387,9 @@ fn num(m: &Measure) -> String {
     match m {
         Measure::Rank(arg) => format!("shp{arg}.len()"),
         Measure::Extent(arg, r) => format!("shp{arg}[{}]", pos(*arg, r)),
-        Measure::Segment { arg, start, end } => format!("({} - {})", pos(*arg, end), pos(*arg, start)),
+        Measure::Segment { arg, start, end } => {
+            format!("({} - {})", pos(*arg, end), pos(*arg, start))
+        }
     }
 }
 
@@ -419,7 +434,9 @@ fn foo(i32[n] a) -> usize { 2 }
 fn foo(i32[n] a, i32[n] b) -> usize { 3 }
 fn foo(i32[d:s] a, i32[d:s] b) -> usize { 4 }
 ");
-        let i5 = out.find("if shp0.len() == 1 && shp0[0] == 5 {").expect(&out);
+        let i5 = out
+            .find("if shp0.len() == 1 && shp0[0] == 5 {")
+            .expect(&out);
         let n = out.find("IMP_foo__i32_n(arg0.into_raw())").expect(&out);
         assert!(i5 < n, "{out}");
         assert!(
@@ -447,7 +464,9 @@ fn bar(i32 a, i32[n] b) -> i32[n] { b }
 fn bar(i32 a, i32 b) -> i32 { b }
 ");
         assert!(
-            out.contains("pub fn bar(arg0: i32, arg1: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {"),
+            out.contains(
+                "pub fn bar(arg0: i32, arg1: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {"
+            ),
             "{out}"
         );
         assert!(out.contains("    let shp0: &[usize] = &[];\n"), "{out}");
@@ -456,7 +475,10 @@ fn bar(i32 a, i32 b) -> i32 { b }
             "{out}"
         );
         assert!(out.contains("return Ok(ImpArray::scalar(r));"), "{out}");
-        assert!(out.contains("IMP_bar__i32_0__i32_n(arg0, arg1.into_raw())"), "{out}");
+        assert!(
+            out.contains("IMP_bar__i32_0__i32_n(arg0, arg1.into_raw())"),
+            "{out}"
+        );
         assert!(
             out.contains("    fn IMP_bar__i32_0__i32_0(arg0: i32, arg1: i32) -> i32;\n"),
             "{out}"

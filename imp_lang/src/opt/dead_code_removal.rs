@@ -101,7 +101,9 @@ impl VisitMut<Typed> for DeadCode {
         let mut kept = Vec::with_capacity(b.stmts.len());
         for mut s in mem::take(&mut b.stmts).into_iter().rev() {
             let live = match &s {
-                Stmt::Let(Let { lhs, .. }) => self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs],
+                Stmt::Let(Let { lhs, .. }) => {
+                    self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs]
+                }
                 Stmt::DebugPrint(_) => true,
             };
             if live {
@@ -142,7 +144,10 @@ mod tests {
 
     #[test]
     fn dead_lets_are_removed() {
-        let out = run("fn f(u32 x) -> u32 { let a = 1u32; let b = @addSxS(x, a); x }", false);
+        let out = run(
+            "fn f(u32 x) -> u32 { let a = 1u32; let b = @addSxS(x, a); x }",
+            false,
+        );
         assert!(!out.contains("1u32"), "{out}");
         assert!(!out.contains("@addSxS"), "{out}");
     }

@@ -125,6 +125,19 @@ where
     }
 }
 
+impl<T> FromIterator<T> for ImpArray<T>
+where
+    T: Copy,
+{
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let data: Vec<T> = iter.into_iter().collect();
+        Self {
+            shp: vec![data.len()],
+            data,
+        }
+    }
+}
+
 /// An error returned by a generated Rust wrapper of an IMP function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImpError {
@@ -136,7 +149,10 @@ impl fmt::Display for ImpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ImpError::NoMatchingUdf { function } => {
-                write!(f, "no UDF of `{function}` accepts the shapes of these arguments")
+                write!(
+                    f,
+                    "no UDF of `{function}` accepts the shapes of these arguments"
+                )
             }
         }
     }

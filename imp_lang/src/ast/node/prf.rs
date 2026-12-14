@@ -346,7 +346,10 @@ mod tests {
         });
         assert_eq!(prf, Prf::SubSxS(10, 20));
         assert_eq!(seen, [1, 2]);
-        assert_eq!(Prf::NegS(3).map(|x| x.to_string()), Prf::NegS("3".to_string()));
+        assert_eq!(
+            Prf::NegS(3).map(|x| x.to_string()),
+            Prf::NegS("3".to_string())
+        );
     }
 
     #[test]

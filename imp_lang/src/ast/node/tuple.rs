@@ -57,7 +57,9 @@ impl<I: Inv> Node<I> for Tuple {
 
     fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
         let Tuple { elems } = self;
-        Tuple { elems: c.uses(elems) }
+        Tuple {
+            elems: c.uses(elems),
+        }
     }
 
     /// `(a, b)`.

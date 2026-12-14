@@ -123,18 +123,21 @@ pub struct Names {
 impl Names {
     fn new<I: Inv>(fundef: &Fundef<I>) -> Self {
         let mut seen = std::collections::HashMap::new();
-        let names = fundef.vars.iter_enumerated().map(|(v, info)| match info.name {
-            None => format!("_{}", v.index()),
-            Some(name) => {
-                let count = seen.entry(name).or_insert(0);
-                *count += 1;
-                if *count == 1 {
-                    name.to_string()
-                } else {
-                    format!("{name}#{count}")
+        let names = fundef
+            .vars
+            .iter_enumerated()
+            .map(|(v, info)| match info.name {
+                None => format!("_{}", v.index()),
+                Some(name) => {
+                    let count = seen.entry(name).or_insert(0);
+                    *count += 1;
+                    if *count == 1 {
+                        name.to_string()
+                    } else {
+                        format!("{name}#{count}")
+                    }
                 }
-            }
-        });
+            });
         Names {
             names: names.collect(),
             #[cfg(debug_assertions)]
@@ -206,7 +209,10 @@ impl<I: ShowInv> Printer<'_, I> {
 
     /// `v`'s name, followed by its type once known.
     pub(crate) fn typed_var(&self, v: VarId) -> String {
-        let ty = self.vars.get(v).and_then(|info| I::var_type(&info.ty, &self.names));
+        let ty = self
+            .vars
+            .get(v)
+            .and_then(|info| I::var_type(&info.ty, &self.names));
         match ty {
             Some(ty) => format!("{}: {ty}", self.var(v)),
             None => self.var(v),
@@ -215,7 +221,10 @@ impl<I: ShowInv> Printer<'_, I> {
 
     /// The names of `vs`, comma-separated.
     pub(crate) fn vars(&self, vs: &[VarId]) -> String {
-        vs.iter().map(|v| self.var(*v)).collect::<Vec<_>>().join(", ")
+        vs.iter()
+            .map(|v| self.var(*v))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub(crate) fn value_type(&self, ty: &ValueType) -> String {
@@ -246,8 +255,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Cond, Const, DebugPrint, Expr, Fold, FoldFun, FundefMut, Let, Param, Prf, Proj, Stmt, Tensor,
-            Tuple, VarKind, each_fundef_mut,
+            Array, Call, Cond, Const, DebugPrint, Expr, Fold, FoldFun, FundefMut, Let, Param, Prf,
+            Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
         },
         common::{
             index_vec::{FamilyId, IndexVec},
@@ -376,7 +385,12 @@ pub(crate) mod tests {
         let x = b.var(Some("x"), VarKind::Param(0));
         let zero = b.let_(None, Expr::Const(Const::I32(0)));
         let lb_zero = b.let_(None, Expr::Const(Const::Usize(0)));
-        let lb = b.let_(None, Expr::Array(Array { elems: vec![lb_zero] }));
+        let lb = b.let_(
+            None,
+            Expr::Array(Array {
+                elems: vec![lb_zero],
+            }),
+        );
         let shape = b.let_(None, Expr::Prf(Prf::ShapeA(x)));
         let iv = b.var(Some("iv"), VarKind::IndexVar);
         let outer = std::mem::take(&mut b.stmts);
@@ -405,7 +419,10 @@ pub(crate) mod tests {
         };
         let r = b.let_(Some("r"), Expr::Fold(fold));
         let c = b.let_(Some("c"), Expr::Prf(Prf::EqSxS(zero, zero)));
-        let then = Block { stmts: vec![], ret: r };
+        let then = Block {
+            stmts: vec![],
+            ret: r,
+        };
         let els = Block {
             stmts: vec![],
             ret: zero,
@@ -454,7 +471,10 @@ pub(crate) mod tests {
         let add_id = fundefs.push(add);
         let families = IndexMap::from([
             ((sym("sum"), vec![BaseType::I32]), vec![sum_id]),
-            ((sym("add"), vec![BaseType::I32, BaseType::I32]), vec![add_id]),
+            (
+                (sym("add"), vec![BaseType::I32, BaseType::I32]),
+                vec![add_id],
+            ),
         ]);
         Program { fundefs, families }
     }
@@ -557,7 +577,12 @@ fn add@2(i32 x, i32 y) -> i32 {
     }
 
     /// A program with the one fundef `f@0` of type `i32 -> i32`, from `b`.
-    fn single(b: Body, params: Vec<VarId>, pattern_vars: IndexMap<Symbol, VarId>, ret: VarId) -> Program<Untyped> {
+    fn single(
+        b: Body,
+        params: Vec<VarId>,
+        pattern_vars: IndexMap<Symbol, VarId>,
+        ret: VarId,
+    ) -> Program<Untyped> {
         let params = params
             .into_iter()
             .map(|var| Param {
@@ -575,7 +600,10 @@ fn add@2(i32 x, i32 y) -> i32 {
             vars: b.vars,
             pattern_vars,
             annotations: vec![],
-            body: Block { stmts: b.stmts, ret },
+            body: Block {
+                stmts: b.stmts,
+                ret,
+            },
             span: Span::default(),
         });
         Program {
@@ -589,7 +617,12 @@ fn add@2(i32 x, i32 y) -> i32 {
         let mut b = Body::new(0);
         b.var(Some("n"), VarKind::Param(0));
         let n2 = b.let_(Some("n"), Expr::Const(Const::Usize(1)));
-        let p = single(b, vec![], IndexMap::from([(sym("n"), n2), (sym("m"), n2)]), n2);
+        let p = single(
+            b,
+            vec![],
+            IndexMap::from([(sym("n"), n2), (sym("m"), n2)]),
+            n2,
+        );
         assert!(show(&p).starts_with("fn f@0() -> i32 {  // pattern vars: n=n#2, m=n#2\n"));
     }
 
@@ -608,7 +641,10 @@ fn add@2(i32 x, i32 y) -> i32 {
     fn show_nested_blocks_indent_per_level() {
         let mut b = Body::new(0);
         let c = b.var(Some("c"), VarKind::Param(0));
-        let empty = Block { stmts: vec![], ret: c };
+        let empty = Block {
+            stmts: vec![],
+            ret: c,
+        };
         let x = b.let_(Some("x"), Expr::Prf(Prf::NegS(c)));
         let then = b.block(x);
         let cond = Cond {
@@ -662,7 +698,11 @@ fn f@0(i32 c) -> i32 {
         }));
         let p = single(b, vec![x], IndexMap::new(), stray);
         // A `VarId` owned by another fundef is only detectable in debug builds.
-        let foreign = if cfg!(debug_assertions) { "?v0@fundef1" } else { "x" };
+        let foreign = if cfg!(debug_assertions) {
+            "?v0@fundef1"
+        } else {
+            "x"
+        };
         let expected = format!(
             "\
 fn f@0(i32 x) -> i32 {{
@@ -679,16 +719,34 @@ fn f@0(i32 x) -> i32 {{
     #[test]
     fn show_typed_prints_param_and_index_var_types() {
         let mut vars = Vars::<Typed>::new(FundefId::new(0));
-        let vector = |n| ValueType::Array(Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Const(n))]));
-        let x = vars.fresh_typed(Some(sym("x")), VarKind::Param(0), Span::default(), vector(3));
+        let vector = |n| {
+            ValueType::Array(Type::new(
+                BaseType::Usize,
+                vec![AxisPattern::Extent(Extent::Const(n))],
+            ))
+        };
+        let x = vars.fresh_typed(
+            Some(sym("x")),
+            VarKind::Param(0),
+            Span::default(),
+            vector(3),
+        );
         let ub = vars.fresh_typed(None, VarKind::Local, Span::default(), vector(1));
-        let iv = vars.fresh_typed(Some(sym("iv")), VarKind::IndexVar, Span::default(), vector(1));
+        let iv = vars.fresh_typed(
+            Some(sym("iv")),
+            VarKind::IndexVar,
+            Span::default(),
+            vector(1),
+        );
         let w = vars.fresh_typed(Some(sym("w")), VarKind::Local, Span::default(), vector(3));
         let tensor = Tensor {
             iv,
             lb: None,
             ub,
-            body: Block { stmts: vec![], ret: x },
+            body: Block {
+                stmts: vec![],
+                ret: x,
+            },
         };
         let let_ = |lhs, rhs| {
             Stmt::Let(Let {
@@ -698,7 +756,10 @@ fn f@0(i32 x) -> i32 {{
             })
         };
         let body = Block {
-            stmts: vec![let_(ub, Expr::Prf(Prf::ShapeA(x))), let_(w, Expr::Tensor(tensor))],
+            stmts: vec![
+                let_(ub, Expr::Prf(Prf::ShapeA(x))),
+                let_(w, Expr::Tensor(tensor)),
+            ],
             ret: w,
         };
         let mut fundefs = IndexVec::new();
@@ -817,8 +878,9 @@ mod parse_tests {
     use super::*;
     use crate::{
         ast::{
-            Const, ParseArray, ParseCall, ParseCond, ParseDebugPrint, ParseExprKind, ParseFold, ParseFoldFun,
-            ParseFundef, ParseLet, ParseParam, ParseProj, ParseStmt, ParseTensor, ParseTuple, Prf,
+            Const, ParseArray, ParseCall, ParseCond, ParseDebugPrint, ParseExprKind, ParseFold,
+            ParseFoldFun, ParseFundef, ParseLet, ParseParam, ParseProj, ParseStmt, ParseTensor,
+            ParseTuple, Prf,
         },
         common::{
             span::Span,
@@ -843,7 +905,10 @@ mod parse_tests {
     }
 
     fn call(name: &str, args: Vec<ParseExpr>) -> ParseExpr {
-        e(ParseExprKind::Call(ParseCall { name: sym(name), args }))
+        e(ParseExprKind::Call(ParseCall {
+            name: sym(name),
+            args,
+        }))
     }
 
     fn let_(lhs: &str, ty: Option<ParseType>, rhs: ParseExpr) -> ParseLet {
@@ -890,11 +955,19 @@ mod parse_tests {
         );
         let tuple_let = [
             let_("__scp1", None, call("g", vec![var("v")])),
-            let_("w", Some(ty(BaseType::I32, vec![Extent::Any])), proj(var("__scp1"), 0)),
+            let_(
+                "w",
+                Some(ty(BaseType::I32, vec![Extent::Any])),
+                proj(var("__scp1"), 0),
+            ),
             let_("b", None, proj(var("__scp1"), 1)),
         ]
         .map(ParseStmt::Let);
-        let upto_n = || Box::new(e(ParseExprKind::Array(ParseArray { elems: vec![var("n")] })));
+        let upto_n = || {
+            Box::new(e(ParseExprKind::Array(ParseArray {
+                elems: vec![var("n")],
+            })))
+        };
         let fold = e(ParseExprKind::Fold(ParseFold {
             neutral: Box::new(e(ParseExprKind::Const(Const::I32(0)))),
             fun: ParseFoldFun {
@@ -908,7 +981,10 @@ mod parse_tests {
                 ub: upto_n(),
                 body: block(
                     vec![],
-                    e(ParseExprKind::Prf(Prf::SelVxA(Box::new(var("iv")), Box::new(var("w"))))),
+                    e(ParseExprKind::Prf(Prf::SelVxA(
+                        Box::new(var("iv")),
+                        Box::new(var("w")),
+                    ))),
                 ),
             }))),
         }));
@@ -922,7 +998,10 @@ mod parse_tests {
                 vec![ParseStmt::Let(let_(
                     "x",
                     None,
-                    call("add", vec![var("iv"), e(ParseExprKind::Const(Const::U32(1)))]),
+                    call(
+                        "add",
+                        vec![var("iv"), e(ParseExprKind::Const(Const::U32(1)))],
+                    ),
                 ))],
                 var("x"),
             ),
@@ -942,7 +1021,10 @@ mod parse_tests {
                 ty: ty(BaseType::I32, vec![Extent::Var(sym("n"))]),
                 span: Span::default(),
             }],
-            ret: ValueType::Tuple(vec![ty(BaseType::I32, vec![]), ty(BaseType::I32, vec![Extent::Any])]),
+            ret: ValueType::Tuple(vec![
+                ty(BaseType::I32, vec![]),
+                ty(BaseType::I32, vec![Extent::Any]),
+            ]),
             ret_span: Span::default(),
             shape_prelude: vec![prelude],
             body: block(
@@ -977,7 +1059,9 @@ mod parse_tests {
             body: block(vec![], var("a")),
             span: Span::default(),
         };
-        ParseProgram { fundefs: vec![f, g] }
+        ParseProgram {
+            fundefs: vec![f, g],
+        }
     }
 
     #[test]
@@ -1041,7 +1125,12 @@ fn g(i32[_] a) -> i32[_] {
             (proj(proj(var("t"), 0), 1), "(t.0).1"),
             (proj(e(ParseExprKind::Const(Const::Usize(1))), 0), "(1).0"),
             (
-                proj(e(ParseExprKind::Array(ParseArray { elems: vec![var("x")] })), 0),
+                proj(
+                    e(ParseExprKind::Array(ParseArray {
+                        elems: vec![var("x")],
+                    })),
+                    0,
+                ),
                 "([x]).0",
             ),
         ];
@@ -1064,7 +1153,8 @@ fn g(i32[_] a) -> i32[_] {
     #[should_panic(expected = "a tuple has at least two elements")]
     fn validate_one_element_tuple() {
         let mut program = sample();
-        let ParseExprKind::Tuple(ParseTuple { elems }) = &mut program.fundefs[0].body.ret.kind else {
+        let ParseExprKind::Tuple(ParseTuple { elems }) = &mut program.fundefs[0].body.ret.kind
+        else {
             unreachable!()
         };
         elems.pop();
@@ -1086,7 +1176,9 @@ fn g(i32[_] a) -> i32[_] {
         let ParseStmt::Let(x) = &mut tensor.body.stmts[0] else {
             unreachable!()
         };
-        x.rhs = e(ParseExprKind::Tuple(ParseTuple { elems: vec![var("iv")] }));
+        x.rhs = e(ParseExprKind::Tuple(ParseTuple {
+            elems: vec![var("iv")],
+        }));
         program.validate();
     }
 }

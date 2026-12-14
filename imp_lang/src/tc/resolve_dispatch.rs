@@ -58,7 +58,9 @@ impl Rebuild<Untyped, Typed> for ResolveDispatch {
     fn rebuild_var_type(&mut self, var: VarId, ty: TypeState) -> ValueType {
         match ty {
             TypeState::Known(ty) => ty,
-            TypeState::Unknown | TypeState::Error => unreachable!("TI types every variable, not {var:?}"),
+            TypeState::Unknown | TypeState::Error => {
+                unreachable!("TI types every variable, not {var:?}")
+            }
         }
     }
 

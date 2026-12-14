@@ -19,8 +19,8 @@
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Let, Prf, Program, Proj, RebuildExprNode,
-        RebuildNode, Stmt, Tensor, Tuple,
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Let, Prf, Program, Proj,
+        RebuildExprNode, RebuildNode, Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -130,7 +130,9 @@ mod tests {
             self.var_types.push(var.index());
             match ty {
                 TypeState::Known(ty) => ty,
-                TypeState::Unknown | TypeState::Error => ValueType::Array(Type::scalar(BaseType::I32)),
+                TypeState::Unknown | TypeState::Error => {
+                    ValueType::Array(Type::scalar(BaseType::I32))
+                }
             }
         }
 
@@ -225,7 +227,8 @@ mod tests {
         h.rebuild_program(sample());
         for hook in ALL_HOOKS {
             assert!(
-                h.0.iter().any(|called| called.split('@').next() == Some(*hook)),
+                h.0.iter()
+                    .any(|called| called.split('@').next() == Some(*hook)),
                 "{hook} is never called"
             );
         }
@@ -240,7 +243,12 @@ mod tests {
         h.rebuild_stmt(stmt);
         assert_eq!(
             h.0,
-            ["rebuild_stmt", "rebuild_let", "rebuild_expr@1", "rebuild_const@1"]
+            [
+                "rebuild_stmt",
+                "rebuild_let",
+                "rebuild_expr@1",
+                "rebuild_const@1"
+            ]
         );
     }
 
@@ -250,7 +258,11 @@ mod tests {
     fn tensor_hook_gets_the_site_of_its_let() {
         let mut h = Hooks::default();
         h.rebuild_block(sample().fundefs[FundefId::new(0)].body.clone());
-        let expr_hooks: Vec<&str> = h.0.iter().filter(|c| c.contains('@')).map(String::as_str).collect();
+        let expr_hooks: Vec<&str> =
+            h.0.iter()
+                .filter(|c| c.contains('@'))
+                .map(String::as_str)
+                .collect();
         // f@0: prelude 1..=5, `w` (9) the comprehension, `x` (7) and `x#2` (8) in its body.
         assert_eq!(
             expr_hooks.join(" "),
@@ -284,7 +296,10 @@ mod tests {
         // f@0: `x#2 = inc(x)` (8), `s = sum(w)` (10); sum@1: the fold (`r`, 8); add@2: none.
         assert_eq!(r.sites, [8, 10, 8]);
         let counts: Vec<usize> = typed.fundefs.iter().map(|f| f.vars.len()).collect();
-        let expected: Vec<usize> = (0..counts[0]).chain(0..counts[1]).chain(0..counts[2]).collect();
+        let expected: Vec<usize> = (0..counts[0])
+            .chain(0..counts[1])
+            .chain(0..counts[2])
+            .collect();
         assert_eq!(r.var_types, expected);
         let s = VarId::new(10, FundefId::new(0));
         assert!(matches!(

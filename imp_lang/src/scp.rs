@@ -72,7 +72,9 @@ mod parser;
 use crate::{ast::ParseProgram, diag::Diagnostic, driver::Ctx};
 
 pub fn scanparse(src: &str, _ctx: &Ctx) -> Result<ParseProgram, Vec<Diagnostic>> {
-    parser::Parser::new(src).parse_program().map_err(|d| vec![d])
+    parser::Parser::new(src)
+        .parse_program()
+        .map_err(|d| vec![d])
 }
 
 #[cfg(test)]
@@ -207,7 +209,9 @@ mod tests {
         let src = "fn f() -> i32 { g((x, y)) }";
         let ret = &parse(src).fundefs[0].body.ret;
         let args = call_args(ret, "g");
-        assert!(matches!(&args[0].kind, ParseExprKind::Tuple(ParseTuple { elems }) if elems.len() == 2));
+        assert!(
+            matches!(&args[0].kind, ParseExprKind::Tuple(ParseTuple { elems }) if elems.len() == 2)
+        );
         assert_eq!(&src[args[0].span.range()], "(x, y)");
     }
 
@@ -479,7 +483,10 @@ fn f(i32 x) -> i32 {
         let src = "fn f() -> i32 {\n    let x = ;\n    x\n}\n";
         let diags = run_to(src, Phase::SCP).unwrap_err();
         let out = render(&diags, "t.imp", src);
-        assert!(out.contains("error: expected an expression, found Semicolon"), "{out}");
+        assert!(
+            out.contains("error: expected an expression, found Semicolon"),
+            "{out}"
+        );
         assert!(out.contains("t.imp:2:13"), "{out}");
     }
 

@@ -30,7 +30,8 @@ impl Symbol {
             return Symbol(id);
         }
         let s: &'static str = Box::leak(s.into());
-        let id = u32::try_from(table.strings.len()).expect("interner holds more than u32::MAX symbols");
+        let id =
+            u32::try_from(table.strings.len()).expect("interner holds more than u32::MAX symbols");
         table.strings.push(s);
         table.ids.insert(s, id);
         Symbol(id)

@@ -32,7 +32,12 @@ pub struct Let<I: Inv> {
 impl ParseNode for ParseLet {
     /// `let a: i32[_] = e;` on its own line.
     fn show(&self, p: &mut ParsePrinter) {
-        let ParseLet { lhs, ty, rhs, span: _ } = self;
+        let ParseLet {
+            lhs,
+            ty,
+            rhs,
+            span: _,
+        } = self;
         p.indent();
         match ty {
             Some(ty) => p.write(&format!("let {lhs}: {ty} = ")),
@@ -95,7 +100,11 @@ impl<I: Inv> Node<I> for Let<I> {
 
     /// The blocks of `rhs`.
     fn blocks(&self) -> Vec<&Block<I>> {
-        let Let { lhs: _, rhs, span: _ } = self;
+        let Let {
+            lhs: _,
+            rhs,
+            span: _,
+        } = self;
         rhs.blocks()
     }
 }

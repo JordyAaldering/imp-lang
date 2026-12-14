@@ -134,7 +134,8 @@ impl<N> Type<N> {
             [AxisPattern::Extent(_)]
             | [
                 AxisPattern::Segment {
-                    rank: Rank::Const(1), ..
+                    rank: Rank::Const(1),
+                    ..
                 },
             ] => Some(&self.shape.0[0]),
             _ => None,
@@ -182,7 +183,9 @@ impl<N> ValueType<N> {
     pub fn map_vars<M>(&self, mut f: impl FnMut(&N) -> M) -> ValueType<M> {
         match self {
             ValueType::Array(ty) => ValueType::Array(ty.map_vars(&mut f)),
-            ValueType::Tuple(types) => ValueType::Tuple(types.iter().map(|ty| ty.map_vars(&mut f)).collect()),
+            ValueType::Tuple(types) => {
+                ValueType::Tuple(types.iter().map(|ty| ty.map_vars(&mut f)).collect())
+            }
         }
     }
 }
@@ -259,7 +262,9 @@ impl<N> TypePattern<N> {
 
     /// The rank of this type pattern, if it is fixed. Returns None if the rank is variable.
     pub fn rank(&self) -> Option<usize> {
-        self.0.iter().try_fold(0, |acc, axis| axis.rank().map(|dim| acc + dim))
+        self.0
+            .iter()
+            .try_fold(0, |acc, axis| axis.rank().map(|dim| acc + dim))
     }
 
     pub fn shape_knowledge(&self) -> ShapeKnowledge {
@@ -283,15 +288,20 @@ impl<N> AxisPattern<N> {
         match self {
             Self::Extent(_) => Some(1),
             Self::Segment {
-                rank: Rank::Const(dim), ..
+                rank: Rank::Const(dim),
+                ..
             } => Some(*dim),
             Self::Segment {
-                rank: Rank::Var { .. }, ..
+                rank: Rank::Var { .. },
+                ..
             } => None,
         }
     }
 
-    fn try_map_vars<M, E>(&self, f: &mut impl FnMut(&N) -> Result<M, E>) -> Result<AxisPattern<M>, E> {
+    fn try_map_vars<M, E>(
+        &self,
+        f: &mut impl FnMut(&N) -> Result<M, E>,
+    ) -> Result<AxisPattern<M>, E> {
         Ok(match self {
             Self::Extent(Extent::Const(len)) => AxisPattern::Extent(Extent::Const(*len)),
             Self::Extent(Extent::Var(n)) => AxisPattern::Extent(Extent::Var(f(n)?)),
@@ -456,7 +466,10 @@ mod tests {
     #[test]
     fn display_uses_imp_syntax() {
         assert_eq!(sample().to_string(), "i32[5,n,d>1:shp,_,2:_]");
-        assert_eq!(Type::<Never>::new_aud(BaseType::F64).to_string(), "f64[_:_]");
+        assert_eq!(
+            Type::<Never>::new_aud(BaseType::F64).to_string(),
+            "f64[_:_]"
+        );
         assert_eq!(Type::<Never>::scalar(BaseType::Bool).to_string(), "bool");
     }
 
@@ -476,7 +489,10 @@ mod tests {
     fn try_map_vars_to_never_succeeds_without_variables() {
         let ty: Type<&str> = Type::new(
             BaseType::Usize,
-            vec![AxisPattern::Extent(Extent::Const(3)), AxisPattern::Extent(Extent::Any)],
+            vec![
+                AxisPattern::Extent(Extent::Const(3)),
+                AxisPattern::Extent(Extent::Any),
+            ],
         );
         let never: Result<Type<Never>, &str> = ty.try_map_vars(|n| Err(*n));
         assert_eq!(never.unwrap().to_string(), "usize[3,_]");
@@ -501,7 +517,8 @@ mod tests {
         assert_eq!(ty.shape.shape_knowledge(), ShapeKnowledge::AUDGN(7));
         assert_eq!(ty.is_array(), Some(true));
 
-        let aks: Type<Never> = Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Const(4))]);
+        let aks: Type<Never> =
+            Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Const(4))]);
         assert_eq!(aks.shape.shape_knowledge(), ShapeKnowledge::AKS(vec![4]));
         assert!(aks.get_vector().is_some());
 

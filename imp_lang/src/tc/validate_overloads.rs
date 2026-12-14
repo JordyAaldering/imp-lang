@@ -36,7 +36,9 @@ use crate::{
 pub fn validate_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let mut diags = Vec::new();
     for ((name, signature), udfs) in &p.families {
-        let (first, rest) = udfs.split_first().expect("LOWER: a family has at least one UDF");
+        let (first, rest) = udfs
+            .split_first()
+            .expect("LOWER: a family has at least one UDF");
         let expected = result_bases(&p.fundefs[*first].ret);
         for udf in rest {
             let fundef = &p.fundefs[*udf];
@@ -81,7 +83,10 @@ mod tests {
 
     #[test]
     fn different_result_base_types_are_reported() {
-        let errs = errors("fn f(i32 x) -> i32 { x }\nfn f(i32[n] x) -> bool { true }", Phase::VO);
+        let errs = errors(
+            "fn f(i32 x) -> i32 { x }\nfn f(i32[n] x) -> bool { true }",
+            Phase::VO,
+        );
         assert_eq!(
             errs,
             ["inconsistent result base types in the overload family `f(i32)`: found i32 and bool"]
@@ -96,13 +101,16 @@ mod tests {
         );
         assert_eq!(
             errs,
-            ["inconsistent result base types in the overload family `g(i32)`: found (i32, i32) and i32"]
+            [
+                "inconsistent result base types in the overload family `g(i32)`: found (i32, i32) and i32"
+            ]
         );
     }
 
     #[test]
     fn different_shapes_are_accepted() {
-        let src = "fn f(i32 x) -> (i32, i32) { (x, x) }\nfn f(i32[n] x) -> (i32[n], i32) { (x, 0i32) }";
+        let src =
+            "fn f(i32 x) -> (i32, i32) { (x, x) }\nfn f(i32[n] x) -> (i32[n], i32) { (x, 0i32) }";
         assert!(crate::test_util::run_to(src, Phase::VO).is_ok());
     }
 }
