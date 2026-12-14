@@ -41,7 +41,7 @@ fn sel(usize[d] idx, bool[d:shp] arr) -> bool {
 /// Count alive neighbors of cell [i,j]
 ///
 /// Requires i ∈ [1, rows - 1)
-/// Requires j ∈ [1, rows - 1)
+/// Requires j ∈ [1, cols - 1)
 fn neighbors(bool[rows,cols] cells, usize i, usize j) -> usize {
       cells[[i-1, j-1]]
     + cells[[i-1, j  ]]
