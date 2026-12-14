@@ -160,6 +160,7 @@ name = "conway"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "clap",
  "imp_core",
  "imp_lang",
 ]
