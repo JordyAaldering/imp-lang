@@ -91,6 +91,10 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       zero-filled, although the fallback covers everything. Skipping the fill needs a proof
       that a partition without `lb` has the max `ub`; the other `ub`s (`[n - 1, ...]`) are not
       provably smaller because of wraparound (tensor-partitions D8.4, Q13).
+- [ ] The number of names in an index vector is not checked against the length of the
+      bounds: `{ j | [i, j] < [m] }` compiles, and `@selVxA([1], iv)` reads past the
+      one-element `iv` without a diagnostic (the same hole as a handwritten `@selVxA`). `TI`
+      knows `iv: usize[d]` and should require `d` to equal the number of names; a typing rule.
 - [ ] A function cannot return a comprehension result of unknown rank: with bounds of unknown
       length (`{ 1 | i < s; 2 | i < t }`, `s, t: usize[_]`) `TI` types the result `i32[_:_]`,
       but `i32[_]` is not provable and `_:_` is an unconstrained rank capture. Needs a rank

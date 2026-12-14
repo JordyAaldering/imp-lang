@@ -32,6 +32,39 @@ fn expr(kind: ParseExprKind, span: Span) -> ParseExpr {
     ParseExpr { kind, span }
 }
 
+/// For the index vector `[i, j, ..]` of a partition with index variable `iv`, the statements
+/// `let i = @selVxA([0], iv); let j = @selVxA([1], iv); ..`, each with the span of its name.
+fn index_lets(iv: Symbol, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
+    let mut seen = Vec::with_capacity(names.len());
+    let mut stmts = Vec::with_capacity(names.len());
+    for (axis, name) in names.into_iter().enumerate() {
+        let ParseExprKind::Var(lhs) = name.kind else {
+            return Err(Diagnostic::error(name.span, "expected an index variable"));
+        };
+        if seen.contains(&lhs) {
+            let msg = format!("index variable `{lhs}` appears twice in the index vector");
+            return Err(Diagnostic::error(name.span, msg));
+        }
+        seen.push(lhs);
+
+        let span = name.span;
+        let idx = ParseArray {
+            elems: vec![expr(ParseExprKind::Const(Const::Usize(axis)), span)],
+        };
+        let sel = Prf::SelVxA(
+            Box::new(expr(ParseExprKind::Array(idx), span)),
+            Box::new(expr(ParseExprKind::Var(iv), span)),
+        );
+        stmts.push(ParseStmt::Let(ParseLet {
+            lhs,
+            ty: None,
+            rhs: expr(ParseExprKind::Prf(sel), span),
+            span,
+        }));
+    }
+    Ok(stmts)
+}
+
 /// A literal that may be negative: a signed integer or a real number. `-` directly before one
 /// is part of the constant, not a negation call (Q73).
 fn is_signed_literal(token: &Token) -> bool {
@@ -410,35 +443,47 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <partition> = <body> "|" (<expr> "<=")? <id> "<" <expr>
+    /// <partition> = <body> "|" (<expr> "<=")? <index> "<" <expr>
+    /// <index>     = <id> | "[" (<id> ("," <id>)*)? "]"
     /// ```
+    ///
+    /// An index vector of names `[i, j]` is sugar: the index variable is a fresh `__scpN`, and
+    /// the body starts with `let i = @selVxA([0], __scpN); let j = @selVxA([1], __scpN);`, each
+    /// statement and its parts having the span of its name. A repeated name is an error.
     fn parse_partition(&mut self) -> ParseResult<ParsePartition> {
-        let body = self.parse_body()?;
+        let mut body = self.parse_body()?;
 
         self.expect(Token::Bar)?;
 
         let lb = self.parse_expr(Some(PrecedenceFloor(2)))?;
 
         let (token, span) = self.next()?;
-        let (lb, iv, ub) = match token {
+        let (lb, index) = match token {
             Token::Le => {
-                let (iv, _) = self.parse_id()?;
+                let index = self.parse_expr(Some(PrecedenceFloor(2)))?;
                 self.expect(Token::Lt)?;
-                let ub = self.parse_expr(Some(PrecedenceFloor(2)))?;
-                (Some(Box::new(lb)), iv, ub)
+                (Some(Box::new(lb)), index)
             }
-            Token::Lt => {
-                let ParseExprKind::Var(iv) = lb.kind else {
-                    return Err(Diagnostic::error(
-                        lb.span,
-                        "expected an index variable before `<`",
-                    ));
-                };
-                let ub = self.parse_expr(Some(PrecedenceFloor(2)))?;
-                (None, iv, ub)
-            }
+            Token::Lt => (None, lb),
             _ => {
                 return Err(unexpected("`<` or `<=`", &token, span));
+            }
+        };
+        let ub = self.parse_expr(Some(PrecedenceFloor(2)))?;
+
+        let iv = match index.kind {
+            ParseExprKind::Var(iv) => iv,
+            ParseExprKind::Array(ParseArray { elems }) => {
+                let iv = Symbol::intern(&self.fresh.next());
+                let lets = index_lets(iv, elems)?;
+                body.stmts.splice(0..0, lets);
+                iv
+            }
+            _ => {
+                return Err(Diagnostic::error(
+                    index.span,
+                    "expected an index variable or a vector of index variables",
+                ));
             }
         };
 

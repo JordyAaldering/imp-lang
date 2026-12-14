@@ -1,3 +1,7 @@
+//
+// Mini-stdlib
+//
+
 fn add(usize a, usize b) -> usize {
     @addSxS(a, b)
 }
@@ -48,47 +52,38 @@ fn sel(usize idx, f64[n] arr) -> f64 {
     @selVxA([idx], arr)
 }
 
+//
+// Stencil code
+//
+
 fn sum(f64[d:shp] arr) -> f64 {
     fold(0f64, +, arr)
 }
 
 fn outer_product(f64[n] arr) -> f64[n,n] {
-    { let i = @selVxA([0], iv);
-      let j = @selVxA([1], iv);
-      arr[[i]] * arr[[j]] | iv < [n,n] }
+    { arr[[i]] * arr[[j]] | [i,j] < [n,n] }
 }
 
 fn normalize(f64[d:shp] arr) -> f64[d:shp] {
     arr / sum(arr)
 }
 
-/// Weighted 2D stencil
-///
-/// Assumes that `n` is odd.
-///
-/// TODO: not yet possible to write [x,y] < shp
 fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    { sum({ w[ov] * arr[[@modSxS(iv[0] + ov[0] - r, shp[0]),
-                         @modSxS(iv[1] + ov[1] - r, shp[1])]]
-              | ov < [n,n] })
-          | iv < shp
+    { sum({ w[[u,v]] * arr[[@modSxS(i + u - r, shp[0]),
+                         @modSxS(j + v - r, shp[1])]]
+              | [u,v] < [n,n] })
+          | [i,j] < shp
     }
 }
 
-/// Weighted 2D stencil
-///
-/// Assumes that `n` is odd.
-///
 /// TODO: Correct? Probably not. Need to check
-///
-/// TODO: not yet possible to write [x,y] < shp
 fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    { sum({ w[ov] * arr[[iv[0] + ov[0] - r,
-                         iv[1] + ov[1] - r]]
-              | ov < [n,n] })
-          | [r,r] <= iv < [shp[0]-r, shp[1]-r];
+    { sum({ w[[u,v]] * arr[[i + u - r,
+                         j + v - r]]
+              | [u,v] < [n,n] })
+          | [r,r] <= [i,j] < [shp[0]-r, shp[1]-r];
       // Default clause: outer ring unchanged
       arr[iv] | iv < shp
     }

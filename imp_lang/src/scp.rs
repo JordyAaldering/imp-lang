@@ -7,7 +7,8 @@
 //! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
 //! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
-//! every `ParseLet` has one name: `let a, b = e;` is expanded (Q76).
+//! every `ParseLet` has one name: `let a, b = e;` is expanded (Q76). Every partition has one
+//! index variable: an index vector `[i, j] < ub` is expanded.
 //!
 //! ## Examples
 //!
@@ -19,6 +20,7 @@
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
 //! let a: i32, b = g(x);        // let __scp1 = g(x); let a: i32 = __scp1.0; let b = __scp1.1; (Q76)
+//! { e | [i, j] < ub }          // { let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e | __scp1 < ub }
 //! ```
 //!
 //! ## Edge cases
@@ -43,6 +45,10 @@
 //!   (`__scp1`, `__scp2`, ... from a `PhaseId`, one counter per parse) and one projection per name,
 //!   carrying its annotation. All its statements have the span of the whole `let`, and each
 //!   projection the span of its name. A fresh name may clash with a user's `__scp1` (Q76).
+//! - A partition's index vector of names, `[i, j] < ub` or `lb <= [i, j] < ub`, expands into a
+//!   fresh index variable (from the same counter) and one `let` per name at the start of the
+//!   body, selecting that axis with `@selVxA`; each `let` has the span of its name. `[] < ub`
+//!   adds no `let`s. A repeated name or a non-name element is an error.
 //! - The lexer reads a whole word before deciding whether it is a keyword, so `iffy`,
 //!   `fold_sum` and `boolean` are names.
 //! - `-` in prefix position whose next token is a signed integer or real literal is part of the
@@ -296,6 +302,43 @@ fn f(i32 x) -> i32 {
         assert_eq!(summary, [("i", true, 0), ("i", false, 1), ("j", false, 0)]);
     }
 
+    /// An index vector of names becomes a fresh index variable and one selection per name at
+    /// the start of the body, with or without a lower bound; `[]` adds no selections. The
+    /// output parses back unchanged.
+    #[parameterized(partition_and_expected = {
+        ("x | [i, j] < [m, n]", "{\n        let i = @selVxA([0], __scp1);\n        let j = @selVxA([1], __scp1);\n        x\n    | __scp1 < [m, n] }"),
+        ("let y = i; y | [1] <= [i] < [m]", "{\n        let i = @selVxA([0], __scp1);\n        let y = i;\n        y\n    | [1] <= __scp1 < [m] }"),
+        ("x | [] < []", "{ x | __scp1 < [] }"),
+    })]
+    fn index_vector_expands(partition_and_expected: (&str, &str)) {
+        let (partition, expected) = partition_and_expected;
+        let header = "fn f(usize m, usize n, usize x) -> usize[_] {\n    ";
+        let src = format!("{header}{{ {partition} }}\n}}\n");
+        let expected = format!("{header}{expected}\n}}\n");
+        let text = run_to(&src, Phase::SCP).unwrap();
+        assert_eq!(text, expected);
+        assert_eq!(run_to(&text, Phase::SCP).unwrap(), expected);
+    }
+
+    /// Every statement of an index-vector expansion, and its parts, has the span of its name.
+    #[test]
+    fn index_vector_spans() {
+        let ret = parse_body("{ 0 | [ii, j] < [x, x] }");
+        let src = "fn f(i32 x) -> i32 { { 0 | [ii, j] < [x, x] } }";
+        let ParseExprKind::Tensor(t) = ret.kind else {
+            panic!("expected a comprehension, got {ret:?}")
+        };
+        let stmts = &t.parts[0].body.stmts;
+        assert_eq!(stmts.len(), 2);
+        for (stmt, name) in stmts.iter().zip(["ii", "j"]) {
+            let ParseStmt::Let(l) = stmt else {
+                panic!("expected an assignment, got {stmt:?}")
+            };
+            assert_eq!(&src[l.span.range()], name);
+            assert_eq!(&src[l.rhs.span.range()], name);
+        }
+    }
+
     #[parameterized(src_and_expected = {
         ("iffy", Token::Identifier(Symbol::intern("iffy"))),
         ("fnord", Token::Identifier(Symbol::intern("fnord"))),
@@ -409,7 +452,11 @@ fn f(i32 x) -> i32 {
         ("fn f() -> i32 { a < b < c }", "comparison operators do not chain; add parentheses"),
         ("fn f() -> i32 { @foo(a) }", "unknown primitive `@foo` with 1 argument(s)"),
         ("fn f() -> i32 { @addSxS(a) }", "unknown primitive `@addSxS` with 1 argument(s)"),
-        ("fn f() -> i32 { { a | [0] < n } }", "expected an index variable before `<`"),
+        ("fn f() -> i32 { { a | [0] < n } }", "expected an index variable"),
+        ("fn f() -> i32 { { a | [i, j + 1] < n } }", "expected an index variable"),
+        ("fn f() -> i32 { { a | 1 < n } }", "expected an index variable or a vector of index variables"),
+        ("fn f() -> i32 { { a | [0] <= f(i) < n } }", "expected an index variable or a vector of index variables"),
+        ("fn f() -> i32 { { a | [i, i] < n } }", "index variable `i` appears twice in the index vector"),
         ("fn f() -> i32 { a", "unexpected end of input"),
         ("x = 1;", "expected a function definition, found Identifier(\"x\")"),
         ("fn f() -> (i32) { a }", "a tuple type has at least two elements"),
