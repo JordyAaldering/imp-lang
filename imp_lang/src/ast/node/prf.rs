@@ -114,14 +114,14 @@ pub enum Prf<Op> {
     //
     // Logical
     //
-    // /// TOOD: @andSxS
-    // ///
-    // /// `S && S`
-    // AndSxS(Op, Op),
-    // /// TOOD: @orSxS
-    // ///
-    // /// `S || S`
-    // OrSxS(Op, Op),
+    /// @andSxS
+    ///
+    /// `S && S`
+    AndSxS(Op, Op),
+    /// @orSxS
+    ///
+    /// `S || S`
+    OrSxS(Op, Op),
 
     //
     // Comparison
@@ -192,6 +192,11 @@ impl<Op> Prf<Op> {
             //
             // Logical
             //
+            AndSxS(_, _) => "@andSxS",
+            OrSxS(_, _) => "@orSxS",
+            //
+            // Comparison
+            //
             NotS(_) => "@notS",
             LtSxS(_, _) => "@ltSxS",
             LeSxS(_, _) => "@leSxS",
@@ -227,7 +232,6 @@ impl<Op> Prf<Op> {
             ToF32(a) => ToF32(f(a)?),
             ToF64(a) => ToF64(f(a)?),
             //
-            //
             // Array operations
             //
             DimA(a) => DimA(f(a)?),
@@ -245,6 +249,11 @@ impl<Op> Prf<Op> {
             ModSxS(a, b) => ModSxS(f(a)?, f(b)?),
             //
             // Logical
+            //
+            AndSxS(a, b) => AndSxS(f(a)?, f(b)?),
+            OrSxS(a, b) => OrSxS(f(a)?, f(b)?),
+            //
+            // Comparison
             //
             NotS(a) => NotS(f(a)?),
             LtSxS(a, b) => LtSxS(f(a)?, f(b)?),
@@ -275,6 +284,8 @@ impl<Op> Prf<Op> {
             | MulSxS(a, b)
             | DivSxS(a, b)
             | ModSxS(a, b)
+            | AndSxS(a, b)
+            | OrSxS(a, b)
             | LtSxS(a, b)
             | LeSxS(a, b)
             | GtSxS(a, b)
@@ -298,6 +309,8 @@ impl<Op> Prf<Op> {
             | MulSxS(a, b)
             | DivSxS(a, b)
             | ModSxS(a, b)
+            | AndSxS(a, b)
+            | OrSxS(a, b)
             | LtSxS(a, b)
             | LeSxS(a, b)
             | GtSxS(a, b)

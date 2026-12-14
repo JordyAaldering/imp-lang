@@ -455,12 +455,12 @@ impl<'src> Parser<'src> {
 
         self.expect(Token::Bar)?;
 
-        let lb = self.parse_expr(Some(PrecedenceFloor(2)))?;
+        let lb = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
 
         let (token, span) = self.next()?;
         let (lb, index) = match token {
             Token::Le => {
-                let index = self.parse_expr(Some(PrecedenceFloor(2)))?;
+                let index = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
                 self.expect(Token::Lt)?;
                 (Some(Box::new(lb)), index)
             }
@@ -469,7 +469,7 @@ impl<'src> Parser<'src> {
                 return Err(unexpected("`<` or `<=`", &token, span));
             }
         };
-        let ub = self.parse_expr(Some(PrecedenceFloor(2)))?;
+        let ub = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
 
         let iv = match index.kind {
             ParseExprKind::Var(iv) => iv,
@@ -707,6 +707,8 @@ impl<'src> Parser<'src> {
             ("mulSxS", 2) => MulSxS(arg(), arg()),
             ("divSxS", 2) => DivSxS(arg(), arg()),
             ("modSxS", 2) => ModSxS(arg(), arg()),
+            ("andSxS", 2) => AndSxS(arg(), arg()),
+            ("orSxS", 2) => OrSxS(arg(), arg()),
             ("ltSxS", 2) => LtSxS(arg(), arg()),
             ("leSxS", 2) => LeSxS(arg(), arg()),
             ("gtSxS", 2) => GtSxS(arg(), arg()),

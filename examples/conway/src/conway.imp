@@ -1,3 +1,63 @@
+fn add(bool a, bool b) -> usize {
+    @addSxS(@tousize(a), @tousize(b))
+}
+
+fn add(usize a, bool b) -> usize {
+    @addSxS(a, @tousize(b))
+}
+
+fn add(usize a, usize b) -> usize {
+    @addSxS(a, b)
+}
+
+fn sub(usize a, usize b) -> usize {
+    @subSxS(a, b)
+}
+
+fn sub(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
+    { @subSxS(@selVxA(iv, a), b) | iv < shp }
+}
+
+fn eq(usize a, usize b) -> bool {
+    @eqSxS(a, b)
+}
+
+fn or(bool a, bool b) -> bool {
+    @orSxS(a, b)
+}
+
+fn sel(usize[d] idx, bool[d:shp] arr) -> bool {
+    @selVxA(idx, arr)
+}
+
+/// Count alive neighbors of cell [i,j]
+///
+/// Requires i ∈ [1, rows - 1)
+/// Requires j ∈ [1, rows - 1)
+fn neighbors(bool[rows,cols] cells, usize i, usize j) -> usize {
+      cells[[i-1, j-1]]
+    + cells[[i-1, j  ]]
+    + cells[[i-1, j+1]]
+    + cells[[i,   j-1]]
+    + cells[[i,   j+1]]
+    + cells[[i+1, j-1]]
+    + cells[[i+1, j  ]]
+    + cells[[i+1, j+1]]
+}
+
 fn step(bool[2:shp] cells) -> bool[2:shp] {
-    cells
+    {
+        let alive = cells[[i, j]];
+        let n = neighbors(cells, i, j);
+        if alive {
+            // Cell stays alive if 2 or 3 neighbors are alive
+            (n == 2) || (n == 3)
+        } else {
+            // Cell becomes alive if exactly 3 neighbors are alive
+            (n == 3)
+        }
+            | [1,1] <= [i,j] < shp-1;
+        false
+            | iv < shp
+    }
 }

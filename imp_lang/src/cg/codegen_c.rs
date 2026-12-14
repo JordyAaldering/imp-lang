@@ -515,6 +515,8 @@ impl<'a> FunGen<'a> {
                 let (a, b) = (*a, *b);
                 return self.modulo(x, ty, a, b);
             }
+            Prf::AndSxS(a, b) => bin("&&", a, b),
+            Prf::OrSxS(a, b) => bin("||", a, b),
             Prf::LtSxS(a, b) => bin("<", a, b),
             Prf::LeSxS(a, b) => bin("<=", a, b),
             Prf::GtSxS(a, b) => bin(">", a, b),

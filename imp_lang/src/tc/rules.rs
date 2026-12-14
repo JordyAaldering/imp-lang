@@ -292,7 +292,9 @@ fn prf_type<'a>(
             }
             Type::scalar(a.base.clone())
         }
-        LtSxS(_, _)
+        AndSxS(_, _)
+        | OrSxS(_, _)
+        | LtSxS(_, _)
         | LeSxS(_, _)
         | GtSxS(_, _)
         | GeSxS(_, _)
