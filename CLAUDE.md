@@ -34,8 +34,8 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 - `imp_lang/src/common/`: leaves shared by both forms (symbols, spans, types, `IndexVec`).
 - Phases: `scp/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
   overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
-- `imp_core/`: Rust runtime (`ImpArray`) used by generated FFI. `stdlib/`, `example/`: IMP
-  sources compiled by `build.rs`.
+- `imp_core/`: Rust runtime (`ImpArray`) used by generated FFI. `stdlib/`, `examples/`: IMP
+  sources compiled by `build.rs`. `scripts/test.sh` runs `examples/basics`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.
 - `tutorial/`: human-readable explanations, less detailed than `doc/`.

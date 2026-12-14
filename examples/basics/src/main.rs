@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-include!(concat!(env!("OUT_DIR"), "/IMPsimple.rs"));
+include!(concat!(env!("OUT_DIR"), "/basics.rs"));
 
 use imp_core::*;
 
@@ -32,11 +32,10 @@ fn main() {
     assert_eq!(fold3d_sum, 300);
     println!("sum3d = {}", fold3d_sum);
 
-    // Disabled until the `ATP` segment-binding item in TODO.md is fixed.
-    // let fold_last_input = ImpArray::new(vec![2, 3], vec![1i32, 2, 3, 4, 5, 6]);
-    // let fold_last = sumlast(fold_last_input).unwrap();
-    // assert_eq!(fold_last.extent(0), 3);
-    // println!("sumlast = {:?}", fold_last.data());
+    let fold_last_input = ImpArray::new(vec![2, 3], vec![1i32, 2, 3, 4, 5, 6]);
+    let fold_last = sumlast(fold_last_input).unwrap();
+    assert_eq!(fold_last.data(), vec![5, 7, 9]);
+    println!("sumlast = {:?}", fold_last.data());
 
     let ub: usize = 10;
     let arr: ImpArray<usize> = iota(ub).unwrap();

@@ -489,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn take_from_simple_imp() {
+    fn take_from_basics_imp() {
         let plans = plan(
             "fn take(usize[o] sv, i32[o:oshp,i:ishp] arr) -> i32[o:sv,i:ishp] { arr }",
             "take",
@@ -505,7 +505,7 @@ mod tests {
 
     #[test]
     fn take_splits_and_reads_both_segments() {
-        // `take` from simple.imp, with the second segment repeated to make its position matter.
+        // `take` from basics.imp, with the second segment repeated to make its position matter.
         let plans = plan(
             "fn take(usize[o] sv, i32[o:oshp,i:ishp] arr, i32[i:ishp] rest) -> usize { 1 }",
             "take",

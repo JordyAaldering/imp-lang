@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: scripts/check.sh
-# cargo check of the compiler crates, printing errors only. Skips example/ and stdlib/, whose
+# cargo check of the compiler crates, printing errors only. Skips examples/ and stdlib/, whose
 # build.rs runs the compiler itself.
 source "$(dirname "$0")/lib.sh"
 

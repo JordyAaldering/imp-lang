@@ -6,7 +6,7 @@
 //! pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`.
 //!
 //! **Runs:** last, after `CGC`. **Input:** `Program<Typed>`; names from `c_names`.
-//! **Output:** a `.rs` file that the host `include!`s (see `example/src/main.rs`).
+//! **Output:** a `.rs` file that the host `include!`s (see `examples/basics/src/main.rs`).
 //!
 //! ## Examples
 //!

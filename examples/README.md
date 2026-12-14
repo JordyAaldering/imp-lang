@@ -4,6 +4,7 @@ The syntax is even wrong in some cases.
 
 # Examples
 
+- `Basics` small programs with asserted results; `scripts/test.sh` runs it as the end-to-end test.
 - `Matmul` a canonical matrix multiplication example; can't do without one :D.
 - `Mandelbrot` generates a Mandelbrot set with _imp_ and visualizes the output through Rust.
 - `Stencil` a simple nine-point stencil computation. Reads an image through Rust, applies the stencil with _imp_, and outputs the result through Rust.

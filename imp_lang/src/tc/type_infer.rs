@@ -809,8 +809,8 @@ fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
     }
 
     #[test]
-    fn simple_imp_is_typed_and_add_demo_goes_through_the_wrapper() {
-        let text = typed(include_str!("../../../example/src/simple.imp"));
+    fn basics_imp_is_typed_and_add_demo_goes_through_the_wrapper() {
+        let text = typed(include_str!("../../../examples/basics/src/basics.imp"));
         let add_demo = &text[text.find("fn add_demo").unwrap()..];
         let add_demo = &add_demo[..add_demo.find("\n}\n").unwrap()];
         assert!(add_demo.contains("add@wrapper(four, five)"), "{add_demo}");

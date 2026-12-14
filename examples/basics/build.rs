@@ -3,8 +3,8 @@ use std::{env, fs, path::PathBuf};
 use imp_lang::driver::{Ctx, Driver, Stop, write_output};
 
 fn main() {
-    let infile = "src/simple.imp";
-    let module_name = "IMPsimple";
+    let infile = "src/basics.imp";
+    let module_name = "basics";
 
     let outdir = env::var("OUT_DIR").unwrap();
     let outdir = PathBuf::from(&outdir);

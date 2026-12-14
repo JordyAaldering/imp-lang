@@ -71,7 +71,7 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
 fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
     { sum({ w[[u,v]] * arr[[@modSxS(i + u - r, shp[0]),
-                         @modSxS(j + v - r, shp[1])]]
+                            @modSxS(j + v - r, shp[1])]]
               | [u,v] < [n,n] })
           | [i,j] < shp
     }
@@ -81,7 +81,7 @@ fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
 fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
     { sum({ w[[u,v]] * arr[[i + u - r,
-                         j + v - r]]
+                            j + v - r]]
               | [u,v] < [n,n] })
           | [r,r] <= [i,j] < [shp[0]-r, shp[1]-r];
       // Default clause: outer ring unchanged

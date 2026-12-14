@@ -4,7 +4,7 @@
 #     new). This keeps unformatted files from turning into whole-file reformats in review.
 #     Formatting goes through stdin so rustfmt does not touch child modules.
 #  2. cargo check the compiler crates and report errors only. Exit 2 shows them to Claude.
-# The example/stdlib crates are skipped: their build.rs runs the compiler itself.
+# The examples/stdlib crates are skipped: their build.rs runs the compiler itself.
 set -uo pipefail
 
 input=$(cat)

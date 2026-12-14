@@ -44,7 +44,7 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
 - [ ] Generated C never frees memory.
 - [ ] `CGC` emits unused shape-prelude variables (`shp_2`, `d_1`, `n_5`, ...), so building
-      `example`/`stdlib` gives dozens of gcc `-Wunused-variable` warnings. Either `CGC` skips
+      `examples`/`stdlib` gives dozens of gcc `-Wunused-variable` warnings. Either `CGC` skips
       unread prelude variables or `DCR` drops unused prelude statements (ast-refactor F33
       check, finding 1).
 - [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
@@ -146,10 +146,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
 - [ ] End-to-end examples with asserted results: IMP programs compiled and run with their
-      results checked, beyond the unit tests (deferred from ast-refactor). Re-enable the
-      `sumlast` call in `example/src/main.rs` then: it waits for the `ATP` segment-binding item
-      above. `sumlast` aborts with "runtime overload dispatch failed: add", because `sel` binds
-      `ishp` to the whole shape and so returns the wrong extent.
+      results checked, beyond the unit tests and `examples/basics` (deferred from
+      ast-refactor). `examples/basics` calls `sumlast` only on a rank-2 array: rank 3 and up
+      waits for the `ATP` segment-binding item above (ignored test `sumlast_on_2x2x3`).
 - [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's
       "thread 'main' panicked at ..." and then "error: validator failed after ...". The driver's
       `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the

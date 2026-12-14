@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn imp_files_pass_atp() {
         for src in [
-            include_str!("../../example/src/simple.imp"),
+            include_str!("../../examples/basics/src/basics.imp"),
             include_str!("../../stdlib/src/stdlib.imp"),
         ] {
             if let Err(diags) = run_to(src, Phase::ATP) {
