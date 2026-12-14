@@ -23,7 +23,7 @@ fn mul(f64 a, f64 b) -> f64 {
 }
 
 fn mul(f64[n] a, f64[n] b) -> f64[n] {
-    { a[iv] * b[iv] | iv < [n] }
+    { @mulSxS(a[iv], b[iv]) | iv < [n] }
 }
 
 /// Concatenate two vectors
