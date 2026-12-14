@@ -1,3 +1,7 @@
+//
+// Mini-stdlib
+//
+
 fn add(bool a, bool b) -> usize {
     @addSxS(@tousize(a), @tousize(b))
 }
@@ -29,6 +33,10 @@ fn or(bool a, bool b) -> bool {
 fn sel(usize[d] idx, bool[d:shp] arr) -> bool {
     @selVxA(idx, arr)
 }
+
+//
+// Game of Life
+//
 
 /// Count alive neighbors of cell [i,j]
 ///
