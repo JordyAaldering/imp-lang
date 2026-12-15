@@ -31,106 +31,37 @@ fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
 // }
 
 //
-// Addition
+// Arithmetic
 //
 
-// i32
-
-fn add(i32 a, i32 b) -> i32 {
-    @addSxS(a, b)
+{% macro arithmetic(typ, name, intrinsic) %}
+fn {{ name }}({{ typ }} a, {{ typ }} b) -> {{ typ }} {
+    @{{ intrinsic }}(a, b)
 }
 
-fn add(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] {
-    { a + b[iv] | iv < shp }
+fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }} b) -> {{ typ }}[d>0:shp] {
+    { @{{ intrinsic }}(@selVxA(iv, a), b) | iv < shp }
 }
 
-fn add(i32[d>0:shp] a, i32 b) -> i32[d>0:shp] {
-    { a[iv] + b | iv < shp }
+fn {{ name }}({{ typ }} a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
+    { @{{ intrinsic }}(a, @selVxA(iv, a)) | iv < shp }
 }
 
-fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {
-    { a[iv] + b[iv] | iv < shp }
+fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
+    { @{{ intrinsic }}(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
 }
+{% endmacro %}
 
-// usize
+{% for typ in ["usize", "u32", "u64", "i32", "i64", "f32", "f64"] %}
+    {{ arithmetic(typ, "add", "addSxS") }}
+    {{ arithmetic(typ, "sub", "subSxS") }}
+    {{ arithmetic(typ, "mul", "mulSxS") }}
+    {{ arithmetic(typ, "div", "divSxS") }}
+{% endfor %}
 
-fn add(usize a, usize b) -> usize {
-    @addSxS(a, b)
-}
-
-fn add(usize a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { a + b[iv] | iv < shp }
-}
-
-fn add(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
-    { a[iv] + b | iv < shp }
-}
-
-fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { a[iv] + b[iv] | iv < shp }
-}
-
-//
-// Subtraction
-//
-
-
-fn sub(usize a, usize b) -> usize {
-    @subSxS(a, b)
-}
-
-fn sub(usize a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { @subSxS(a, b[iv]) | iv < shp }
-}
-
-fn sub(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
-    { @subSxS(a[iv], b) | iv < shp }
-}
-
-fn sub(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { @subSxS(a[iv], b[iv]) | iv < shp }
-}
-
-
-//
-// Multiplication
-//
-
-// i32
-
-fn mul(i32 a, i32 b) -> i32 {
-    @mulSxS(a, b)
-}
-
-fn mul(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] {
-    { a * b[iv] | iv < shp }
-}
-
-fn mul(i32[d>0:shp] a, i32 b) -> i32[d>0:shp] {
-    { a[iv] * b | iv < shp }
-}
-
-fn mul(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {
-    { a[iv] * b[iv] | iv < shp }
-}
-
-// usize
-
-fn mul(usize a, usize b) -> usize {
-    @mulSxS(a, b)
-}
-
-fn mul(usize a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { a * b[iv] | iv < shp }
-}
-
-fn mul(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
-    { a[iv] * b | iv < shp }
-}
-
-fn mul(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { a[iv] * b[iv] | iv < shp }
-}
+{% for typ in ["usize", "u32", "u64", "i32", "i64"] %}
+    {{ arithmetic(typ, "mod", "modSxS") }}
+{% endfor %}
 
 //
 // Array constructors

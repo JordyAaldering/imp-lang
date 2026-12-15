@@ -8,6 +8,7 @@ imp_core = { path = "../imp_core" }
 
 [build-dependencies]
 imp_lang = { path = "../imp_lang" }
+minijinja = "3"
 
 [dev-dependencies]
-parameterized = "2.1.0"
+parameterized = "2"
