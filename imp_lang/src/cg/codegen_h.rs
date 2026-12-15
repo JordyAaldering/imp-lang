@@ -17,7 +17,7 @@
 //!
 //! ## Implementation
 //!
-//! UDF names come from `c_names`, in `FundefId` order. A variable's C name is its source name
+//! UDF names come from `link_names`, in `FundefId` order. A variable's C name is its source name
 //! (if any) followed by `_<index>`, so names are unique within a fundef. A variable named `_`
 //! is treated as unnamed (`_<index>`), since `__` starts a reserved C identifier. A UDF without
 //! parameters is declared `(void)`. `CGC` uses the same helpers (`prototype`, `c_var`, `c_type`).
@@ -29,7 +29,7 @@
 
 use crate::{
     ast::{Fundef, Program, Typed},
-    cg::{CNames, c_names},
+    cg::{LinkNames, link_names},
     common::{
         index_vec::{FundefId, VarId},
         ty::{Type, ValueType},
@@ -52,7 +52,7 @@ typedef struct {
 "#;
 
 pub fn codegen_h(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
-    let names = c_names(p);
+    let names = link_names(p);
     let mut out = String::from(HEADER);
     out.push('\n');
     for (id, _) in p.fundefs.iter_enumerated() {
@@ -63,7 +63,7 @@ pub fn codegen_h(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnosti
 }
 
 /// `RET NAME(T a_0, ...)`, or `RET NAME(void)`, without the `;`.
-pub(super) fn prototype(p: &Program<Typed>, names: &CNames, id: FundefId) -> String {
+pub(super) fn prototype(p: &Program<Typed>, names: &LinkNames, id: FundefId) -> String {
     let f = &p.fundefs[id];
     let params: Vec<String> = (f.params.iter())
         .map(|param| format!("{} {}", param.ty.c_str(), c_var(f, param.var)))

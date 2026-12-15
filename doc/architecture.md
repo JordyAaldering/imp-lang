@@ -10,8 +10,11 @@ The decisions behind it, and the alternatives that were rejected, are in
 
 ```
 source ─RD→ String ─SCP→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VO, SO, TI→
-       ─DR→ Program<Typed> ─CF, DCR→ ─CGH, CGC, CGRS→ .h, .c, .rs
+       ─DR→ Program<Typed> ─CF, DCR→ ─CGH, CGC, CGRS→ .h, .c, .rs          (--backend c)
+                                     ─CGL→ IR text ─OBJ→ .ll, .o; ─CGRS→ .rs  (--backend llvm)
 ```
+
+A `-b` on `CGH`/`CGC` or `CGL`/`OBJ` selects that backend when `--backend` is not given.
 
 The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rules:
 
@@ -53,7 +56,10 @@ Around each call the driver:
    before validating, so a malformed result can still be inspected next to the validator's
    message.
 
-`Ctx` is read-only: `--debug-print`, `validate`, the module name, and the current phase.
+`Ctx` holds the CLI options (`--debug-print`, `--checks`, `validate`, `--backend`), the module
+name, the target triple, the source data (`file`, `line_starts`), and the current phase. Phases
+only read it. Apart from the driver setting the current phase, `compile` is the only writer: it
+fills `line_starts` right after `RD`.
 
 **Phases communicate only through the program.** Anything a later phase needs (types, call
 targets) is stored in the flat form, in a field whose type the invariant fixes. A side table
@@ -192,7 +198,7 @@ family, used by both the C dispatch wrappers and the Rust host interface.
 5. A `mod` line and re-export in `node.rs`.
 
 After that, only the phases that treat it specially, and those with an exhaustive `match`:
-`LOWER`, the typing rules, and the code generators (`CGC`, and `CGH`/`CGRS` if the node
+`LOWER`, the typing rules, and the code generators (`CGC` and `CGL`, and `CGH`/`CGRS` if the node
 affects signatures).
 
 **Adding a form** (for example a codegen form, Q12/Q19 of ast-per-node): a new form goes into

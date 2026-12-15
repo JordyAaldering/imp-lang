@@ -5,7 +5,7 @@
 //! `dispatch_plan` on the argument shapes and calls the C symbol of the first UDF whose tests
 //! pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`.
 //!
-//! **Runs:** last, after `CGC`. **Input:** `Program<Typed>`; names from `c_names`.
+//! **Runs:** last, after `CGC`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** a `.rs` file that the host `include!`s (see `examples/basics/src/main.rs`).
 //!
 //! ## Examples
@@ -39,7 +39,7 @@
 //! - A UDF whose plan has no tests (such as `g(i32[_:_] a)`, or no parameters) is tested with
 //!   `if true`.
 //! - A tuple result is a Rust tuple. The C function returns the family's `#[repr(C)]` tuple
-//!   struct (fields `f0`, `f1`, ..., laid out as in `c_names`), and each `ImpArrayRaw` field
+//!   struct (fields `f0`, `f1`, ..., laid out as in `link_names`), and each `ImpArrayRaw` field
 //!   is converted with `ImpArray::from_raw`.
 //!
 //! ## Implementation
@@ -62,7 +62,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     ast::{Program, Typed},
-    cg::{AxisRef, CNames, Len, Measure, Test, TupleStruct, c_names, dispatch_plan},
+    cg::{AxisRef, Len, LinkNames, Measure, Test, TupleStruct, dispatch_plan, link_names},
     common::{
         index_vec::{FamilyId, Idx, VarId},
         symbol::Symbol,
@@ -76,7 +76,7 @@ use crate::{
 const RUST_KEYWORDS: &[&str] = &["mod"];
 
 pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
-    let names = c_names(p);
+    let names = link_names(p);
     let mut families_named: HashMap<Symbol, usize> = HashMap::new();
     for (name, _) in p.families.keys() {
         *families_named.entry(*name).or_default() += 1;
@@ -153,7 +153,7 @@ fn tuple_struct(t: &TupleStruct) -> String {
     out
 }
 
-fn tuple_of(names: &CNames, fam: FamilyId) -> &TupleStruct {
+fn tuple_of(names: &LinkNames, fam: FamilyId) -> &TupleStruct {
     names.tuples[fam]
         .as_ref()
         .expect("a family whose UDFs return tuples has a tuple struct")
@@ -174,7 +174,7 @@ fn rust_type(base: &BaseType, scalar: bool) -> String {
 }
 
 /// The safe Rust function of `fam`: one `if` per UDF of its plan, then `Err`.
-fn family_fn(p: &Program<Typed>, names: &CNames, fam: FamilyId, fn_name: &str) -> String {
+fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str) -> String {
     let ((name, sig), udfs) = p
         .families
         .get_index(fam.index())

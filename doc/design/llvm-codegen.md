@@ -41,6 +41,8 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q23 [answered] `--debug-print` also controls the debug checks: rename to `--debug`? (asked in: refine) → No: keep `--debug-print` and add `--checks`; `build.rs` sets both from the profile (user, 2026-12-15). Plan D2.
 - Q24 [answered] Host thunk ABI? (asked in: refine) → Scalars by value, arrays by pointer; an any-rank result is an array (a scalar wrapped), which is one reason for specialisation later. The user noted that tuples will become nestable (`(usize, (f32, f32[3,3]), bool[d:shp])`) and asked whether tuples are in the type system yet. Claude: yes, as `ValueType::Tuple`, but flat (`TI` rejects nested tuples); nesting is a language change for a later feature, and the ABI mirrors the tuple as a `#[repr(C)]` struct behind an out-pointer, which can nest later (user, 2026-12-15). Plan D4.
 - Q25 [answered] (plan review, finding 7) `let y = x; debug_print(y)` prints `x`, because the copy is propagated away. Which name should the entry show? (asked in: refine) → None: an entry is `<file>:<line> <type> = <value>` (user, 2026-12-15). Revises Q5's "source name".
+- Q26 [answered] (S3 check, finding 1) `NoMatchingUdf` passes the family name as `loc`, so it never reports the call site. Change? (asked in: implement) → Yes: `imp_rt_fail` gets a separate name argument; also make `fail_message` robust to short `a`/`b` slices (user, 2026-12-15). Plan D6, F2.
+- Q27 [answered] (S4 check, finding 2) The `TargetMachine` uses the `generic` CPU with no target features. Keep? (asked in: implement) → Yes, like rustc's default; record in D1 (user, 2026-12-15). Plan D1.
 
 ## Design
 
@@ -315,6 +317,8 @@ is a build-dependency. That replaces the C compiler.
   readable IR, and hand-edited IR can be fed to `OBJ`. Both phases create their
   `TargetMachine` with one shared helper (`cg::llvm::target_machine(ctx)`).
   `Target::initialize_all` is called once, so cross targets work.
+  The `TargetMachine` uses the `generic` CPU with no target features, like rustc's default,
+  so objects stay portable (user, Q27, after the S4 check).
 
 **D2 Ctx and CLI (user, Q23).** `--debug-print` keeps its meaning. A new `--checks` flag
 (`Ctx::checks`) turns on the debug checks: out-of-bounds selection, cell shape disagreement,
@@ -369,12 +373,14 @@ calling convention, external linkage) and an internal body (`<link name>.body`, 
 
 **D6 Runtime (user, Q22) in `imp_core::rt`.** `#[unsafe(no_mangle)] pub extern "C"` functions
 that the IR declares and calls:
-- `imp_rt_fail(kind: u32, loc: *const u8, loc_len: usize, a: *const usize, a_len: usize,
-  b: *const usize, b_len: usize) -> !`: writes one line to stderr, `<loc>: <message>`
-  (without `<loc>: ` when `loc_len == 0`), then `std::process::abort()`. `kind` is
-  `rt::FailKind as u32`. `a` and `b` are kind-specific numbers or shapes. Kinds and messages
-  (a, b): `NoMatchingUdf` ("no UDF of `<name>` accepts these arguments"; the name is passed as
-  `loc`), `BoundLength` (lb length, ub length), `BoundRank` (rank), `PartitionLength` (two
+- `imp_rt_fail(kind: u32, loc: *const u8, loc_len: usize, name: *const u8, name_len: usize,
+  a: *const usize, a_len: usize, b: *const usize, b_len: usize) -> !`: writes one line to
+  stderr, `<loc>: <message>` (without `<loc>: ` when `loc_len == 0`), then
+  `std::process::abort()`. `kind` is `rt::FailKind as u32`. `name` is used only by
+  `NoMatchingUdf` (the family's name, Q26); other kinds pass it empty. `a` and `b` are
+  kind-specific numbers or shapes; a missing number (a too-short slice) prints as `?`. Kinds
+  and messages (a, b): `NoMatchingUdf` ("no UDF of `<name>` accepts these arguments"; `loc` is
+  the call site), `BoundLength` (lb length, ub length), `BoundRank` (rank), `PartitionLength` (two
   lengths), `FoldSplit` (array shape, neutral shape), `AllocFailed` (bytes), `ShapeOverflow`
   (the shape), `OutOfBounds` (index, shape), `CellShape` (expected shape, cell shape),
   `ReshapeCount` (new shape, old shape).
@@ -596,21 +602,42 @@ the `RD` line in `lib.rs` (records line starts).
 
 ### Steps
 
-- [ ] S1: Rename `c_names`/`CNames` to `link_names`/`LinkNames` (pure refactor). Files:
+- [x] S1: Rename `c_names`/`CNames` to `link_names`/`LinkNames` (pure refactor). Files:
   `cg/names.rs`, `cg.rs`, `cg/codegen_{h,c,ffi}.rs`. Done when: tests pass, snapshot unchanged.
-- [ ] S2: `Ctx::{checks, file, target, backend, line_starts}`, `Ctx::line_of`, CLI `--checks`,
+- [x] S2: `Ctx::{checks, file, target, backend, line_starts}`, `Ctx::line_of`, CLI `--checks`,
   `--backend`; `compile` fills `line_starts`. Files: `driver.rs`, `main.rs`, `lib.rs`. Done
   when: tests pass; `line_of` unit test; snapshot unchanged.
-- [ ] S3: `imp_core::rt`: `FailKind`, `BaseCode`, `ImpRtVal`, `imp_rt_fail` (a message per
+- [x] F1: Doc fixes from the S2 check: `doc/architecture.md` (around line 56) names the new
+  `Ctx` fields and D2's rule that `compile` is the only writer (it fills `line_starts`) and
+  phases only read; the `Ctx` doc comment in `driver.rs` covers the source data (`file`,
+  `line_starts`) and `target`, not only CLI options. Files: `doc/architecture.md`,
+  `driver.rs`. Done when: tests pass.
+- [x] S3: `imp_core::rt`: `FailKind`, `BaseCode`, `ImpRtVal`, `imp_rt_fail` (a message per
   kind) and a stub `imp_rt_debug_print` that prints the header only. `imp_lang` depends on
   `imp_core`. Files: `imp_core/src/{lib,rt}.rs`, `imp_lang/Cargo.toml`. Done when: message unit
   tests pass.
-- [ ] S4: Skeleton: `Phase::{CGL, OBJ}`, `cg/llvm.rs` (empty module with triple, data layout
+- [x] F2: Fixes from the S3 check (Q26). `imp_rt_fail` gets separate `name: *const u8,
+  name_len: usize` parameters (after `loc`), used only by `NoMatchingUdf`, so that kind also
+  gets the `<loc>: ` prefix with the call site; other kinds pass an empty name. Update D6 to
+  match. `fail_message` reads `a`/`b` with `.first()` and a fallback (e.g. `?` or the whole
+  shape) so a short slice from a codegen bug still prints a line instead of panicking.
+  Files: `imp_core/src/rt.rs`, this doc (D6). Done when: message unit tests (incl.
+  `NoMatchingUdf` with a loc, and a short slice) pass.
+- [x] S4: Skeleton: `Phase::{CGL, OBJ}`, `cg/llvm.rs` (empty module with triple, data layout
   and runtime declarations), `cg/object.rs`, `Object`, `Output`/`Native`, the backend switch in
   `compile`, `write_output`. Files: `phase.rs`, `lib.rs`, `driver.rs`, `cg.rs`, `cg/llvm.rs`,
   `cg/object.rs`, `scripts/phases.sh` if needed. Done when: `--backend llvm -b OBJ` on a program
   without UDFs reports an object, a unit test sees the object magic, an unknown triple gives
   the D2 panic, and C is unchanged.
+- [x] F3: Fixes from the S4 check. (1) `main.rs`: a `-b` on `CGL`/`OBJ` selects the LLVM
+  backend when `--backend` is not given (and `CGH`/`CGC` the C backend); an explicit
+  `--backend` that does not run the `-b` phase is a CLI error, so a breakpoint never silently
+  prints nothing. Then `scripts/run.sh <f> cgl` and the snapshot cover CGL/OBJ. (2)
+  `doc/architecture.md`: the pipeline diagram (line 13) and line 198, and
+  `scripts/README.md:31`, mention the LLVM tail (`CGL, OBJ`) next to the C one. (3)
+  `cg/llvm.rs`: `!p.fundefs.is_empty()`. Files: `main.rs`, `doc/architecture.md`,
+  `scripts/README.md`, `cg/llvm.rs`. Done when: tests pass; `scripts/run.sh` on an
+  example without UDFs prints IR for `cgl`; `--backend c -b cgl` is rejected.
 - [ ] S5: `imp_lang::build::build_module` (D14), plus `build_module_llvm` for crates that are
   always LLVM (until S15), and all seven `build.rs` switched to `build_module`; `cc` moved from
   the build-deps into `imp_lang`. Files: `imp_lang/src/build.rs`, `lib.rs`,
@@ -815,9 +842,187 @@ Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
 
+### S1
+Files: `imp_lang/src/cg.rs`, `imp_lang/src/cg/{names,codegen_h,codegen_c,codegen_ffi}.rs`,
+`doc/architecture.md`. Tests: 415 unit tests passed, basics ok; snapshot identical (210 files).
+Deviations: `doc/architecture.md` also named `cg::c_names`; renamed there too so it does not go
+stale (one line). The C-specific "C name of a variable" (`c_var`) and its test names are unchanged.
+
+### S2
+Files: `imp_lang/src/{driver,main,lib}.rs`. Tests: 417 unit tests passed (new: `line_of`,
+`line_starts` of empty source), basics ok; snapshot identical (210 files).
+Deviations: `Backend` lives in `driver.rs` next to `Ctx` and derives `clap::ValueEnum` (like
+`Phase`); `line_starts(src)` is a free `pub fn` in `driver.rs`. `main.rs` sets `ctx.file` from
+the input path as given. `--target` is not a CLI flag (the plan names none).
+
+### F1
+Files: `doc/architecture.md`, `imp_lang/src/driver.rs`. Tests: 417 unit tests passed, basics ok.
+Deviations: both texts also say that the driver sets the current phase, so "`compile` is the
+only writer" is not read as excluding it.
+
+### S3
+Files: `imp_core/src/{lib,rt}.rs`, `imp_lang/Cargo.toml`. Tests: 421 unit tests passed (new:
+every `FailKind` message, an empty `loc`, an unknown kind, code round trip), basics ok.
+Deviations: `imp_rt_fail`/`imp_rt_debug_print` are `pub unsafe extern "C"` (they read raw
+pointers), not `pub extern "C"`. `NoMatchingUdf` gets no `<loc>: ` prefix, because `loc` is
+the family name. The message wording for the other kinds is mine (the plan names only the
+numbers); it lives in a pure `rt::fail_message` that the tests call. An unknown `kind` prints
+"runtime error of unknown kind <k>" and aborts. Zero-length pointers may be null.
+
+### F2
+Files: `imp_core/src/rt.rs`, `doc/design/llvm-codegen.md` (D6). Tests: 423 unit tests passed (new: `NoMatchingUdf` with and
+without a loc, short slices), basics ok.
+Deviations: none. The fallback for a missing number is `?` (the plan's example); shape
+arguments already print a short slice as is.
+
+### S4
+Files: `imp_lang/src/{phase,lib,driver,cg}.rs`, `imp_lang/src/cg/{llvm,object}.rs`,
+`imp_lang/src/cg/codegen_c.rs` (test helper only). Tests: 429 unit tests passed (new: runtime
+declarations and triple, 32-bit `usize`, unknown triple panic, ELF magic, bad IR panic, LLVM
+`compile`), basics ok. `--backend llvm -b OBJ` on an empty file prints `object: 480 bytes`.
+Snapshot: 238 files; the 28 new `cgl`/`obj` files are empty (C backend, no breakpoint).
+Deviations: `Native::Llvm::obj` is a `Vec<u8>` (`Object.0`), so the public `Output` does not
+name a type of the private `cg` module. `lib.rs` calls `cg::llvm::codegen_llvm` and
+`cg::object::emit_object` by path, so `scripts/phases.sh` finds the modules unchanged. `OBJ`
+takes `&str` (like `RD`), so the IR text is kept for the output. The target machine uses the
+`generic` CPU with no features (the plan names none). The runtime declarations are in
+`cg/llvm.rs` for now (the plan later puts them in `cg/llvm/rt.rs`); `imp_rt_fail` is
+`noreturn cold`, the `tuple` parameter of `imp_rt_debug_print` is `i1 zeroext`. A program
+with a UDF is `todo!("UDFs in CGL (S6)")`. `codegen_c.rs`'s `run_c` test helper destructures
+`Native::C`, which it must to compile.
+
+### F3
+Files: `imp_lang/src/main.rs`, `imp_lang/src/cg/llvm.rs`, `imp_lang/src/common/index_vec.rs`,
+`doc/architecture.md`, `scripts/README.md`. Tests: 432 unit tests passed (new: backend
+resolution from `-b`, explicit/default backend, the conflict error), basics ok.
+`scripts/run.sh <empty file> cgl` prints the IR; `--backend c -b cgl` exits 2 with "phase CGL
+does not run with --backend c". `-b cgl` on every existing program (all have UDFs) hits the
+S6 `todo!`, so the snapshot's `cgl`/`obj` files show that panic until S6.
+Deviations: `IndexVec` had no `is_empty`, so (3) adds one next to `len`. `--backend` is now
+`Option<Backend>`; a free `resolve_backend` in `main.rs` picks it, and a conflict is a clap
+`ArgumentConflict` error (exit 2, usage line). Besides the diagram, `architecture.md` gets one
+sentence on the `-b` rule.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+### S1 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh gives 415 unit tests passed, 0 failed, and basics ok. There are no pre-existing failures.
+
+S1 is a pure rename, and it is complete. `grep` finds no `c_names` or `CNames` left in any `.rs` file. No string literal or emitted output changed, so the generated `.h`/`.c`/`.rs` cannot differ.
+
+I did not re-run `scripts/snapshot.sh` against HEAD. Comparing would need a HEAD build, and I could not make one without writing to git. I relied on the log's "snapshot identical (210 files)", which is plausible because only identifiers changed.
+
+Findings:
+1. [docs] doc/design/llvm-codegen.md, S1 Implementation log: the log lists `doc/architecture.md` as changed and records its rename as a deviation. The working tree has no change to that file. HEAD (105c94a) already says `cg::link_names` at architecture.md:169. Either the edit was committed along with the plan, or the log describes work that is not in this diff. The deviation claim is harmless but inaccurate. Fix: drop `doc/architecture.md` and the deviation from the S1 entry, or say it was already done in HEAD.
+2. [nit] imp_lang/src/cg/names.rs:1-12: the first line of the `//!` header now says "Link names", but the body still says "C has no overloading" and "returns a C struct named after its layout". The plan's D15 says "C names" becomes "link names". Both statements are still true while the C backend exists, and S16 rewrites headers anyway. Optional: change "C has no overloading" to "Symbols have no overloading" now, so the header does not depend on C.
+3. [nit] TODO.md:120 and TODO.md:138 still say "C names" / "mangled C name". They are outside S1's file list, so leave them for S16.
+
+### S2 2026-12-15
+
+Verdict: pass (two small doc fixes suggested)
+Tests: scripts/test.sh: 417 unit tests passed, 0 failed; basics ok. I did not re-run snapshot.sh. The implementation log says the snapshot is identical (210 files), and none of the changed code affects `-b` output for existing flags.
+
+Checked:
+- `Ctx` has the planned fields `checks`, `file`, `target`, `backend` and `line_starts`, with the right defaults (`<input>`, `None`, `C`).
+- `line_starts` uses byte offsets, and `Span` positions are byte offsets from the lexer too. `line_of` is 1-based. The unit test covers an offset on the newline itself, an empty line, the end of input after a final newline, and an empty source.
+- `compile` fills `line_starts` right after `RD`, and it is the only place that writes it.
+- In the CLI, `--checks` and `--backend c|llvm` (case-insensitive, default `c`) work. An invalid value is rejected with the list of possible values.
+- `main.rs` sets `ctx.file` to the input path as given.
+- Every deviation in the log is minor and changes no semantics: where `Backend` and `line_starts` live, and no `--target` flag (the plan names none). None of them needs a question.
+
+Findings:
+1. [docs] /home/jordy/Documents/imp-lang/doc/architecture.md:56: it still says "`Ctx` is read-only: `--debug-print`, `validate`, the module name, and the current phase". That is now incomplete, and `compile` writes `line_starts`. D2's rule is that `compile` is the only writer and phases only read `Ctx`. Fix: one line naming the new fields and that rule. It could also wait for S16, but S1 already kept this file current.
+2. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/driver.rs:45: the `Ctx` doc ("CLI options, the module name, and the phase that runs") does not mention the source data (`file`, `line_starts`) or that `compile` writes `line_starts`. `target` has no CLI flag, so "CLI options" does not cover it either. Fix: extend the sentence.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/main.rs:32: `--backend llvm` is accepted but has no effect until S4; it silently produces C output (checked with `-b CGC`). This is expected from the plan's step order. A comment saying "until S4" on `Backend` would make that clear.
+
+### F1 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh reports 417 unit tests passed, 0 failed, and basics ok. There are no failures, pre-existing or new.
+
+Both F1 "Done when" items are met.
+- /home/jordy/Documents/imp-lang/doc/architecture.md (around line 56) now names the new `Ctx` fields and states D2's rule: phases only read `Ctx`, and `compile` is the only writer (it fills `line_starts` after `RD`). This matches the code: lib.rs:24 is the only place that assigns `line_starts` outside the tests, and the driver sets `phase`.
+- The `Ctx` doc comment in /home/jordy/Documents/imp-lang/imp_lang/src/driver.rs covers `file`, `line_starts` and `target`, not only the CLI options.
+- No unplanned files were touched for F1. The only deviation in the log is the clarification that "the driver sets the current phase". It is a factual refinement, not a design change, so it needs no question.
+
+Findings:
+1. [nit] doc/architecture.md:56: `validate` is written without its `--` prefix, while the other entries in the same list (`--debug-print`, `--checks`, `--backend`) are written as flags. The CLI flag is `--validate` (main.rs:37). Write it as `--validate`.
+2. [nit] imp_lang/src/driver.rs:61: the `backend` field (and `module_name`, which was already undocumented before this change) has no `///` doc, although every other new field has one. Suggest something like "Which code generator ends the pipeline (`--backend`), until S15."
+3. [nit] doc/architecture.md:56–58: "`compile` is the only writer" reads as covering all of `Ctx`, but `main.rs` (and later `build_module`) set `file`, `checks`, `backend` and so on before `compile` runs. The intent is clear from context. Optionally say "during compilation, `compile` is the only writer".
+
+### S3 2026-12-15
+
+Verdict: pass (with small fixes recommended)
+Tests: scripts/test.sh: 421 unit tests passed, 0 failed; basics ok. The 4 new tests in `imp_core::rt` pass (`cargo test -p imp_core`). No pre-existing failures.
+
+Step S3 is met. `/home/jordy/Documents/imp-lang/imp_core/src/rt.rs` has `FailKind` (all 10 D6 kinds), `BaseCode`, `#[repr(C)] ImpRtVal` and `imp_rt_fail` (one message per kind, a single `write_all` on locked stderr, then `abort`). It also has the stub `imp_rt_debug_print` that prints only the header. `imp_lang` now depends on `imp_core`, and there is no dependency cycle. `ImpArrayRaw` is `#[repr(C)]` with fields `{len, dim, shp, data}`, which matches D5. No unplanned files changed. The other modified files belong to S1, S2 and F1.
+
+Findings (most severe first):
+1. [design] imp_core/src/rt.rs:105-107 (plan D6): `NoMatchingUdf` carries the family name in `loc`, so a failed dispatch inside IMP can never report where it happened. The Design (Runtime errors) says every runtime error names "where known, the IMP source location", and the call site's span is known at codegen time. Fix: before S13 makes this ABI fixed, pass the name separately, for example as a second string or in `loc` as "<file>:<line>: `name`". This needs a plan or question entry.
+2. [bug, minor] imp_core/src/rt.rs:109-121: `a[0]` / `b[0]` panic when the IR passes a shorter slice than the kind expects (a codegen bug). In `extern "C"` the panic becomes an abort with "panic in a function that cannot unwind", and the intended line is lost. The header promises this robustness only for an unknown `kind`. Fix: use `a.first()` and fall back to `shape(a)`, or print "?".
+3. [docs/process] Implementation log S3 lists four deviations, and none has an answered question in Questions: `unsafe extern "C"`, no prefix for `NoMatchingUdf`, self-chosen message wording, and the unknown-kind message. The log template says the user must approve deviations before check. The wording choice is the one that matters, because these lines are what users see. Fix: add an answered Q, or have the user confirm.
+4. [test, nit] rt.rs:205 `assert_eq!(cases.len(), FailKind::ALL.len())` checks only the count, so a duplicated kind could hide a missing one. Comparing the set of kinds would catch that. `imp_rt_fail` itself (stderr line plus abort) is untested. The plan only asks for message tests here, so that coverage is expected later through `assert_aborts` (S9).
+5. [nit] rt.rs:181-183: the stub writes the header and the newline with two `write_all` calls. stderr is locked, so it is harmless, but the Design requires a single write per entry. Make sure S19 builds one buffer.
+
+### F2 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 423 unit tests passed, 0 failed (imp_lang and imp_core); basics ok. `cargo test -p imp_core`: 6 rt tests pass. No failures, including pre-existing ones.
+
+F2 meets its plan. In /home/jordy/Documents/imp-lang/imp_core/src/rt.rs, `imp_rt_fail` now takes `name, name_len` right after `loc`, in the order D6 gives. `NoMatchingUdf` puts the call site first as `<loc>: ` and uses `name` for the family. The number kinds read `a`/`b` with `first()` and print `?` when a slice is too short, so a short slice no longer panics. The `//!` header has the Edge cases/Limitations layout from doc/conventions.md. The planned tests are there: `NoMatchingUdf` with and without a loc, and short slices. The log reports no deviations, which matches the code, and D6 in the design doc was updated to the same signature. Nothing outside the planned files changed.
+
+Findings (both minor):
+1. [nit] imp_core/src/rt.rs `shape()` / D6 "a missing number ... prints as `?`": for the shape-valued kinds (OutOfBounds, CellShape, ReshapeCount, FoldSplit, ShapeOverflow), a short slice is printed as it is. A slice that is wrongly empty because of a codegen bug therefore prints `[]`, which looks the same as a real rank-0 shape, so the message can mislead without showing that anything is wrong. The implementation log chose this on purpose. Suggested fix: change the wording in D6 and the header to "a missing *number* prints as `?`; shapes are printed as passed". The code can stay as it is.
+2. [nit] imp_core/src/rt.rs `fail_message` `NoMatchingUdf`: an empty `name` prints "no UDF of `` accepts these arguments". This only happens through a codegen bug, so it is harmless. If you want a fix, fall back to "no UDF accepts these arguments".
+
+### S4 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` passed: 429 unit tests, 0 failed; basics ok. `cargo build --workspace` builds. There are no pre-existing failures.
+
+All of S4's "Done when" criteria are met:
+- `--backend llvm -b obj` on an empty file prints `object: 480 bytes` (rc 0).
+- `-b cgl` prints IR that has the triple, the data layout and the runtime declarations.
+- `--backend llvm -o <dir>` writes `.ll`, `.o` and `.rs`.
+- The ELF magic test, the 32-bit `usize` test and the unknown-triple panic test (D2 message) all pass.
+- The C path is unchanged apart from destructuring `Native::C` in the `run_c` test helper.
+- A program with a UDF hits `todo!("UDFs in CGL (S6)")` (D16).
+- `scripts/phases.sh` lists CGL and OBJ with their headers without needing a change.
+
+Findings (most severe first):
+1. [bug, minor] `imp_lang/src/main.rs` / `driver.rs`: a breakpoint on a phase the selected backend does not run exits 0 and prints nothing. Both `-b cgl` (default C backend) and `--backend llvm -b cgc` do this. `scripts/run.sh f.imp cgl` cannot pass `--backend`, so it also prints nothing until S15. The 28 empty `cgl`/`obj` snapshot files the log mentions are this symptom. A user or agent will read empty output as "CGL emits nothing". Suggested fix: in `main.rs`, reject a `-b` phase that is outside the backend's tail (CGH/CGC need C, CGL/OBJ need LLVM). Or have `run.sh` add `--backend llvm` for `cgl`/`obj`.
+2. [docs] `doc/design/llvm-codegen.md`, Implementation log S4: the template says deviations need the user's approval before check, but no S4 deviation has a matching answered question. Most are harmless:
+   - `obj` is a `Vec<u8>`.
+   - OBJ takes `&str`.
+   - The runtime declarations stay in `llvm.rs` for now.
+
+   One is a real choice: the `generic` CPU with no target features. It sets codegen quality (no AVX and so on) for every module. That is consistent with rustc's default, but it was never asked. Record it as a question, or add it to D1 as a decision.
+3. [docs] `doc/architecture.md:13`: the pipeline diagram still shows only `CGH, CGC, CGRS → .h, .c, .rs`. Line 198 and `scripts/README.md:31` still say `CGC`. The plan defers the docs to S16, but the diagram now misdescribes the `--backend llvm` tail. A one-line mention of the alternative tail would keep it accurate until then.
+4. [test, nit] `imp_lang/src/cg/object.rs` tests: the ELF test hard-codes `x86_64-unknown-linux-gnu`, so it fails on an LLVM built without the X86 target. Acceptable for now, but host-only CI on another arch would break.
+5. [nit] `imp_lang/src/cg/llvm.rs:45`: `p.fundefs.len() > 0` should be `!p.fundefs.is_empty()` (clippy `len_zero`).
+6. [nit] `imp_lang/Cargo.toml:18`: cargo warns that `imp_core` is an unused dependency. It is carried over from S3; S6/S9 will use it, but the warning shows on every build until then.
+
+### F3 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 432 unit tests passed, 0 failed; basics ok. No failures.
+
+I checked all three items against the "Done when" criteria, and each works:
+- `scripts/run.sh <empty>.imp cgl` prints the IR (triple, data layout, the runtime declarations) and `OBJ` prints `object: 480 bytes`.
+- `--backend c -b cgl` and `--backend llvm -b cgc` both exit 2 with "phase X does not run with --backend Y".
+- `--backend LLVM -b cgrs` works, and with no `-b` the default (C) backend runs.
+- `resolve_backend` covers every combination, and its unit tests would fail if the rule broke.
+- `IndexVec::is_empty` is a small unplanned addition, and the implementation log records it.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/scripts/snapshot.sh: no existing program is free of UDFs, so every new `cgl`/`obj` snapshot file now holds the S6 `todo!` panic. That panic text includes `llvm.rs:46:9`, so the line number will change with any edit to llvm.rs before S6 and show up as snapshot diffs that mean nothing. The log mentions this. Possible fix: add a UDF-free fixture under imp_lang/tests/snapshot/ so CGL/OBJ get real coverage until S6, or just accept the churn.
+2. [nit] /home/jordy/Documents/imp-lang/doc/architecture.md:17: the new sentence describes how `-b` picks the backend, but not that an explicit `--backend` that conflicts with `-b` is an error. Adding half a sentence would keep the doc in line with `resolve_backend` in /home/jordy/Documents/imp-lang/imp_lang/src/main.rs.
+3. [nit] Not part of F3, noted for scope only: the untracked /home/jordy/Documents/imp-lang/tools/pipeline (a hello-world stub) is listed as a workspace member in /home/jordy/Documents/imp-lang/Cargo.toml. No plan step or log entry mentions it. It looks like your own work rather than the implementer's. If so, ignore this.

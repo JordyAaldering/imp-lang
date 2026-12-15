@@ -1,3 +1,5 @@
+pub mod rt;
+
 use std::{ffi::c_void, fmt, mem, slice};
 
 #[derive(Clone, Debug)]

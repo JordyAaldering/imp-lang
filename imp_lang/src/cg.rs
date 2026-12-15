@@ -1,21 +1,24 @@
 //! # Code generation (`cg`)
 //!
-//! What the code generators share, so they cannot disagree: `c_names` names every UDF, every
+//! What the code generators share, so they cannot disagree: `link_names` names every UDF, every
 //! family's dispatch wrapper and every tuple struct, and `dispatch_plan` lists the tests that
 //! select a UDF of a family at runtime (Q38). `codegen_h` (`CGH`) and `codegen_c` (`CGC`) emit
-//! the C header and implementation, `codegen_ffi` (`CGRS`) the Rust wrapper.
+//! the C header and implementation, `llvm` (`CGL`) the LLVM IR and `object` (`OBJ`) the native
+//! object, and `codegen_ffi` (`CGRS`) the Rust wrapper. `Ctx::backend` picks C or LLVM.
 
 mod codegen_c;
 mod codegen_ffi;
 mod codegen_h;
 mod dispatch_plan;
+pub mod llvm;
 mod names;
+pub mod object;
 
 pub use codegen_c::codegen_c;
 pub use codegen_ffi::codegen_ffi;
 pub use codegen_h::codegen_h;
 pub use dispatch_plan::{AxisRef, DispatchPlan, Len, Measure, Test, dispatch_plan};
-pub use names::{CNames, TupleField, TupleStruct, c_names};
+pub use names::{LinkNames, TupleField, TupleStruct, link_names};
 
 #[cfg(test)]
 mod test_util {

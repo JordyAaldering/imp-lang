@@ -5,7 +5,7 @@
 //! `dispatch_plan` and calls the first UDF whose tests pass; if none passes, it prints the
 //! function name to `stderr` and calls `abort()`.
 //!
-//! **Runs:** after `CGH`. **Input:** `Program<Typed>`; names from `c_names`.
+//! **Runs:** after `CGH`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** the `.c` file as a `String`.
 //!
 //! ## Examples
@@ -99,9 +99,9 @@ use crate::{
         Prf, Program, Stmt, Tensor, Typed, Visit,
     },
     cg::{
-        AxisRef, CNames, Len, Measure, Test, c_names,
+        AxisRef, Len, LinkNames, Measure, Test,
         codegen_h::{array_type, c_var, prototype},
-        dispatch_plan,
+        dispatch_plan, link_names,
     },
     common::{
         index_vec::{FamilyId, FundefId, Idx, VarId},
@@ -171,7 +171,7 @@ static inline void imp_eprint_shape(size_t dim, const size_t *shp) {
 "#;
 
 pub fn codegen_c(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
-    let names = c_names(p);
+    let names = link_names(p);
     let mut reached = Reached(vec![false; p.families.len()]);
     for f in p.fundefs.iter() {
         reached.visit_block(&f.body);
@@ -274,7 +274,7 @@ fn convert(expr: String, base: &BaseType, from_scalar: bool, to_scalar: bool) ->
     }
 }
 
-fn wrapper_prototype(p: &Program<Typed>, names: &CNames, fam: FamilyId) -> String {
+fn wrapper_prototype(p: &Program<Typed>, names: &LinkNames, fam: FamilyId) -> String {
     let ((_, sig), _) =
         (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
     let params: Vec<String> = (0..sig.len())
@@ -284,7 +284,7 @@ fn wrapper_prototype(p: &Program<Typed>, names: &CNames, fam: FamilyId) -> Strin
 }
 
 /// The dispatch wrapper of `fam`: one `if` per UDF of its plan, in plan order, then `abort()`.
-fn wrapper(p: &Program<Typed>, names: &CNames, fam: FamilyId) -> String {
+fn wrapper(p: &Program<Typed>, names: &LinkNames, fam: FamilyId) -> String {
     let ((name, _), _) =
         (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
     let mut out = format!("{} {{\n", wrapper_prototype(p, names, fam));
@@ -380,7 +380,7 @@ fn num(m: &Measure) -> String {
 /// Emits the body of one UDF.
 struct FunGen<'a> {
     p: &'a Program<Typed>,
-    names: &'a CNames,
+    names: &'a LinkNames,
     f: &'a Fundef<Typed>,
     out: String,
     indent: usize,
@@ -1381,10 +1381,13 @@ fn f(usize[d:shp] arr, usize[d] lb) -> usize[d:shp] { { 1 | lb <= iv < shp } }
         use std::{fs, process::Command};
         let mut d = Driver::new(Ctx::new("IMPtest"), None);
         let out = compile(&mut d, src).unwrap_or_else(|_| panic!("{src} does not compile"));
+        let crate::driver::Native::C { h, c } = out.native else {
+            unreachable!("the default backend is C")
+        };
         let dir = std::env::temp_dir().join(format!("imp_cgc_{}_{test}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("IMPtest.h"), &out.h).unwrap();
-        let main = format!("{}\nint main(void) {{\n{main}\n}}\n", out.c);
+        fs::write(dir.join("IMPtest.h"), &h).unwrap();
+        let main = format!("{c}\nint main(void) {{\n{main}\n}}\n");
         fs::write(dir.join("IMPtest.c"), main).unwrap();
         let exe = dir.join("a.out");
         let cc = (Command::new("cc")

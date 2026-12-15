@@ -14,13 +14,15 @@ mod tc;
 mod test_util;
 mod tp;
 
-use driver::{Driver, Output, Stop};
+use driver::{Backend, Driver, Native, Output, Stop};
 
 pub use phase::Phase;
 
-/// Compiles `src` to C, its header and the Rust FFI wrapper, one phase per line, in order.
+/// Compiles `src` to native code (C and its header, or LLVM IR and an object, per
+/// `Ctx::backend`) and the Rust FFI wrapper, one phase per line, in order.
 pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let src = d.run_into(Phase::RD, src, |src: &str, _| Ok(src.to_owned()))?;
+    d.ctx.line_starts = driver::line_starts(&src);
     let mut ast = d.run_into(Phase::SCP, src.as_str(), scp::scanparse)?;
     d.run(Phase::CTP, &mut ast, tp::validate_tp)?;
     d.run(Phase::ATP, &mut ast, tp::analyse_tp)?;
@@ -31,10 +33,20 @@ pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let mut ir = d.run_into(Phase::DR, ir, tc::resolve_dispatch)?;
     d.run(Phase::CF, &mut ir, opt::constant_fold)?;
     d.run(Phase::DCR, &mut ir, opt::dead_code_removal)?;
-    let h = d.emit(Phase::CGH, &ir, cg::codegen_h)?;
-    let c = d.emit(Phase::CGC, &ir, cg::codegen_c)?;
+    let native = match d.ctx.backend {
+        Backend::C => {
+            let h = d.emit(Phase::CGH, &ir, cg::codegen_h)?;
+            let c = d.emit(Phase::CGC, &ir, cg::codegen_c)?;
+            Native::C { h, c }
+        }
+        Backend::Llvm => {
+            let ll = d.emit(Phase::CGL, &ir, cg::llvm::codegen_llvm)?;
+            let obj = d.run_into(Phase::OBJ, ll.as_str(), cg::object::emit_object)?;
+            Native::Llvm { ir: ll, obj: obj.0 }
+        }
+    };
     let rs = d.emit(Phase::CGRS, &ir, cg::codegen_ffi)?;
-    Ok(Output { h, c, rs })
+    Ok(Output { native, rs })
 }
 
 #[cfg(test)]
@@ -55,6 +67,20 @@ mod tests {
             }
             Err(Stop::Errors(diags)) => panic!("expected a breakpoint, got {diags:?}"),
             Ok(_) => panic!("expected a breakpoint"),
+        }
+    }
+
+    #[test]
+    fn llvm_backend_produces_ir_and_object() {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.backend = Backend::Llvm;
+        let out = compile(&mut Driver::new(ctx, None), "").unwrap_or_else(|_| panic!("stopped"));
+        match out.native {
+            Native::Llvm { ir, obj } => {
+                assert!(ir.contains("declare void @imp_rt_fail("), "{ir}");
+                assert!(!obj.is_empty());
+            }
+            Native::C { .. } => panic!("expected LLVM output"),
         }
     }
 }

@@ -30,6 +30,10 @@ pub enum Phase {
     CGH,
     /// C code generation
     CGC,
+    /// LLVM IR code generation
+    CGL,
+    /// Native object emission
+    OBJ,
     /// Rust FFI code generation
     CGRS,
     /// Print AST structure
@@ -53,6 +57,8 @@ impl Phase {
             Self::DCR => "dcr",
             Self::CGC => "cgc",
             Self::CGH => "cgh",
+            Self::CGL => "cgl",
+            Self::OBJ => "obj",
             Self::CGRS => "cgrs",
             Self::SHOW => "show",
         }
@@ -73,6 +79,8 @@ impl Phase {
             Self::DCR => "imp_lang::phase::dcr",
             Self::CGC => "imp_lang::phase::cgc",
             Self::CGH => "imp_lang::phase::cgh",
+            Self::CGL => "imp_lang::phase::cgl",
+            Self::OBJ => "imp_lang::phase::obj",
             Self::CGRS => "imp_lang::phase::cgrs",
             Self::SHOW => "imp_lang::phase::show",
         }

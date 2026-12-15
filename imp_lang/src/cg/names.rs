@@ -1,4 +1,4 @@
-//! C names, shared by `CGH`, `CGC` and `CGRS` (replaces the `RNF` phase).
+//! Link names, shared by `CGH`, `CGC` and `CGRS` (replaces the `RNF` phase).
 //!
 //! C has no overloading, so a UDF's name gets its mangled parameter types appended, as `RNF`
 //! did: `foo(u32[n] x)` is `IMP_foo__u32_n`, `foo(u32 x, u32[5] y)` is `IMP_foo__u32_0__u32_5`,
@@ -29,7 +29,7 @@ use crate::{
 };
 
 #[derive(Clone, Debug)]
-pub struct CNames {
+pub struct LinkNames {
     pub udfs: IndexVec<FundefId, String>,
     pub wrappers: IndexVec<FamilyId, String>,
     /// The struct a family's tuple result is returned in; `None` for an array result.
@@ -49,7 +49,7 @@ pub struct TupleField {
     pub array: bool,
 }
 
-pub fn c_names(p: &Program<Typed>) -> CNames {
+pub fn link_names(p: &Program<Typed>) -> LinkNames {
     let mut used = HashSet::new();
     let mut udfs = IndexVec::new();
     for f in p.fundefs.iter() {
@@ -83,7 +83,7 @@ pub fn c_names(p: &Program<Typed>) -> CNames {
             t
         }));
     }
-    CNames {
+    LinkNames {
         udfs,
         wrappers,
         tuples,
@@ -197,7 +197,7 @@ fn baz() -> usize { 6 }
 ";
 
     fn udf_names(p: &Program<Typed>) -> Vec<String> {
-        let n = c_names(p);
+        let n = link_names(p);
         (p.fundefs.iter_enumerated())
             .map(|(id, f)| format!("{}: {}", f.name, n.udfs[id]))
             .collect()
@@ -228,7 +228,7 @@ fn baz() -> usize { 6 }
     fn names_are_deterministic() {
         let (a, b) = (typed(FOO), typed(FOO));
         assert_eq!(udf_names(&a), udf_names(&b));
-        let (na, nb) = (c_names(&a), c_names(&b));
+        let (na, nb) = (link_names(&a), link_names(&b));
         assert_eq!(
             na.wrappers.iter().collect::<Vec<_>>(),
             nb.wrappers.iter().collect::<Vec<_>>()
@@ -238,7 +238,7 @@ fn baz() -> usize { 6 }
     #[test]
     fn wrappers_are_named_by_name_and_base_signature() {
         let p = typed(FOO);
-        let n = c_names(&p);
+        let n = link_names(&p);
         let mut names: Vec<&String> = n.wrappers.iter().collect();
         names.sort();
         assert_eq!(
@@ -263,7 +263,7 @@ fn g(i32 x, i32[2] y) -> (i32, i32[2]) { (x, y) }
 fn h(i32 x) -> i32 { x }
 ",
         );
-        let n = c_names(&p);
+        let n = link_names(&p);
         let field = |base, array| TupleField { base, array };
         let f = n.tuples[family(&p, "f")]
             .clone()
@@ -294,7 +294,7 @@ fn h(i32[n] x, i32[n] y) -> (i32[n], i32[n]) { (x, y) }
 fn z() -> usize { 6 }
 ",
         );
-        let n = c_names(&p);
+        let n = link_names(&p);
         assert_eq!(
             n.udfs.iter().collect::<Vec<_>>(),
             [

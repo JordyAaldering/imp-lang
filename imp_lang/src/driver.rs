@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-use crate::{Phase, diag::Diagnostic, phase::set_current_phase};
+use crate::{Phase, common::span::Span, diag::Diagnostic, phase::set_current_phase};
 
 /// A program representation that phases pass along: the source text, the parse form, or the flat
 /// form.
@@ -34,14 +34,34 @@ impl Repr for String {
     }
 }
 
-/// Read-only context for phases: CLI options, the module name, and the phase that runs.
+/// The code generator at the end of the pipeline, until the C backend is removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Backend {
+    #[default]
+    C,
+    Llvm,
+}
+
+/// Read-only context for phases: CLI options, the module name, the target, the source data
+/// (`file`, `line_starts`), and the phase that runs. Phases only read it; `compile` fills
+/// `line_starts` after `RD`, and the driver sets `phase`.
 #[derive(Clone, Debug)]
 pub struct Ctx {
     /// Keep `debug_print` statements in the generated code.
     pub debug_print: bool,
+    /// Turn on the debug checks in the generated code: out-of-bounds selection, cell shape
+    /// disagreement, and the `@reshapeVxA` element count.
+    pub checks: bool,
     /// Run the validators even in a release build of the compiler.
     pub validate: bool,
     pub module_name: String,
+    /// The source path as given, for source locations in the generated code.
+    pub file: String,
+    /// The target triple; `None` is the host.
+    pub target: Option<String>,
+    pub backend: Backend,
+    /// The byte offset of every line start in the source, filled by `compile` after `RD`.
+    pub line_starts: Vec<u32>,
     /// Set by the driver before each phase.
     pub phase: Phase,
 }
@@ -50,11 +70,27 @@ impl Ctx {
     pub fn new(module_name: impl Into<String>) -> Self {
         Ctx {
             debug_print: false,
+            checks: false,
             validate: false,
             module_name: module_name.into(),
+            file: "<input>".to_owned(),
+            target: None,
+            backend: Backend::C,
+            line_starts: Vec::new(),
             phase: Phase::RD,
         }
     }
+
+    /// The 1-based source line on which `span` starts.
+    pub fn line_of(&self, span: Span) -> usize {
+        self.line_starts.partition_point(|&start| start <= span.lo)
+    }
+}
+
+/// The byte offset of every line start in `src`: 0, and one past each `\n`.
+pub fn line_starts(src: &str) -> Vec<u32> {
+    let after_newlines = src.match_indices('\n').map(|(i, _)| i as u32 + 1);
+    std::iter::once(0).chain(after_newlines).collect()
 }
 
 /// Why the pipeline stopped before producing output.
@@ -72,18 +108,34 @@ pub enum Stop {
 }
 
 /// The generated code.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Output {
-    pub h: String,
-    pub c: String,
+    pub native: Native,
     pub rs: String,
 }
 
-/// Writes `out` to `dir` as `<module_name>.h`, `.c` and `.rs`.
+/// The generated native code, per backend.
+#[derive(Clone, Debug)]
+pub enum Native {
+    /// The C header and implementation.
+    C { h: String, c: String },
+    /// The LLVM IR text and the native object.
+    Llvm { ir: String, obj: Vec<u8> },
+}
+
+/// Writes `out` to `dir` as `<module_name>.h` and `.c`, or `.ll` and `.o`, and `.rs`.
 pub fn write_output(out: &Output, dir: &Path, module_name: &str) -> io::Result<()> {
     let path = dir.join(module_name);
-    fs::write(path.with_extension("h"), &out.h)?;
-    fs::write(path.with_extension("c"), &out.c)?;
+    match &out.native {
+        Native::C { h, c } => {
+            fs::write(path.with_extension("h"), h)?;
+            fs::write(path.with_extension("c"), c)?;
+        }
+        Native::Llvm { ir, obj } => {
+            fs::write(path.with_extension("ll"), ir)?;
+            fs::write(path.with_extension("o"), obj)?;
+        }
+    }
     fs::write(path.with_extension("rs"), &out.rs)
 }
 
@@ -271,6 +323,23 @@ mod tests {
         let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CF));
         d.ctx.validate = true;
         let _ = d.run_into(Phase::LOWER, (), |(), _| Ok(Dummy(-1)));
+    }
+
+    #[test]
+    fn line_of_counts_from_one() {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.line_starts = line_starts("ab\n\ncd\n");
+        assert_eq!(ctx.line_starts, vec![0, 3, 4, 7]);
+        assert_eq!(ctx.line_of(Span::new(0, 1)), 1);
+        assert_eq!(ctx.line_of(Span::new(2, 2)), 1); // the newline itself
+        assert_eq!(ctx.line_of(Span::new(3, 3)), 2); // an empty line
+        assert_eq!(ctx.line_of(Span::new(5, 6)), 3);
+        assert_eq!(ctx.line_of(Span::new(7, 7)), 4); // end of input after a final newline
+    }
+
+    #[test]
+    fn line_starts_of_empty_source() {
+        assert_eq!(line_starts(""), vec![0]);
     }
 
     #[test]
