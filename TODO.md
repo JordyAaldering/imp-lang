@@ -4,6 +4,10 @@ Known problems and work to look at later. The project is not stable, and this li
 place for things we noticed but chose not to fix yet. Small items can go through `/quick`, and
 larger ones get a design doc. Each phase's `//!` header also lists its limitations.
 
+## Use crates
+
+Use `internment` instead of implementing interning manually?
+
 ## Type patterns
 
 - [ ] `ATP` defines pattern variables at their first occurrence, not at their defining
