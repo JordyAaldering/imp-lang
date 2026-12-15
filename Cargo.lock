@@ -264,6 +264,7 @@ dependencies = [
  "clap",
  "codespan-reporting",
  "env_logger",
+ "imp_core",
  "indexmap",
  "inkwell",
  "log",
@@ -439,6 +440,10 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "pipeline"
+version = "0.1.0"
 
 [[package]]
 name = "png"
