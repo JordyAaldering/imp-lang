@@ -81,24 +81,18 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 // Math
 //
 
-fn sqrt(f64 x) -> f64 {
-    // TODO: @sqrt, or external functions
-    x
+/// TODO: not sure if the llvm string is correct
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+
+fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
+    { sqrt(arr[iv]) | iv < shp }
 }
 
-fn sqrt(f64[d>0:shp] x) -> f64[d>0:shp] {
-    // TODO: @sqrt, or external functions
-    { x[iv] | iv < shp }
-}
+/// TODO: not sure if the llvm string is correct
+intrinsic fn sqrt(f64) -> f64 = "llvm.log2.f64";
 
-fn log2(f64 x) -> f64 {
-    // TODO: @log2, or external functions
-    x
-}
-
-fn log2(f64[d>0:shp] x) -> f64[d>0:shp] {
-    // TODO: @log2, or external functions
-    { x[iv] | iv < shp }
+fn log2(f64[d>0:shp] arr) -> f64[d>0:shp] {
+    { log2(arr[iv]) | iv < shp }
 }
 
 //

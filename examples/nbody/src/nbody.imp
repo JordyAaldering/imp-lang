@@ -1,0 +1,119 @@
+//
+// Mini-stdlib
+//
+
+fn add(f64 a, f64 b) -> f64 {
+    @addSxS(a, b)
+}
+
+fn add(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+}
+
+fn sub(f64 a, f64 b) -> f64 {
+    @subSxS(a, b)
+}
+
+fn mul(f64 a, f64 b) -> f64 {
+    @mulSxS(a, b)
+}
+
+/// Concatenate two vectors
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
+    { @selVxA([i], a)   | [0] <= [i] < [n];
+      @selVxA([i-n], b) | [n] <= [i] < [o] }
+}
+
+fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
+    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+}
+
+fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
+    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+}
+
+//
+// Math
+//
+
+
+/// TODO: not sure if the llvm string is correct
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+
+fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
+    { sqrt(@selVxA(iv, arr)) | iv < shp }
+}
+
+//
+// Vector3
+//
+
+fn +(f64 a, f64[3] b) -> f64[3] {
+    [
+        a, @selVxA([0], b),
+        a, @selVxA([1], b),
+        a, @selVxA([2], b)
+    ]
+}
+
+fn +(f64[3] a, f64[3] b) -> f64[3] {
+    [
+        @addSxS(@selVxA([0], a), @selVxA([0], b)),
+        @addSxS(@selVxA([1], a), @selVxA([1], b)),
+        @addSxS(@selVxA([2], a), @selVxA([2], b))
+    ]
+}
+
+fn -(f64[3] a, f64[3] b) -> f64[3] {
+    [
+        @subSxS(@selVxA([0], a), @selVxA([0], b)),
+        @subSxS(@selVxA([1], a), @selVxA([1], b)),
+        @subSxS(@selVxA([2], a), @selVxA([2], b))
+    ]
+}
+
+fn *(f64[n,3] a, f64 b) -> f64[n,3] {
+    { a[iv] * b | iv < [n] }
+}
+
+fn l2norm(f64[3] a) -> f64 {
+    let x = @selVxA([0], a);
+    let y = @selVxA([1], a);
+    let z = @selVxA([2], a);
+    sqrt(x * x + y * y + z * z)
+}
+
+//
+// Implementation 1: one argument for positions, velocities, and masses.
+//
+// > Quick draft, likely incorrect
+//
+
+fn acc(
+    f64[3] pos_a,
+    f64[3] pos_b,
+    f64 mass_b,
+) -> f64[3] {
+    let dir = pos_b - pos_a;
+    let eps = 0x1p-53;
+    dir * (mass_b / pow3(eps + l2norm(dir)))
+}
+
+fn timestep(
+    f64[n,3] pos,
+    f64[n,3] vel,
+    f64[n] mass,
+    f64 dt
+) -> (f64[n,3], f64[n,3]) {
+    // Accelerations: f64[n,3]
+    let acc = {
+        fold([0f64, 0f64, 0f64], +, {
+            acc(pos[i], pos[j], mass[j])
+        | jv < [n] })
+    | iv < [n] };
+
+    let vel = vel + acc * dt;
+    let pos = pos + vel * dt;
+    (pos, vel)
+}
