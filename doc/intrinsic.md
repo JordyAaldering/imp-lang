@@ -42,6 +42,20 @@ The distinction is therefore:
 
 The built-in primitive set should remain deliberately small. It contains operations that are fundamental to the language or particularly important for compiler optimisations, rather than every operation that happens to have a corresponding LLVM instruction.
 
+The primitives currently also contain type conversions.
+These can probably be replaced by intrinsics.
+This is not a problem for the type checker, because the intrinsic would be defined as:
+
+```rust
+intrinsic fn tobool(i32 x) -> bool = "...";
+
+intrinsic fn tobool(f64 x) -> bool = "...";
+```
+
+So the type checker still knows the resulting type.
+This does assume that the user did not make a mistake in the llvm identifier.
+This will most likely only exist in the standard library anyway, or for advanced users, so I don't consider it an issue yet.
+
 ## Syntax
 
 An intrinsic is declared similarly to an ordinary function, but its implementation is identified by a string:
