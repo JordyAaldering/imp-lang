@@ -7,9 +7,10 @@
 //!   result. `resolve` picks a `Callee` from a family with them, and `type_of_call` types the
 //!   call by substituting the bindings into the UDF's return type (Q25).
 //! - `join` is the least precise common type, used for conditionals, dispatch wrappers and a
-//!   fold's accumulator; `provably_differs` tells when two types cannot be one (Q91).
+//!   fold's accumulator; `meet_type` is the most precise one, used for comprehension cells
+//!   and literal elements (D10); `provably_differs` tells when two types cannot be one (Q91).
 //! - `fold_cells` splits a folded array into cells of the neutral element's rank, typing a cell
-//!   and telling whether the split is proven, for `TI` and again for `CGC`'s run-time check.
+//!   and telling whether the split is proven, for `TI` and again for `CGL`'s cells.
 //! - `satisfies` proves a body annotation (Q32), and a declared return type after
 //!   `erase_pattern_vars` (Q92).
 //!
@@ -37,7 +38,10 @@
 //! element when some bound's type has a constant length. Given `Defs` (Q90), when every upper
 //! bound is defined by an `Array`, axis `d` is the max of the `ub`s' elements `d` when all are
 //! `usize` constants, that variable when all are the same pattern variable, else `_`. So
-//! `{ .. | iv < [n] }` is `[n]`. The cell is the join of the partitions' bodies.
+//! `{ .. | iv < [n] }` is `[n]`. The cell is the meet of the partitions' bodies (D10):
+//! all cells have one shape, so each axis takes the most precise extent any body shows. The
+//! elements of an array literal `[a, b]` meet the same way. Where the meet picked one extent
+//! over another that is not proven equal, `CGL` checks the cells at run time.
 //!
 //! ## Limitations
 //!
@@ -89,11 +93,19 @@ pub enum TypeError {
         first: Type<VarId>,
         other: Type<VarId>,
     },
+    /// Element `index` of an array literal provably differs from the `meet_type` of the
+    /// elements before it (`array_type`). Formatted by `TI`, as `BodiesDiffer`.
+    ElementsDiffer {
+        index: usize,
+        earlier: Type<VarId>,
+        other: Type<VarId>,
+    },
 }
 
 impl TypeError {
     /// The diagnostic for this error at `span`. Panics on `FromErrorOperand`, which was
-    /// already reported, and on `CellsDiffer` and `BodiesDiffer`, which `TI` formats first.
+    /// already reported, and on `CellsDiffer`, `BodiesDiffer` and `ElementsDiffer`, which `TI`
+    /// formats first.
     pub fn at(self, span: Span) -> Diagnostic {
         match self {
             TypeError::FromErrorOperand => {
@@ -102,6 +114,9 @@ impl TypeError {
             TypeError::CellsDiffer { .. } => panic!("TypeError::CellsDiffer is formatted by TI"),
             TypeError::BodiesDiffer { .. } => {
                 panic!("TypeError::BodiesDiffer is formatted by TI")
+            }
+            TypeError::ElementsDiffer { .. } => {
+                panic!("TypeError::ElementsDiffer is formatted by TI")
             }
             TypeError::Invalid(message) => Diagnostic::error(span, message),
         }
@@ -303,8 +318,8 @@ fn prf_type<'a>(
     })
 }
 
-/// `[x, y, ..]`: one more leading axis on the join of the elements, which must have the same
-/// base type and (where known) rank. `[]` is `usize[0]` (Q54).
+/// `[x, y, ..]`: one more leading axis on the `meet_type` of the elements (D10), which must not
+/// provably differ (`ElementsDiffer`). `[]` is `usize[0]` (Q54).
 fn array_type<'a>(
     elems: &[VarId],
     arr: impl Fn(VarId) -> Result<&'a Type<VarId>, TypeError>,
@@ -315,21 +330,17 @@ fn array_type<'a>(
             vec![AxisPattern::Extent(Extent::Const(0))],
         ));
     };
-    let first = arr(*first)?;
-    let mut elem = first.clone();
+    let mut elem = arr(*first)?.clone();
     for (i, v) in rest.iter().enumerate() {
         let t = arr(*v)?;
-        let same_rank = match (first.rank(), t.rank()) {
-            (Some(a), Some(b)) => a == b,
-            _ => true,
-        };
-        match join_type(&elem, t) {
-            Some(joined) if same_rank => elem = joined,
-            _ => {
-                return Err(invalid(format!(
-                    "array element {} differs from element 0 in base type or rank",
-                    i + 1
-                )));
+        match meet_type(&elem, t) {
+            Some(met) => elem = met,
+            None => {
+                return Err(TypeError::ElementsDiffer {
+                    index: i + 1,
+                    earlier: elem,
+                    other: t.clone(),
+                });
             }
         }
     }
@@ -386,7 +397,7 @@ pub fn bounds<'a, I: Inv>(
 /// length is a constant `k`), followed by the cell's axes; otherwise `_:_`. Each partition's
 /// bounds are checked by `bounds`, and all bounds of all partitions must not have two
 /// different constant lengths (Q8). The bodies must not provably differ (Q12, `BodiesDiffer`);
-/// the cell is their `join_type`. Leading axis `d` is `_`, unless `defs` shows every `ub` is
+/// the cell is their `meet_type` (D10). Leading axis `d` is `_`, unless `defs` shows every `ub` is
 /// defined by an `Array`: then it is the max of their elements `d` when all are constants, the
 /// pattern variable when all are the same one (Q90), else `_`. A tuple-valued body is not
 /// supported yet (Q75).
@@ -435,7 +446,7 @@ pub fn tensor_type<'a, I: Inv>(
                 other: (*body).clone(),
             });
         }
-        cell = join_type(&cell, body).expect("the base types are equal");
+        cell = meet_type(&cell, body).expect("no two bodies provably differ");
     }
     let Some(k) = ubs.iter().find_map(|ub| match ub.get_vector() {
         Some(AxisPattern::Extent(Extent::Const(k))) => Some(*k),
@@ -485,8 +496,8 @@ fn max_extent(extents: impl Iterator<Item = Extent<VarId>>) -> Extent<VarId> {
 pub struct Cells {
     /// The type of one cell.
     pub ty: Type<VarId>,
-    /// Whether every cell is proven to have the neutral element's shape, so `CGC` emits no
-    /// run-time check.
+    /// Whether every cell is proven to have the neutral element's shape, so the run-time split
+    /// check could be skipped (`CGL` still emits it, TODO.md).
     pub proven: bool,
 }
 
@@ -592,6 +603,39 @@ pub fn join_type(a: &Type<VarId>, b: &Type<VarId>) -> Option<Type<VarId>> {
         _ => TypePattern::aud().0,
     };
     Some(Type::new(a.base.clone(), axes))
+}
+
+/// The most precise type that `a` and `b` may both have, for cells and literal elements, which
+/// must all have one shape (D10); `None` when they provably differ. Identical patterns stay.
+/// When both ranks are known, each axis takes the more precise extent (a constant over a
+/// pattern variable over `_`; two different pattern variables keep `a`'s). Otherwise the one
+/// whose rank is known wins, else `a`.
+pub fn meet_type(a: &Type<VarId>, b: &Type<VarId>) -> Option<Type<VarId>> {
+    if a.base != b.base {
+        return None;
+    }
+    if a == b {
+        return Some(a.clone());
+    }
+    match (axes_of(a), axes_of(b)) {
+        (Some(x), Some(y)) => {
+            if x.len() != y.len() {
+                return None;
+            }
+            let mut axes = Vec::with_capacity(x.len());
+            for (x, y) in x.into_iter().zip(y) {
+                let extent = match (&x, &y) {
+                    (Extent::Const(i), Extent::Const(j)) if i != j => return None,
+                    _ if more_precise(&y, &x) => y,
+                    _ => x,
+                };
+                axes.push(AxisPattern::Extent(extent));
+            }
+            Some(Type::new(a.base.clone(), axes))
+        }
+        (None, Some(_)) => Some(b.clone()),
+        _ => Some(a.clone()),
+    }
 }
 
 /// Whether `a` and `b` provably differ: in base type, in rank where both are known, or in two
@@ -1360,16 +1404,20 @@ mod tests {
                 &env
             )
             .unwrap(),
-            "i32[2,_]"
+            "i32[2,3]"
         );
         assert_eq!(
-            message(type_in(
+            type_in(
                 Expr::Array(Array {
                     elems: vec![var(0), var(4)]
                 }),
                 &env
-            )),
-            "array element 1 differs from element 0 in base type or rank"
+            ),
+            Err(TypeError::ElementsDiffer {
+                index: 1,
+                earlier: ty(I32, &[]),
+                other: ty(F64, &[]),
+            })
         );
         assert!(
             type_in(
@@ -1625,7 +1673,7 @@ mod tests {
             message(typed(&[(2, 6), (0, 6)])),
             "the bounds of a comprehension must have equal lengths, but they have lengths 1 and 2"
         );
-        // Q12: bodies that provably differ; the cell is the join of the bodies.
+        // Q12: bodies that provably differ; the cell is the meet of the bodies.
         assert_eq!(
             typed(&[(2, 6), (2, 7)]),
             Err(TypeError::BodiesDiffer {
@@ -1641,7 +1689,10 @@ mod tests {
                 other: ty(I32, &[Some(6)]),
             })
         );
-        assert_eq!(typed(&[(2, 8), (2, 9)]).unwrap(), "i32[v5,_]");
+        // D10: the cell is the meet of the bodies.
+        assert_eq!(typed(&[(2, 8), (2, 9)]).unwrap(), "i32[v5,v5]");
+        assert_eq!(typed(&[(2, 9), (2, 14)]).unwrap(), "i32[v5,5]");
+        assert_eq!(typed(&[(2, 13), (2, 14)]).unwrap(), "i32[v5,5]");
         assert_eq!(typed(&[(2, 8), (2, 8)]).unwrap(), "i32[v5,v5]");
     }
 
@@ -1764,6 +1815,87 @@ mod tests {
         let triple = ValueType::Tuple(vec![ty(I32, &[]), ty(I32, &[]), ty(I32, &[])]);
         assert_eq!(join(&pair, &triple), None);
         assert_eq!(join(&pair, &ValueType::Array(ty(I32, &[]))), None);
+    }
+
+    #[test]
+    fn meet_types() {
+        let v = |t: Option<Type<VarId>>| {
+            t.map(|t| t.map_vars(|v| format!("v{}", v.index())).to_string())
+        };
+        let n = Type::new(I32, vec![AxisPattern::Extent(Extent::Var(var(7)))]);
+        let m = Type::new(I32, vec![AxisPattern::Extent(Extent::Var(var(6)))]);
+        // A constant over a pattern variable over `_`, per axis and in either order.
+        assert_eq!(v(meet_type(&ty(I32, &[Some(5)]), &n)).unwrap(), "i32[5]");
+        assert_eq!(v(meet_type(&n, &ty(I32, &[Some(5)]))).unwrap(), "i32[5]");
+        assert_eq!(v(meet_type(&ty(I32, &[None]), &n)).unwrap(), "i32[v7]");
+        assert_eq!(
+            v(meet_type(&ty(I32, &[Some(2), None]), &ty(I32, &[None, Some(3)]))).unwrap(),
+            "i32[2,3]"
+        );
+        // Two different pattern variables keep the first.
+        assert_eq!(v(meet_type(&m, &n)).unwrap(), "i32[v6]");
+        // Identical patterns stay, segments included.
+        assert_eq!(v(meet_type(&segment(), &segment())).unwrap(), "i32[v8:v9]");
+        // Only one rank known: that one wins; neither: the first.
+        assert_eq!(
+            v(meet_type(&segment(), &ty(I32, &[Some(3)]))).unwrap(),
+            "i32[3]"
+        );
+        assert_eq!(
+            v(meet_type(&ty(I32, &[Some(3)]), &segment())).unwrap(),
+            "i32[3]"
+        );
+        assert_eq!(
+            v(meet_type(&Type::new_aud(I32), &segment())).unwrap(),
+            "i32[_:_]"
+        );
+        // Provably different: base type, rank, two constants.
+        assert_eq!(meet_type(&ty(I32, &[]), &ty(F64, &[])), None);
+        assert_eq!(meet_type(&ty(I32, &[None]), &ty(I32, &[None, None])), None);
+        assert_eq!(meet_type(&ty(I32, &[Some(2)]), &ty(I32, &[Some(3)])), None);
+    }
+
+    #[test]
+    fn type_of_array_meets_its_elements() {
+        let n = Type::new(I32, vec![AxisPattern::Extent(Extent::Var(var(4)))]);
+        let env = [
+            arr(I32, &[Some(2)]),
+            Some(ValueType::Array(n)),
+            arr(I32, &[Some(2), None]),
+            arr(I32, &[None, Some(3)]),
+            None,
+            arr(I32, &[Some(3)]),
+            arr(I32, &[None]),
+        ];
+        let lit = |elems: &[usize]| {
+            type_in(
+                Expr::Array(Array {
+                    elems: elems.iter().map(|&i| var(i)).collect(),
+                }),
+                &env,
+            )
+        };
+        assert_eq!(lit(&[0, 1]).unwrap(), "i32[2,2]");
+        assert_eq!(lit(&[1, 0]).unwrap(), "i32[2,2]");
+        assert_eq!(lit(&[6, 1]).unwrap(), "i32[2,v4]");
+        assert_eq!(lit(&[2, 3]).unwrap(), "i32[2,2,3]");
+        assert_eq!(
+            lit(&[0, 5]),
+            Err(TypeError::ElementsDiffer {
+                index: 1,
+                earlier: ty(I32, &[Some(2)]),
+                other: ty(I32, &[Some(3)]),
+            })
+        );
+        // Element 2 differs from the meet of elements 0 and 1 (`i32[2]`), not from element 0.
+        assert_eq!(
+            lit(&[6, 0, 5]),
+            Err(TypeError::ElementsDiffer {
+                index: 2,
+                earlier: ty(I32, &[Some(2)]),
+                other: ty(I32, &[Some(3)]),
+            })
+        );
     }
 
     #[test]

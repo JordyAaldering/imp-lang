@@ -197,16 +197,4 @@ mod tests {
         let text = run_to("fn f(i32[5] v, i32[_:_] w) -> i32 { 1i32 }", Phase::ATP).unwrap();
         assert!(!text.contains("// prelude"), "{text}");
     }
-
-    #[test]
-    fn imp_files_pass_atp() {
-        for src in [
-            include_str!("../../examples/basics/src/basics.imp"),
-            include_str!("../../stdlib/src/stdlib.imp"),
-        ] {
-            if let Err(diags) = run_to(src, Phase::ATP) {
-                panic!("{diags:?}");
-            }
-        }
-    }
 }

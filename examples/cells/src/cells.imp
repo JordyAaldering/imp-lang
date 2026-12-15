@@ -6,3 +6,20 @@ fn wrap(u32 a) -> u32 { @subSxS(a, 1u32) }
 
 fn swap(i32[2] a) -> i32[2] { [@selVxA([1usize], a), @selVxA([0usize], a)] }
 // swap([1, 2]) = [2, 1]
+
+// The stdlib's `cat` and partial `sel` instances for `i32`, which the cell examples use.
+// This module has no stdlib, so `cat` calls the primitives instead of `-` and `+`.
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    { @selVxA([i], a)             | [0] <= [i] < [n];
+      @selVxA([@subSxS(i, n)], b) | [n] <= [i] < [@addSxS(n, m)] }
+}
+
+fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
+    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+}
+
+fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
+    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+}
+// sel([1], [[1, 2], [3, 4]]) = [3, 4]
+// sel(0, [[1, 2], [3, 4]]) = [1, 2]

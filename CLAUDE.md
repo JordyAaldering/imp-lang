@@ -2,7 +2,8 @@
 
 IMP is a functional array language inspired by SaC. It deliberately cannot exist on its own:
 an IMP module has no IO and no state. All effects live in the **host language**, currently Rust.
-The compiler (`imp_lang`) emits C plus a Rust FFI wrapper. LLVM IR may replace C later.
+The compiler (`imp_lang`) emits LLVM IR, compiled in process to a native object, plus a Rust
+FFI wrapper.
 Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 
 ## Rules
@@ -34,8 +35,9 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 - `imp_lang/src/common/`: leaves shared by both forms (symbols, spans, types, `IndexVec`).
 - Phases: `scp/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
   overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
-- `imp_core/`: Rust runtime (`ImpArray`) used by generated FFI. `stdlib/`, `examples/`: IMP
-  sources compiled by `build.rs`. `scripts/test.sh` runs `examples/basics`.
+- `imp_core/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
+  `stdlib/`, `examples/`: IMP sources compiled by `build.rs`. `scripts/test.sh` runs
+  `examples/basics` and `examples/cells`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.
 - `tutorial/`: human-readable explanations, less detailed than `doc/`.

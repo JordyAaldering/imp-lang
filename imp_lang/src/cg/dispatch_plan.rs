@@ -1,5 +1,5 @@
-//! The runtime selection of a UDF in a family, shared by the C dispatch wrappers (`CGC`) and
-//! the Rust wrappers (`CGRS`), so the two cannot select differently (Q38).
+//! The runtime selection of a UDF in a family, shared by the LLVM dispatch wrappers (`CGL`)
+//! and the Rust wrappers (`CGRS`), so the two cannot select differently (Q38).
 //!
 //! `dispatch_plan` lists a family's UDFs in `SO` order, each with the tests its arguments must
 //! pass; the first UDF whose tests all pass is called. It reads only the declared parameter

@@ -691,6 +691,24 @@ fn g(i32 a) -> i32 { a }
         let out = llvm_rs("fn f(i32[n] x, i32 y) -> (i32[n], i32) { (x, y) }");
         assert!(
             out.contains(
+                "#[repr(C)]
+#[allow(non_camel_case_types)]
+struct IMP_tuple__i32_arr__i32 {
+    f0: ImpArrayRaw,
+    f1: i32,
+}
+"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "pub fn f(arg0: ImpArray<i32>, arg1: i32) -> Result<(ImpArray<i32>, i32), ImpError> {"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains(
                 "    fn IMP_f__i32_n__i32_0(out: *mut IMP_tuple__i32_arr__i32, arg0: *const ImpArrayRaw, arg1: i32);\n"
             ),
             "{out}"

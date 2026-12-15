@@ -51,17 +51,19 @@
 //! - A module that fails `Module::verify` is a compiler bug: it panics with the verifier's
 //!   message and the IR.
 //! - `debug_print` emits nothing yet, even with `ctx.debug_print`; S20 adds codegen (D13).
-//! - Comprehensions follow CGC's Edge cases: partitions in reverse source order, zero-fill
-//!   unless one partition without `lb`, extents clamped to 0, `iv < []` running once. The
-//!   bound checks (`BoundRank`, `BoundLength`, `PartitionLength`) are always on, unless the
-//!   types show them; a result whose element count overflows fails with `ShapeOverflow`.
+//! - Comprehensions (`tensor.rs`): partitions in reverse source order, zero-fill unless one
+//!   partition without `lb`, extents clamped to 0, `iv < []` running once. The bound checks
+//!   (`BoundRank`, `BoundLength`, `PartitionLength`) are always on, unless the types show
+//!   them; a result whose element count overflows fails with `ShapeOverflow`.
 //! - A dispatch wrapper calls the first UDF of its `dispatch_plan` whose tests pass, else fails
-//!   with `NoMatchingUdf` at the call site. Its parameters and result are scalars where every
-//!   UDF of the family has a scalar (`scalar_positions`), so only mixed positions are boxed.
-//! - Folds follow CGC's Edge cases: one flat loop over the frame, but a non-scalar cell is a
-//!   copy of its part of the array, not a view, so it may escape. Unless the neutral is surely
-//!   a scalar, the split is checked before the loop, also for an empty frame, and fails with
-//!   `FoldSplit`. A frame or cell length that overflows fails with `ShapeOverflow`.
+//!   with `NoMatchingUdf` at the call site. A family reached only through `Callee::Udf` gets
+//!   no wrapper; a fold whose function is called through `Callee::Wrapper` reaches that
+//!   family too. A wrapper's parameters and result are scalars where every UDF of the family
+//!   has a scalar (`scalar_positions`), so only mixed positions are boxed.
+//! - Folds (`fold.rs`): one flat loop over the frame; a non-scalar cell is a copy of its part
+//!   of the array, not a view, so it may escape. Unless the neutral is surely a scalar, the
+//!   split is checked before the loop, also for an empty frame, and fails with `FoldSplit`. A
+//!   frame or cell length that overflows fails with `ShapeOverflow`.
 //!
 //! ## Implementation
 //!

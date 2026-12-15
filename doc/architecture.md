@@ -10,11 +10,10 @@ The decisions behind it, and the alternatives that were rejected, are in
 
 ```
 source ─RD→ String ─SCP→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VO, SO, TI→
-       ─DR→ Program<Typed> ─CF, DCR→ ─CGH, CGC, CGRS→ .h, .c, .rs          (--backend c)
-                                     ─CGL→ IR text ─OBJ→ .ll, .o; ─CGRS→ .rs  (--backend llvm)
+       ─DR→ Program<Typed> ─CF, DCR→ ─CGL→ IR text ─OBJ→ object; ─CGRS→ .rs
 ```
 
-A `-b` on `CGH`/`CGC` or `CGL`/`OBJ` selects that backend when `--backend` is not given.
+The output files are the IR (`.ll`), the object (`.o`) and the Rust wrapper (`.rs`).
 
 The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rules:
 
@@ -56,7 +55,7 @@ Around each call the driver:
    before validating, so a malformed result can still be inspected next to the validator's
    message.
 
-`Ctx` holds the CLI options (`--debug-print`, `--checks`, `validate`, `--backend`), the module
+`Ctx` holds the CLI options (`--debug-print`, `--checks`, `validate`), the module
 name, the target triple, the source data (`file`, `line_starts`), and the current phase. Phases
 only read it. Apart from the driver setting the current phase, `compile` is the only writer: it
 fills `line_starts` right after `RD`.
@@ -174,7 +173,10 @@ depend on the invariant, so a later phase can apply them again on `Program<Typed
 
 The generators share what they must agree on: `cg::link_names` names every UDF, dispatch wrapper
 and tuple struct, and `cg::dispatch_plan` lists the runtime tests that select a UDF of a
-family, used by both the C dispatch wrappers and the Rust host interface.
+family, used by both the LLVM dispatch wrappers (`CGL`) and the Rust host interface (`CGRS`).
+`CGL` builds an LLVM module with inkwell and returns it as IR text, which keeps inkwell's
+lifetimes out of the driver; `OBJ` parses that text, runs LLVM's O2 pipeline and writes the
+object. Runtime support (failure messages, `debug_print`) lives in `imp_core::rt`.
 
 ## Checklists
 
@@ -198,8 +200,8 @@ family, used by both the C dispatch wrappers and the Rust host interface.
 5. A `mod` line and re-export in `node.rs`.
 
 After that, only the phases that treat it specially, and those with an exhaustive `match`:
-`LOWER`, the typing rules, and the code generators (`CGC` and `CGL`, and `CGH`/`CGRS` if the node
-affects signatures).
+`LOWER`, the typing rules, and the code generator `CGL`, and `CGRS` if the node affects
+signatures.
 
 **Adding a form** (for example a codegen form, Q12/Q19 of ast-per-node): a new form goes into
 the existing node files (the placement rule), next to the parse and flat forms, with a node

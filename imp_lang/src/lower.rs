@@ -701,14 +701,4 @@ fn f(usize x) -> usize { x }";
         ];
         assert_eq!(families, expected);
     }
-
-    #[test]
-    fn imp_files_lower_and_validate() {
-        for src in [
-            include_str!("../../examples/basics/src/basics.imp"),
-            include_str!("../../stdlib/src/stdlib.imp"),
-        ] {
-            lowered(src);
-        }
-    }
 }

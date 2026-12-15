@@ -1,14 +1,14 @@
-//! Link names, shared by `CGH`, `CGC` and `CGRS` (replaces the `RNF` phase).
+//! Link names, shared by `CGL` and `CGRS` (replaces the `RNF` phase).
 //!
-//! C has no overloading, so a UDF's name gets its mangled parameter types appended, as `RNF`
-//! did: `foo(u32[n] x)` is `IMP_foo__u32_n`, `foo(u32 x, u32[5] y)` is `IMP_foo__u32_0__u32_5`,
-//! `foo()` is `IMP_foo__void`. An axis mangles as its constant or variable name, `X` for a
-//! wildcard; a segment as `<rank><min>_<shape>` (`d>0:shp` is `d1_shp`, `_:_` is `X0_X`) or
-//! `<k>_<shape>` for a constant rank. A family's dispatch wrapper is `IMP_<name>__<base sig>`
-//! (`IMP_add__i32_i32`).
+//! Linker symbols cannot be overloaded, so a UDF's name gets its mangled parameter types
+//! appended, as `RNF` did: `foo(u32[n] x)` is `IMP_foo__u32_n`, `foo(u32 x, u32[5] y)` is
+//! `IMP_foo__u32_0__u32_5`, `foo()` is `IMP_foo__void`. An axis mangles as its constant or
+//! variable name, `X` for a wildcard; a segment as `<rank><min>_<shape>` (`d>0:shp` is
+//! `d1_shp`, `_:_` is `X0_X`) or `<k>_<shape>` for a constant rank. A family's dispatch
+//! wrapper is `IMP_<name>__<base sig>` (`IMP_add__i32_i32`).
 //!
-//! A family returning a tuple returns a C struct named after its layout: one field per
-//! element, a scalar where every UDF returns a scalar there, otherwise an `ImpArrayRaw`
+//! A family returning a tuple returns a `#[repr(C)]` struct named after its layout: one field
+//! per element, a scalar where every UDF returns a scalar there, otherwise an `ImpArrayRaw`
 //! (`IMP_tuple__i32_arr__i32`, Q95). Families with the same layout share the struct.
 //!
 //! Every name is unique across UDFs, wrappers and tuple structs (Q98). The mangling alone can

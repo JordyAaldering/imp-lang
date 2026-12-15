@@ -556,15 +556,4 @@ fn f(i32 x) -> i32 {
         );
         assert!(out.contains("t.imp:2:13"), "{out}");
     }
-
-    /// The basics example and the stdlib parse, and printing is a fixpoint: printing the parse
-    /// of the printed program gives the same text.
-    #[parameterized(src = {
-        include_str!("../../examples/basics/src/basics.imp"),
-        include_str!("../../stdlib/src/stdlib.imp"),
-    })]
-    fn imp_files_parse(src: &str) {
-        let text = run_to(src, Phase::SCP).unwrap();
-        assert_eq!(run_to(&text, Phase::SCP).unwrap(), text);
-    }
 }

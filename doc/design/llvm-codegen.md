@@ -52,6 +52,7 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q34 [answered] (S14, implementer) Confirm the S14 triage: (1) `basics` does not build with `IMP_BACKEND=llvm` in the debug profile, because it uses `debug_print` (a `todo!` until S20); in release it matches C. Accept "every example builds with LLVM" in release only until S20? (2) `matmul` (debug) is C exit 139 (segfault) vs LLVM exit 134 (out-of-bounds abort at `matmul.imp:41`); in release both segfault. Cause: the known `ATP` segment-binding bug (TODO.md), not a backend bug; CGL's abort is the Q11 check. No CGL fix? (asked in: implement) → (1) Yes: basics is compared in release only until S20, then fully in debug. (2) Agreed: ATP bug, not a backend difference; no CGL fix.
 - Q35 [answered] (F15 check, finding 1) The basics debug reference holds C's placeholder `debug_print` lines on stdout, which LLVM sends to stderr (Q5). Keep them and compare with an exception in S20, or drop them? (asked in: implement) → Drop them: the file holds only the expected LLVM stdout, and S20 is an exact match (F16).
 - Q36 [answered] (S15, implementer) After S15, `basics` always builds with LLVM, and in the debug profile (which `scripts/test.sh` uses via `cargo run -p basics`) it hits `todo!("debug_print in CGL (S20)")` at `basics.imp:65`, so S15's "Done when" (all examples pass) cannot hold. Options: (a) move S15 after S20; (b) until S20, CGL skips `Stmt::DebugPrint` (as if `--debug-print` were off) instead of `todo!`; (c) until S20, `test.sh` runs `basics` with `--release`; (d) comment out the `debug_print` in `basics.imp` until S20. Implementer's preference: (b), the smallest change, and it keeps `test.sh` and the debug checks of `basics` running. (asked in: implement) → (b), decided by fixer: until S20, CGL treats `Stmt::DebugPrint` as a no-op even with `ctx.debug_print` (replaces both arms in `block`, doc comments reworded). S20 replaces this placeholder; its stderr child test cannot pass while the no-op remains. (c) would drop debug checks on `basics`, (d) hides the gap in a test program, (a) restructures the plan.
+- Q37 [answered] (S18, implementer) The stdlib already holds partial `sel` and `cat` for every base type (user's minijinja commits), and it builds. The same `i32` instances in `examples/cells` also build. But S18's JIT test `sel([1], [[1, 2], [3, 4]]) = [3, 4]` cannot pass: the known `ATP` segment-binding bug (TODO.md, also the cause of the `matmul` abort, Q34) binds `oshp = @shapeA(arr)`, `i = @dimA(arr)` and `ishp = @shapeA(arr)` in `sel(usize[o] idx, i32[o:oshp,i:ishp] arr)` (`-b DCR`). So `cat(idx, iv)` is one index too long, and the cells host run aborts with "src/cells.imp:18: index [1, 0, 0] out of bounds for shape [2, 2]". The `usize idx` instance has the same problem. This is a front-end (`ATP`) bug, not a `CGL` bug, and the fix is outside this feature's files. It also blocks S23 (`rows`, `colsum`) and S24 (rank-polymorphic `sel`). Options: (a) fix the `ATP` segment binding first, as its own feature or `/quick`, then finish S18 unchanged; (b) finish S18 with the build only, add the JIT test as `#[ignore]` (like the old `sumlast_on_2x2x3`) pointing at TODO.md, and keep the cells host asserts out until `ATP` is fixed; (c) for now, give `examples/cells` rank-2 instances without segments (`sel(usize[1] idx, i32[m,n] arr) -> i32[n]`), which are enough for `rows` but not for S24's rank-polymorphic `colsum`. Implementer's preference: (a), since S23 and S24 depend on it too.  → (a): pause llvm-codegen at S18 and fix `ATP` segment binding as a separate full-track feature (design, then refine). The fixer found that a correct fix needs rank arithmetic (`i = dim(arr) - o`), a take/drop of the shape, and the defining-occurrence rule (glossary, *proposed*), with `CTP` rejecting ambiguous patterns, so it is language-level and too big for `/quick`. Then finish S18, S23 and S24 unchanged. The cells `cat`/`sel` instances the implementer added stay. S19–S22 need no segments and may run before S18 if the user agrees to reorder. (decided by user, options from fixer) (asked in: implement)
 
 ## Design
 
@@ -177,7 +178,9 @@ shape is the frame shape followed by the cell shape:
 **Typing.** A comprehension's type is its base type, then one frame axis per entry of `ub`
 (extents as far as `TI` knows the `ub` values), then the **meet** of the partition body types: per axis,
 the most precise extent any of them has (`i32[2,_]` and `i32[_,3]` meet in `i32[2,3]`; two
-different constants are a `TI` error). If the length of `ub` or a body's rank is unknown, the result is `T[_:_]`. A
+different constants are a `TI` error). If the length of `ub` is unknown, the result is `T[_:_]`.
+The cell's rank is known when any body's rank is (the known rank wins, D10); a cell of unknown
+rank stays a segment after the frame axes (`i32[_,d:s]`), not `T[_:_]`. A
 literal's type is `[k]` followed by the meet of its element types: `[a, b]` with `a : i32[2]`
 and `b : i32[n]` is `i32[2,2]`. Every extent the meet takes from one cell and does not prove for
 another is checked as below. The empty literal `[]` is `usize[0]` (ast-refactor Q54).
@@ -830,14 +833,33 @@ the `RD` line in `lib.rs` (records line starts).
   `build_module_llvm`, `cc`, `Native`, the C path in `CGRS`, `diff-backends.sh`, and the C-only
   TODO.md items. `run.sh`'s default phase becomes `CGL`; `tests/cli.rs` and the `scripts/` docs
   are updated. Files: as listed. Done when: tests and all examples pass with LLVM only.
-- [ ] S16: Docs for the switch: `CLAUDE.md`, `doc/architecture.md`, `cg.rs` and the phase
+- [x] F17: S15 check fix. `codegen_ffi.rs` test `llvm_tuple_result`: add the two asserts the
+  deleted C `tuple_result` test had, for the emitted `#[repr(C)] struct IMP_tuple__i32_arr__i32
+  { f0: ImpArrayRaw, f1: i32 }` and the `pub fn f(...) -> Result<(ImpArray<i32>, i32), ImpError>`
+  signature (adjusted to what CGRS emits now). Files: `cg/codegen_ffi.rs`. Done when: the test
+  passes and `scripts/test.sh` passes.
+- [x] S16: Docs for the switch: `CLAUDE.md`, `doc/architecture.md`, `cg.rs` and the phase
   headers, `scripts/README.md`, `tutorial/`, and TODO.md rewritten against `CGL` (zero-fill,
-  repeated bound checks, fold check; new: Rust-to-LLVM triple mapping). Done when:
+  repeated bound checks, fold check; new: Rust-to-LLVM triple mapping). From the S15 check:
+  (1) the headers of `cg/llvm.rs`, `cg/llvm/tensor.rs`, `cg/llvm/fold.rs` (and `tc/type_infer.rs`,
+  `tc/rules.rs`, `cg/names.rs`, `cg/dispatch_plan.rs`) still name CGC's Edge cases as the
+  specification (D15). Copy the parts still needed from `git show HEAD:imp_lang/src/cg/codegen_c.rs`
+  into the `CGL` headers instead of only rewording. (2) TODO.md: the `sumlast_on_2x2x3` item
+  (that test was deleted with `codegen_c.rs`; re-point at `CGL` or drop) and the `lb`/`ub`
+  abort-message item (re-check against `CGL`). Done when:
   `grep -ri '\bC\b\|codegen_c\|CGC'` finds only intended history.
-- [ ] S17: `TI` meet (D10): `rules::meet_type`, used by `array_type` and `tensor_type`; the
+- [x] S17: `TI` meet (D10): `rules::meet_type`, used by `array_type` and `tensor_type`; the
   `TI` and `rules` headers. Files: `tc/rules.rs`, `tc/type_infer.rs`. Done when: the meet tests
   in the test plan pass, every example still builds and passes, and every snapshot change is a
   cell or literal type (listed in the Implementation log; existing examples may change).
+- [x] F18: fixes from the S17 check. (a) The `array_type` literal error names the conflicting
+  types: the meet of the earlier elements and the offending element's type, as `BodiesDiffer`
+  does. (b) The test comment at `tc/rules.rs` (~1660) says "meet", not "join". (c) The Design
+  wording on unknown rank: the result is `T[_:_]` only when the length of `ub` is unknown; a
+  cell of unknown rank stays a segment after the frame axes; the known rank wins (D10).
+  Files: `tc/rules.rs`, `tc/type_infer.rs` (formats the message), this doc. Done when: a unit test checks the
+  new message, and `scripts/test.sh` passes as it did after S17. The stdlib/basics `include_str!`
+  tests were removed by the user on purpose; do not restore them.
 - [ ] S18: Stdlib partial `sel` with `cat` (Q17); the same instances in `examples/cells`.
   Partial `sel` itself has a scalar body, but `rows`/`whole`/`colsum` have array cells and wait
   for S23. Files: `stdlib/src/stdlib.imp`, `examples/cells/*`. Done when: the stdlib and
@@ -1397,6 +1419,70 @@ needed no change: it only breaks at `LOWER`. (3) TODO.md items that S16 rewrites
 `CGL` (zero-fill, repeated bound checks, fold split check, the `lb`/`ub` abort message, the
 `matmul` item) were left for S16.
 
+### F17
+Files: `imp_lang/src/cg/codegen_ffi.rs` (`llvm_tuple_result` also asserts the
+`#[repr(C)] struct IMP_tuple__i32_arr__i32 { f0: ImpArrayRaw, f1: i32 }` and the
+`pub fn f(arg0: ImpArray<i32>, arg1: i32) -> Result<(ImpArray<i32>, i32), ImpError>` signature,
+both unchanged from the C test). Tests: `llvm_tuple_result` passes; basics ok, cells ok;
+459 unit tests passed, 4 failed, all pre-existing: `imp_files_parse`, `imp_files_lower_and_validate`,
+`imp_files_pass_atp` and `stdlib_is_fully_typed_and_resolved` read `stdlib.imp` raw, which is a
+minijinja template since commit 0e60d20 ("expected a function definition, found LBrace").
+Deviations: none.
+
+### S16
+Files: `CLAUDE.md` (the compiler emits LLVM IR and an object; `imp_core::rt`; `test.sh` runs
+`cells`), `doc/architecture.md` (one pipeline tail `CGL, OBJ, CGRS`, no `--backend`; the code
+generation section names `CGL`/`OBJ`/`CGRS` and `imp_core::rt`; the "Adding an `Expr` node"
+checklist), `doc/glossary.md` (dispatch wrapper generated by `CGL`), `imp_lang/src/cg/llvm.rs`,
+`imp_lang/src/cg/llvm/{tensor,fold,dispatch}.rs`, `imp_lang/src/cg/{names,dispatch_plan}.rs`,
+`imp_lang/src/tc/{type_infer,rules}.rs` (docs only: `CGC` becomes `CGL`, and the `CGL` headers
+state CGC's still-relevant Edge cases themselves: row-major cell position, a run-time
+`iv < []` running once, no wrapper for a family reached only through `Callee::Udf`, a fold's
+wrapper reaching its family), `TODO.md` (zero-fill, repeated bound checks, fold split check
+and `fold_cells` items rewritten against `CGL`; `sumlast_on_2x2x3` re-pointed at
+`fold::sum_of_rows`; the `lb`/`ub` abort-message item dropped, because `CGL`'s `BoundLength`
+reports the comprehension's `<file>:<line>`; the `matmul` item without C; new: mapping Rust
+triples to LLVM triples). Tests: 457 unit tests passed, imp_core 7 passed, basics ok, cells
+ok; `tests/cli.rs` `lower_breakpoint_on_stdlib_shows_the_ir` fails, pre-existing (it lowers
+`stdlib.imp` raw, a minijinja template since commit 0e60d20, as in F17).
+Deviations: (1) The old `codegen_c.rs` is not in `HEAD` (S15 is committed), so it was read from
+`278f8b0^`. (2) There is no `tutorial/` directory, so nothing changed there (`CLAUDE.md` still
+names it). (3) `scripts/README.md` needed no change (S15 updated it). (4) Remaining grep hits
+are intended: `extern "C"`/`repr(C)`/"C calling convention" (the ABI), "like C's `uint32_t`"
+in `CF`, "C standard library" in `doc/intrinsic.md`, single-letter `c` variables, and the
+design docs' history. Not changed, outside the step's files: `.claude/agents/critic.md`
+(`codegen_c`), `.claude/agents/reviewer.md` and `.claude/skills/refine/SKILL.md` still speak
+of a C backend and "a later LLVM backend".
+### S17
+Files: `imp_lang/src/tc/rules.rs` (`meet_type`, used by `array_type` and `tensor_type`; header
+and docs; tests `meet_types`, `type_of_array_meets_its_elements`, and updated
+`type_of_array`/`type_of_tensor_with_several_partitions` assertions), `imp_lang/src/tc/type_infer.rs`
+(header only). Tests: 459 unit tests passed, basics ok, cells ok; `conway` and `stencil` run;
+`matmul` aborts as before (Q34); `tests/cli.rs` `lower_breakpoint_on_stdlib_shows_the_ir` fails,
+pre-existing (as in S16). Snapshot: no change other than panic thread ids (270 files), so no
+existing example has a non-scalar cell or literal whose type changes. The stdlib is not covered
+by the snapshot (it is a minijinja template), but it builds for basics and cells.
+Deviations: (1) `array_type` drops its separate `same_rank` check, which `meet_type` subsumes.
+(2) Its error message becomes "array element <i> differs from an earlier element in base type,
+rank or a constant extent": two constants are now an error, and the element is compared with
+the meet of the earlier elements, not with element 0. (3) `meet_type` keeps identical patterns
+as they are (like `join_type`), so `i32[d:s]` with itself stays a segment instead of failing
+the "known axes" rule.
+### F18
+Files: `imp_lang/src/tc/rules.rs` (new `TypeError::ElementsDiffer { index, earlier, other }`
+returned by `array_type`, `earlier` being the meet of the elements before `index`; the
+`type_of_array` and `type_of_array_meets_its_elements` assertions check it; the "join" test
+comment says "meet"), `imp_lang/src/tc/type_infer.rs` (formats it as "array element <i>
+differs from the earlier elements in shape or base type: `<earlier>` and `<other>`", like
+`BodiesDiffer`; header; new test `array_literal_elements_that_differ`), this doc's Typing
+paragraph. Tests: 460 lib unit tests passed, basics ok, cells ok; `tests/cli.rs`
+`lower_breakpoint_on_stdlib_shows_the_ir` fails, pre-existing (as in S17).
+Deviations: (1) `type_infer.rs` was not in the step's files, but only `TI` can name pattern
+variables, so the message is formatted there as for `BodiesDiffer`. (2) (c): the step's wording
+("`T[_:_]` only when the cell's rank is unknown") does not match the code either: the result
+is `T[_:_]` only when the length of `ub` is unknown, and a cell of unknown rank stays a
+segment (`i32[_,d:s]`, check finding 5). The Design now says that, plus the known rank wins.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1952,3 +2038,131 @@ I found nothing wrong in F16. All three "Done when" criteria hold:
 - I ran `scripts/diff-backends.sh --release matmul`. It printed only `matmul: same, both FAILED (exit 139)`. The `{ ...; } 2>"$out.stderr"` group in /home/jordy/Documents/imp-lang/scripts/diff-backends.sh works: bash's "Segmentation fault (core dumped) ..." notice now goes to target/diff-backends/matmul.*.stderr and does not reach the script's stderr. This only works because `cargo run` replaces itself with the program on Unix, so bash itself sees the signal. The script comment states the effect correctly.
 
 As expected before S20: `IMP_BACKEND=llvm cargo run -p basics` in the debug profile prints nothing to stdout, because `debug_print` is still a `todo!`. So the reference file cannot be matched yet. This is not an F16 finding.
+
+### S15 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 473 unit tests passed, 0 failed; basics ok; cells ok. `cargo test --test cli` passes, and `cargo build --workspace` gives no warnings. I also ran `conway` and `stencil`, and both work. `matmul` aborts in debug at `src/matmul.imp:41: index [1, 0] out of bounds for shape [2]`. That failure was already there: it is the `ATP` segment-binding bug in TODO.md, not something S15 caused. The release build warns about an unused `FundefId` in `ast/show.rs:41`, a file S15 did not touch.
+
+I checked that S15 did what the Plan lists:
+- `codegen_{c,h}.rs` and the `CGH`/`CGC` phases are gone, along with `Backend`, `--backend`, `resolve_backend`, `Native`, `IMP_BACKEND`, `build_module_llvm`, the `cc` dependency, `diff-backends.sh`, the C path in `CGRS`, and the `c_str` methods.
+- `run.sh` defaults to `CGL`, and `-b CGC` is now a clap error.
+- No `.rs`, `.sh` or `.toml` file outside the docs still names `IMP_BACKEND`, `build_module_llvm` or `--backend`.
+- The one deviation in the log (`debug_print` is a no-op until S20) has an answered question, Q36. The other two notes (`tests/cli.rs` needed no change; some TODO items are left for S16) match the Plan's split between S15 and S16.
+
+Findings (most severe first):
+1. [docs] `imp_lang/src/cg/llvm.rs:54,61`, `imp_lang/src/cg/llvm/tensor.rs:1`, `imp_lang/src/cg/llvm/fold.rs:1`: these headers still say "CGC's Edge cases are the specification" (D15), but that section was deleted with `codegen_c.rs`. Until S16, the spec for CGL's comprehensions and folds lives only in git history. S16 should copy the parts of CGC's Edge cases still needed into the `CGL` headers (from `git show HEAD:imp_lang/src/cg/codegen_c.rs`), not just reword them.
+2. [test] `imp_lang/src/cg/codegen_ffi.rs` tests: the deleted C `tuple_result` test was the only one that checked the emitted `#[repr(C)] struct IMP_tuple__i32_arr__i32 { f0: ImpArrayRaw, f1: i32 }` and the `pub fn f(...) -> Result<(ImpArray<i32>, i32), ImpError>` signature. `llvm_tuple_result` checks only the extern declaration and the call. Fix: add those two asserts to `llvm_tuple_result`.
+3. [docs] `TODO.md:22-24`: the item says the "ignored `CGC` test `sumlast_on_2x2x3` should pass", but that test was deleted with `codegen_c.rs`. `TODO.md:144`: the `lb`/`ub` abort-message item still describes `CGC`'s `self.f.name`. The log leaves both for S16, but S16's list (zero-fill, repeated bound checks, fold check, triple mapping) names neither. Fix: add them to S16's list, or re-point them at `CGL` now.
+4. [nit] `imp_lang/src/cg/codegen_ffi.rs`: now that only one backend exists, the `llvm_rs` helper and the `llvm_*` test names read as if a second backend remained. `llvm_rs` also differs from `rs` only by running on the flat form directly. Its doc gives the reason (S21), so this can wait for S21.
+5. [nit] `doc/generics.md` has an unrelated edit (an empty "## Polymorphism?" section, and a fence fix). The S15 log does not list it and it is probably your own work in progress; it is mentioned only so it does not end up in this step by accident.
+
+Design note, no change needed: until S20, `--debug-print` and the debug profile quietly print nothing. A debug run of `basics` gives no sign that its `debug_print` lines were dropped. Q36 accepts this, so it is fine as long as S20 comes soon.
+
+The only repository file I wrote was a `touch` (timestamp only) of `imp_lang/src/lib.rs`; its contents are unchanged. My test programs are under `/tmp/claude-1000/s/656857871235/scratchpad/r`.
+
+### F17 2026-12-15
+
+Verdict: pass
+Tests: `cargo test -p imp_lang --lib llvm_tuple_result` passes (1/1). `scripts/test.sh` gives 459 passed and 4 failed; basics ok, cells ok. The 4 failures are all pre-existing: `scp::tests::imp_files_parse`, `lower::tests::imp_files_lower_and_validate`, `tp::tests::imp_files_pass_atp` and `tc::type_infer::tests::stdlib_is_fully_typed_and_resolved`. They read `stdlib/src/stdlib.imp` raw, and that file has been a minijinja template since commits 72e32b7/0e60d20. F17 does not touch any of that code.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md (F17 "Done when"): the plan requires that `scripts/test.sh` passes, which is literally not true. The cause is the user's stdlib template change, not F17, and the log says so correctly. Someone should add these 4 tests to TODO.md (or deal with them in the step that touches the stdlib, S18) so later steps don't keep tripping over them.
+
+Checked and fine:
+- The two new asserts in `llvm_tuple_result` (/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:692-709) are word for word the same as the deleted C `tuple_result` test (checked against `278f8b0^`): the `#[repr(C)] #[allow(non_camel_case_types)] struct IMP_tuple__i32_arr__i32 { f0: ImpArrayRaw, f1: i32 }` block and `pub fn f(arg0: ImpArray<i32>, arg1: i32) -> Result<(ImpArray<i32>, i32), ImpError> {`. Both match what CGRS emits now. They match whole exact strings, so the test would fail if the struct layout, its field types or the family signature changed. The extern and call asserts that were already there still cover the out-pointer ABI.
+- rustfmt: the new code adds no formatting diffs. The one rustfmt diff in the file (line 460, `one_udf_family`) is already there in HEAD.
+- Only the planned file changed. The design-doc edits are the F17 plan entry, the S16 additions that come from the S15 check findings 1 and 3, the F17 log entry, and the S15 check report. All of them are bookkeeping that matches the earlier review.
+- Implementation log: it says "Deviations: none" and that is accurate, so no question was needed. The pre-existing failures are recorded with their cause.
+
+### S16 2026-12-15
+
+Verdict: changes needed. The docs work in S16 is good. The problem is test deletions that the log does not mention, and they contradict the new TODO item.
+
+Tests: `scripts/test.sh` gives unit tests FAILED on one test, `tests/cli.rs` `lower_breakpoint_on_stdlib_shows_the_ir`. That failure was already there: it parses `stdlib.imp` raw, and that file has been a minijinja template since 0e60d20. basics ok, cells ok. The lib unit tests pass, but only because 5 tests were deleted (finding 1).
+
+Findings (most severe first):
+
+1. [test] Five tests were deleted outside the step's files, and the plan does not include this:
+   - `imp_lang/src/scp.rs` (`imp_files_parse`)
+   - `imp_lang/src/lower.rs` (`imp_files_lower_and_validate`)
+   - `imp_lang/src/tp.rs` (`imp_files_pass_atp`)
+   - `imp_lang/src/tc/type_infer.rs` (`stdlib_is_fully_typed_and_resolved` and `basics_imp_is_typed_and_add_demo_goes_through_the_wrapper`)
+
+   The S16 log does not mention them, and no question covers them. The file timestamps put the deletions in S16's time window, so if the user made them, take this as a stale-TODO finding only. Three problems:
+   - The new item at `TODO.md:179-183` says these four tests "should read the rendered stdlib", as if they still exist. The tree contradicts it.
+   - `basics.imp` is not a template (it has no `{%`/`{{`). The basics half of the first three tests and the whole of `basics_imp_is_typed_and_add_demo_goes_through_the_wrapper` were passing and covered things no other test does: the print/parse fixpoint on basics, and `add_demo` going through the dispatch wrapper. That coverage is now lost for no reason.
+   - The F17 log counted 459 passed and 4 failed; S16 reports 457 passed. The drop hides the failures instead of tracking them.
+
+   Fix:
+   - Restore the tests with only the basics input.
+   - Either restore the stdlib variants as `#[ignore]` pointing at the TODO item, or have them render the template.
+   - Add `tests/cli.rs` `lower_breakpoint_on_stdlib_shows_the_ir` to that TODO item, since it has the same cause.
+   - Log the change.
+
+2. [docs] Some workflow docs still describe a C backend:
+   - `.claude/skills/refine/SKILL.md:40-41` ("generated C", "Keep a later LLVM backend in mind")
+   - `.claude/skills/design/SKILL.md:41` ("design for C now and LLVM later"; the log misses this one)
+   - `.claude/agents/reviewer.md:32` and `.claude/agents/critic.md:23` (`codegen_c`)
+
+   The log calls these "outside the step's files", but they still steer future design and refine stages toward C. Nothing records them, so they will be forgotten. Fix: ask the user whether to update them, or at least add a TODO.md item.
+
+3. [nit] `CLAUDE.md` still points to `tutorial/`, which does not exist. The log notes this, and TODO.md already has an item for it, so no action is needed in S16.
+
+Checked and fine:
+- The CGL headers now carry what is still needed from CGC's Edge cases (I compared them against `278f8b0^:imp_lang/src/cg/codegen_c.rs`). Covered: row-major position, a run-time `iv < []` running once, clamping, reverse partition order, the zero-fill rule, bound checks, `Reached` (a family reached only through `Callee::Udf` gets no wrapper, and a fold reaches its family), the fold split check still emitted because of the ATP bug, and copied cells. Neutral boxing is handled by `assign`. Nothing still says "CGC's Edge cases are the specification".
+- The other doc edits are accurate: the `cg.rs` header, `architecture.md` (pipeline, the `Ctx` options, the `.ll`/`.o`/`.rs` outputs, which match `driver.rs:108-112`), the glossary, and the `CGC`→`CGL` rewordings in `rules.rs`, `type_infer.rs`, `names.rs` and `dispatch_plan.rs`.
+- The TODO.md rewrites match: the `sumlast` item now points at `fold::sum_of_rows`, whose `i32[2,3,3]` input matches the text. Dropping the `lb`/`ub` message item is justified, because `BoundLength` reports `<file>:<line>`. The `matmul` item and the new triple-mapping item are right.
+- The "Done when" grep: the remaining hits are the ABI (`extern "C"`, `repr(C)`), CF's "C's `uint32_t`", `doc/intrinsic.md`, and design-doc history. I consider these intended, apart from finding 2.
+- `scripts/README.md` is already up to date.
+- The log's deviations are docs-only and need no question. The one change that does need one, the test deletions, is not in the log (finding 1).
+
+### S17 2026-12-15
+
+Verdict: pass (with small fixes)
+Tests: `scripts/test.sh`: 459 lib unit tests pass, basics ok, cells ok. `tests/cli.rs` `lower_breakpoint_on_stdlib_shows_the_ir` fails. That failure is pre-existing: since commit 0e60d20, stdlib.imp is a minijinja template.
+Semantics: checked by hand with `scripts/run.sh <f> TI`.
+- `[a, b]` with `i32[2]` and `i32[n]` gives `i32[2,2]`.
+- `[a, b]` with `i32[2,m]` and `i32[k,3]` gives `i32[2,2,3]`.
+- `i32[2]` with `i32[3]` is an error, and so is `[n-elt, i32[2], i32[3]]` (element 2).
+- A comprehension with bodies `i32[n]` and `i32[2]` gives `i32[4,2]`.
+- `[i32[d:s], i32[2]]` gives `i32[2,2]`.
+`tensor_type`'s `expect("no two bodies provably differ")` cannot fire: it checks every pair of bodies with `provably_differs`, and that and `meet_type` both work from `axes_of`, so they agree.
+
+Findings (most severe first):
+1. [test] imp_lang/src/tc/type_infer.rs (tests at the end of the file, removed): S17's file also deletes `stdlib_is_fully_typed_and_resolved` and `basics_imp_is_typed_and_add_demo_goes_through_the_wrapper`. The same kind of `include_str!` tests are removed in lower.rs, scp.rs and tp.rs, which are not S17 files. The S17 log does not mention any of these deletions, and S16/F17 recorded those tests as failing, not removed.
+   - The basics test does not read the stdlib, and it would still pass: `run.sh basics.imp TI` still shows `add@wrapper(four, five)` in `add_demo`. Deleting it loses a passing regression test.
+   - Fix: if the implementer made these deletions, restore the basics-only tests (the basics halves of `imp_files_*` and the `add_demo` test). Drop only the stdlib parts, or render the template first. Then log the change. If the user made them, ignore this finding.
+2. [docs] doc/design/llvm-codegen.md, S17 log lines 455-460: three deviations are listed, but none has a matching answered question.
+   - (1) and (3) are not real deviations. Dropping `same_rank` is a refactor, and D10's "otherwise `a`" already gives (3).
+   - (2) is a user-visible change: a new error message that names neither the conflicting earlier element nor the extents. Either record a question, or keep a message that names both elements.
+3. [nit] imp_lang/src/tc/rules.rs:1660: the test comment still says "the cell is the join of the bodies". It should say meet; the assertions further down already do.
+4. [nit] rules.rs `array_type`: "differs from an earlier element in base type, rank or a constant extent" does not help the user much. For `[a, b, c]` with `n`, `2`, `3`, the user cannot tell which earlier element conflicts. Showing the met type and the element's type, as `BodiesDiffer` does, would be clearer.
+5. [design, pre-existing, not S17] Design: "If the length of `ub` or a body's rank is unknown, the result is `T[_:_]`". Two things do not match this:
+   - `meet_type`'s rule that "the known rank wins" (D10) makes the result rank known when only some bodies have an unknown rank. That is more precise, but the Design's wording should say "the cell's rank".
+   - A body `i32[d:s]` still gives `i32[_,d:s]`, not `i32[_:_]`. That is the same as before S17.
+Everything else holds. `meet_type` follows D10 in its precision order, in "two different pattern variables keep `a`'s" and in the `None` cases. The unit tests cover the cases the Test plan asks for: `i32[2]`/`i32[n]`, `i32[2,_]`/`i32[_,3]`, two constants, and either argument order. The `TI`/`rules` headers and the `///` docs match the code.
+
+User on finding 1: the test deletions were the user's (stdlib became a template); ignore them. F18 covers findings 2-5.
+
+### F18 2026-12-15
+
+Verdict: pass. Only nits and one process gap below.
+
+Tests: `scripts/test.sh` gives 460 lib unit tests passing, basics ok, cells ok. One test fails, and it is pre-existing and unrelated: `tests/cli.rs` `lower_breakpoint_on_stdlib_shows_the_ir` stops on "expected a function definition, found LBrace". It lowers the raw `stdlib.imp`, which has been a minijinja template since 0e60d20, and it failed the same way after S16 and S17.
+
+What I checked for F18:
+- **(a) Error names the meet and the element type.** `TypeError::ElementsDiffer { index, earlier, other }` comes from `array_type`, with `earlier` being the meet of the elements before `index`. `TI` formats it the same way it formats `BodiesDiffer`. I ran `fn g(i32[n] x, i32[2] y, i32[3] z) -> i32[_, _] { [x, y, z] }` and got "array element 2 differs from the earlier elements in shape or base type: `i32[2]` and `i32[3]`". A base-type mismatch (`i32[2]` with `f64[2]`) is reported the same way. `TypeError::at` panics on the new variant, but the only caller that reaches `at` with a `type_of` error goes through `TI`'s `map_err`, which converts it first, so the panic cannot happen.
+- **Unit tests for the message.** `rules.rs` has `type_of_array` and `type_of_array_meets_its_elements`, including the case where the meet differs from element 0. `type_infer.rs` has `array_literal_elements_that_differ`, which checks the exact text. All of them would fail if the feature broke.
+- **(b) Test comment.** It now says "meet", as the Plan asks.
+- **(c) Design wording.** The text now says the result is `T[_:_]` only when the length of `ub` is unknown, and a cell of unknown rank stays a segment after the frame axes. I confirmed this with `-b TI`: `{ x | iv < [n] }` with `x: i32[d:s]` types as `i32[_,d:s]`. I also confirmed the known rank wins: `[y, z]` with `y: i32[d:s]` and `z: i32[3]` types as `i32[2,3]`.
+- **Removed tests.** The stdlib/basics `include_str!` tests are gone and were not restored, as the step requires.
+
+Findings:
+1. [docs] `doc/design/llvm-codegen.md`, Implementation log F18: both deviations lack a matching answered question.
+   - Deviation (2) rewrites the Design's sentence differently from what the Plan's step (c) prescribes. The new wording is the correct one, since it matches the code, but the Plan text and the Design now disagree and nobody signed that off.
+   - Deviation (1) changes `type_infer.rs`, which is not in the step's file list. This one is minor and well justified, because only `TI` can name pattern variables.
+   - Suggested fix: add a short answered Q, or amend the F18 Plan text, so that the Plan, Design and log agree.
+2. [nit] `imp_lang/src/tc/type_infer.rs:251`: for `index == 1`, "differs from the earlier elements" is plural even though only element 0 came before. It is harmless; "from the elements before it" would read correctly for every index.
+3. [nit] `imp_lang/src/tc/type_infer.rs:251`: the `format!` string goes past 100 columns. rustfmt will not wrap a string literal. `BodiesDiffer`'s message just above it is shorter and stays within the limit.

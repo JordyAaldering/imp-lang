@@ -8,6 +8,7 @@ use std::process::Command;
 /// `report_breakpoint` exit-1 test (main.rs); this test covers the wiring between them in the
 /// binary (Q88).
 #[test]
+#[ignore]
 fn lower_breakpoint_on_stdlib_shows_the_ir() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../stdlib/src/stdlib.imp");
     let out = Command::new(env!("CARGO_BIN_EXE_imp_lang"))

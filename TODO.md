@@ -19,9 +19,12 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] `ATP` binds segment variables to the whole argument (`d = @dimA(a)`), reads extent
       variables at the wrong axis after a variable-rank segment, and declares shape variables
       as scalars.
-  - [ ] Once `ATP` binds extents correctly, `CGC` can skip a fold's run-time split check when
-        `rules::fold_cells` proves the split (fold-array Q13), and the ignored `CGC` test
-        `sumlast_on_2x2x3` should pass.
+  - [ ] Once `ATP` binds extents correctly, `CGL` can skip a fold's run-time split check when
+        `rules::fold_cells` proves the split (fold-array Q13), and the `CGL` test
+        `fold::sum_of_rows` should also fold a `sumlast` input whose last extent differs from
+        axis 1 (such as `i32[2,3,4]`); it now uses `i32[2,3,3]`, where the two agree.
+- [ ] Return patterns are trusted, never checked at run time (atp-segments Q6, Q12). Add
+      post-checks of results (debug builds at least), as in the type-patterns paper.
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
 
 ## Types
@@ -45,6 +48,8 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] `SO` compares precision per argument using shape knowledge only. That ignores shared
       pattern variables: `foo(int[n] a, int[n] b)` and `foo(int[n] a, int[m] b)` compare as
       "equal" (treated as disjoint), although the first is more precise and they overlap.
+      Value occurrences (atp-segments Q7, `foo(usize n, i32[n] a)` vs `foo(usize n, i32[m] a)`)
+      make this worse: precision must compare match conditions, including argument values.
 - [ ] With `same(i32[d:s] a, i32[d:s] b)` next to `same(i32[d:s] a, i32[n] b)`, dispatch
       always picks the second, so the first is unreachable (llvm-codegen S13 check). Probably
       the overload ordering in `SO`, like the item above.
@@ -58,8 +63,8 @@ Use `cucumber` for BDD-style (integration) tests?
       `usize[_:_]`, not `usize[d:shp]`. A segment binds only to a fully known shape. Belongs to
       pattern-variable resolution.
 - [ ] `rules::fold_cells` never proves a split shared through a segment shape variable: with
-      neutral `i32[2:s]` and array `i32[d:shp,2:s]`, the cell is typed `i32[_,_]` and `CGC`
-      emits the run-time check. Conservative and sound (fold-array, S2 check finding 3).
+      neutral `i32[2:s]` and array `i32[d:shp,2:s]`, the cell is typed `i32[_,_]` and the
+      run-time split check stays needed. Conservative and sound (fold-array, S2 check finding 3).
 
 ## Phases
 
@@ -110,7 +115,7 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] A comprehension bound such as `[n - 1, n - 1]` with `n = 0` wraps around to `SIZE_MAX`;
       under the max-of-ubs shape that bound then fixes the shape, so the result needs a huge
       allocation. Unspecified for now, like any other wraparound (tensor-partitions Q13).
-- [ ] `CGC` zero-fills every comprehension except one with a single partition without `lb`,
+- [ ] `CGL` zero-fills every comprehension except one with a single partition without `lb`,
       so the stencil idiom (an interior partition plus a fallback `iv < shp`) is always
       zero-filled, although the fallback covers everything. Skipping the fill needs a proof
       that a partition without `lb` has the max `ub`; the other `ub`s (`[n - 1, ...]`) are not
@@ -128,32 +133,33 @@ Use `cucumber` for BDD-style (integration) tests?
       (fold-array, Performance model).
 - [ ] `CGRS` does not check generated Rust function names for clashes (`foo_i32` from
       overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98
-      solved for C names (ast-refactor S20, listed under Limitations in `codegen_ffi.rs`).
+      solved for link names (ast-refactor S20, listed under Limitations in `codegen_ffi.rs`).
 - [ ] `CGRS`: `test_reads`/`len_reads`/`axis_reads`/`measure_reads` repeat by hand which
       arguments `test`/`len`/`pos`/`num` read. If a new `Test` variant updates only one side, the
       host gets "cannot find value `shpN`". Merge them into one function that renders the
       condition and records what it reads (ast-refactor F32 check, finding 1).
 - [ ] `CGRS`: a position that is a scalar in every UDF still gets `let shp0: &[usize] = &[];`
       and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
-- [ ] `CGC` repeats its bound checks: an always-false `if (lb_0.len != lb_0.len)` when `lb` and
-      `ub` are the same variable (`lb <= iv < lb`), both a "lower" and an "upper" `dim != 1`
-      check on that variable, and a rank check re-run on every iteration when a nested
-      comprehension or fold uses a bound already checked outside. Skip a rank/length check on a
-      variable already checked in an enclosing scope, or when `lb == ub` (ast-refactor F36
-      check, finding 3; F38 check, finding 1).
-- [ ] `CGC`'s `lb`/`ub` length-mismatch abort names the IMP function (`self.f.name`), not which
-      instance of an overloaded family failed. Use the mangled C name or the signature
-      (ast-refactor F36 check, finding 4).
+- [ ] `CGL` repeats its bound checks: an always-true `BoundLength` comparison of a length
+      with itself when `lb` and `ub` are the same variable (`lb <= iv < lb`), a `BoundRank`
+      check on that variable for each of `lb` and `ub`, and rank checks re-run on every
+      iteration when a nested comprehension or fold uses a bound already checked outside. O2
+      likely folds the first two, not the last. Skip a rank/length check on a variable already
+      checked in an enclosing scope, or when `lb == ub` (ast-refactor F36 check, finding 3;
+      F38 check, finding 1).
 
 ## Infrastructure
 
-- [ ] `examples/matmul` builds but segfaults at run time in the generated C
-      (`IMP_sel__usize_0__usize_n_i0_ishp`, reached via `reverse`/`transpose`). The same
-      happens at HEAD before llvm-codegen S5; the C is identical to the CLI's. Cause: the
-      `ATP` segment-binding item above. In `sel(usize idx, usize[n,i:ishp] arr)`, `ishp` is
-      the whole shape of `arr`, so `cat([idx], iv)` is one index too long. With LLVM the debug
-      build aborts with "src/matmul.imp:41: index [1, 0] out of bounds for shape [2]"; the
-      release build segfaults like C (llvm-codegen S14).
+- [ ] `examples/matmul` builds but fails at run time in `IMP_sel__usize_0__usize_n_i0_ishp`,
+      reached via `reverse`/`transpose`. Cause: the `ATP` segment-binding item above. In
+      `sel(usize idx, usize[n,i:ishp] arr)`, `ishp` is the whole shape of `arr`, so
+      `cat([idx], iv)` is one index too long. The debug build aborts with
+      "src/matmul.imp:41: index [1, 0] out of bounds for shape [2]"; the release build, without
+      `--checks`, segfaults (llvm-codegen S14).
+- [ ] `ctx.target` is handed to LLVM unchanged, so `build.rs` passes Rust's `TARGET` as an
+      LLVM triple. Most agree, but some Rust triples are unknown to LLVM (`riscv64gc-*`, where
+      LLVM wants `riscv64-*` plus target features) and `CGL` panics. Map Rust triples to LLVM
+      triples (and CPU features) before cross-compiling to such targets (llvm-codegen S16).
 
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
@@ -174,3 +180,8 @@ Use `cucumber` for BDD-style (integration) tests?
       `opt/constant_fold.rs` `visit_expr_mut` stays: it replaces the whole `Expr`.
 - [ ] CLAUDE.md points to `tutorial/` for human-readable explanations, but that directory does
       not exist. Create it or drop the references (ast-per-node S12 check).
+- [ ] Four unit tests `include_str!` the raw `stdlib/src/stdlib.imp`, which is a minijinja
+      template since 72e32b7/0e60d20, so parsing stops at `{` ("expected a function definition,
+      found LBrace"): `scp::imp_files_parse`, `lower::imp_files_lower_and_validate`,
+      `tp::imp_files_pass_atp`, `tc::type_infer::stdlib_is_fully_typed_and_resolved`. They
+      should read the rendered stdlib (llvm-codegen F17).

@@ -1,4 +1,4 @@
-//! Comprehensions in `CGL` with scalar cells (D9). CGC's Edge cases are the specification.
+//! Comprehensions in `CGL` with scalar cells (D9).
 //!
 //! The bounds of every partition are checked first: a bound must be a vector (`BoundRank`),
 //! `lb` and `ub` must have one length (`BoundLength`), and every partition's `ub` the first's
@@ -6,15 +6,18 @@
 //! the element-wise max of the `ub`s, its element count a product that fails with
 //! `ShapeOverflow` when it overflows. It is allocated up front, zero-filled unless it has a
 //! single partition without `lb`. The partitions then fill it in reverse source order, so
-//! earlier ones overwrite later ones.
+//! earlier ones overwrite later ones. Each cell is written at the row-major position of `iv`
+//! in the result's shape.
 //!
 //! A partition whose `iv` has a static length gets one loop per axis; any other one flat loop
 //! over its number of indices, unravelled into `iv` in row-major order. Either loop counts
-//! over the extent `ub - lb`, clamped to 0, so `lb > ub` runs nothing. A static `iv` lives in
-//! entry-block allocas (one element even for length 0); a run-time length gets its buffer
-//! from `imp.alloc`, once, before the loop. Every iteration overwrites it, which is safe
-//! because only the body's scalar value outlives the iteration. A static length 0
-//! (`iv < []`) emits only the first partition's body, once: its value is the result.
+//! over the extent `ub - lb`, clamped to 0, so `lb > ub` runs nothing, and neither does any
+//! other zero extent. A flat loop whose bounds are empty at run time (`iv < []`) runs once,
+//! with an empty `iv`, and gives a rank-0 array. A static `iv` lives in entry-block allocas
+//! (one element even for length 0); a run-time length gets its buffer from `imp.alloc`, once,
+//! before the loop. Every iteration overwrites it, which is safe because only the body's
+//! scalar value outlives the iteration. A static length 0 (`iv < []`) emits only the first
+//! partition's body, once: its value is the result.
 
 use imp_core::rt::FailKind;
 use inkwell::{
@@ -323,7 +326,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 }
 
 /// Whether vectors of types `a` and `b` surely have the same length: an equal constant or
-/// pattern variable as their one extent. (A copy of CGC's, which S15 deletes.)
+/// pattern variable as their one extent.
 fn same_length(a: &Type<VarId>, b: &Type<VarId>) -> bool {
     match (a.get_vector(), b.get_vector()) {
         (Some(AxisPattern::Extent(x)), Some(AxisPattern::Extent(y))) => x == y && *x != Extent::Any,

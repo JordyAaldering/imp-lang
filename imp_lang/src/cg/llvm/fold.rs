@@ -1,4 +1,4 @@
-//! Folds in `CGL`. CGC's Edge cases are the specification.
+//! Folds in `CGL`.
 //!
 //! The accumulator, `lhs`'s slot, starts as the neutral element. One flat loop runs over the
 //! frame, the product of the array's leading `rank(arr) - rank(neutral)` extents, and stores

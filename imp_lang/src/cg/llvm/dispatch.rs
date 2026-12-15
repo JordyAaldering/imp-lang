@@ -495,7 +495,7 @@ mod tests {
         );
     }
 
-    /// The neutral's rank is known only at run time (CGC's test `g`), so are the cells'.
+    /// The neutral's rank is known only at run time, so are the cells'.
     #[test]
     fn fold_with_a_neutral_of_run_time_rank() {
         let j = jit("

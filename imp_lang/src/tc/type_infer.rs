@@ -33,18 +33,22 @@
 //!   (`T[_:_]` when the neutral's rank is not known). A tuple
 //!   is an error, and so are a base type other than the neutral's, a neutral rank above the
 //!   array's known rank, and a cell extent that provably differs from the neutral's. Anything
-//!   else is checked at run time by `CGC`.
+//!   else is checked at run time by `CGL`.
 //! - A fold function takes exactly two placeholders: the first gets the accumulator, the
 //!   second the cell. Neither has a `VarId`, so `bind` proves nothing equal through them.
 //! - A tuple-valued comprehension body is not supported yet (Q75).
 //! - A comprehension's `lb` and `ub` whose lengths are two different constants are an
-//!   error (Q109). Lengths not known equal are checked at run time by `CGC`.
+//!   error (Q109). Lengths not known equal are checked at run time by `CGL`.
 //! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
-//!   above 1) is an error. A bound whose rank is not known is checked at run time by `CGC`.
+//!   above 1) is an error. A bound whose rank is not known is checked at run time by `CGL`.
 //! - The bounds of all partitions of a comprehension must have equal lengths: two different
-//!   constants are an error, other lengths are checked at run time by `CGC` (Q8).
+//!   constants are an error, other lengths are checked at run time by `CGL` (Q8).
 //! - The bodies of a comprehension's partitions must not provably differ in base type, rank or
-//!   a constant extent (Q12); the cell is their `join_type`.
+//!   a constant extent (Q12); the cell is their `meet_type` (D10): `i32[2]` and `i32[n]` give
+//!   `i32[2]`, checked at run time by `CGL`.
+//! - The elements of an array literal must not provably differ either; the element type is
+//!   their `meet_type`, so `[a, b]` with `a: i32[2]`, `b: i32[n]` is `i32[2,2]`. The error
+//!   names the meet of the earlier elements and the offending element's type.
 //! - A comprehension's leading extent on axis `d` is the max of the partitions' `ub` elements
 //!   when all are constants, the pattern variable when all are the same one, else `_`.
 //! - The accumulator starts as the neutral element's type. A function result that provably
@@ -238,6 +242,15 @@ impl TypeInfer<'_> {
                 TypeError::BodiesDiffer { first, other } => TypeError::Invalid(format!(
                     "the bodies of a comprehension differ in shape or base type: `{}` and `{}`",
                     show_type(self.vars, &first),
+                    show_type(self.vars, &other)
+                )),
+                TypeError::ElementsDiffer {
+                    index,
+                    earlier,
+                    other,
+                } => TypeError::Invalid(format!(
+                    "array element {index} differs from the earlier elements in shape or base type: `{}` and `{}`",
+                    show_type(self.vars, &earlier),
                     show_type(self.vars, &other)
                 )),
                 e => e,
@@ -735,7 +748,7 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
             ),
             [msg]
         );
-        // Not provably different: left to the run-time check in `CGC`.
+        // Not provably different: left to the run-time check in `CGL`.
         typed("fn f(usize[k] lb, usize[3] ub) -> usize[_, _, _] { { 1 | lb <= iv < ub } }");
     }
 
@@ -764,6 +777,20 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
                 Phase::TI
             ),
             ["the bodies of a comprehension differ in shape or base type: `i32` and `i32[n]`"]
+        );
+    }
+
+    #[test]
+    fn array_literal_elements_that_differ() {
+        // The error names the meet of the earlier elements (`i32[2]`), not element 0's type.
+        assert_eq!(
+            errors(
+                "fn f(i32[n] x, i32[2] y, i32[3] z) -> i32[_, _] { [x, y, z] }",
+                Phase::TI
+            ),
+            [
+                "array element 2 differs from the earlier elements in shape or base type: `i32[2]` and `i32[3]`"
+            ]
         );
     }
 
@@ -799,20 +826,5 @@ fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
     fn return_type_pattern_variables_are_not_compared() {
         // A known gap (Q92): `n` is erased to `_`, so an `i32[m]` body passes.
         typed("fn f(i32[n] a, i32[m] b) -> i32[n] { b }");
-    }
-
-    #[test]
-    fn stdlib_is_fully_typed_and_resolved() {
-        let text = typed(include_str!("../../../stdlib/src/stdlib.imp"));
-        assert!(!text.contains('?'), "an unresolved call:\n{text}");
-        assert!(!text.contains("<error>"), "{text}");
-    }
-
-    #[test]
-    fn basics_imp_is_typed_and_add_demo_goes_through_the_wrapper() {
-        let text = typed(include_str!("../../../examples/basics/src/basics.imp"));
-        let add_demo = &text[text.find("fn add_demo").unwrap()..];
-        let add_demo = &add_demo[..add_demo.find("\n}\n").unwrap()];
-        assert!(add_demo.contains("add@wrapper(four, five)"), "{add_demo}");
     }
 }
