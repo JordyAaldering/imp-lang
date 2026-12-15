@@ -14,7 +14,7 @@ mod names;
 pub mod object;
 
 pub use codegen_ffi::codegen_ffi;
-pub use dispatch_plan::{AxisRef, DispatchPlan, Len, Measure, Test, dispatch_plan};
+pub use dispatch_plan::{DispatchPlan, dispatch_plan};
 pub use names::{LinkNames, TupleField, TupleStruct, link_names};
 
 use crate::{

@@ -32,13 +32,14 @@
 //!   the array unboxed; typing proves its rank is 0.
 //! - `bool` array elements are one byte, like Rust's `bool`.
 //! - With `ctx.checks`: a selection whose index length is not the rank or that lies outside
-//!   the shape fails with `OutOfBounds`, and `@reshapeVxA` to another element count with
-//!   `ReshapeCount`, both at the `Let`'s `<file>:<line>`. Without, both are undefined.
+//!   the shape fails with `OutOfBounds`, and so does a `@takeSxV`/`@dropSxV` count above the
+//!   vector's length; `@reshapeVxA` to another element count fails with `ReshapeCount`. All
+//!   at the `Let`'s `<file>:<line>`. Without, all three are undefined.
 //! - Allocation (`imp.alloc`) is always checked: a byte count that overflows fails with
 //!   `AllocOverflow`, a null from `malloc`/`calloc` with `AllocFailed`. It never asks for 0
 //!   bytes, so `[]` gets a valid buffer.
 //! - `@reshapeVxA` copies its operand's data, so the result never shares a buffer with it;
-//!   `@shapeA` copies the shape.
+//!   `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
 //!   float to integer saturates; float comparisons with NaN are `false` except `!=`, and
 //!   `@tobool(NaN)` is `true` (Q10, Q15, Q16, Q19).

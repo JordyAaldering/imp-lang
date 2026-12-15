@@ -37,6 +37,42 @@ fn main() {
     assert_eq!(fold_last.data(), vec![5, 7, 9]);
     println!("sumlast = {:?}", fold_last.data());
 
+    let sumlast3d = sumlast(ImpArray::new(vec![2, 2, 3], (1i32..=12).collect())).unwrap();
+    assert_eq!(sumlast3d.data(), vec![22, 26, 30]);
+    println!("sumlast3d = {:?}", sumlast3d.data());
+
+    let m = || ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
+    let planar = sel_usize_i32(ImpArray::vector(vec![1usize]), m()).unwrap();
+    assert_eq!((planar.shape(), planar.data()), (&[2][..], &[3, 4][..]));
+    println!("sel([1], m) = {:?}", planar.data());
+    let whole = sel_usize_i32(ImpArray::vector(vec![]), m()).unwrap();
+    assert_eq!((whole.shape(), whole.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
+    println!("sel([], m) = {:?}", whole.data());
+
+    // The rows of `f(i32[5, n, n:shp] v)` (atp-segments Design, Examples).
+    for (shp, expected) in [
+        (vec![5, 0], Some(vec![])),
+        (vec![5, 1, 42], Some(vec![42])),
+        (vec![5, 4, 1, 2, 3, 4], Some(vec![1, 2, 3, 4])),
+        (vec![5, 2, 7], None),
+        (vec![4, 1, 7], None),
+    ] {
+        let len = shp.iter().product();
+        let res = f(ImpArray::new(shp.clone(), vec![0i32; len]));
+        assert_eq!(res.as_ref().ok().map(|r| r.data().to_vec()), expected);
+        println!("f({:?}) = {:?}", shp, res.map(|r| r.data().to_vec()));
+    }
+
+    let e7 = e(ImpArray::scalar(7i32));
+    assert!(e7.is_ok());
+    println!("e(7) = {:?}", e7);
+    let p7 = p(ImpArray::scalar(7i32));
+    assert!(p7.is_err());
+    println!("p(7) = {:?}", p7);
+    let same34 = same(ImpArray::vector(vec![1i32, 2, 3]), ImpArray::vector(vec![1i32, 2, 3, 4]));
+    assert!(same34.is_err());
+    println!("same([3], [4]) = {:?}", same34);
+
     let ub: usize = 10;
     let arr: ImpArray<usize> = iota(ub).unwrap();
     assert_eq!(arr.extent(0), ub);

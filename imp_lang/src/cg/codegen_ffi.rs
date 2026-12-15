@@ -72,11 +72,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     ast::{Program, Typed},
-    cg::{
-        AxisRef, Len, LinkNames, Measure, ScalarPositions, Test, TupleStruct, dispatch_plan,
-        link_names, scalar_positions,
-    },
+    cg::{LinkNames, ScalarPositions, TupleStruct, dispatch_plan, link_names, scalar_positions},
     common::{
+        derivation::{AxisRef, Len, Measure, Test},
         index_vec::{FamilyId, Idx, VarId},
         symbol::Symbol,
         ty::{BaseType, Type, ValueType},
@@ -344,7 +342,7 @@ fn test(t: &Test) -> String {
         Test::LenGe(l, k) => format!("{} >= {k}", len(l)),
         Test::ExtentEq { arg, axis, value } => format!("shp{arg}[{}] == {value}", pos(*arg, axis)),
         // Slices of different lengths are unequal, so this also compares the lengths.
-        Test::Equal(
+        Test::EqualVec(
             Measure::Segment {
                 arg: a,
                 start: sa,
@@ -362,7 +360,8 @@ fn test(t: &Test) -> String {
             pos(*b, sb),
             pos(*b, eb)
         ),
-        Test::Equal(x, y) => format!("{} == {}", num(x), num(y)),
+        Test::EqualVec(..) => unreachable!("EqualVec compares two segments"),
+        Test::EqualNum(x, y) => format!("{} == {}", num(x), num(y)),
     }
 }
 
@@ -378,7 +377,7 @@ fn test_reads(t: &Test, read: &mut HashSet<usize>) {
             read.insert(*arg);
             axis_reads(axis, read);
         }
-        Test::Equal(x, y) => {
+        Test::EqualNum(x, y) | Test::EqualVec(x, y) => {
             measure_reads(x, read);
             measure_reads(y, read);
         }
@@ -460,7 +459,9 @@ mod tests {
     fn one_udf_family() {
         let out = rs("fn inc(i32[n] a) -> i32[n] { a }");
         assert!(
-            out.contains("    fn IMP_inc__i32_n(out: *mut ImpArrayRaw, arg0: *const ImpArrayRaw);\n"),
+            out.contains(
+                "    fn IMP_inc__i32_n(out: *mut ImpArrayRaw, arg0: *const ImpArrayRaw);\n"
+            ),
             "{out}"
         );
         assert!(

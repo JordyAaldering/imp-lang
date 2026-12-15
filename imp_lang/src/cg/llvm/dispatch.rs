@@ -38,10 +38,9 @@ use super::{
 };
 use crate::{
     ast::{Program, Typed, Vars},
-    cg::{
-        AxisRef, Len, LinkNames, Measure, ScalarPositions, Test, dispatch_plan, scalar_positions,
-    },
+    cg::{LinkNames, ScalarPositions, dispatch_plan, scalar_positions},
     common::{
+        derivation::{AxisRef, Len, Measure, Test},
         index_vec::{FamilyId, Idx, VarId},
         span::Span,
         ty::{BaseType, ValueType},
@@ -266,7 +265,7 @@ impl<'ctx> Shapes<'ctx> {
                     .build_int_compare(IntPredicate::EQ, extent, g.cx.usize(*value as u64), "")
                     .unwrap()
             }
-            Test::Equal(
+            Test::EqualVec(
                 x @ Measure::Segment {
                     arg: a, start: sa, ..
                 },
@@ -292,7 +291,8 @@ impl<'ctx> Shapes<'ctx> {
                 });
                 return;
             }
-            Test::Equal(x, y) => {
+            Test::EqualVec(..) => unreachable!("EqualVec compares two segments"),
+            Test::EqualNum(x, y) => {
                 let (x, y) = (self.num(g, x), self.num(g, y));
                 (g.builder)
                     .build_int_compare(IntPredicate::EQ, x, y, "")

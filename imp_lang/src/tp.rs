@@ -26,37 +26,109 @@ mod tests {
         (diags[0].message.clone(), &src[lo as usize..hi as usize])
     }
 
-    #[test]
-    fn ctp_rejects_ambiguous_split_at_param() {
-        let src = "fn foo(i32[d1:shp1,d2:shp2] a) -> i32 { 1i32 }";
+    /// D10, Q32: one error per underived parameter, naming the rank variables of its underived
+    /// segments. Q31: a position counts from the front until a segment is subtracted.
+    #[parameterized(src_msg = {
+        ("fn k(i32[d1:s1, d2:s2] a) -> i32 { 1i32 }", "ambiguous split of `a`: the rank of `d1`, `d2` cannot be derived"),
+        ("fn m(i32[d:s, d:t] a) -> i32 { 1i32 }", "ambiguous split of `a`: the rank of `d` cannot be derived"),
+        ("fn m(i32[d>0:s, d:t] a) -> i32 { 1i32 }", "ambiguous split of `a`: the rank of `d` cannot be derived"),
+        ("fn f(i32[d:s, n:t, n] a) -> i32 { 1i32 }", "ambiguous split of `a`: the rank of `d`, `n` cannot be derived"),
+        ("fn f(i32[d:s, n, n:t] a) -> i32 { 1i32 }", "ambiguous split of `a`: the rank of `d`, `n` cannot be derived"),
+        ("fn f(i32 x, i32[_:_, _:_] a) -> i32 { 1i32 }", "ambiguous split of `a`: the rank of a segment cannot be derived"),
+    })]
+    fn ctp_rejects_ambiguous_split_at_param(src_msg: (&str, &str)) {
+        let (src, expected_msg) = src_msg;
         let (msg, at) = error_at(src, Phase::CTP);
-        assert!(
-            msg.contains("`foo` has 2 unconstrained rank captures"),
-            "{msg}"
+        assert_eq!(msg, expected_msg);
+        assert_eq!(
+            at,
+            &src[src.find("i32[").unwrap()..src.find(") ->").unwrap()]
         );
-        assert_eq!(at, "i32[d1:shp1,d2:shp2] a");
     }
 
+    /// D10: each underived parameter gets its own error.
     #[test]
-    fn ctp_rejects_second_capture_at_its_param() {
-        let src = "fn foo(i32[d:s] a, i32[_:_] b) -> i32 { 1i32 }";
-        let (_, at) = error_at(src, Phase::CTP);
-        assert_eq!(at, "i32[_:_] b");
+    fn ctp_reports_each_underived_param() {
+        let src = "fn f(i32[d:s, e:t] a, i32[_:_, _:_] b) -> i32 { 1i32 }";
+        let msgs = errors(src, Phase::CTP);
+        assert_eq!(
+            msgs,
+            [
+                "ambiguous split of `a`: the rank of `d`, `e` cannot be derived",
+                "ambiguous split of `b`: the rank of a segment cannot be derived",
+            ]
+        );
     }
 
-    #[test]
-    fn ctp_rejects_unbound_return_rank_at_return_type() {
-        let src = "fn bar(i32[n] a) -> i32[d:shp] { a }";
+    /// D10: a name used as a number and as a shape, in either order, is reported at the
+    /// parameter where both uses have occurred.
+    #[parameterized(src_at = {
+        ("fn c(i32[n] a, i32[_:n] b) -> i32 { 1i32 }", "i32[_:n] b"),
+        ("fn c(i32[_:n] a, i32[n] b) -> i32 { 1i32 }", "i32[n] b"),
+        ("fn c(i32[n:n] a) -> i32 { 1i32 }", "i32[n:n] a"),
+    })]
+    fn ctp_rejects_number_shape_clash(src_at: (&str, &str)) {
+        let (src, expected_at) = src_at;
         let (msg, at) = error_at(src, Phase::CTP);
-        assert!(msg.contains("unconstrained rank capture `d`"), "{msg}");
-        assert_eq!(at, "i32[d:shp]");
+        assert_eq!(
+            msg,
+            "pattern variable `n` is used both as a number (an extent or a rank) and as a shape"
+        );
+        assert_eq!(at, expected_at);
     }
 
+    /// Q33: a clash that the return type completes is reported once at the return type. A
+    /// clash within the parameters is reported only at the parameter.
+    #[parameterized(src_var = {
+        ("fn f(i32[d:s] a) -> i32[d:d] { a }", "d"),
+        ("fn h(i32[n] a) -> i32[d:d] { a }", "d"),
+        ("fn f(i32[_:s] a) -> (i32[s], i32[s, s]) { (a, a) }", "s"),
+    })]
+    fn ctp_rejects_number_shape_clash_in_return_type(src_var: (&str, &str)) {
+        let (src, var) = src_var;
+        let (msg, at) = error_at(src, Phase::CTP);
+        assert_eq!(
+            msg,
+            format!(
+                "pattern variable `{var}` is used both as a number (an extent or a rank) and as a shape"
+            )
+        );
+        assert_eq!(
+            at,
+            &src[src.find("->").unwrap() + 3..src.find(" {").unwrap()]
+        );
+        let (_, at) = error_at("fn c(i32[n:n] a) -> i32[n:n] { a }", Phase::CTP);
+        assert_eq!(at, "i32[n:n] a");
+    }
+
+    /// F4: a parameter used as a rank in another parameter's pattern gets the Q79 error, and
+    /// the split stays ambiguous because a parameter defines nothing before S7.
     #[test]
-    fn ctp_checks_tuple_return_types() {
-        let (msg, at) = error_at("fn f(i32 x) -> (i32, i32[_:_]) { (x, x) }", Phase::CTP);
-        assert!(msg.contains("unconstrained rank capture `_`"), "{msg}");
-        assert_eq!(at, "(i32, i32[_:_])");
+    fn ctp_param_as_rank_in_param_pattern() {
+        let msgs = errors("fn f(usize d, i32[d:s, e:t] a) -> i32 { 1i32 }", Phase::CTP);
+        assert_eq!(
+            msgs,
+            [
+                "pattern variable `d` has the same name as a parameter",
+                "ambiguous split of `a`: the rank of `d`, `e` cannot be derived",
+            ]
+        );
+    }
+
+    /// D10: derivation is per parameter and order-independent, and the return type may use
+    /// return-only variables and `_:_` (Q6). `i32[]` is `i32` (Q18).
+    #[parameterized(src = {
+        "fn h(i32[d1:s1, d2:s2] a, usize[d1] b) -> i32 { 1i32 }",
+        "fn foo(i32[d:s] a, i32[e:t] b) -> i32 { 1i32 }",
+        "fn foo(i32[d:s] a, i32[_:_] b) -> i32 { 1i32 }",
+        "fn cat(i32[n] a, i32[m] b) -> usize[o] { [1] }",
+        "fn f(i32[n] a) -> i32[_:_] { a }",
+        "fn bar(i32[n] a) -> i32[d:shp] { a }",
+        "fn f(i32 x) -> (i32, i32[_:_]) { (x, x) }",
+        "fn f(i32[] x) -> i32[] { x }",
+    })]
+    fn ctp_accepts_derivable_signatures(src: &str) {
+        run_to(src, Phase::CTP).unwrap();
     }
 
     /// Q79: a pattern variable named like a parameter is rejected at the parameter that names it.
@@ -77,7 +149,8 @@ mod tests {
         assert_eq!(at, expected_at);
     }
 
-    /// A parameter name does not bind a rank variable, so `-> i32[d:s]` with a parameter `d` is an error.
+    /// A parameter name does not bind a pattern variable (Q79), and a parameter as a return rank
+    /// must be a `usize` scalar.
     #[test]
     fn ctp_param_names_are_not_bound_pattern_variables() {
         let msgs = errors("fn f(usize d, i32[d:s] a) -> i32 { 1i32 }", Phase::CTP);
@@ -86,7 +159,7 @@ mod tests {
             ["pattern variable `d` has the same name as a parameter"]
         );
         let msgs = errors("fn f(i32 d) -> i32[d:s] { 1i32 }", Phase::CTP);
-        assert_eq!(msgs, ["parameter `d` cannot be a segment's rank"]);
+        assert_eq!(msgs, ["parameter `d` is used as a rank but is not `usize`"]);
     }
 
     /// Q81, Q82: a parameter name in the return type where its value does not fit is rejected at
@@ -97,7 +170,7 @@ mod tests {
         ("fn f(i32[d:s] x) -> i32[d:x] { x }", "parameter `x` is used as a shape but is not a vector"),
         ("fn f(i32[n] x) -> (i32[x], i32[x, x]) { (x, x) }", "parameter `x` is used as an extent but is not a scalar"),
         ("fn f(usize n, i32[d:s] a) -> i32[d:n] { a }", "parameter `n` is used as a shape but is not a vector"),
-        ("fn f(usize n, i32[d:s] a) -> i32[n:s] { a }", "parameter `n` cannot be a segment's rank"),
+        ("fn f(i32[n] x) -> i32[x:_] { x }", "parameter `x` is used as a rank but is not a scalar"),
         ("fn f(usize n, i32[2] x) -> (usize[n], i32[x]) { (n, x) }", "parameter `x` is used as an extent but is not a scalar"),
         ("fn f(f32 n) -> i32[n] { [1i32] }", "parameter `n` is used as an extent but is not `usize`"),
         ("fn f(i32[o] sv, i32[o:s] a) -> i32[o:sv] { a }", "parameter `sv` is used as a shape but is not `usize`"),
@@ -113,11 +186,12 @@ mod tests {
         );
     }
 
-    /// Q81, Q82: the return type may use a scalar `usize` parameter as an extent and a vector
-    /// `usize` parameter as a segment's shape.
+    /// Q81, Q82, D10: the return type may use a scalar `usize` parameter as an extent or a rank
+    /// and a vector `usize` parameter as a segment's shape.
     #[parameterized(src = {
         "fn f(i32[n] x) -> i32[n] { x }",
         "fn f(usize n) -> usize[n] { [n] }",
+        "fn f(usize n, i32[d:s] a) -> i32[n:s] { a }",
         "fn f(usize[o] sv, i32[o:s] a) -> i32[o:sv] { a }",
         "fn f(usize[1:s] sv, i32[1:q] a) -> i32[1:sv] { a }",
         "fn f(usize[2] sv, i32[3:q] a) -> i32[3:sv] { a }",
@@ -138,26 +212,8 @@ mod tests {
         run_to(src, Phase::CTP).unwrap();
     }
 
-    /// Q97: `n:t` needs `n`, which sits between it and the capture `d:s`; `d:t` needs `d`,
-    /// which is bound only once `d:s` is placed.
-    #[parameterized(src = {
-        "fn f(i32 x, i32[d:s, n, n:t] a) -> i32 { 1i32 }",
-        "fn f(i32 x, i32[d:s, d:t] a) -> i32 { 1i32 }",
-        "fn f(i32 x, i32[d>0:s, d:t] a) -> i32 { 1i32 }",
-    })]
-    fn ctp_rejects_unplaceable_middle_at_param(src: &str) {
-        let (msg, at) = error_at(src, Phase::CTP);
-        assert!(
-            msg.contains("can be placed neither from the front nor from the back"),
-            "{msg}"
-        );
-        assert_eq!(
-            at,
-            &src[src.find("i32[").unwrap()..src.find(") ->").unwrap()]
-        );
-    }
-
-    /// Q97: items after the capture are placed from the back, also when they bind variables.
+    /// Items after the subtracted segment are placed from the back, also when they define
+    /// variables.
     #[parameterized(src = {
         "fn f(i32[d:s, n] a) -> i32 { 1i32 }",
         "fn f(i32[n, d:s, n:t] a) -> i32 { 1i32 }",
@@ -178,18 +234,49 @@ mod tests {
     }
 
     #[test]
-    fn atp_defines_each_variable_once_in_param_order() {
+    fn atp_defines_each_variable_once_in_derivation_order() {
         let src = "fn f(i32[d:shp] a, i32[_,n,5,n] b, i32[2:s,_] c, i32[_] e) -> i32 { 1i32 }";
         let expected = "\
     // prelude
     let d = @dimA(a);
     let shp = @shapeA(a);
     let n = @selVxA([1], @shapeA(b));
-    let s = @shapeA(c);
+    let s = @takeSxV(2, @dropSxV(0, @shapeA(c)));
     // body
 ";
         let text = run_to(src, Phase::ATP).unwrap();
         assert!(text.contains(expected), "{text}");
+    }
+
+    /// D6: segments are slices of the shape, extents after a subtracted segment are read from
+    /// the back, and a count equal to an earlier variable's definition reads that variable.
+    #[parameterized(src_prelude = {
+        ("fn sel(usize[o] idx, i32[o:oshp, i:ishp] arr) -> i32 { 1i32 }", &[
+            "let o = @selVxA([0], @shapeA(idx));",
+            "let oshp = @takeSxV(o, @dropSxV(0, @shapeA(arr)));",
+            "let i = @subSxS(@dimA(arr), o);",
+            "let ishp = @takeSxV(i, @dropSxV(o, @shapeA(arr)));",
+        ]),
+        ("fn f(i32[5, n, n:shp] v) -> i32 { 1i32 }", &[
+            "let n = @selVxA([1], @shapeA(v));",
+            "let shp = @takeSxV(n, @dropSxV(2, @shapeA(v)));",
+        ]),
+        ("fn g(i32[n:shp, n] a) -> i32 { 1i32 }", &[
+            "let n = @subSxS(@dimA(a), 1);",
+            "let shp = @takeSxV(n, @dropSxV(0, @shapeA(a)));",
+        ]),
+        ("fn sumlast(i32[d:shp, n] arr) -> i32 { 1i32 }", &[
+            "let d = @subSxS(@dimA(arr), 1);",
+            "let shp = @takeSxV(d, @dropSxV(0, @shapeA(arr)));",
+            "let n = @selVxA([@subSxS(@dimA(arr), 1)], @shapeA(arr));",
+        ]),
+    })]
+    fn atp_prelude_from_derivation(src_prelude: (&str, &[&str])) {
+        let (src, prelude) = src_prelude;
+        let text = run_to(src, Phase::ATP).unwrap();
+        let lets: String = prelude.iter().map(|l| format!("    {l}\n")).collect();
+        let expected = format!("    // prelude\n{lets}    // body\n");
+        assert!(text.contains(&expected), "{text}");
     }
 
     #[test]

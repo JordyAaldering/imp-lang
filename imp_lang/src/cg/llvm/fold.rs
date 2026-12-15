@@ -251,10 +251,10 @@ mod tests {
             ),
             (vec![3], vec![5, 7, 9])
         );
-        // `ATP` reads `n` at axis 1, not the last axis (TODO.md), so both are 3 here.
+        // `n` is the last extent, not axis 1.
         assert_eq!(
-            vector_fold(&j, "IMP_sumlast__i32_d0_shp_n", ones(vec![2, 3, 3])),
-            (vec![3], vec![6, 6, 6])
+            vector_fold(&j, "IMP_sumlast__i32_d0_shp_n", ones(vec![2, 3, 4])),
+            (vec![4], vec![6, 6, 6, 6])
         );
     }
 

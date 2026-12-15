@@ -28,6 +28,7 @@
 //! - Binary and unary operators and selection are sugar for calls (`add`, `neg`, `sel`).
 //!   Comparisons do not chain: `a < b < c` is an error.
 //! - `d>k:shp` stores `min: k + 1` (Q68). `d>=k:shp` is an error.
+//! - `i32[]` is the same type as `i32` (atp-segments Q18).
 //! - `_` is a wildcard in a type pattern and a placeholder in a fold function's arguments;
 //!   elsewhere it is an ordinary name (for example an unused index variable).
 //! - `(e)` is grouping; its span covers the parentheses. `(a, b)` is a tuple, an ordinary
@@ -555,5 +556,12 @@ fn f(i32 x) -> i32 {
             "{out}"
         );
         assert!(out.contains("t.imp:2:13"), "{out}");
+    }
+
+    /// Q18: `i32[]` is `i32`.
+    #[test]
+    fn empty_brackets_are_a_scalar_type() {
+        let text = run_to("fn f(i32[] x) -> i32[] { x }", Phase::SCP).unwrap();
+        assert!(text.contains("fn f(i32 x) -> i32"), "{text}");
     }
 }

@@ -84,6 +84,22 @@ pub enum Prf<Op> {
     /// a different count aborts in debug builds (`--checks`) and is undefined behaviour
     /// otherwise.
     ReshapeVxA(Op, Op),
+    /// @takeSxV
+    ///
+    /// The first `n` elements of the vector `v`, as a new vector: `@takeSxV(n, v)`, with `n`
+    /// a `usize` scalar. A constant count above a constant length is a type error; otherwise
+    /// a count above the length aborts in debug builds (`--checks`) and is undefined
+    /// behaviour. The length is the element count of `v`, so a `v` of unknown rank that is
+    /// not a vector at run time is not caught.
+    TakeSxV(Op, Op),
+    /// @dropSxV
+    ///
+    /// All but the first `n` elements of the vector `v`, as a new vector: `@dropSxV(n, v)`,
+    /// with `n` a `usize` scalar. A constant count above a constant length is a type error;
+    /// otherwise a count above the length aborts in debug builds (`--checks`) and is
+    /// undefined behaviour. The length is the element count of `v`, so a `v` of unknown rank
+    /// that is not a vector at run time is not caught.
+    DropSxV(Op, Op),
 
     //
     // Arithmetic
@@ -192,6 +208,8 @@ impl<Op> Prf<Op> {
             ShapeA(_) => "@shapeA",
             SelVxA(_, _) => "@selVxA",
             ReshapeVxA(_, _) => "@reshapeVxA",
+            TakeSxV(_, _) => "@takeSxV",
+            DropSxV(_, _) => "@dropSxV",
             //
             // Arithmetic
             //
@@ -250,6 +268,8 @@ impl<Op> Prf<Op> {
             ShapeA(a) => ShapeA(f(a)?),
             SelVxA(a, b) => SelVxA(f(a)?, f(b)?),
             ReshapeVxA(a, b) => ReshapeVxA(f(a)?, f(b)?),
+            TakeSxV(a, b) => TakeSxV(f(a)?, f(b)?),
+            DropSxV(a, b) => DropSxV(f(a)?, f(b)?),
             //
             // Arithmetic
             //
@@ -291,6 +311,8 @@ impl<Op> Prf<Op> {
             | ToF64(a) | DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
             SelVxA(a, b)
             | ReshapeVxA(a, b)
+            | TakeSxV(a, b)
+            | DropSxV(a, b)
             | AddSxS(a, b)
             | SubSxS(a, b)
             | MulSxS(a, b)
@@ -316,6 +338,8 @@ impl<Op> Prf<Op> {
             | ToF64(a) | DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
             SelVxA(a, b)
             | ReshapeVxA(a, b)
+            | TakeSxV(a, b)
+            | DropSxV(a, b)
             | AddSxS(a, b)
             | SubSxS(a, b)
             | MulSxS(a, b)

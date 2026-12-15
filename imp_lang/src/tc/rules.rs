@@ -57,6 +57,12 @@
 //! - `@reshapeVxA(shp, a)` gives `k` axes of `_` only when the length `k` of `shp` is a
 //!   constant, and `_:_` otherwise; the extents are never known. The element counts are not
 //!   checked here; `CGL` checks them at run time under `--checks`.
+//! - `@takeSxV(n, v)` gives `T[n]` only when `Defs` shows `n` is a `usize` constant or a
+//!   pattern variable, and `@dropSxV(n, v)` gives `T[m - n]` only when both `n` and `v`'s
+//!   length `m` are constants; otherwise `T[_]`. A constant count above a constant length
+//!   is an error (Q26); a count or length not known here is checked by `CGL` at run time
+//!   under `--checks`. An operand of unknown rank is accepted, and `CGL` takes its length
+//!   from its element count, so one that is not a vector at run time is not caught (Q27).
 //! - The conversions `@tobool` .. `@tof64` give a scalar of their target base type; like the
 //!   arithmetic primitives, a non-scalar operand is not rejected.
 
@@ -203,7 +209,7 @@ pub fn type_of<'a, I: Inv>(
             });
         }
         Expr::Call(_) | Expr::Fold(_) => panic!("type_of: a Call or Fold is typed by type_of_call"),
-        Expr::Prf(prf) => prf_type(prf, arr)?,
+        Expr::Prf(prf) => prf_type(prf, arr, defs)?,
         Expr::Tensor(t) => tensor_type(t, &ty, defs)?,
         Expr::Array(Array { elems }) => array_type(elems, arr)?,
         Expr::Const(c) => Type::scalar(const_base(c)),
@@ -251,6 +257,7 @@ fn const_base(c: &Const) -> BaseType {
 fn prf_type<'a>(
     prf: &Prf<VarId>,
     arr: impl Fn(VarId) -> Result<&'a Type<VarId>, TypeError>,
+    defs: Option<&Defs>,
 ) -> Result<Type<VarId>, TypeError> {
     let ops = prf
         .operands()
@@ -295,6 +302,34 @@ fn prf_type<'a>(
                 }
                 _ => Type::new_aud(base),
             }
+        }
+        TakeSxV(n, _) | DropSxV(n, _) => {
+            let (count, v) = (a, ops[1]);
+            let name = prf.nameof();
+            if !(count.base == BaseType::Usize && count.is_definitely_scalar()) {
+                return Err(invalid(format!(
+                    "`{name}` expects a `usize` scalar as its count"
+                )));
+            }
+            if v.rank().is_some_and(|r| r != 1) || v.shape.min_rank() > 1 {
+                return Err(invalid(format!("`{name}` expects a vector")));
+            }
+            let n = defs.map_or(Extent::Any, |d| d.extent(*n));
+            let m = match v.get_vector() {
+                Some(AxisPattern::Extent(Extent::Const(m))) => Some(*m),
+                _ => None,
+            };
+            let extent = match (prf, &n, m) {
+                (_, Extent::Const(n), Some(m)) if *n > m => {
+                    return Err(invalid(format!(
+                        "`{name}` count {n} is above the vector length {m}"
+                    )));
+                }
+                (TakeSxV(..), _, _) => n,
+                (_, Extent::Const(n), Some(m)) => Extent::Const(m - n),
+                _ => Extent::Any,
+            };
+            Type::new(v.base.clone(), vec![AxisPattern::Extent(extent)])
         }
         AddSxS(_, _) | SubSxS(_, _) | MulSxS(_, _) | DivSxS(_, _) | NegS(_) => {
             Type::scalar(a.base.clone())
@@ -1595,6 +1630,76 @@ mod tests {
             ),
             "i32[_,4]"
         );
+    }
+
+    /// `@takeSxV(n, v)` is `T[n]` when `Defs` shows `n` is a constant or a pattern variable,
+    /// `@dropSxV(n, v)` is `T[m - n]` when both lengths are constants; else `T[_]`.
+    #[test]
+    fn type_of_take_and_drop() {
+        // v0 = 3, v1 = `n` (a pattern variable), v2 a local, v9 = 7: all `usize` scalars.
+        let mut map = VarMap::default();
+        map[var(0)] = Def::Usize(3);
+        map[var(9)] = Def::Usize(7);
+        let pattern_vars = IndexMap::from([(Symbol::intern("n"), var(1))]);
+        let defs = Defs {
+            defs: map,
+            pattern_vars: &pattern_vars,
+        };
+        let env = [
+            arr(Usize, &[]),
+            arr(Usize, &[]),
+            arr(Usize, &[]),
+            arr(F64, &[Some(5)]),
+            arr(F64, &[None]),
+            arr(I32, &[Some(2), Some(2)]),
+            arr(I32, &[]),
+            aud(I32),
+            arr(Usize, &[None]),
+            arr(Usize, &[]),
+        ];
+        let prf = |p: Prf<usize>, defs| {
+            let ty = type_of(
+                &Expr::<Untyped>::Prf(p.map(var)),
+                |v| env[v.index()].as_ref().ok_or(()),
+                defs,
+            )?;
+            Ok(show_with(&ty, |v| format!("v{}", v.index())))
+        };
+        let typed = |p| prf(p, Some(&defs));
+        assert_eq!(typed(Prf::TakeSxV(0, 3)).unwrap(), "f64[3]");
+        assert_eq!(typed(Prf::TakeSxV(1, 4)).unwrap(), "f64[v1]");
+        assert_eq!(typed(Prf::TakeSxV(2, 3)).unwrap(), "f64[_]");
+        assert_eq!(prf(Prf::TakeSxV(0, 3), None).unwrap(), "f64[_]");
+        assert_eq!(typed(Prf::DropSxV(0, 3)).unwrap(), "f64[2]");
+        assert_eq!(typed(Prf::DropSxV(0, 4)).unwrap(), "f64[_]");
+        assert_eq!(typed(Prf::DropSxV(1, 3)).unwrap(), "f64[_]");
+        // A constant count above a constant length is an error (Q26), equal is not.
+        assert_eq!(
+            message(typed(Prf::TakeSxV(9, 3))),
+            "`@takeSxV` count 7 is above the vector length 5"
+        );
+        assert_eq!(
+            message(typed(Prf::DropSxV(9, 3))),
+            "`@dropSxV` count 7 is above the vector length 5"
+        );
+        assert_eq!(typed(Prf::TakeSxV(9, 4)).unwrap(), "f64[7]");
+        assert_eq!(typed(Prf::DropSxV(9, 4)).unwrap(), "f64[_]");
+        // An operand of unknown rank may be a vector.
+        assert_eq!(typed(Prf::TakeSxV(0, 7)).unwrap(), "i32[3]");
+        assert_eq!(
+            message(typed(Prf::TakeSxV(0, 5))),
+            "`@takeSxV` expects a vector"
+        );
+        assert_eq!(
+            message(typed(Prf::DropSxV(0, 6))),
+            "`@dropSxV` expects a vector"
+        );
+        for count in [6, 7, 8] {
+            assert_eq!(
+                message(typed(Prf::TakeSxV(count, 3))),
+                "`@takeSxV` expects a `usize` scalar as its count"
+            );
+        }
     }
 
     /// A comprehension of one partition per `(ub, body)`, without `lb`.

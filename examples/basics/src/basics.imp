@@ -151,3 +151,23 @@ fn transpose(i32[d:shp] arr) -> i32[d:shp_t] {
     let shp_t = reverse(shp);
     { @selVxA(reverse(iv), arr) | iv < shp_t }
 }
+
+// atp-segments: `n` is an extent and a rank.
+fn f(i32[5, n, n:shp] v) -> usize[n] {
+    shp
+}
+
+// atp-segments: any array, including a scalar.
+fn e(i32[_:_] a) -> usize {
+    1
+}
+
+// atp-segments: any array of rank at least 1.
+fn p(i32[_>0:_] a) -> usize {
+    1
+}
+
+// atp-segments: both vectors have the same length.
+fn same(i32[n] a, i32[n] b) -> usize {
+    n
+}

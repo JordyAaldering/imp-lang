@@ -316,7 +316,9 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             Expr::Const(c) => self.store(lhs, self.constant(*c)),
             Expr::Call(c) => self.call(lhs, c, span),
             Expr::Cond(c) => self.cond(lhs, c),
-            Expr::Prf(p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..))) => {
+            Expr::Prf(
+                p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..)),
+            ) => {
                 self.array_prf(lhs, p, span)
             }
             Expr::Prf(p) => self.store(lhs, self.prf(lhs, p)),
@@ -488,7 +490,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         match *prf {
             ToBool(a) | ToUsize(a) | ToU32(a) | ToU64(a) | ToI32(a) | ToI64(a) | ToF32(a)
             | ToF64(a) => self.convert(a, lhs, matches!(prf, ToBool(_))),
-            DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) => {
+            DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..) => {
                 unreachable!("`let_` emits the array primitives through `array_prf`")
             }
             NegS(a) if self.kind(a) == Kind::Float => b
@@ -927,8 +929,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.position_at_end(ok_bb);
     }
 
-    /// `@dimA`, `@shapeA`, `@selVxA` or `@reshapeVxA`, stored in `lhs`'s slot. An operand that
-    /// is surely a scalar is boxed first. `span` locates the checks.
+    /// `@dimA`, `@shapeA`, `@selVxA`, `@reshapeVxA`, `@takeSxV` or `@dropSxV`, stored in `lhs`'s
+    /// slot. An operand that is surely a scalar is boxed first. `span` locates the checks.
     fn array_prf(&mut self, lhs: VarId, prf: &Prf<VarId>, span: Span) {
         match *prf {
             Prf::DimA(a) => {
@@ -946,6 +948,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
             Prf::ReshapeVxA(shp, arr) => {
                 let reshaped = self.reshape(shp, arr, span);
                 self.assign(lhs, reshaped.into(), false);
+            }
+            Prf::TakeSxV(n, v) | Prf::DropSxV(n, v) => {
+                let part = self.take_drop(matches!(prf, Prf::DropSxV(..)), n, v, span);
+                self.assign(lhs, part.into(), false);
             }
             _ => unreachable!("`array_prf` takes only the array primitives"),
         }
@@ -1063,6 +1069,41 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let from = self.field(arr, DATA).into_pointer_value();
         self.copy_elems(data, from, len, &base);
         self.raw(len, n, new_shp, data)
+    }
+
+    /// `@takeSxV(n, v)`, or `@dropSxV(n, v)` when `drop`: a new vector holding a copy of the
+    /// first `n` elements of `v`, or of the ones after them. `v`'s length is its element
+    /// count, which typing does not prove to be a vector's. With `ctx.checks`, `n` must not
+    /// exceed it, else `OutOfBounds`; without, a larger `n` is undefined behaviour.
+    fn take_drop(&mut self, drop: bool, n: VarId, v: VarId, span: Span) -> StructValue<'ctx> {
+        let base = self.base(v).clone();
+        let n = self.load(n).into_int_value();
+        let v = self.raw_of(v);
+        let len = self.field(v, LEN).into_int_value();
+        if self.cx.ctx.checks {
+            let count = self.entry_alloca(self.cx.usize_t, "count");
+            self.builder.build_store(count, n).unwrap();
+            let fits = (self.builder)
+                .build_int_compare(IntPredicate::ULE, n, len, "")
+                .unwrap();
+            let shp = (
+                self.field(v, SHP).into_pointer_value(),
+                self.field(v, DIM).into_int_value(),
+            );
+            let one = self.cx.usize(1);
+            self.fail_unless(fits, FailKind::OutOfBounds, span, (count, one), shp);
+        }
+        let (start, k) = match drop {
+            false => (self.cx.usize(0), n),
+            true => (n, self.builder.build_int_sub(len, n, "").unwrap()),
+        };
+        let data = self.alloc(k, &base, false);
+        let from = self.elem_ptr(self.field(v, DATA).into_pointer_value(), start, &base);
+        self.copy_elems(data, from, k, &base);
+        let one = self.cx.usize(1);
+        let shp = self.alloc(one, &BaseType::Usize, false);
+        self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, k.into());
+        self.raw(k, one, shp, data)
     }
 
     /// An array literal of scalar elements, stored in `lhs`'s slot: a vector of `elems`'
@@ -1747,6 +1788,63 @@ mod tests {
             let a = ImpArray::<i32>::from_raw(a);
             assert_eq!(a.data(), &[1, 2, 3, 4, 5, 6][..]);
         }
+    }
+
+    const TAKE_DROP: &str = "
+        fn t(usize n, i32[_] v) -> i32[_] { @takeSxV(n, v) }
+        fn d(usize n, f64[_] v) -> f64[_] { @dropSxV(n, v) }
+    ";
+
+    /// Calls `t` (`drop` false) or `d` of `TAKE_DROP` on `n` and `v`.
+    fn take_drop<T: Copy>(ctx: Ctx, drop: bool, n: usize, v: Vec<T>) -> ImpArray<T> {
+        let j = jit_with(TAKE_DROP, ctx);
+        let name = if drop { "IMP_d__usize_0__f64_X" } else { "IMP_t__usize_0__i32_X" };
+        unsafe {
+            let f = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, usize, *const ImpArrayRaw)>(
+                name,
+            );
+            let v = ImpArray::vector(v).into_raw();
+            out::<T>(|o| f.call(o, n, &v))
+        }
+    }
+
+    /// The result is a new vector, also when it is empty.
+    #[test]
+    fn take_and_drop() {
+        for (n, expect) in [(0, &[][..]), (2, &[1, 2][..]), (3, &[1, 2, 3][..])] {
+            let r = take_drop(Ctx::new("IMPtest"), false, n, vec![1i32, 2, 3]);
+            assert_eq!((r.shape(), r.data()), (&[expect.len()][..], expect));
+        }
+        for (n, expect) in [(0, &[1.0, 2.0, 3.0][..]), (1, &[2.0, 3.0][..]), (3, &[][..])] {
+            let r = take_drop(Ctx::new("IMPtest"), true, n, vec![1.0f64, 2.0, 3.0]);
+            assert_eq!((r.shape(), r.data()), (&[expect.len()][..], expect));
+        }
+        let r = take_drop(checked(), true, 0, Vec::<f64>::new());
+        assert_eq!((r.shape(), r.data()), (&[0][..], &[][..]));
+    }
+
+    /// With `ctx.checks`, a count above the length aborts with `OutOfBounds` (Q24).
+    #[test]
+    fn take_past_the_end_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::take_past_the_end_aborts"),
+            "<input>:2: index [4] out of bounds for shape [3]",
+            || {
+                take_drop(checked(), false, 4, vec![1i32, 2, 3]);
+            },
+        );
+    }
+
+    /// Also for `@dropSxV`, and on an empty vector.
+    #[test]
+    fn drop_past_the_end_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::drop_past_the_end_aborts"),
+            "<input>:3: index [1] out of bounds for shape [0]",
+            || {
+                take_drop(checked(), true, 1, Vec::<f64>::new());
+            },
+        );
     }
 
     /// A scalar argument is boxed for an any-rank parameter, and the result, which typing

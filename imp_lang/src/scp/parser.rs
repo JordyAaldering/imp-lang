@@ -702,6 +702,8 @@ impl<'src> Parser<'src> {
             ("shapeA", 1) => ShapeA(arg()),
             ("selVxA", 2) => SelVxA(arg(), arg()),
             ("reshapeVxA", 2) => ReshapeVxA(arg(), arg()),
+            ("takeSxV", 2) => TakeSxV(arg(), arg()),
+            ("dropSxV", 2) => DropSxV(arg(), arg()),
             ("addSxS", 2) => AddSxS(arg(), arg()),
             ("subSxS", 2) => SubSxS(arg(), arg()),
             ("mulSxS", 2) => MulSxS(arg(), arg()),
@@ -855,13 +857,18 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <type> = <basetype> ("[" <axis> ("," <axis>)* "]")?
+    /// <type> = <basetype> ("[" (<axis> ("," <axis>)*)? "]")?
     /// ```
+    ///
+    /// `i32[]` is the same as `i32` (Q18).
     fn parse_type(&mut self) -> ParseResult<(ParseType, Span)> {
         let (base, span_from) = self.parse_basetype()?;
 
         if self.matches(&Token::LSquare).is_none() {
             return Ok((ParseType::scalar(base), span_from));
+        }
+        if let Some(span_to) = self.matches(&Token::RSquare) {
+            return Ok((ParseType::scalar(base), span_from.to(span_to)));
         }
 
         let axes = self.parse_items(Token::Comma, Self::parse_axis)?;

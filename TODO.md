@@ -12,17 +12,10 @@ Use `cucumber` for BDD-style (integration) tests?
 
 ## Type patterns
 
-- [ ] `ATP` defines pattern variables at their first occurrence, not at their defining
-      occurrence (see glossary). Redesign variable resolution as dependency solving.
 - [ ] `CTP` is order-dependent and counts unconstrained rank captures per function instead of
       per argument. `foo(i32[d1:shp1,d2:shp2] a, i32[d1] b)` is rejected but should be accepted.
-- [ ] `ATP` binds segment variables to the whole argument (`d = @dimA(a)`), reads extent
-      variables at the wrong axis after a variable-rank segment, and declares shape variables
-      as scalars.
-  - [ ] Once `ATP` binds extents correctly, `CGL` can skip a fold's run-time split check when
-        `rules::fold_cells` proves the split (fold-array Q13), and the `CGL` test
-        `fold::sum_of_rows` should also fold a `sumlast` input whose last extent differs from
-        axis 1 (such as `i32[2,3,4]`); it now uses `i32[2,3,3]`, where the two agree.
+- [ ] `CGL` can skip a fold's run-time split check when `rules::fold_cells` proves the split
+      (fold-array Q13), now that `ATP` binds extents correctly (atp-segments S4).
 - [ ] Return patterns are trusted, never checked at run time (atp-segments Q6, Q12). Add
       post-checks of results (debug builds at least), as in the type-patterns paper.
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
@@ -150,12 +143,6 @@ Use `cucumber` for BDD-style (integration) tests?
 
 ## Infrastructure
 
-- [ ] `examples/matmul` builds but fails at run time in `IMP_sel__usize_0__usize_n_i0_ishp`,
-      reached via `reverse`/`transpose`. Cause: the `ATP` segment-binding item above. In
-      `sel(usize idx, usize[n,i:ishp] arr)`, `ishp` is the whole shape of `arr`, so
-      `cat([idx], iv)` is one index too long. The debug build aborts with
-      "src/matmul.imp:41: index [1, 0] out of bounds for shape [2]"; the release build, without
-      `--checks`, segfaults (llvm-codegen S14).
 - [ ] `ctx.target` is handed to LLVM unchanged, so `build.rs` passes Rust's `TARGET` as an
       LLVM triple. Most agree, but some Rust triples are unknown to LLVM (`riscv64gc-*`, where
       LLVM wants `riscv64-*` plus target features) and `CGL` panics. Map Rust triples to LLVM
@@ -165,8 +152,7 @@ Use `cucumber` for BDD-style (integration) tests?
       refactor.
 - [ ] End-to-end examples with asserted results: IMP programs compiled and run with their
       results checked, beyond the unit tests and `examples/basics` (deferred from
-      ast-refactor). `examples/basics` calls `sumlast` only on a rank-2 array: rank 3 and up
-      waits for the `ATP` segment-binding item above (ignored test `sumlast_on_2x2x3`).
+      ast-refactor).
 - [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's
       "thread 'main' panicked at ..." and then "error: validator failed after ...". The driver's
       `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the

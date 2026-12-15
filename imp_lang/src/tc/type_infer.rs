@@ -645,7 +645,7 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
         );
         // sumlast: cells i32[n] of an i32[d:shp,n].
         assert!(
-            text.contains("_11: i32[n] = fold(_10, add@1(_, _), arr);"),
+            text.contains("_18: i32[n] = fold(_17, add@1(_, _), arr);"),
             "{text}"
         );
         // stacked: cells i32[2] of the comprehension's i32[3,2,2].
