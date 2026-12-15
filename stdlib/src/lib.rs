@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-include!(concat!(env!("OUT_DIR"), "/IMPstdlib.rs"));
+include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
 #[cfg(test)]
 mod tests {
