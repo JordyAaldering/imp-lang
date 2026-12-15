@@ -43,6 +43,8 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q25 [answered] (plan review, finding 7) `let y = x; debug_print(y)` prints `x`, because the copy is propagated away. Which name should the entry show? (asked in: refine) → None: an entry is `<file>:<line> <type> = <value>` (user, 2026-12-15). Revises Q5's "source name".
 - Q26 [answered] (S3 check, finding 1) `NoMatchingUdf` passes the family name as `loc`, so it never reports the call site. Change? (asked in: implement) → Yes: `imp_rt_fail` gets a separate name argument; also make `fail_message` robust to short `a`/`b` slices (user, 2026-12-15). Plan D6, F2.
 - Q27 [answered] (S4 check, finding 2) The `TargetMachine` uses the `generic` CPU with no target features. Keep? (asked in: implement) → Yes, like rustc's default; record in D1 (user, 2026-12-15). Plan D1.
+- Q28 [answered] (S6, implementer) No plan step covers UDTs (`BaseType::Udt`); CGL hits `todo!`. Add a step before S15, or defer? (asked in: implement) → Remove UDTs from the code entirely for now; reintroduce later with their own design (user, 2026-12-15). Plan F6.
+- Q29 [answered] (S7 check, finding 2) Signed `MIN % -1` traps with LLVM `srem`. Undefined, or guarded to 0? (asked in: implement) → Undefined behaviour, like `MIN / -1` (user, 2026-12-15). Extends Q15. Plan F7.
 
 ## Design
 
@@ -102,8 +104,9 @@ them reaches the host as `Err`; that is a later feature.
   `a == (a/b)*b + a%b` holds, so `-7 / 2 = -3` and `-7 % 2 = -1`. This changes `@modSxS`,
   which was documented as floored; unsigned operands are unaffected.
   Today every `%` in the stdlib and examples is on `usize`, so none changes meaning.
-- Integer `/` and `%` by zero, and signed `MIN / -1`, are undefined (Q15): no check, and the
-  whole program's behaviour is undefined, as `@modSxS` already documents.
+- Integer `/` and `%` by zero, signed `MIN / -1` and signed `MIN % -1` are undefined (Q15,
+  Q29): no check, and the whole program's behaviour is undefined, as `@modSxS` already
+  documents.
 - Float-to-int conversion saturates like Rust's `as` (Q16): NaN becomes 0, values out of
   range clamp to the target's MIN/MAX. `@tobool` of a number is `x != 0` (NaN gives `true`).
 - Floating point is IEEE without fast-math. A `fold` over floats may still regroup (its
@@ -577,8 +580,9 @@ the `RD` line in `lib.rs` (records line starts).
 
 ### Test plan
 
-- **JIT harness** (`cg/llvm/test_jit.rs`, `#[cfg(test)]`): `jit(src)` runs the front end
-  (`test_util::typed`, extended to take a `Ctx`), `CGL`, the O2 pipeline, and an MCJIT
+- **JIT harness** (`cg/llvm/test_jit.rs`, `#[cfg(test)]`): `jit(src)` runs the real
+  pipeline to `CGL` (so `CF` and `DCR` run as in a build) through
+  `test_util::run_to_with(src, phase, ctx)`, then the O2 pipeline, and an MCJIT
   `ExecutionEngine` with the `imp_rt_*` symbols mapped. Typed helpers call thunks through the
   D4 ABI with `ImpArray`s. Every CGL step adds JIT tests for what it enables.
 - **Abort tests**: `assert_aborts(test_name, expected_stderr_substring)` re-runs the current
@@ -655,16 +659,45 @@ the `RD` line in `lib.rs` (records line starts).
   from `nbody`/`perlin`). (3) `TODO.md:148`: `examples/matmul` now builds but segfaults in
   the generated C (`IMP_sel__usize_0__usize_n_i0_ishp`, via `reverse`/`transpose`), also at
   HEAD. Files: this doc, `TODO.md`. Done when: the log reads in order; tests pass.
-- [ ] S6: Scalar UDFs, part 1: types (D5), thunks and `.body` (D4) for scalar signatures,
+- [x] S6: Scalar UDFs, part 1: types (D5), thunks and `.body` (D4) for scalar signatures,
   `Let`, `Const`, `Cond`, a direct `Call`, the JIT harness. Files: `cg/llvm.rs`,
   `cg/llvm/fundef.rs`, `cg/llvm/test_jit.rs`, `test_util.rs`. Done when: JIT tests for
   constants, a conditional and nested calls pass.
-- [ ] S7: Scalar UDFs, part 2: every scalar `Prf` (D8), `@modSxS` doc. Files:
+- [x] F5: Fixes from the S6 check. (1) Amend the Test plan line: the JIT harness runs the real
+  pipeline to `CGL` through `test_util::run_to_with(src, phase, ctx)` (user-approved). (2)
+  Delete the now-unused `IndexVec::is_empty`. (3) JIT test for a `Cond` nested in a branch,
+  e.g. `if c { if d { a } else { 1i32 } } else { 2i32 }`, all four input combinations. (4)
+  JIT tests for negative `i32`/`i64` constants (an `i64` that needs all 64 bits). Files: this
+  doc, `common/index_vec.rs`, `cg/llvm/fundef.rs`. Done when: tests pass; no new warnings.
+- [x] F6: Remove UDTs from the code for now (Q28). Delete `BaseType::Udt` and every use:
+  `parse_basetype` (an identifier in base-type position becomes the ordinary "expected a base
+  type" parse error), the `ToX` check and its test in `tc/rules.rs` (and the `//!` line about
+  UDT operands), `common/ty.rs` (display arms, `udt_displays_its_name`), the `todo!` in
+  `cg/llvm/fundef.rs`. Remove the UDT entry from `doc/glossary.md` (and the "Not to be
+  confused with **UDT**" remark) and add a TODO.md item to reintroduce UDTs with a design.
+  Files: those named. Done when: `grep -ri udt imp_lang/src` finds nothing; tests pass;
+  snapshot unchanged apart from programs that used a UDT (none expected).
+- [x] S7: Scalar UDFs, part 2: every scalar `Prf` (D8), `@modSxS` doc. Files:
   `cg/llvm/fundef.rs`, `ast/node/prf.rs`. Done when: JIT tests pass for `wrap(0) =
   4294967295`, `-7 / 2 = -3`, `-7 % 2 = -1`, `@negS(MIN) = MIN`, the saturating
   float-to-int conversions (NaN, ±inf, out of range), `@tobool(NaN) = true`, and the float
   comparisons with NaN.
-- [ ] S8: `CGRS` with the D4 ABI and the `#[used]` runtime reference (D6) under
+- [x] F7: Fixes from the S7 and F6 checks. (1) `cg/llvm/fundef.rs` `prf`: assert as an
+  invariant (compiler panic) that a binary primitive's operands have the same base type and
+  that `@andSxS`/`@orSxS`/`@notS` operands are `bool`; correct the S7 log claim that these
+  fail `Module::verify`; TODO.md item for `TI` to check both (and extend the `tc/rules.rs`
+  Limitations to and/or/not). (2) Q29: signed `MIN % -1` is undefined like `MIN / -1`; add
+  it to the Design's Arithmetic list. (3) `ast/node/prf.rs`: the truncation rule and the
+  UB cases (division by zero, `MIN / -1`, `MIN % -1`) go on `@divSxS`; `@modSxS` refers to
+  it. (4) TODO.md (or the S14 plan entry): the C backend's `%` is floored
+  (`codegen_c.rs:532`, `modulo_is_floored`), so S14 parity differs on negative signed `%`
+  by design. (5) JIT tests: `@tousize` of a float (saturating), `usize`→`f32`, and the
+  same-width casts `u64`↔`usize`, `i32`↔`u32`. (6) From the F6 check: drop the stale
+  "user-defined base type" sentence in `scp/parser.rs:88`; add the error case
+  `fn f(boolean b) -> i32 { b }` → "expected a base type, found Identifier(\"boolean\")" to
+  `scp.rs`. Files: those named, this doc, TODO.md. Done when: tests pass; `@andSxS(i32, i32)`
+  panics in CGL with the invariant message.
+- [x] S8: `CGRS` with the D4 ABI and the `#[used]` runtime reference (D6) under
   `Backend::Llvm`. Files: `cg/codegen_ffi.rs`. Done when: text tests for a scalar, an array, an
   AUD and a tuple result pass, and the C output is unchanged.
 - [ ] S9: Arrays: `%ImpArrayRaw`, boxing and unboxing, `imp.alloc` (D7), a literal of scalar
@@ -935,6 +968,79 @@ Files: `doc/design/llvm-codegen.md` (Implementation log, D14), `TODO.md`. Tests:
 tests passed, basics ok.
 Deviations: none.
 
+### S6
+Files: `imp_lang/src/cg/llvm.rs`, `imp_lang/src/cg/llvm/{fundef,test_jit}.rs`,
+`imp_lang/src/test_util.rs`. Tests: 438 unit tests passed (new: thunk and body text, `bool`
+as `i1 zeroext` in the thunk only, JIT: constants of every scalar type, both branches of a
+conditional, nested calls with arguments in order), basics ok.
+Deviations: the JIT harness runs the real pipeline to `CGL` (so `CF` and `DCR` run too)
+through a new `test_util::run_to_with(src, phase, ctx)`, instead of extending `cg`'s
+`test_util::typed`, which stops at `DR`. The harness leaks one LLVM `Context` per `jit` call,
+because the `ExecutionEngine` borrows it. `debug_print` without `ctx.debug_print` emits
+nothing already (D13); with it, it is `todo!` (S20). Every variable gets its alloca up front,
+so a dead array variable that `DCR` left in `Vars` also hits the S9 `todo!`. A UDT base type
+is `todo!` (no step covers it). Removing F3's `!p.fundefs.is_empty()` leaves
+`IndexVec::is_empty` unused (a dead-code warning); it is kept.
+
+### F5
+Files: `doc/design/llvm-codegen.md` (Test plan), `imp_lang/src/common/index_vec.rs`,
+`imp_lang/src/cg/llvm/fundef.rs`. Tests: 440 unit tests passed (new: a `Cond` nested in a
+branch, all four inputs; negative `i32::MIN`, `i64::MIN` and an `i64` above 32 bits; a
+negative literal reaches `CGL` as one constant after `CF`), basics ok. No warnings.
+Deviations: none.
+
+### F6
+Files: `imp_lang/src/common/ty.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`,
+`imp_lang/src/tc/rules.rs`, `imp_lang/src/cg/llvm/fundef.rs`, `doc/glossary.md`, `TODO.md`.
+Tests: 439 unit tests passed (removed: `udt_displays_its_name`, the UDT case of `type_of_prf`,
+the `boolean` round trip; new: the syntax error for `myty` as a base type), basics ok. `grep
+-ri udt imp_lang/src` finds nothing. A fresh snapshot (238 files) has no "expected a base
+type" error; it was not diffed against HEAD (that needs a HEAD build).
+Deviations: `scp.rs` was not named in the step but its round-trip tests used UDTs (`myty`,
+`boolean`): the `myty` cases now use `u32`/`i32`, the `boolean` case is deleted. `Symbol`'s
+import in `ty.rs` moved into the test module, which is its only user now.
+
+### S7
+Files: `imp_lang/src/cg/llvm.rs` (header), `imp_lang/src/cg/llvm/fundef.rs`,
+`imp_lang/src/ast/node/prf.rs`. Tests: 448 unit tests passed (new JIT tests: `wrap(0) =
+4294967295`, wrapping `+`/`*`, `@negS(MIN) = MIN` for `i32`/`i64`, `-7 / 2 = -3`, `-7 % 2 =
+-1`, unsigned `/` and `%`, float arithmetic and `fneg` of `0.0`, saturating float-to-int
+against Rust's `as` (NaN, ±inf, out of range), int/float conversions, `@tobool` of NaN and
+`-0.0`, every float comparison with NaN, signed vs unsigned comparisons, `and`/`or`/`not`),
+basics ok.
+Deviations: integer conversions use `build_int_cast_sign_flag`, which emits D8's
+`trunc`/`sext`/`zext` (none for the same width, such as `u64` to `usize`); float to float uses
+`build_float_cast` (`fpext`/`fptrunc`). `@modSxS`'s doc also names signed `MIN % -1` as
+undefined, as LLVM's `srem` makes it. `TI` does not check that the operands of a binary
+primitive share a base type, or that `@andSxS`/`@orSxS`/`@notS` get `bool`s. (Corrected in
+F7: only mixed widths fail `Module::verify`; `and`/`or`/`not` on integers and mixed
+signedness of one width pass it with wrong IR. F7 makes all of them a `CGL` panic.)
+CGC's `%` is still floored, so S14 will see a difference for negative signed operands.
+
+### F7
+Files: `imp_lang/src/cg/llvm.rs` (header), `imp_lang/src/cg/llvm/fundef.rs`,
+`imp_lang/src/ast/node/prf.rs`, `imp_lang/src/tc/rules.rs` (Limitations),
+`imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`, `TODO.md`, this doc (Arithmetic, S7
+log). Tests: 453 unit tests passed (new: `@andSxS(i32, i32)`, `@notS(u32)` and
+`@ltSxS(i32, u32)` panic in `CGL` with the invariant message; JIT: saturating `@tousize` of
+an `f64`, `usize` to `f32`, `u64`/`usize` and `i32`/`u32` both ways; parse error for
+`boolean` as a base type), basics ok.
+Deviations: the invariant lives in a new `FunGen::check_operands`, called first in `prf`;
+`kind` now goes through a new `FunGen::base`. The CGL header's Edge cases name the panic.
+The C backend's floored `%` went into TODO.md, not the S14 entry.
+
+### S8
+Files: `imp_lang/src/cg/codegen_ffi.rs` (header, code, tests). Tests: 458 unit tests passed
+(new, on the flat form with `Backend::Llvm`: the `IMP_RT` reference only under LLVM, a scalar
+and `bool` signature, an array parameter and result, a result that may be a scalar
+(`i32[d:s]`, next to a scalar overload) and a tuple result through `out`), basics ok. The
+existing C tests are unchanged and pass. A scratch crate with the generated Rust for the
+array, AUD and tuple cases type-checks against `imp_core` without warnings (not linked).
+Deviations: D6's `#[used] static IMP_RT: [*const (); 2]` does not compile (`*const ()` is not
+`Sync`), so it is a `static mut`, which needs no `Sync`, is never read, and gives no warning.
+The extern declaration names the out-pointer `out`; the generated call binds `let a<i> =
+arg<i>.into_raw()` before the `MaybeUninit`, as in D4.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1082,3 +1188,98 @@ F4 does everything the Plan asks for. (1) The "### S5" log entry now comes after
 
 Findings:
 1. [nit] /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md:931: the S5 log entry still ends with "(TODO.md still says it does not build)". F4 changed TODO.md, so this remark is out of date. Fix: drop the parenthetical, or add "(fixed in F4)".
+
+### S6 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh reports 438 unit tests passed, 0 failed, and basics ok. There are no failures, pre-existing or new. `cargo build` gives 2 warnings: `IndexVec::is_empty` is never used (new in S6), and `imp_core` is an unused dependency (pre-existing since S3, because it is used only in tests).
+
+Every file and "Done when" item of S6 is met. The JIT tests for constants of all 8 scalar types, both branches of a conditional, and nested calls pass. The thunk and `.body` follow D4/D5 for scalars: the thunk is exported with the C calling convention, `bool` is `i1 zeroext` there, and the body is internal `fastcc` with a plain `i1`. I also ran a nested `if` inside `let` through `scripts/run.sh <f> cgl` (scratch file `/tmp/claude-1000/s/360638531970/scratchpad/a.imp`). The IR is correct: the inner join stores into the outer slot, then branches to the outer join.
+
+Findings (most severe first):
+1. [docs] doc/design/llvm-codegen.md, S6 Implementation log: two deviations have no answered question in Questions:
+   - The JIT harness runs the full pipeline to `CGL` through a new `test_util::run_to_with`. The Test plan says "`test_util::typed`, extended to take a `Ctx`". Running the real pipeline is arguably better, because `CF`/`DCR` then run as in a real build.
+   - The `IndexVec::is_empty` warning is kept on purpose.
+   Both are minor, but the process asks for a question per deviation. Add one, or amend the Test plan line.
+2. [nit] imp_lang/src/common/index_vec.rs:116: S6 removed the only caller of `is_empty`, which F3 added, so the build now has a new dead-code warning. Either delete the method or use it again. Leaving the warning makes later new warnings easy to miss.
+3. [test] imp_lang/src/cg/llvm/fundef.rs:347-380: no JIT test covers a `Cond` nested in a branch. That is the one case where `cond` repositions the builder mid-block before storing the outer result. It is correct today (checked in the IR), but a regression here would silently drop the outer store. Add one case, e.g. `if c { if d { a } else { 1i32 } } else { 2i32 }` with all four inputs.
+4. [nit] imp_lang/src/cg/llvm/fundef.rs:298-345: the constant tests use only MAX values. Add a negative constant such as `-1i32`, if `CF` can produce one, so `Const::I32`/`I64` with negative values is exercised. A wrong sign-extend flag is harmless at 32 bits, but checking that `i64` keeps all 64 bits is cheap.
+
+### F5 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 440 unit tests passed, 0 failed; basics ok. `cargo build -p imp_lang` shows only the old "unused dependency `imp_core`" warning, which dates from S3. The `IndexVec::is_empty` dead-code warning is gone.
+
+All four F5 items are done. (1) The Test plan in /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md now says the harness runs the real pipeline to `CGL` through `test_util::run_to_with`. (2) `IndexVec::is_empty` is deleted, and no caller is left. `cargo clippy` does not flag `IndexVec` for having `len` without `is_empty`. Its only `len_without_is_empty` warning is on `ImpArray` in imp_core, which was already there. (3) `conditional_nested_in_a_branch` in /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs tests all four combinations of `c` and `d`. (4) `negative_constants` covers `i32::MIN`, `i64::MIN` and `-4294967297i64`, which needs more than 32 bits. No unplanned files were changed; the diffs to `test_util.rs` and `cg/llvm.rs` belong to S6. The F5 Implementation log lists no deviations, which matches the diff.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:348 and the F5 log entry: both say that a negative literal "reaches `CGL` as one constant after `CF`", and the log lists this as a new test. No test asserts it directly; the JIT test only checks the values after O2. It does hold for now, because `@negS` in CGL is still a `todo!` until S7, so an unfolded negation would have panicked. Once S7 lands, the test will pass even if `CF` stops folding the negation. To keep the claim, assert on the `CGL` IR text (e.g. `ret i32 -2147483648` in `.body`); otherwise drop it from the doc comment and the log.
+
+### F6 2026-12-15
+
+Verdict: pass (one docs nit to fix)
+Tests: scripts/test.sh: 439 unit tests passed, basics ok. `cargo test --no-run` gives one warning, "unused dependency `imp_core`" in imp_lang/Cargo.toml. It was there before this step and is not part of F6.
+
+What I checked: `BaseType::Udt` and every use are gone. That covers the parser, the `ToX` check and its test in tc/rules.rs, its `//!` line, the display arms in common/ty.rs, `udt_displays_its_name`, and the glossary entry with its "Not to be confused" remark. The TODO.md item is added. `grep -ri udt imp_lang/src` finds nothing. The only `todo!`s left in cg/llvm/fundef.rs are for later steps. `git grep -i udt HEAD` finds nothing in stdlib/, examples/ or tutorial/, so no source program changes meaning. The new parse-error test (`fn f(myty x)` gives "expected a base type, found Identifier(\"myty\")") pins the new behaviour.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:88: the `///` on `base_type_keyword` still says "A user-defined base type is an identifier instead." That is no longer true. The grep missed it because it spells out "user-defined" rather than "udt". Fix: drop the second sentence, or write "An identifier is not a base type (UDTs were removed, TODO.md)."
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:466: the `boolean` round trip was deleted without a replacement. It was added after an ast-refactor review (finding 4) to catch a parser regression where `boolean` is read as the `bool` keyword. The lexer test at scp.rs:345 still covers the lexer only. Fix: add `("fn f(boolean b) -> i32 { b }", "expected a base type, found Identifier(\"boolean\")")` to the error table. It checks the word-wise lexing through the parser and the new rejection in one case.
+3. [nit] Implementation log F6: "snapshot unchanged" was not diffed against HEAD. The log says only that the fresh snapshot has no base-type error. Since no stdlib or example uses an identifier base type, I accept that as enough. The scp.rs edit is an unnamed file, but it follows from the step, so it needs no question.
+
+### S7 2026-12-15
+
+Verdict: changes needed (small)
+Tests: scripts/test.sh: 448 unit tests passed, basics ok. No failures.
+
+Every "Done when" criterion for S7 has a JIT test: `wrap(0)`, `-7/2`, `-7%2`, `@negS(MIN)` for i32 and i64, saturating float-to-int checked against Rust's `as` (NaN, ±inf, ±1e10), `@tobool(NaN)`, and all six float comparisons with NaN. D8's instruction choice matches the code: no nsw/nuw, sdiv/srem vs udiv/urem, fptosi/fptoui.sat, `une` for `!=` and for tobool, sext/zext by source signedness, bool as unsigned.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/cg/llvm/fundef.rs:287-306, and the log's S7 deviation paragraph. The log says that `@andSxS`/`@orSxS`/`@notS` on non-bools "fails `Module::verify` in CGL (a panic)". That is false. `fn f(i32 a, i32 b) -> bool { @andSxS(a, b) }` passes the verifier and emits `and i32` followed by `store i32 %5, ptr %2` into a 1-byte `alloca i1`. That is a stack overflow write, i.e. UB, and no panic happens. `fn n(i32 a) -> bool { @notS(a) }` emits `xor i32 %2, -1` into the i1 slot, so the result is bitwise, not logical. TI accepts both (tc/rules.rs:289-297 types them as `bool` without checking the operands). CGC emitted C `&&`/`!`, which is logical and correct. Only the mixed-width case (`@ltSxS(i32, i64)`) really panics in the verifier. Mixed signedness of the same width (`@ltSxS(i32, u32)`) silently picks the first operand's signedness. Fix: in `prf`, assert as an invariant that both operands have the same base type and that and/or/not operands are bool, so the gap becomes a compiler panic instead of silent UB. Correct the log entry. Add a TODO.md item for TI to check these operands. The rules.rs Limitations only mention arithmetic, not and/or/not.
+2. [design] imp_lang/src/ast/node/prf.rs:108-110. The new doc makes signed `MIN % -1` undefined. Design/Q15 only names `MIN / -1` (and division by zero) as undefined. `MIN % -1` has a well-defined mathematical result (0), so this widens UB with no answered question; the log records it only as a deviation. Either ask the user and add it to Q15 and the Design's Arithmetic list, or keep `%` defined: guard `y == -1` and emit 0, or use `srem` on a select.
+3. [docs] imp_lang/src/ast/node/prf.rs:102-104. `@modSxS` is now documented as "truncating like `@divSxS`", but `@divSxS`'s own doc still says only `S / S`. The Design's truncation rule and the UB on zero / `MIN / -1` belong on `@divSxS`. Put them there and have `@modSxS` refer to it.
+4. [docs] imp_lang/src/cg/codegen_c.rs:532 and its test `modulo_is_floored` still describe and test floored `%`. This is fine while C runs side by side, but `@modSxS`'s semantic doc now contradicts the active default backend. The log mentions the S14 difference. Add a TODO.md line, or a note in S14's triage, so the C backend's floored `%` is not mistaken for a CGL bug.
+5. [test] fundef.rs tests. Nothing covers `usize` conversions in both directions (`@tousize` of a float, which saturates to the pointer-width int, and `usize`→`f32`). Same-width casts (`u64`↔`usize`, `i32`↔`u32`), which the log calls no-ops, are also untested. Add one assertion each.
+
+### F7 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 453 unit tests passed, 0 failed; basics ok. No failures, so none are pre-existing.
+
+I checked all six items of the F7 plan entry and they are done:
+- (1) The invariant is in `check_operands`, and the TODO.md and rules.rs Limitations entries are there.
+- (2) The Design's Arithmetic section now has `MIN % -1` (Q29).
+- (3) The UB cases are on `@divSxS`, and `@modSxS` refers to them.
+- (4) The TODO.md entry about CGC's floored `%` is there.
+- (5) The JIT tests for the casts are there.
+- (6) The parser.rs sentence is gone, and the scp.rs `boolean` error case is added.
+
+Done when is met. `@andSxS(i32, i32)` panics with the invariant message (test `and_of_integers_panics`). I also ran `@addSxS(i32, i64)` through `scripts/run.sh ... CGL`, and it panics with "expects operands of one base type, got `i32` and `i64`". The S7 log correction matches what I saw, and the log's deviations (the new `check_operands` and `base` helpers) need no question.
+
+Findings:
+1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:290: the invariant does not cover arithmetic on `bool`. TI accepts `fn f(bool a, bool b) -> bool { @addSxS(a, b) }`, and CGL emits `add i1` without any error, which is effectively xor (true+true = false). CGC's `_Bool` conversion gives true for the same program. In the same way, `@negS(bool)` is the identity, and `@divSxS` / `@modSxS` on bool is `udiv`/`urem i1`, so dividing by `false` is UB. This is the same class of silently wrong IR that F7 set out to remove. Fix: either reject bool operands for Add/Sub/Mul/Div/Mod/Neg in `check_operands` (and widen the TODO.md entry to cover them), or define bool arithmetic in the Design.
+2. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:361-362: the `arith` doc still lists only "a zero divisor and signed `MIN / -1`" as undefined. Add `MIN % -1` (Q29), as prf.rs now does.
+3. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:270-273: the `check_operands` doc says every violation "would give wrong or undefined IR that passes `Module::verify`". The corrected S7 log says operands of mixed widths fail verify. Reword it to "wrong IR or a verifier failure".
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:40: the `//!` header still uses the UDT example `let y: myty[_] = x;`, which F6/F7 made a parse error. Replace it with something like `let y: i32[_] = x;`.
+5. [nit] /home/jordy/Documents/imp-lang/b.imp is an untracked file in the repo root, and no step names it. Check whether it is a leftover from the implementer.
+
+### S8 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 458 unit tests passed, 0 failed, and basics ok. There are no failures, so none are pre-existing.
+
+I checked step S8 against the "Done when" criteria, which are all met:
+- **Text tests:** there are LLVM tests for a scalar/`bool` signature, an array parameter and result, an any-rank result `i32[d:s]` next to a scalar overload, and a tuple result. Each one asserts the exact extern declaration and the call sequence, so each would fail if the ABI broke.
+- **C output unchanged:** with `llvm == false`, every new branch produces the same text as before (`format!(" -> {ret}")`, `arg{i}.into_raw()`), and the existing C tests pass.
+- **Runtime reference:** `IMP_RT` is only emitted under `Backend::Llvm`, and a test checks that.
+- **CLI run:** `--backend llvm -b cgrs` on a scalar program (`/tmp/claude-1000/s/360638531970/scratchpad/s8/a.imp`) gives the expected output.
+- **Compile check:** I compiled the generated Rust for the array and tuple cases, plus the `IMP_RT` static, in a scratch crate against `imp_core` (edition 2024): `/tmp/claude-1000/s/360638531970/scratchpad/s8/host`. It type-checks with no warnings. `fn as *const ()` works in a static initializer, and `MaybeUninit` infers its type from the extern parameter.
+- **Ownership:** `ImpArrayRaw` has no `Drop`, so binding `let a{i} = arg{i}.into_raw()` and passing `&a{i}` cannot double-free.
+- **Scalar test:** `scalar()` (`is_array() == Some(false)`) gives the same answer as `CGL`'s `is_definitely_scalar` for every shape, so the Rust and object sides agree on which positions are passed by value.
+
+Findings:
+1. [docs] `/home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md`, D6 and the Test plan/Plan text: they still say `#[used] static IMP_RT: [*const (); 2]`. The code uses `static mut` because `*const ()` is not `Sync`. The Implementation log lists this as a deviation, but there is no answered question for it, and D6 was not updated, so the Plan and the code disagree. The change is forced and harmless (the static is never read). Suggested fix: update D6 to `static mut` with the reason, or record a short answered question.
+2. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:199` (`scalar`) and `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:61` (`is_definitely_scalar`) are two predicates that must agree for the ABI to match. They are equivalent today. When S13 moves `scalar_positions` into `cg.rs`, the scalar test could move there too, so `CGRS` and `CGL` share one definition.
+
+Not verified here, as planned for S10: that the `#[used]` reference actually makes the linker keep `imp_rt_*` on a real host link, including release/LTO.

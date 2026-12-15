@@ -2,10 +2,11 @@
 //!
 //! Emits the Rust side of the host interface: the tuple structs, `extern "C"` declarations of
 //! every UDF, and one safe `pub fn` per family. That function evaluates the family's
-//! `dispatch_plan` on the argument shapes and calls the C symbol of the first UDF whose tests
-//! pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`.
+//! `dispatch_plan` on the argument shapes and calls the exported symbol of the first UDF whose
+//! tests pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`. Until the C backend
+//! is removed, the calls follow `ctx.backend`'s ABI.
 //!
-//! **Runs:** last, after `CGC`. **Input:** `Program<Typed>`; names from `link_names`.
+//! **Runs:** last, after `CGC` or `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** a `.rs` file that the host `include!`s (see `examples/basics/src/main.rs`).
 //!
 //! ## Examples
@@ -41,6 +42,13 @@
 //! - A tuple result is a Rust tuple. The C function returns the family's `#[repr(C)]` tuple
 //!   struct (fields `f0`, `f1`, ..., laid out as in `link_names`), and each `ImpArrayRaw` field
 //!   is converted with `ImpArray::from_raw`.
+//! - `Backend::Llvm` uses `CGL`'s thunk ABI (Q24): a scalar by value; an array argument as
+//!   `*const ImpArrayRaw` to a raw bound just before the call (`let a0 = arg0.into_raw()`;
+//!   the callee owns its buffers); an array result (also one that may be a scalar, `T[_:_]`)
+//!   or a tuple result through an out-pointer `out` as the first parameter, filled into a
+//!   `MaybeUninit`. The output also holds `#[used] static mut IMP_RT`, which references
+//!   `imp_rt_fail` and `imp_rt_debug_print` so that the linker keeps them (`mut`, because raw
+//!   pointers are not `Sync`).
 //!
 //! ## Implementation
 //!
@@ -52,8 +60,8 @@
 //!
 //! ## Limitations
 //!
-//! - The C side of tuples is not generated yet (Q47), so a program with a tuple result does
-//!   not link.
+//! - Neither backend generates tuples yet (C: Q47; `CGL`: S21), so a program with a tuple
+//!   result does not link.
 //! - A generated name may clash with another family's (`foo_i32` for `foo(i32)` next to
 //!   `foo(u32)`, and a UDF named `foo_i32`, or `mod_` next to `mod`); this is not checked.
 //!   Only the Rust keywords in `RUST_KEYWORDS` are escaped.
@@ -69,13 +77,24 @@ use crate::{
         ty::{BaseType, Type, ValueType},
     },
     diag::Diagnostic,
-    driver::Ctx,
+    driver::{Backend, Ctx},
 };
 
 /// Names that are Rust keywords and so cannot name a wrapper; they get a `_` suffix.
 const RUST_KEYWORDS: &[&str] = &["mod"];
 
-pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
+/// Keeps the `imp_core::rt` symbols that `CGL`'s object calls in the link (D6). A `static mut`,
+/// because a plain `static` of raw pointers is not `Sync`.
+const RT_REFS: &str = "
+#[used]
+static mut IMP_RT: [*const (); 2] = [
+    imp_core::rt::imp_rt_fail as _,
+    imp_core::rt::imp_rt_debug_print as _,
+];
+";
+
+pub fn codegen_ffi(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
+    let llvm = ctx.backend == Backend::Llvm;
     let names = link_names(p);
     let mut families_named: HashMap<Symbol, usize> = HashMap::new();
     for (name, _) in p.families.keys() {
@@ -83,6 +102,9 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
     }
 
     let mut out = String::from("#[allow(unused_imports)]\nuse imp_core::*;\n");
+    if llvm {
+        out.push_str(RT_REFS);
+    }
     let mut seen = HashSet::new();
     for t in names.tuples.iter().flatten() {
         if seen.insert(&t.name) {
@@ -93,8 +115,14 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
 
     out.push_str("\nunsafe extern \"C\" {\n");
     for (id, f) in p.fundefs.iter_enumerated() {
-        let params: Vec<String> = (f.params.iter().enumerate())
-            .map(|(i, param)| format!("arg{i}: {}", param.ty.rs_str()))
+        let mut params: Vec<String> = (f.params.iter().enumerate())
+            .map(|(i, param)| {
+                if llvm && !scalar(&param.ty) {
+                    format!("arg{i}: *const ImpArrayRaw")
+                } else {
+                    format!("arg{i}: {}", param.ty.rs_str())
+                }
+            })
             .collect();
         let ret = match &f.ret {
             ValueType::Array(ty) => ty.rs_str(),
@@ -107,8 +135,15 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
                 tuple_of(&names, FamilyId::new(fam)).name.clone()
             }
         };
+        // D4: an array or tuple result is written through an out-pointer, the first parameter.
+        let ret = if llvm && !scalar_result(&f.ret) {
+            params.insert(0, format!("out: *mut {ret}"));
+            String::new()
+        } else {
+            format!(" -> {ret}")
+        };
         out.push_str(&format!(
-            "    fn {}({}) -> {ret};\n",
+            "    fn {}({}){ret};\n",
             names.udfs[id],
             params.join(", ")
         ));
@@ -130,7 +165,7 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
             name.to_string()
         };
         out.push('\n');
-        out.push_str(&family_fn(p, &names, FamilyId::new(fam), &fn_name));
+        out.push_str(&family_fn(p, &names, FamilyId::new(fam), &fn_name, llvm));
     }
     Ok(out)
 }
@@ -164,6 +199,11 @@ fn scalar(ty: &Type<VarId>) -> bool {
     ty.is_array() == Some(false)
 }
 
+/// Whether a UDF result is a plain scalar, which `CGL`'s thunk returns by value (D4).
+fn scalar_result(ret: &ValueType) -> bool {
+    matches!(ret, ValueType::Array(ty) if scalar(ty))
+}
+
 /// `T`, or `ImpArray<T>` unless `scalar`.
 fn rust_type(base: &BaseType, scalar: bool) -> String {
     if scalar {
@@ -173,8 +213,15 @@ fn rust_type(base: &BaseType, scalar: bool) -> String {
     }
 }
 
-/// The safe Rust function of `fam`: one `if` per UDF of its plan, then `Err`.
-fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str) -> String {
+/// The safe Rust function of `fam`: one `if` per UDF of its plan, then `Err`. With `llvm`, the
+/// calls follow `CGL`'s thunk ABI (D4).
+fn family_fn(
+    p: &Program<Typed>,
+    names: &LinkNames,
+    fam: FamilyId,
+    fn_name: &str,
+    llvm: bool,
+) -> String {
     let ((name, sig), udfs) = p
         .families
         .get_index(fam.index())
@@ -238,13 +285,23 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
             cond.join(" && ")
         };
         let f = &p.fundefs[udf];
-        let args: Vec<String> = (f.params.iter().enumerate())
+        // With `llvm`, an array argument is passed by pointer to a raw bound before the call.
+        let mut raws = Vec::new();
+        let mut args: Vec<String> = (f.params.iter().enumerate())
             .map(|(i, param)| match (scalar_args[i], scalar(&param.ty)) {
                 (true, _) => format!("arg{i}"),
                 (false, true) => format!("arg{i}.unwrap_scalar()"),
+                (false, false) if llvm => {
+                    raws.push(format!("        let a{i} = arg{i}.into_raw();\n"));
+                    format!("&a{i}")
+                }
                 (false, false) => format!("arg{i}.into_raw()"),
             })
             .collect();
+        let out_ptr = llvm && !scalar_result(&f.ret);
+        if out_ptr {
+            args.insert(0, "out.as_mut_ptr()".to_string());
+        }
         let result = match &f.ret {
             ValueType::Array(ty) => match (scalar(ty), scalar_ret) {
                 (true, true) => "r".to_string(),
@@ -268,11 +325,15 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
             }
         };
         out.push_str(&format!("    if {cond} {{\n"));
-        out.push_str(&format!(
-            "        let r = unsafe {{ {}({}) }};\n",
-            names.udfs[udf],
-            args.join(", ")
-        ));
+        out.extend(raws);
+        let call = format!("{}({})", names.udfs[udf], args.join(", "));
+        if out_ptr {
+            out.push_str("        let mut out = std::mem::MaybeUninit::uninit();\n");
+            out.push_str(&format!("        unsafe {{ {call} }};\n"));
+            out.push_str("        let r = unsafe { out.assume_init() };\n");
+        } else {
+            out.push_str(&format!("        let r = unsafe {{ {call} }};\n"));
+        }
         out.push_str(&format!("        return Ok({result});\n"));
         out.push_str("    }\n");
     }
@@ -559,6 +620,133 @@ struct IMP_tuple__i32_arr__i32 {
         );
         assert!(
             out.contains("return Ok((unsafe { ImpArray::<i32>::from_raw(r.f0) }, r.f1));"),
+            "{out}"
+        );
+    }
+
+    /// `CGRS` for `Backend::Llvm`, run on the flat form directly: `CGL` does not emit array or
+    /// tuple results yet (S9, S21).
+    fn llvm_rs(src: &str) -> String {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.backend = Backend::Llvm;
+        codegen_ffi(&typed(src), &ctx).unwrap()
+    }
+
+    /// Only the LLVM output references the runtime.
+    #[test]
+    fn llvm_keeps_the_runtime_in_the_link() {
+        let src = "fn z() -> i32 { 1i32 }";
+        assert!(
+            llvm_rs(src).contains(
+                "#[used]
+static mut IMP_RT: [*const (); 2] = [
+    imp_core::rt::imp_rt_fail as _,
+    imp_core::rt::imp_rt_debug_print as _,
+];
+"
+            ),
+            "{}",
+            llvm_rs(src)
+        );
+        assert!(!rs(src).contains("IMP_RT"));
+    }
+
+    /// Scalars by value both ways; `bool` is Rust's `bool`, which is `i1 zeroext`.
+    #[test]
+    fn llvm_scalar_result() {
+        let out = llvm_rs("fn f(i32 a, bool b) -> bool { b }");
+        assert!(
+            out.contains("    fn IMP_f__i32_0__bool_0(arg0: i32, arg1: bool) -> bool;\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "    if shp0.len() == 0 && shp1.len() == 0 {
+        let r = unsafe { IMP_f__i32_0__bool_0(arg0, arg1) };
+        return Ok(r);
+    }
+"
+            ),
+            "{out}"
+        );
+    }
+
+    /// An array argument is passed by pointer; an array result comes through `out`.
+    #[test]
+    fn llvm_array_result() {
+        let out = llvm_rs("fn inc(i32[n] a, i32 b) -> i32[n] { a }");
+        assert!(
+            out.contains(
+                "    fn IMP_inc__i32_n__i32_0(out: *mut ImpArrayRaw, arg0: *const ImpArrayRaw, arg1: i32);\n"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "    if shp0.len() == 1 && shp1.len() == 0 {
+        let a0 = arg0.into_raw();
+        let mut out = std::mem::MaybeUninit::uninit();
+        unsafe { IMP_inc__i32_n__i32_0(out.as_mut_ptr(), &a0, arg1) };
+        let r = unsafe { out.assume_init() };
+        return Ok(unsafe { ImpArray::<i32>::from_raw(r) });
+    }
+"
+            ),
+            "{out}"
+        );
+    }
+
+    /// A result that may be a scalar is an array (rank 0 then), so it also uses `out`; a scalar
+    /// parameter of the UDF is still unwrapped and passed by value.
+    #[test]
+    fn llvm_aud_result() {
+        let out = llvm_rs(
+            "
+fn g(i32[d:s] a) -> i32[d:s] { a }
+fn g(i32 a) -> i32 { a }
+",
+        );
+        assert!(
+            out.contains(
+                "    fn IMP_g__i32_d0_s(out: *mut ImpArrayRaw, arg0: *const ImpArrayRaw);\n"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("    fn IMP_g__i32_0(arg0: i32) -> i32;\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("IMP_g__i32_d0_s(out.as_mut_ptr(), &a0)"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "        let r = unsafe { IMP_g__i32_0(arg0.unwrap_scalar()) };
+        return Ok(ImpArray::scalar(r));
+"
+            ),
+            "{out}"
+        );
+    }
+
+    /// A tuple result is written through a pointer to the family's tuple struct.
+    #[test]
+    fn llvm_tuple_result() {
+        let out = llvm_rs("fn f(i32[n] x, i32 y) -> (i32[n], i32) { (x, y) }");
+        assert!(
+            out.contains(
+                "    fn IMP_f__i32_n__i32_0(out: *mut IMP_tuple__i32_arr__i32, arg0: *const ImpArrayRaw, arg1: i32);\n"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "        unsafe { IMP_f__i32_n__i32_0(out.as_mut_ptr(), &a0, arg1) };
+        let r = unsafe { out.assume_init() };
+        return Ok((unsafe { ImpArray::<i32>::from_raw(r.f0) }, r.f1));
+"
+            ),
             "{out}"
         );
     }

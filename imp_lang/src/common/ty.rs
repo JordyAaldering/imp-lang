@@ -6,8 +6,6 @@
 
 use std::fmt;
 
-use super::symbol::Symbol;
-
 /// An uninhabited name type: a `Type<Never>` contains no pattern variables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Never {}
@@ -38,8 +36,6 @@ pub enum BaseType {
     I64,
     F32,
     F64,
-    /// User-defined type (UDT)
-    Udt(Symbol),
 }
 
 /// The shape part of a type: a list of axis patterns. Empty means scalar.
@@ -333,7 +329,6 @@ impl BaseType {
             Self::I64 => "i64".to_string(),
             Self::F32 => "f32".to_string(),
             Self::F64 => "f64".to_string(),
-            Self::Udt(udt) => udt.to_string(),
         }
     }
 
@@ -348,7 +343,6 @@ impl BaseType {
             Self::I64 => "int64_t".to_string(),
             Self::F32 => "float".to_string(),
             Self::F64 => "double".to_string(),
-            Self::Udt(udt) => udt.to_string(),
         }
     }
 }
@@ -412,6 +406,7 @@ impl<N: fmt::Display> fmt::Display for AxisPattern<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::symbol::Symbol;
     use parameterized::parameterized;
 
     #[parameterized(
@@ -584,11 +579,5 @@ mod tests {
             }],
         );
         assert_eq!(ty.shape.shape_knowledge(), ShapeKnowledge::AKD(5));
-    }
-
-    #[test]
-    fn udt_displays_its_name() {
-        let ty: Type<Never> = Type::scalar(BaseType::Udt(Symbol::intern("complex")));
-        assert_eq!(ty.to_string(), "complex");
     }
 }

@@ -9,7 +9,11 @@ use crate::{
 /// Runs `src` to `phase` with validation on, and returns the `show` text at that phase, or the
 /// diagnostics of the phase that failed. Panics if the validator fails.
 pub fn run_to(src: &str, phase: Phase) -> Result<String, Vec<Diagnostic>> {
-    let mut ctx = Ctx::new("IMPtest");
+    run_to_with(src, phase, Ctx::new("IMPtest"))
+}
+
+/// `run_to` with `ctx` (for example, the LLVM backend); validation is turned on.
+pub fn run_to_with(src: &str, phase: Phase, mut ctx: Ctx) -> Result<String, Vec<Diagnostic>> {
     ctx.validate = true;
     let mut d = Driver::new(ctx, Some(phase));
     match compile(&mut d, src) {

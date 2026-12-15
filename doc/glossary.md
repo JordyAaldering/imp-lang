@@ -133,9 +133,7 @@ See [architecture.md](architecture.md) for how these fit together.
   affect which family a call reaches.
 - **UDF** *(user-defined function)*: one user-written definition in
   a family. A family is an ordered list (really a DAG, by precision) of UDFs. All overloads of a
-  family are defined in the same file. Not to be confused with **UDT**.
-- **UDT** *(user-defined type; code: `BaseType::Udt`)*: a base type that the user names rather
-  than a built-in one such as `i32`.
+  family are defined in the same file.
 - **Instance**: one member of a family: a UDF, or a specialisation of one. Instances
   differ only in their type patterns. Which instance a call reaches depends on the argument
   shapes, so it is decided statically only when enough shape knowledge is available.

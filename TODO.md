@@ -24,6 +24,11 @@ Use `cucumber` for BDD-style (integration) tests?
         `sumlast_on_2x2x3` should pass.
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
 
+## Types
+
+- [ ] User-defined types (UDTs) were removed (llvm-codegen Q28): the parser rejects an
+      identifier in base-type position. Reintroduce them with their own design.
+
 ## Overloading and dispatch
 
 - [ ] Reject ambiguous instances (doc/overloading.md), such as `foo(int[5] a, int[n] b)` with
@@ -53,6 +58,12 @@ Use `cucumber` for BDD-style (integration) tests?
       (found in llvm-codegen design).
 
 - [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
+- [ ] `TI` does not check that a binary scalar primitive's operands share a base type
+      (`@ltSxS(i32, u32)`), or that `@andSxS`/`@orSxS`/`@notS` get `bool`s. `CGL` panics on
+      both as an invariant violation; `TI` should reject them (llvm-codegen S7 check).
+- [ ] `CGC`'s `%` is floored (`codegen_c.rs`, test `modulo_is_floored`), but `@modSxS`
+      truncates (llvm-codegen Q19), as `CGL` emits it. The S14 parity check differs on
+      negative signed `%` by design; this goes away with the C backend (S15).
 - [ ] Generated C never frees memory.
 - [ ] `CGC` emits unused shape-prelude variables (`shp_2`, `d_1`, `n_5`, ...), so building
       `examples`/`stdlib` gives dozens of gcc `-Wunused-variable` warnings. Either `CGC` skips

@@ -45,11 +45,14 @@
 //! - `@shapeA` gives `usize[k]` only when the rank is known.
 //! - `@modSxS` checks only the first operand's base type, like the other arithmetic
 //!   primitives; it must be an integer type.
+//! - The binary scalar primitives do not check that their operands share a base type, and
+//!   `@andSxS`, `@orSxS` and `@notS` do not check that theirs are `bool`. `CGL` asserts
+//!   both (TODO.md).
 //! - `@reshapeVxA(shp, a)` gives `k` axes of `_` only when the length `k` of `shp` is a
 //!   constant, and `_:_` otherwise; the extents are never known. The element counts are
 //!   assumed, not checked, to agree.
-//! - The conversions `@tobool` .. `@tof64` give a scalar of their target base type and reject
-//!   only a UDT operand; like the arithmetic primitives, a non-scalar operand is not rejected.
+//! - The conversions `@tobool` .. `@tof64` give a scalar of their target base type; like the
+//!   arithmetic primitives, a non-scalar operand is not rejected.
 
 use indexmap::IndexMap;
 
@@ -241,12 +244,6 @@ fn prf_type<'a>(
     Ok(match prf {
         ToBool(_) | ToUsize(_) | ToU32(_) | ToU64(_) | ToI32(_) | ToI64(_) | ToF32(_)
         | ToF64(_) => {
-            if matches!(a.base, BaseType::Udt(_)) {
-                return Err(invalid(format!(
-                    "`{}` expects a built-in base type",
-                    prf.nameof()
-                )));
-            }
             let to = match prf {
                 ToBool(_) => BaseType::Bool,
                 ToUsize(_) => BaseType::Usize,
@@ -1392,7 +1389,6 @@ mod tests {
             arr(Usize, &[Some(2)]),
             arr(F64, &[None, None]),
             arr(Bool, &[]),
-            arr(BaseType::Udt(Symbol::intern("Complex")), &[]),
         ];
         let prf = |p: Prf<usize>| type_in(Expr::Prf(p.map(var)), &env);
         assert_eq!(prf(Prf::ToBool(0)).unwrap(), "bool");
@@ -1403,10 +1399,6 @@ mod tests {
         assert_eq!(prf(Prf::ToI64(0)).unwrap(), "i64");
         assert_eq!(prf(Prf::ToF32(0)).unwrap(), "f32");
         assert_eq!(prf(Prf::ToF64(0)).unwrap(), "f64");
-        assert_eq!(
-            message(prf(Prf::ToI32(6))),
-            "`@toi32` expects a built-in base type"
-        );
         assert_eq!(prf(Prf::DimA(1)).unwrap(), "usize");
         assert_eq!(
             message(prf(Prf::DimA(0))),

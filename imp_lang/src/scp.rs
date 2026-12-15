@@ -107,7 +107,7 @@ mod tests {
 
     /// Each snippet is already in `show` format, so it parses and prints back unchanged.
     #[parameterized(src = {
-        "fn f(i32[n] v, usize[d>0:shp] a, f64[5,_,2:s,_:_] b, bool c, myty[_>2:_] u) -> i32[n] {\n    v\n}\n",
+        "fn f(i32[n] v, usize[d>0:shp] a, f64[5,_,2:s,_:_] b, bool c, u32[_>2:_] u) -> i32[n] {\n    v\n}\n",
         "fn f() -> u64 {\n    7u64\n}\n\nfn g(i64 x) -> i64 {\n    x\n}\n",
         "fn f(i32 a) -> i32 {\n    debug_print(a);\n    let x = a;\n    x\n}\n",
         "fn f(i32 a) -> i32 {\n    g(a, @addSxS(a, 1i32), @dimA(a))\n}\n",
@@ -119,11 +119,10 @@ mod tests {
         "fn f(i32[n] v) -> i32 {\n    fold(0i32, g(1i32, _, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
         "fn f(i32[n] arr) -> i32 {\n    fold(0i32, add(_, _), arr)\n}\n",
         "fn f(i32[n] x) -> i32 {\n    fold(0i32, add(_, _), f(x))\n}\n",
-        "fn f(boolean b) -> boolean {\n    b\n}\n",
         "fn f(i32 x, i32[_] y) -> (i32, i32[_]) {\n    (x, y)\n}\n",
         "fn f(bool c, i32 x, i32 y) -> (i32, i32) {\n    if c { (x, y) } else { (y, x) }\n}\n",
         "fn f(i32[_] x) -> i32[_] {\n    let y: i32[_] = x;\n    y\n}\n",
-        "fn f(myty x) -> myty {\n    let y: myty = x;\n    let z: myty[_] = y;\n    z\n}\n",
+        "fn f(i32 x) -> i32 {\n    let y: i32 = x;\n    let z: i32[_] = y;\n    z\n}\n",
         "fn f(usize n) -> usize[n] {\n    {\n        let j: usize[1] = add(iv, 1);\n        j\n    | iv < [n] }\n}\n",
         "fn f(usize n) -> usize[n] {\n    { (iv, iv) | iv < [n] }\n}\n",
         "fn f(i32 x) -> i32 {\n    let t = (x, [x]);\n    add(t.0, g((x, x)).1)\n}\n",
@@ -464,6 +463,9 @@ fn f(i32 x) -> i32 {
         ("fn f() -> i32 { t.0u32 }", "expected a tuple index, found U32Value(0)"),
         ("fn f() -> i32 { t.x }", "expected a tuple index, found Identifier(\"x\")"),
         ("fn f() -> i32 { let a: i32[>] = x; a }", "expected an axis pattern, found Gt"),
+        ("fn f(myty x) -> i32 { x }", "expected a base type, found Identifier(\"myty\")"),
+        // Lexed word-wise: `boolean` is an identifier, not `bool` followed by `ean`.
+        ("fn f(boolean b) -> i32 { b }", "expected a base type, found Identifier(\"boolean\")"),
         ("fn f() -> i32 { let i32 a = x; a }", "expected an identifier, found I32Type"),
         ("fn f() -> i32 { let let = x; x }", "expected an identifier, found Let"),
         ("fn f() -> i32 { { 1 | i < [2]; } }", "expected an expression, found RBrace"),

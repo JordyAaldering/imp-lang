@@ -85,7 +85,7 @@ fn is_unsigned_literal(token: &Token) -> bool {
     )
 }
 
-/// The base type of a base-type keyword. A user-defined base type is an identifier instead.
+/// The base type of a base-type keyword.
 fn base_type_keyword(token: &Token) -> Option<BaseType> {
     use Token::*;
     let base = match token {
@@ -872,12 +872,8 @@ impl<'src> Parser<'src> {
 
     fn parse_basetype(&mut self) -> ParseResult<(BaseType, Span)> {
         let (token, span) = self.next()?;
-        let base = match token {
-            Token::Identifier(udt) => BaseType::Udt(udt),
-            token => {
-                base_type_keyword(&token).ok_or_else(|| unexpected("a base type", &token, span))?
-            }
-        };
+        let base =
+            base_type_keyword(&token).ok_or_else(|| unexpected("a base type", &token, span))?;
 
         Ok((base, span))
     }

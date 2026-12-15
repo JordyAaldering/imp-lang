@@ -1,21 +1,42 @@
 //! # LLVM code generation (`CGL`)
 //!
-//! Emits the LLVM IR of a module. The module carries the target's triple and data layout and
-//! declares the runtime it calls: `imp_rt_fail` and `imp_rt_debug_print` (both in
-//! `imp_core::rt`) and libc `malloc`/`calloc`. Later steps add an exported thunk and an
-//! internal body per UDF, the dispatch wrappers and the dry-run clones.
+//! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF. The module
+//! carries the target's triple and data layout and declares the runtime it calls:
+//! `imp_rt_fail` and `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc`.
+//! Later steps add arrays, the dispatch wrappers and the dry-run clones.
 //!
 //! **Runs:** after `DCR`, before `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** the verified module as IR text.
 //!
+//! ## Examples
+//!
+//! ```llvm
+//! ; fn id(i32 x) -> i32 { x }
+//! define i32 @IMP_id__i32_0(i32 %0) { ... call fastcc i32 @IMP_id__i32_0.body(i32 %0) ... }
+//! define internal fastcc i32 @IMP_id__i32_0.body(i32 %0) { ... }
+//! ```
+//!
 //! ## Edge cases
 //!
+//! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
+//!   body (Q24).
+//! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
+//!   float to integer saturates; float comparisons with NaN are `false` except `!=`, and
+//!   `@tobool(NaN)` is `true` (Q10, Q15, Q16, Q19).
+//! - A binary scalar primitive whose operands differ in base type, or `@andSxS`/`@orSxS`/
+//!   `@notS` on a non-`bool`, panics as an invariant violation: `TI` does not reject them yet.
 //! - `ctx.target` is passed to LLVM unchanged (`None` is the host). A triple that LLVM does
 //!   not know, such as Rust's `riscv64gc-*`, panics with "LLVM does not know target `<t>`".
 //! - A module that fails `Module::verify` is a compiler bug: it panics with the verifier's
 //!   message and the IR.
+//! - `debug_print` emits nothing without `ctx.debug_print`.
 //!
 //! ## Implementation
+//!
+//! Every UDF is declared first (`fundef::declare_udf`), so a body can call any UDF, then
+//! emitted (`fundef::emit_udf`). `FunGen` emits one body with an alloca per `VarId`; O2
+//! promotes them. Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond, Call, Const,
+//! the scalar primitives).
 //!
 //! `target_machine` is shared with `OBJ`, so both agree on the target. It initialises every
 //! LLVM target once, so cross targets work. The machine uses the generic CPU without extra
@@ -23,7 +44,9 @@
 //!
 //! ## Limitations
 //!
-//! - UDFs are not emitted yet: a program with a UDF is `todo!` (S6).
+//! - Only scalar signatures and variables; anything else is `todo!` naming the step that adds
+//!   it: arrays and the array primitives (S9), comprehensions (S11), folds (S12), dispatch
+//!   wrappers (S13), `debug_print` with `ctx.debug_print` (S20), tuples (S21).
 
 use std::sync::Once;
 
@@ -37,20 +60,37 @@ use inkwell::{
 
 use crate::{
     ast::{Program, Typed},
+    cg::link_names,
+    common::index_vec::IndexVec,
     diag::Diagnostic,
     driver::Ctx,
 };
 
+mod fundef;
+#[cfg(test)]
+pub(crate) mod test_jit;
+
 pub fn codegen_llvm(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
-    if !p.fundefs.is_empty() {
-        todo!("UDFs in CGL (S6)");
-    }
     let machine = target_machine(ctx);
     let context = Context::create();
     let module = context.create_module(&ctx.module_name);
     module.set_triple(&machine.get_triple());
     module.set_data_layout(&machine.get_target_data().get_data_layout());
     declare_runtime(&context, &module, &machine);
+    let cx = fundef::Cx {
+        context: &context,
+        module: &module,
+        ctx,
+        usize_t: context.ptr_sized_int_type(&machine.get_target_data(), None),
+    };
+    let names = link_names(p);
+    let mut udfs = IndexVec::new();
+    for (id, f) in p.fundefs.iter_enumerated() {
+        udfs.push(fundef::declare_udf(&cx, f, &names.udfs[id]));
+    }
+    for (id, f) in p.fundefs.iter_enumerated() {
+        fundef::emit_udf(&cx, &udfs, f, udfs[id]);
+    }
     if let Err(msg) = module.verify() {
         panic!(
             "CGL emitted an invalid module: {}\n{}",

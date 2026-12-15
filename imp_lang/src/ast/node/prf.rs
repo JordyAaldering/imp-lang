@@ -101,12 +101,17 @@ pub enum Prf<Op> {
     MulSxS(Op, Op),
     /// @divSxS
     ///
+    /// Division. Integer division truncates toward zero, so `@divSxS(-7, 2)` is `-3`. An
+    /// integer zero divisor, signed `MIN / -1` and signed `MIN % -1` (`@modSxS`) are
+    /// undefined behaviour of the whole program.
+    ///
     /// `S / S`
     DivSxS(Op, Op),
     /// @modSxS
     ///
-    /// Floored modulo of integers: the result has the sign of the divisor (or is zero), so
-    /// `@modSxS(-7, 3)` is `2` and `@modSxS(7, -3)` is `-2`. A zero divisor is undefined.
+    /// Remainder of integers, truncating like `@divSxS` (whose undefined cases apply): the
+    /// result has the sign of the dividend (or is zero), so `@modSxS(-7, 2)` is `-1` and
+    /// `@modSxS(7, -2)` is `1`, and `a == (a / b) * b + a % b`.
     ///
     /// `S % S`
     ModSxS(Op, Op),
