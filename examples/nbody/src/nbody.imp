@@ -2,6 +2,14 @@
 // Mini-stdlib
 //
 
+fn add(usize a, usize b) -> usize {
+    @addSxS(a, b)
+}
+
+fn sub(usize a, usize b) -> usize {
+    @subSxS(a, b)
+}
+
 fn add(f64 a, f64 b) -> f64 {
     @addSxS(a, b)
 }
@@ -16,6 +24,10 @@ fn sub(f64 a, f64 b) -> f64 {
 
 fn mul(f64 a, f64 b) -> f64 {
     @mulSxS(a, b)
+}
+
+fn div(f64 a, f64 b) -> f64 {
+    @divSxS(a, b)
 }
 
 /// Concatenate two vectors
@@ -37,9 +49,16 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 // Math
 //
 
+fn pow3(f64 x) -> f64 {
+    @mulSxS(@mulSxS(x, x), x)
+}
 
 /// TODO: not sure if the llvm string is correct
-intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+// intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+
+fn sqrt(f64 x) -> f64 {
+    x
+}
 
 fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
     { sqrt(@selVxA(iv, arr)) | iv < shp }
@@ -49,15 +68,15 @@ fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
 // Vector3
 //
 
-fn +(f64 a, f64[3] b) -> f64[3] {
+fn add(f64 a, f64[3] b) -> f64[3] {
     [
-        a, @selVxA([0], b),
-        a, @selVxA([1], b),
-        a, @selVxA([2], b)
+        @addSxS(a, @selVxA([0], b)),
+        @addSxS(a, @selVxA([1], b)),
+        @addSxS(a, @selVxA([2], b))
     ]
 }
 
-fn +(f64[3] a, f64[3] b) -> f64[3] {
+fn add(f64[3] a, f64[3] b) -> f64[3] {
     [
         @addSxS(@selVxA([0], a), @selVxA([0], b)),
         @addSxS(@selVxA([1], a), @selVxA([1], b)),
@@ -65,7 +84,7 @@ fn +(f64[3] a, f64[3] b) -> f64[3] {
     ]
 }
 
-fn -(f64[3] a, f64[3] b) -> f64[3] {
+fn sub(f64[3] a, f64[3] b) -> f64[3] {
     [
         @subSxS(@selVxA([0], a), @selVxA([0], b)),
         @subSxS(@selVxA([1], a), @selVxA([1], b)),
@@ -73,8 +92,36 @@ fn -(f64[3] a, f64[3] b) -> f64[3] {
     ]
 }
 
-fn *(f64[n,3] a, f64 b) -> f64[n,3] {
+fn mul(f64 a, f64[3] b) -> f64[3] {
+    [
+        @mulSxS(a, @selVxA([0], b)),
+        @mulSxS(a, @selVxA([1], b)),
+        @mulSxS(a, @selVxA([2], b))
+    ]
+}
+
+fn mul(f64[3] a, f64 b) -> f64[3] {
+    [
+        @mulSxS(@selVxA([0], a), b),
+        @mulSxS(@selVxA([1], a), b),
+        @mulSxS(@selVxA([2], a), b)
+    ]
+}
+
+fn mul(f64[3] a, f64[3] b) -> f64[3] {
+    [
+        @mulSxS(@selVxA([0], a), @selVxA([0], b)),
+        @mulSxS(@selVxA([1], a), @selVxA([1], b)),
+        @mulSxS(@selVxA([2], a), @selVxA([2], b))
+    ]
+}
+
+fn mul(f64[n,3] a, f64 b) -> f64[n,3] {
     { a[iv] * b | iv < [n] }
+}
+
+fn mul(f64 a, f64[n,3] b) -> f64[n,3] {
+    { a * b[iv] | iv < [n] }
 }
 
 fn l2norm(f64[3] a) -> f64 {
@@ -93,10 +140,11 @@ fn l2norm(f64[3] a) -> f64 {
 fn acc(
     f64[3] pos_a,
     f64[3] pos_b,
-    f64 mass_b,
+    f64 mass_b
 ) -> f64[3] {
     let dir = pos_b - pos_a;
-    let eps = 0x1p-53;
+    //let eps = 0x1p-53;
+    let eps = 0.000000001f64;
     dir * (mass_b / pow3(eps + l2norm(dir)))
 }
 
@@ -109,7 +157,7 @@ fn timestep(
     // Accelerations: f64[n,3]
     let acc = {
         fold([0f64, 0f64, 0f64], +, {
-            acc(pos[i], pos[j], mass[j])
+            acc(pos[iv], pos[jv], mass[jv])
         | jv < [n] })
     | iv < [n] };
 
