@@ -45,6 +45,10 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q27 [answered] (S4 check, finding 2) The `TargetMachine` uses the `generic` CPU with no target features. Keep? (asked in: implement) → Yes, like rustc's default; record in D1 (user, 2026-12-15). Plan D1.
 - Q28 [answered] (S6, implementer) No plan step covers UDTs (`BaseType::Udt`); CGL hits `todo!`. Add a step before S15, or defer? (asked in: implement) → Remove UDTs from the code entirely for now; reintroduce later with their own design (user, 2026-12-15). Plan F6.
 - Q29 [answered] (S7 check, finding 2) Signed `MIN % -1` traps with LLVM `srem`. Undefined, or guarded to 0? (asked in: implement) → Undefined behaviour, like `MIN / -1` (user, 2026-12-15). Extends Q15. Plan F7.
+- Q30 [answered] (F7 check, finding 1) Arithmetic primitives on `bool` give silently wrong IR (`add i1` is xor). Reject, or define bool arithmetic? (asked in: implement) → Reject: CGL asserts it as an invariant; `TI` should reject it later (TODO.md) (user, 2026-12-15). Plan F8.
+- Q31 [answered] (F9 check) F9 deviations: no `Cond` predicate assert in CGL, and a new `FailKind::AllocOverflow` instead of reusing `ShapeOverflow`. OK? (asked in: implement) → Yes: `TI` already rejects a non-scalar-`bool` predicate, and the new kind gives a truthful message (user, 2026-12-15). Plan D6, F9.
+- Q32 [answered] (F10 check, finding 3) Buffer ownership between host and IMP: a returned argument buffer is freed with libc `free` though Rust allocated it, and from S21 `(a, a)` would return one buffer twice. Decide now? (asked in: implement) → Defer: reference counting will come later, so leaks are acceptable for now and need no fix steps. Double frees, freeing with the wrong allocator, and dangling pointers are UB and remain bugs (user, 2026-12-15). TODO.md.
+- Q33 [answered] (S12 check, finding 2) A frame whose extent product overflows while the cell length is 0 wraps silently, but the Design says an overflowing shape aborts. Check it? (asked in: implement) → Yes: compute the product with `umul.with.overflow` and fail with `ShapeOverflow` (user, 2026-12-15). Plan F11.
 
 ## Design
 
@@ -364,8 +368,8 @@ calling convention, external linkage) and an internal body (`<link name>.body`, 
   `bool` in `ImpArray<bool>`.
 - An array value that is not surely a scalar is `%ImpArrayRaw = type { iN len, iN dim, ptr shp,
   ptr data }` by value (it must match `imp_core`'s `#[repr(C)] ImpArrayRaw`). A rank-0 array
-  has `dim = 0` and a 1-element `data`; `shp` may be anything (`from_raw` frees it only if
-  non-null, so CGL uses `null`).
+  has `dim = 0` and a 1-element `data`; `shp` is null or a `malloc`ed buffer (`from_raw` frees
+  every non-null buffer, also an empty one), and CGL uses `null`.
 - A tuple value is an LLVM struct of its element values (as above, `bool` as `i1`).
 - Every `VarId` gets an entry-block `alloca`, and O2's `mem2reg` removes them (no hand-built
   phis).
@@ -386,7 +390,7 @@ that the IR declares and calls:
   the call site), `BoundLength` (lb length, ub length), `BoundRank` (rank), `PartitionLength` (two
   lengths), `FoldSplit` (array shape, neutral shape), `AllocFailed` (bytes), `ShapeOverflow`
   (the shape), `OutOfBounds` (index, shape), `CellShape` (expected shape, cell shape),
-  `ReshapeCount` (new shape, old shape).
+  `ReshapeCount` (new shape, old shape), `AllocOverflow` (`[count, element size]`).
 - `imp_rt_debug_print(header: *const u8, header_len: usize, tuple: bool, n: usize, vals:
   *const ImpRtVal)` with `#[repr(C)] struct ImpRtVal { base: u32, raw: ImpArrayRaw }`. `base`
   is `rt::BaseCode` (`Bool`, `Usize`, ..., `F64`). A scalar is passed as a rank-0 raw whose
@@ -396,13 +400,14 @@ that the IR declares and calls:
 `imp_lang` depends on `imp_core` (normal dependency) for `FailKind`/`BaseCode` and, in tests,
 for the symbols the JIT maps (`ExecutionEngine::add_global_mapping`). Memory stays libc
 `malloc`/`calloc`, so `ImpArray::from_raw`'s `free` still matches. Link order: the generated `.rs` always
-contains `#[used] static IMP_RT: [*const (); 2] = [imp_core::rt::imp_rt_fail as _,
-imp_core::rt::imp_rt_debug_print as _];`. The host's own object then references both, so the
+contains `#[used] static mut IMP_RT: [*const (); 2] = [imp_core::rt::imp_rt_fail as _,
+imp_core::rt::imp_rt_debug_print as _];`, a `static mut` because `*const ()` is not `Sync`
+(the static is never read). The host's own object then references both, so the
 linker keeps them whatever the order of `lib<module>.a` and the `imp_core` rlib. The smoke step
 S10 checks this on a real link.
 
 **D7 Allocation.** One IR helper per module, `imp.alloc(count, elem_size, zeroed)`. It
-computes `count * elem_size` with `llvm.umul.with.overflow` (overflow: `ShapeOverflow`), calls
+computes `count * elem_size` with `llvm.umul.with.overflow` (overflow: `AllocOverflow`), calls
 `malloc`/`calloc` with at least 1 byte (so 0 is never passed), and on `null` fails with
 `AllocFailed`. A shape's element count is a product of extents computed with
 `umul.with.overflow` (overflow: `ShapeOverflow`, with the shape).
@@ -700,24 +705,78 @@ the `RD` line in `lib.rs` (records line starts).
 - [x] S8: `CGRS` with the D4 ABI and the `#[used]` runtime reference (D6) under
   `Backend::Llvm`. Files: `cg/codegen_ffi.rs`. Done when: text tests for a scalar, an array, an
   AUD and a tuple result pass, and the C output is unchanged.
-- [ ] S9: Arrays: `%ImpArrayRaw`, boxing and unboxing, `imp.alloc` (D7), a literal of scalar
+- [x] F8: Fixes from the F7 and S8 checks. (1) Q30: `cg/llvm/fundef.rs` `check_operands`
+  also rejects `bool` operands for `@addSxS`/`@subSxS`/`@mulSxS`/`@divSxS`/`@modSxS`/`@negS`
+  (invariant panic); widen the TODO.md item for `TI` and the `tc/rules.rs` Limitations line
+  to cover them. (2) `fundef.rs` docs: `arith` lists `MIN % -1` as undefined (Q29);
+  `check_operands` says a violation gives "wrong IR or a verifier failure". (3)
+  `scp.rs:40` `//!` example: `myty[_]` becomes `i32[_]`. (4) D6 and any Plan/Test plan text:
+  `#[used] static mut IMP_RT`, because `*const ()` is not `Sync` (the static is never
+  read). Files: those named, this doc, TODO.md. Done when: tests pass; `@addSxS(bool, bool)`
+  panics in CGL with the invariant message.
+- [x] S9: Arrays: `%ImpArrayRaw`, boxing and unboxing, `imp.alloc` (D7), a literal of scalar
   elements and `[]`, `@dimA`, `@shapeA`, `@selVxA` and `@reshapeVxA` with their `ctx.checks`
   checks, array parameters and results in thunks. Files: `cg/llvm/{fundef,rt}.rs`. Done when:
   JIT tests pass, including the aborts for out-of-bounds selection, reshape count and
   `AllocFailed`.
-- [ ] S10: Smoke test of a real host link: `examples/cells` (always LLVM, `build_module_llvm`)
+- [x] F9: Fixes from the S9 and F8 checks. (1) `cg/llvm/fundef.rs` `check_operands`: assert
+  that every scalar-primitive operand is surely a scalar ("invariant violated: `<prf>` takes
+  scalar operands"), and the same for a `Cond` predicate; should_panic tests (e.g.
+  `@addSxS(i32[d:s] a, i32 x)`); extend the TODO.md item and `tc/rules.rs` Limitations. (2)
+  `fundef.rs` `//!`: only an *array* primitive's operands are boxed/unboxed. (3)
+  `cg/llvm/rt.rs` `define_alloc`: an overflowing byte count no longer reports a fake shape;
+  pass `[count, elem_size]` with its own message ("allocation of <count> elements of <size>
+  bytes overflows usize") in `imp_core::rt`. (4) `tc/rules.rs:52`: reshape counts are
+  checked by CGL under `--checks`. (5) `imp_core`: `ImpArray::into_raw` passes a null `data`
+  for an empty `Vec` and `from_raw` does not free a null/empty buffer (TODO.md item
+  removed), with a unit test round-tripping an empty array. (6) From F8: in `tc/rules.rs`
+  Limitations and TODO.md, drop "other" and note that `TI` rejects a `bool` first operand of
+  `@modSxS`, so only the second gets through. (7) `cargo fmt` on `fundef.rs`. Files: those
+  named, `imp_core/src/{lib,rt}.rs`, TODO.md, this doc. Done when: tests pass; `cargo fmt
+  --check` is clean for the touched files.
+- [x] S10: Smoke test of a real host link: `examples/cells` (always LLVM, `build_module_llvm`)
   with `wrap` and a function taking and returning an array, in the workspace and in
   `scripts/test.sh`. Files: `examples/cells/*`, `Cargo.toml`, `scripts/test.sh`. Done when:
   `cargo run -p cells` links (the `imp_rt_*` symbols resolve) and its asserts pass in debug
   and release.
-- [ ] S11: Comprehensions with scalar cells (D9). Files: `cg/llvm/tensor.rs`. Done when: JIT
+- [x] F10: Fixes from the F9 and S10 checks. (1) `imp_core` `from_raw`: free any non-null
+  buffer, also of length 0 (only `into_raw` passes null, and `imp.alloc`'s `malloc(1)` must
+  be freed); test that a boxed scalar and `[]` from IMP are freed (no leak). (2)
+  `cg/llvm.rs` `//!`: the invariant bullet names all four `check_operands` panics (or points
+  to it). (3) `fundef.rs`: a should_panic test with the array as the *second* operand
+  (`@addSxS(x, a)`); fix the `conversion_of_an_array_panics` doc. (4) Q31 answered entries
+  for F9's deviations (no `Cond` assert because `TI` rejects it; new `AllocOverflow` kind).
+  (5) `scripts/test.sh:17` comment: errors arrive as a `build.rs` panic, or as `cc` warnings
+  for C. (6) `examples/cells/src/cells.imp` header: a smoke test now, grows into the
+  Design's examples. (7) `examples/README.md` lists `cells`. Agents: put probe programs in
+  the scratchpad, not the repo root. Files: those named, TODO.md if needed, this doc. Done
+  when: tests pass.
+- [x] S11: Comprehensions with scalar cells (D9). Files: `cg/llvm/tensor.rs`. Done when: JIT
   tests cover per-axis and flat loops, several partitions overwriting, `lb > ub`, `iv < []`, a
   zero extent, the three bound-check aborts and the `ShapeOverflow` abort.
-- [ ] S12: Folds (CGC semantics, `FoldSplit`). Files: `cg/llvm/fold.rs`. Done when: JIT tests
+- [x] S12: Folds (CGC semantics, `FoldSplit`). Files: `cg/llvm/fold.rs`. Done when: JIT tests
   for `sum` over rank 1 to 3, `sumlast`, an empty frame, and the split abort pass.
+- [x] F11: Fixes from the S12 check. (1) A non-scalar fold cell is a view into the array's
+  buffers; copy its shape and data so a cell that escapes (as the accumulator, and from there
+  to the host) never makes the host free an interior pointer. Copying every view cell is
+  acceptable. (2) Q33: `extent_product` uses `umul.with.overflow` and fails with `ShapeOverflow`;
+  fix its doc comment. (3) Correct the S12 log, and add JIT tests for a fold with a fixed
+  argument (`fold(0i32, mad(k, _, _, m), a)`) and a fold over `bool` elements. Files:
+  `cg/llvm/fold.rs`. Done when: a JIT test where the fold function returns its cell
+  (`second`/`last` from the S12 check) runs and drops the result without a crash, a JIT test
+  for the overflow abort passes, and the two new tests pass.
+- [ ] F12: Fixes from the F11 check. (1) `@reshapeVxA` (`fundef.rs`) shares `arr`'s data buffer
+  with its result, so both can reach a free (Q32: a double free is a bug). First reproduce it
+  with a JIT test where the argument and the result are both freed; then copy the data, or show
+  in the doc comment why the case cannot arise. (2) `sum_of_rows` doc in `fold.rs`: the cells
+  are rows, not views. (3) Merge `extent_product` (`fold.rs`) and `shape_count` (`tensor.rs`)
+  into one helper, so the two overflow checks cannot drift apart. Files: `cg/llvm/fundef.rs`,
+  `cg/llvm/fold.rs`, `cg/llvm/tensor.rs`. Done when: the reshape JIT test runs and drops both
+  arrays without a crash, and the existing overflow tests still pass.
 - [ ] S13: Dispatch wrappers (D12), `Reached` and `scalar_positions` moved to `cg.rs`. Files:
   `cg.rs`, `cg/llvm/dispatch.rs`, `cg/codegen_{c,ffi}.rs`. Done when: JIT tests for a dispatch
-  through a wrapper, a fold function through a wrapper, and the `NoMatchingUdf` abort pass.
+  through a wrapper, a fold function through a wrapper, a fold with a neutral of run-time rank
+  (CGC test `g`, S12 check finding 4), and the `NoMatchingUdf` abort pass.
 - [ ] S14: Parity: `scripts/diff-backends.sh`; every workspace example builds and runs with
   `IMP_BACKEND=llvm`. Each difference is triaged with the user and logged in the
   Implementation log: a C bug (logged) or a CGL bug (fixed in this step). Files: the script,
@@ -1041,6 +1100,139 @@ Deviations: D6's `#[used] static IMP_RT: [*const (); 2]` does not compile (`*con
 The extern declaration names the out-pointer `out`; the generated call binds `let a<i> =
 arg<i>.into_raw()` before the `MaybeUninit`, as in D4.
 
+### F8
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`check_operands`, `arith` doc, tests),
+`imp_lang/src/tc/rules.rs` (`//!` Limitations), `imp_lang/src/scp.rs` (`//!` example),
+`TODO.md`, this doc (D6). Tests: 461 unit tests passed (new: `@addSxS(bool, bool)`,
+`@modSxS(i32, bool)` and `@negS(bool)` panic with "invariant violated: `<prf>` does not take
+`bool` operands"), basics ok.
+Deviations: `TI` already rejects a `bool` dividend of `@modSxS` ("expects integers"), so the
+`@modSxS` test uses `@modSxS(i32, bool)`; the `bool` check runs before the one-base-type
+check, so it is the one that fires. Earlier log and check text that quotes the old
+`static IMP_RT` or `myty` is history and left unchanged.
+
+### S9
+Files: `imp_lang/src/cg/llvm/rt.rs` (new), `imp_lang/src/cg/llvm/fundef.rs`,
+`imp_lang/src/cg/llvm.rs` (header, `Cx` setup), `imp_lang/src/cg/llvm/test_jit.rs`
+(`assert_aborts`), `imp_lang/src/ast/node/prf.rs` (`@selVxA`/`@reshapeVxA` docs), `TODO.md`.
+Tests: 475 unit tests passed (new: the thunk and body shapes of an array UDF, a `bool`
+parameter after the out-pointer, JIT tests for literals of `i32`, `bool` and `[]`, `@dimA`,
+`@shapeA` (also with a zero extent), row-major `@selVxA` of `f64`s and `bool`s,
+`@reshapeVxA`, boxing a scalar argument and unboxing the result through
+`id(i32[d:s])`, a scalar `Cond` branch boxed for an array result; no selection check without
+`ctx.checks`; aborts: out-of-bounds index and short index (with `<input>:<line>`), reshape
+count, a reshape whose count overflows to the array's 0, `AllocFailed` and `ShapeOverflow`
+from `@shapeA` of a fake raw with a huge rank), basics ok.
+Deviations: `declare_runtime` moved from `llvm.rs` to `rt.rs`, as the header draft's
+submodule list implies. `Cx` gained `fundefs` (a callee's parameter and result
+representations) and `raw_t`. `assert_aborts` (Test plan) lives in `test_jit.rs`, not named in
+the step, and is Unix-only (it checks for `SIGABRT`). `imp.alloc`'s `ShapeOverflow` reports
+`[count]`, and neither of its failures has a location (D7's signature has none). With
+`ctx.checks`, the reshape count saturates at `usize::MAX` instead of wrapping, so an
+overflowing shape cannot match. `@selVxA`/`@reshapeVxA`'s `///` docs in `prf.rs` said
+"assumed, not checked"; they now name the debug check. Every array primitive boxes an
+operand that is surely a scalar (only `@selVxA([], x)` and `@reshapeVxA(s, x)` can have one).
+TODO.md: `ImpArray::into_raw` hands out dangling pointers for empty `Vec`s, which `from_raw`
+then `free`s (both backends); the tests avoid returning such buffers.
+
+### F9
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`check_operands`, `//!`, tests),
+`imp_lang/src/cg/llvm/rt.rs` (`define_alloc`), `imp_lang/src/cg/llvm.rs` (`//!` edge case),
+`imp_core/src/rt.rs` (`FailKind::AllocOverflow`), `imp_core/src/lib.rs` (`into_raw`,
+`from_raw`, tests), `imp_lang/src/tc/rules.rs` (`//!` Limitations), `TODO.md`, this doc (D6,
+D7). Tests: 479 unit tests passed (new: `@addSxS(i32[d:s], i32)` and `@toi64(i32[3])` panic
+with "invariant violated: `<prf>` takes scalar operands"; the `AllocOverflow` message and its
+short-slice placeholder; an empty array and a scalar round-trip with null buffers; an empty
+non-null buffer is not freed; the overflow abort now reads "allocation of
+4611686018427387904 elements of 8 bytes overflows usize"), basics ok.
+Deviations: no `Cond` predicate assertion: `TI` already rejects a predicate that is not a
+surely-scalar `bool` ("a condition must be a `bool` scalar"), so the case cannot reach `CGL`
+and has no test. The overflow message is a new kind, `AllocOverflow = 10`, rather than a
+reuse of `ShapeOverflow`. `cg/llvm.rs`'s header named `ShapeOverflow` for `imp.alloc` and
+changed with it. `into_raw` also passes a null `shp` for a scalar (the old TODO.md item named
+both), and `from_raw` skips a buffer when its pointer is null or its length (`dim`, `len`) is
+0, so `imp.alloc`'s 1-byte buffer for `[]` is leaked rather than freed. `rt.rs` is untracked,
+so the hook did not format it; it was formatted by hand.
+
+### S10
+Files: `examples/cells/{Cargo.toml,build.rs,src/cells.imp,src/main.rs}` (new), `Cargo.toml`
+(workspace member), `scripts/test.sh` (runs `basics` and `cells` in one loop). Tests: 479
+unit tests passed, basics ok, cells ok. `cargo run -p cells` passes in debug and release;
+`nm` shows `imp_rt_fail` and `imp_rt_debug_print` defined (`T`) in both binaries, so the
+`#[used] IMP_RT` reference keeps them on a real link of the index-less archive (default
+release profile, no LTO).
+Deviations: the array function is `swap(i32[2] a) -> i32[2]`, a literal of two selections,
+since only S9's primitives exist yet. `examples/README.md` does not list `cells` (not in the
+step's files).
+
+### F10
+Files: `imp_core/src/lib.rs` (`from_raw` frees every non-null buffer; the test that an empty
+non-null buffer is not freed is gone, since it now would be), `imp_lang/src/cg/llvm/fundef.rs`
+(tests), `imp_lang/src/cg/llvm.rs` (`//!` invariant bullet), `scripts/test.sh` (comment),
+`examples/cells/src/cells.imp` (header), `examples/README.md` (`Cells`), this doc (D5
+rank-0 `shp` sentence). Tests: 481 unit tests passed (new: `@addSxS(x, a)` with the array
+second panics; a scalar boxed by IMP and `[]` from IMP have their data freed by `from_raw`,
+checked by freeing it again in a child process and expecting glibc's "double free" abort),
+basics ok, cells ok.
+Deviations: item (4) needed no change, Q31 was already recorded. Item (7) is followed (no
+probe programs were written) but not written into the agent files, which are not in the
+step's files. The free tests rely on glibc's double-free detection.
+
+### S11
+Files: `imp_lang/src/cg/llvm/tensor.rs` (new: `FunGen::tensor`, bound and partition-length
+checks, per-axis and flat loops, `shape_count`, tests), `imp_lang/src/cg/llvm/fundef.rs`
+(`let_` calls `tensor`; `FunGen`, some fields and helpers, `Cx::usize`, `LEN`/`DIM`/`DATA`
+become `pub(super)`), `imp_lang/src/cg/llvm.rs` (`mod tensor`, `//!` edge case,
+implementation and limitations). Tests: 492 unit tests passed (new JIT tests: per-axis loops,
+the flat loop over rank 3, 1 and a run-time `iv < []`, a flat loop with `lb` and with
+`lb > ub`, a zero extent in both loop kinds, three partitions overwriting, zero-fill of
+`bool`s, `lb > ub` per axis, a static `iv < []`; aborts `BoundRank`, `BoundLength`,
+`PartitionLength` and `ShapeOverflow`), basics ok, cells ok.
+Deviations: a run-time `iv` length gets its buffer from `imp.alloc` once before the flat
+loop, as in CGC, since an entry-block alloca (D9) needs a size known in the entry block; the
+shape `[k]` and a static `iv` are entry-block allocas. The `ShapeOverflow` test uses
+`{ 0 | j < [n - 1, 2] }`: the Test plan's one-axis `[n - 1]` has element count `usize::MAX`,
+which does not overflow, and fails later in `imp.alloc` (`AllocOverflow`). `same_length` is
+copied from `codegen_c.rs` (deleted in S15). A static `iv < []` takes the first body's value
+whatever its shape, as in CGC; only the loops need scalar cells (else `todo!` for S23). Bound
+elements are read as `usize` whatever the bound's base type, as in CGC (`TI` does not check
+it).
+
+### S12
+Files: `imp_lang/src/cg/llvm/fold.rs` (new: `FunGen::fold`, `split_check`,
+`extent_product`, tests), `imp_lang/src/cg/llvm/fundef.rs` (`let_` calls `fold`; `call`'s
+argument conversion moves into a new `call_udf`, which takes values so a fold can pass its
+accumulator and cell; `elem_ptr` and `SHP` become `pub(super)`),
+`imp_lang/src/cg/llvm/tensor.rs` (`ty`, `usize_at`, `load_usize` become `pub(super)`),
+`imp_lang/src/cg/llvm.rs` (`mod fold`, `//!` edge case, implementation, limitations).
+Tests: 498 unit tests passed (new JIT tests: a scalar neutral over rank 0 to 3 and with an
+extra parameter passed as the neutral (not a fixed argument of the fold function; F11 adds
+that test), `colsum` and `sumlast` over rank 2 and 3, empty frames with a scalar
+and a vector neutral and an empty cell; aborts `FoldSplit` for a mismatched extent, an empty
+frame and an array of lower rank), basics ok, cells ok.
+Deviations: the split check tests the rank first with its own `fail_unless`, then each
+trailing extent in a loop, so no `NULL + 0` special case is needed as in C. The abort tests
+use fold functions with one overload (`first(i32[5], i32[_])`, `keep(i32[2,2], i32[_,_])`),
+because CGC's tests fold through dispatch wrappers (S13). A frame whose extent product
+overflows while the cell length is 0 (shape `[huge, huge, 0]`, neutral rank 1) wraps, as in
+CGC; not handled.
+
+### F11
+Files: `imp_lang/src/cg/llvm/fold.rs` (a non-scalar cell is a copy of its shape and data;
+`extent_product` uses `umul.with.overflow` and fails with `ShapeOverflow`, reporting the
+array's shape; `//!` and doc comments; tests), `imp_lang/src/cg/llvm/fundef.rs`
+(`Cx::elem_size` and `copy_usizes` become `pub(super)`), `imp_lang/src/cg/llvm/tensor.rs`
+(`no_numbers` becomes `pub(super)`), `imp_lang/src/cg/llvm.rs` (`//!` fold bullet), this doc
+(S12 log corrected). Tests: 502 unit tests passed (new JIT tests: `last` folding with
+`second` returns its last row, which the host drops without a crash; a fixed argument
+`fold(0i32, mad(k, _, _, m), a)`; a fold over `bool` elements, including `[]`; the frame of
+shape `[usize::MAX, 2, 0]` aborts with `ShapeOverflow`), basics ok, cells ok.
+Deviations: the cell data is copied with `memcpy` at alignment 1, since an element's size is
+not its alignment on every target. The overflow test builds the array through a test-local
+`#[repr(C)]` mirror of `ImpArrayRaw`, because `ImpArray::new` overflows computing such a
+shape's product. Each iteration leaks its cell copy (Q32). Every overflow is checked, also
+the cell length's, which only an empty frame lets through.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1283,3 +1475,196 @@ Findings:
 2. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:199` (`scalar`) and `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:61` (`is_definitely_scalar`) are two predicates that must agree for the ABI to match. They are equivalent today. When S13 moves `scalar_positions` into `cg.rs`, the scalar test could move there too, so `CGRS` and `CGL` share one definition.
 
 Not verified here, as planned for S10: that the `#[used]` reference actually makes the linker keep `imp_rt_*` on a real host link, including release/LTO.
+
+### F8 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 461 unit tests passed, 0 failed; basics ok. No failures, so nothing pre-existing to flag.
+
+All four F8 items are done:
+- **Q30:** `check_operands` now rejects `bool` operands for `@addSxS`, `@subSxS`, `@mulSxS`, `@divSxS`, `@modSxS` and `@negS`. The TODO.md item and the `tc/rules.rs` Limitations line are widened to match.
+- **`fundef.rs` docs:** the `arith` doc lists `MIN % -1` as undefined (Q29), and the `check_operands` doc says "wrong IR or a verifier failure".
+- **`scp.rs` example:** the `//!` example now uses `i32[_]` instead of `myty[_]`.
+- **D6:** now reads `static mut IMP_RT` and gives the reason. This matches `cg/codegen_ffi.rs:90`, and no stale `static IMP_RT` is left in the Plan or Test plan.
+
+"Done when" is met, checked directly as well as by the unit tests:
+- `scripts/run.sh` on `fn f(bool a, bool b) -> bool { @addSxS(a, b) }` at CGL panics with "invariant violated: `@addSxS` does not take `bool` operands".
+- A mixed `@subSxS(i32, bool)` panics with the `bool` message, not the one-base-type message, because the `bool` check runs first, as the log says.
+
+The Implementation log's deviation (the `@modSxS` test uses `@modSxS(i32, bool)` because `TI` already rejects a `bool` dividend) is about test choice only and fits Q30. No unanswered semantic deviation.
+
+Findings:
+1. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:48-51` and `/home/jordy/Documents/imp-lang/TODO.md:61-65`:
+   - **rules.rs:** it says "the other arithmetic primitives (`@addSxS` .. `@modSxS`, `@negS`)". "Other" reads oddly, since that list includes the `@modSxS` the line above talks about.
+   - **Both files:** they say `TI` does not reject `bool`s for `@modSxS`, but `TI` does reject a `bool` first operand there ("expects integers"); only a `bool` second operand gets through.
+   - **Suggested fix:** drop "other" and add "(`@modSxS`: only the second operand)".
+
+Outside F8: the working tree also changes `/home/jordy/Documents/imp-lang/doc/intrinsic.md`, `/home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp` and `/home/jordy/Documents/imp-lang/examples/nbody/*`. These are not in the F8 plan or log, so they look like separate edits. I did not review them.
+
+### S9 2026-12-15
+
+Verdict: pass (with small fixes recommended)
+Tests: scripts/test.sh: 475 unit tests passed, 0 failed; basics ok. No pre-existing failures seen. `cargo fmt --check` reports `cg/llvm/fundef.rs` as unformatted (the import list and `assign`).
+
+S9 meets its "Done when" criteria. The `%ImpArrayRaw` layout, boxing and unboxing, `imp.alloc` (D7), scalar and `[]` literals, `@dimA`, `@shapeA`, `@selVxA` and `@reshapeVxA`, and the array thunks (D4) all match the Plan. JIT tests cover the out-of-bounds, short-index, reshape-count, `AllocFailed` and `ShapeOverflow` aborts. Every deviation in the log is an implementation detail inside the Plan's decisions, so none needs a new question.
+
+Findings (most severe first):
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:503 (and `prf`/`arith`/`compare`/`convert` generally): `TI` accepts a scalar primitive whose operand is not surely a scalar. Repro: `fn f(i32[d:s] a, i32 x) -> i32 { @addSxS(a, x) }` reaches CGL as `_4: i32 = @addSxS(a, x)`, and CGL panics with inkwell's "Found StructValue ... but expected the IntValue variant". Before S9 this hit a `todo!` naming S9; now it is an opaque panic. The same applies to a `Cond` predicate that is not surely a scalar (`self.load(c.cond)`). Fix: in `check_operands`, assert that every operand is surely a scalar ("invariant violated: `@addSxS` takes scalar operands"), add a should_panic test, and extend the TODO.md / `tc/rules.rs` Limitations entry. Unboxing silently instead would be wrong, because the value may have rank > 0 at run time.
+2. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs `//!` header: it says a value is boxed or unboxed where it moves to "a primitive's operand or result". Only the array primitives box their operands (`array_prf`); the scalar primitives assume scalars. Say "an array primitive's operand", as llvm.rs's header already does.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/rt.rs (`define_alloc`): an overflowing byte count reports `ShapeOverflow` with `a = [count]`, so the message reads "the size of shape [4611686018427387904] overflows usize" even though that number is an element count, not a shape. The log records this, but users will misread it. Either add a separate kind or message ("allocation of <count> elements of <size> bytes overflows usize"), or pass `[count, elem_size]`.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:52: the Limitations line "The element counts are assumed, not checked, to agree" is now only true of `TI`. Add "(CGL checks them with `--checks`)" so it does not contradict `prf.rs`'s new `@reshapeVxA` doc.
+5. [nit] Unplanned and unlogged edits that look like the user's own: `doc/intrinsic.md` (parameter names dropped, a `sqrt` example rewritten) and a "TODO: it might turn out that we only ever need the scalar cases" comment on `Prf` in `ast/node/prf.rs`. Confirm they are intended to sit in this change. They are not part of S9.
+6. [nit] The pre-existing dangling-pointer problem in `ImpArray::into_raw`/`from_raw` is now in TODO.md. Note that it becomes easy to hit once S10's `examples/cells` passes a scalar or empty array to an AUD identity such as `whole`. S10 should either fix `into_raw` (pass null for an empty `Vec`) or avoid such calls on purpose.
+
+Semantics checked and found correct:
+- Row-major flat index in `@selVxA`.
+- Length check before the per-axis check, at the `Let`'s line.
+- `bool` elements stored as i8 with zext/trunc.
+- A boxed rank-0 array has a null `shp`, which `from_raw` handles.
+- `[]` gets a 1-byte buffer and shape `[0]`.
+- `@shapeA` with rank 0 (memcpy of length 0).
+- The reshape count saturates, so a wrapped product cannot match.
+- A `bool` thunk parameter after the out-pointer keeps `zeroext`.
+- Call arguments and results, `Cond` branches and the fundef result are boxed or unboxed according to the callee's or the variable's representation.
+
+Note: I ran `touch` on imp_lang/src/lib.rs to force a rebuild while checking for warnings. That changed only its modification time, not its content.
+
+### F9 2026-12-15
+
+Verdict: pass
+
+Tests: scripts/test.sh reports 479 unit tests passed, 0 failed, and basics ok. `rustfmt --check` is clean on every F9 file. `imp_lang/src/cg/llvm/test_jit.rs:99` is not formatted, but that file was changed by an earlier step and is not an F9 file.
+
+All seven plan items are done. Two of them deviate from the plan, and the Implementation log records both:
+- There is no `Cond` predicate assert. I checked this: `TI` already rejects it at `imp_lang/src/tc/rules.rs:181` ("a condition must be a `bool` scalar"), and a `bool[d:s]` predicate gives that `TI` error. So the code cannot reach `CGL`, and leaving the assert out is sound.
+- The overflow uses a new kind, `AllocOverflow`, instead of reusing `ShapeOverflow`.
+
+The Questions section has no entry for either deviation. Both are minor and stay within the plan's intent, but by the review rules each still needs an answered question.
+
+Findings (most severe first):
+1. [docs] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs` `//!`, the last invariant bullet before `ctx.target`: it still lists only two of the four panics (mixed base types, and `@andSxS`/`@orSxS`/`@notS` on non-bools). F9 added `bool` operands of the arithmetic primitives and operands that may be arrays, and TODO.md and the `rules.rs` Limitations now say "all four". The phase header is out of sync with them. Fix: extend the bullet, or point it to `check_operands`.
+2. [test] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs` around line 1428, `conversion_of_an_array_panics`: its doc says "The second operand is checked too", but `@toi64` is unary. No test passes the array as the second operand (e.g. `@addSxS(x, a)`), so a loop that checked only the first operand would still pass. Fix: add that case and correct the doc.
+3. [nit] `/home/jordy/Documents/imp-lang/imp_core/src/lib.rs` `from_raw`: `into_raw` now passes null for every empty buffer. So a non-null buffer that is empty can only be `imp.alloc`'s `malloc(1)`, which `free` could release safely. The `|| raw.dim == 0` / `|| raw.len == 0` guards therefore leak 1 byte for every scalar shape or empty data that IMP allocates. This is what the plan asked for and the log records it, so it is a design note rather than a bug: the guards protect against an input that can no longer happen. A null check alone would be enough, unless a pointer to a stale or foreign buffer is still possible.
+
+### S10 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 479 unit tests passed, 0 failed, with `basics: ok` and `cells: ok`. I also ran `cargo run -p cells --release` and it passes: `wrap(0) = 4294967295` and `swap([1, 2]) = [2, 1]`. The release build prints one warning, an unused import `FundefId` at `imp_lang/src/ast/show.rs:41`. That file is not touched by this change, so the warning is pre-existing.
+
+What I checked:
+- **Planned files:** S10's files match the plan exactly. They are the new `examples/cells/{Cargo.toml,build.rs,src/cells.imp,src/main.rs}`, the workspace member line in `Cargo.toml` (plus its `Cargo.lock` entry), and the `basics`/`cells` loop in `scripts/test.sh`. Nothing unplanned is changed for S10. The other modified files belong to earlier steps.
+- **Real link:**
+  - The generated `cells.o` has `IMP_wrap__u32_0` and `IMP_swap__i32_2` as `T` and `imp_rt_fail` as `U`.
+  - The generated `cells.rs` has the `#[used] static mut IMP_RT` reference and the D4 thunks: a scalar passed by value, and arrays through `out`/`*const ImpArrayRaw`.
+  - The binary links and runs in both profiles.
+  - In debug, `swap` emits the `--checks` bounds checks (`imp_rt_fail` kind 7). So the debug link also covers a runtime-symbol call from IMP code, not only the `#[used]` table.
+- **Build call:** `build_module_llvm` hard-codes `Backend::Llvm`, so an `IMP_BACKEND=c` in the environment cannot switch `cells` back to C. This matches "always LLVM".
+- **Implementation log:** the S10 entry's one deviation (`swap`) is within the plan's wording ("a function taking and returning an array"), so no question is needed. The `examples/README.md` remark is only a note.
+
+Findings (most severe first):
+1. [nit] `/home/jordy/Documents/imp-lang/scripts/test.sh:17`: the comment "The build.rs compiles .imp files; C compiler errors arrive as cargo warnings." is now only half true. `cells` never runs `cc`; its LLVM/compile errors arrive as a `build.rs` panic, which the existing `panicked` grep does catch. Suggested fix: reword the comment, e.g. "compile errors arrive as a build.rs panic, or as cargo warnings from cc for C".
+2. [nit] `/home/jordy/Documents/imp-lang/examples/cells/src/cells.imp:1`: the header says "The examples of the llvm-codegen design", but `swap` is not a Design example (the Design examples arrive in later steps). Suggested fix: say "smoke test now; grows into the Design's examples" or similar.
+3. [nit] `/home/jordy/Documents/imp-lang/examples/README.md`: `cells` is not listed, while `basics` is, along with its role in `scripts/test.sh`. Suggested fix: add a line in a later step or a doc fix-up.
+4. [nit, not S10] There are stray untracked files `/home/jordy/Documents/imp-lang/b.imp`, `/home/jordy/Documents/imp-lang/c.imp` and `/home/jordy/Documents/imp-lang/d.imp` in the repo root. They are dated before S10 and look like F9 should_panic probes. Suggested fix: the user should delete them before committing.
+
+### F10 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` reported 481 unit tests passed and 0 failed, and both `basics` and `cells` ran ok. I also ran the 7 `imp_core` tests on their own and they all passed. The two new free tests, `boxed_scalar_is_freed` and `empty_array_is_freed`, passed when I ran them in isolation. Nothing failed, so there are no pre-existing failures to mark.
+
+All seven plan items are met:
+1. `from_raw` is now the same as HEAD: it frees every buffer that is not null. `into_raw` now passes an empty `shp` or `data` buffer as null rather than as a dangling pointer, so `from_raw` cannot free a pointer Rust never allocated. I checked that the JIT tests would catch a regression. If `from_raw` stopped freeing a buffer, the test's second `free` would succeed, the child would panic with "did not abort", and the parent's check for signal 6 would fail. Nothing runs between the two frees that could reuse the chunk, so the result is deterministic.
+2. The `//!` header in `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs` names all four panics in `check_operands`.
+3. The `@addSxS(x, a)` test (array as second operand) is present. The doc on `conversion_of_an_array_panics` is accurate.
+4. The Q31 entry was already recorded.
+5. The `scripts/test.sh` comment is updated.
+6. The header in `examples/cells/src/cells.imp` is updated.
+7. `examples/README.md` lists `Cells`.
+
+No probe files are left in the repo root. The Implementation log lists three deviations: Q31 was already recorded, the agent instruction about probe programs was not added to the agent files, and the free tests depend on glibc. None of them changes semantics, and each is justified.
+
+Findings (most severe first):
+1. [nit] `/home/jordy/Documents/imp-lang/imp_core/src/lib.rs`, `leak_or_null`: it returns null when the Vec is empty, but it checks `is_empty` and ignores capacity. An empty Vec that still has capacity (for example after `Vec::with_capacity(n)` or `clear()`) has that allocation leaked. Suggested fix: drop the Vec normally in the empty branch. As written, `v` is already dropped there, so check that the allocation really is released.
+2. [nit] The Implementation log says F10 made `from_raw` free every non-null buffer. The net diff against HEAD only touches `into_raw` (null for empty buffers) plus docs, and that `into_raw` change is not mentioned in the log. Suggested fix: name the `into_raw` change in the log so the reason for it is recorded.
+3. [design, forward note] Ownership of host-allocated buffers:
+   - `from_raw` hands result buffers to libc `free`. When IMP returns an argument's buffer (the identity case, or `@reshapeVxA`, which shares data), that buffer came from Rust's global allocator. This is only sound while the host uses the default `System` allocator; a host using mimalloc or jemalloc would hit UB.
+   - Once tuples arrive (S21), a result like `(a, a)` returns the same buffer twice and the host would free it twice.
+
+   Suggested fix: decide and document the buffer-ownership rule before S21. Not a finding against F10.
+4. [test, nit] The free tests depend on glibc's tcache double-free detection. The log states this, but the doc of `assert_data_freed` (in `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs`) should also say the tests are invalid on musl or other allocators.
+
+### S11 2026-12-15
+
+Verdict: changes needed
+Tests: scripts/test.sh: 492 unit tests passed, 0 failed; basics ok; cells ok. rustfmt and clippy are clean for tensor.rs.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/cg/llvm/tensor.rs:58-65: when `iv` has static length 0, the body's value is returned without being copied. But `iv`'s data and shape are entry-block allocas (lines 60 and 231). So `fn e() -> usize[_] { { iv | iv < [] } }` returns a `%ImpArrayRaw` whose `shp` and `data` point into the callee's stack frame. I confirmed this with `-b CGL`: it returns `insertvalue ... ptr %iv_shp ... ptr %iv1`. The host's `from_raw` then reads dangling pointers and frees a stack address (UB, likely a crash). The same happens to any body value that aliases `iv`. D9's safety argument ("only the body's value outlives the iteration, and it is copied") does not hold on this path, and the `//!` header (lines 13-17) repeats it. Fix: in the k == 0 path, heap-allocate `iv` (`imp.alloc` for data and shape, as the flat loop does), or copy a non-scalar result. Add a JIT test that returns `iv` from `iv < []`.
+2. [bug] tensor.rs:286-317 `shape_count`: a shape with a zero extent after two large ones, e.g. `{ 0 | j < [@subSxS(n,1), 2, 0] }` with n = 0, aborts with `ShapeOverflow`. Its element count is 0, and the Design aborts only when the element count overflows. `reshape` in fundef.rs (line 937 onward) already saturates, which gives the right answer here. Fix: saturate (or keep an overflow flag) and fail only if the final count overflowed and no extent is 0. The comment at line 176 ("No overflow: ... shape_count checked") depends on this check, so reword it if the check changes. Add a test.
+3. [docs] Implementation log, S11 deviations: none has a matching answered question in Questions. The last entry is Q31 (F9). Three need one:
+   (a) a run-time `iv` buffer comes from `imp.alloc` instead of D9's entry-block alloca;
+   (b) the `ShapeOverflow` test differs from the Test plan's `{ 0 | j < [n - 1] }` (the Test plan text still names the old form);
+   (c) bound elements are read as `usize` whatever their base type.
+   Add a Q for each and update D9 and the Test plan text.
+4. [docs] Deviation (c) is a real hole that is not recorded in TODO.md. `TI` accepts `{ 1 | iv < [2i32] }` and types `iv: i32[1]`. CGL then loads 8 bytes from a 4-byte `i32` buffer: an out-of-bounds read, so a wrong shape. Add a TODO.md entry: `TI` should require `usize` bounds. Do not fix it in this step.
+5. [test] tensor.rs tests: several partitions overwriting each other are tested only with per-axis loops (`p`). Add one case with two partitions of different `ub`s in a flat loop (run-time length), so `position` is checked against a result shape larger than the partition's. Also missing: a mix of a static and a run-time `iv` length across partitions (`k` from `find_map`, `dim` from `bounds[0]`).
+6. [nit] tensor.rs:174: the flat loop's `iv` buffer is allocated even when the partition is empty. This is harmless while memory is never freed.
+
+Everything else matches D9 and CGC's Edge cases:
+- partitions run in reverse source order
+- the result is zero-filled unless it has a single partition without `lb`
+- extents are clamped to 0
+- `iv < []` runs once, both static and run-time
+- the bound checks are skipped exactly when the types show them
+
+The step's other "Done when" criteria are met.
+
+### S12 2026-12-15
+
+Verdict: changes needed (small; the one serious problem predates this step)
+Tests: scripts/test.sh: 498 unit tests passed, 0 failed; basics ok; cells ok. No failures.
+
+Findings (most severe first):
+
+1. [bug, comes from CGC] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:73-76: a non-scalar cell is a view, with `shp + lead` and `data + k*clen` pointing into the array's buffers. If the fold function returns its cell, the view becomes the accumulator, and from there the thunk's result reaches the host. Under D4/D6, `ImpArray::from_raw` frees every non-null buffer, so the host frees an interior pointer. I reproduced it with a scratch host crate in the scratchpad:
+   `fn second(i32[n] a, i32[n] b) -> i32[n] { b }`
+   `fn last(i32[n] z, i32[m,n] arr) -> i32[n] { fold(z, second, arr) }`
+   `last([0,0], [[1,2],[3,4],[5,6]])` aborts with "free(): invalid pointer" when the result is dropped. The C backend (IMP_BACKEND=c) does exactly the same, so S12 did not introduce it. But CGL owns the host ABI, so this is a crash on a valid program, not merely a leak. TODO.md's new "Memory" item does not list it. Fix: copy a view cell's shape and data when it escapes (simplest is to copy every view cell; cheaper is to copy at the thunk when the result may alias), or at least add a TODO.md entry and an Implementation log note.
+
+2. [docs/process] Implementation log, S12 deviations: "A frame whose extent product overflows while the cell length is 0 ... wraps ... not handled". This is a known semantic gap, but no answered question in Questions covers it, and the Design says an overflowing shape aborts. Also, the `extent_product` doc (fold.rs:123-124) says the product "does not overflow where it is used", which this case contradicts. Fix: ask a question and record the answer (e.g. use `umul.with.overflow` and fail with `ShapeOverflow`, or accept it and add a TODO.md entry), and correct the doc comment.
+
+3. [docs] The S12 Implementation log says the tests include a scalar neutral "with an extra fixed argument". They don't: `h(i32 z, i32[d:t] a) { fold(z, add, a) }` passes no fixed argument, so the `Some(v)` path at fold.rs:81 is never exercised. I checked by hand that it works: `fold(0i32, mad(k, _, _, m), a)` gives 30 for k=10, m=1, a=[1,2,3]. Fix: add such a JIT test, or correct the log.
+
+4. [test] The run-time neutral rank path (`neutral_rank == None`: the `DIM` read at fold.rs:60, a split check with a dynamic `dn`, view cells of run-time rank) has no test. Every program I tried that reaches it (an AUD neutral such as `g(i32[d:s] z, i32[k,d:t] a)`) resolves the fold function through a dispatch wrapper and hits the S13 `todo!`. Fix: add a test here if any program reaches this path with a direct callee, otherwise put the C test `g` into S13's "Done when".
+
+5. [test] There is no fold over `bool` elements, which take the i8 load and trunc path. I checked it by hand: `fold(false, anyb, a)` returns true for [f,t,f] and false for []. A one-line JIT test would cover it.
+
+6. [nit] fold.rs:1 says "CGC's Edge cases are the specification". That reference stops resolving after S15 deletes CGC. tensor.rs has the same wording. S16 should rewrite both so they stand alone.
+
+Everything else matches D9/D15 and the CGC spec:
+- The accumulator starts as the neutral and is boxed or unboxed as `lhs` needs.
+- An array that is surely a scalar is boxed once, before the loop.
+- The split check runs before the loop and also for an empty frame. It tests the rank first, so no extent past the end of the shape is read.
+- Spans and messages match the abort tests.
+- Plan scope: fold.rs is new, and fundef.rs and tensor.rs only get visibility changes and the `call_udf` extraction.
+
+Scratch reproduction: /tmp/claude-1000/s/999075388202/scratchpad/fr (outside the repo).
+
+### F11 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` reports 502 unit tests passed, 0 failed; basics ok; cells ok. There were no failures, pre-existing or new. `rustfmt --check` is clean on fold.rs.
+
+I checked all three F11 items against the Plan and Q33, and all "Done when" criteria are met:
+- (1) A non-scalar fold cell is now a fresh `%ImpArrayRaw`. Its `dn` shape entries are copied with `copy_usizes`. Its data is a `clen` element `imp.alloc` filled by memcpy from `data + k*clen`. On a bool rank-2 cell probe, `-b CGL` gives the expected IR: an align 1 data memcpy, then a call with the accumulator first and the cell second. `returned_cell_is_owned` runs `last`/`second`, and the host drops the result without a crash.
+- (2) `extent_product` uses `llvm.umul.with.overflow` and fails with `ShapeOverflow`, reporting the whole array shape. Its doc comment is fixed. `frame_overflow_aborts` covers `[usize::MAX, 2, 0]`.
+- (3) The S12 log is corrected. New JIT tests cover the fixed-argument `mad(k, _, _, m)` fold (57 for k=10, m=1, a=[1,2,3]) and a bool fold, including `[]`. The F11 log deviations (align 1 memcpy, the test-local `#[repr(C)]` mirror because `ImpArrayRaw`'s fields are private, the per-iteration leak) are implementation choices, not semantic ones. Q32/Q33 cover what needs a question.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:242: the `sum_of_rows` doc still says "the cells are views of the trailing axis". After F11 they are copies. Suggested fix: "the cells are rows of the trailing axis".
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:140-174: `extent_product` is a near-copy of `tensor.rs` `shape_count` (lines 284-316). `shape_count(shp, dim)` is exactly `extent_product(shp, 0, dim, dim)`. Suggested fix: keep one helper, for example in tensor.rs or fundef.rs, so the two overflow checks cannot drift apart.
+3. [test] fold.rs:344: only the frame overflow path is tested. The cell-length overflow, an empty frame with an overflowing cell such as `[0, MAX, 2]` with a rank-2 neutral, has no test. It is the same helper, so this is low priority.
+4. [design, minor] Because of Q33, whether a zero-element shape aborts depends on axis order and on the split. `[MAX, 2, 0]` with a vector neutral aborts. `[0, MAX, 2]` with a scalar neutral does not, because the running product is 0 before `MAX`. This follows from the user's answer and matches tensor.rs's left-to-right product. If it matters, the Design's "a shape whose element count ... overflows" sentence could say that the product is taken left to right.

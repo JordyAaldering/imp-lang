@@ -1,7 +1,7 @@
 //! The JIT harness for `CGL` tests: `jit(src)` runs `src` through the pipeline to `CGL`,
 //! optimises the IR with O2 as `OBJ` does, and loads it into an MCJIT `ExecutionEngine` with
 //! the `imp_rt_*` symbols mapped to `imp_core::rt`. Tests call the thunks through the host ABI
-//! (D4).
+//! (D4). `assert_aborts` runs a test that should abort in a child process.
 
 use inkwell::{
     OptimizationLevel,
@@ -74,4 +74,33 @@ impl Jit {
         unsafe { self.engine.get_function(name) }
             .unwrap_or_else(|e| panic!("no function `{name}` in the JIT: {e:?}"))
     }
+}
+
+/// Asserts that `run` aborts with `expected` in its stderr. `test` is the calling test's full
+/// path (`concat!(module_path!(), "::<name>")`). The parent re-runs only that test in a child
+/// process with `IMP_ABORT_CHILD` set; the child calls `run`, which must abort.
+pub fn assert_aborts(test: &str, expected: &str, run: impl FnOnce()) {
+    if std::env::var_os("IMP_ABORT_CHILD").is_some() {
+        run();
+        panic!("`{test}` did not abort");
+    }
+    // libtest names a test without the crate.
+    let name = test.split_once("::").map_or(test, |(_, rest)| rest);
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env("IMP_ABORT_CHILD", "1")
+        .output()
+        .expect("cannot re-run the test binary");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(
+        out.status.signal(),
+        Some(6),
+        "`{name}` did not abort ({}):\n{stderr}",
+        out.status
+    );
+    assert!(
+        stderr.contains(expected),
+        "expected `{expected}` in:\n{stderr}"
+    );
 }

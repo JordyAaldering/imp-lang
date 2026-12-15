@@ -46,10 +46,12 @@ pub enum FailKind {
     CellShape = 8,
     /// `@reshapeVxA` changes the element count (checks only). a: new shape, b: old shape.
     ReshapeCount = 9,
+    /// The byte size of an allocation overflows `usize`. a: `[count, element size]`.
+    AllocOverflow = 10,
 }
 
 impl FailKind {
-    const ALL: [FailKind; 10] = [
+    const ALL: [FailKind; 11] = [
         FailKind::NoMatchingUdf,
         FailKind::BoundLength,
         FailKind::BoundRank,
@@ -60,6 +62,7 @@ impl FailKind {
         FailKind::OutOfBounds,
         FailKind::CellShape,
         FailKind::ReshapeCount,
+        FailKind::AllocOverflow,
     ];
 
     /// The kind with code `code`, if any.
@@ -125,6 +128,11 @@ pub fn fail_message(kind: u32, loc: &str, name: &str, a: &[usize], b: &[usize]) 
             "cannot reshape shape {} to shape {}: element counts differ",
             shape(b),
             shape(a)
+        ),
+        FailKind::AllocOverflow => format!(
+            "allocation of {} elements of {} bytes overflows usize",
+            first(a),
+            a.get(1).map_or_else(|| "?".to_string(), |x| x.to_string())
         ),
     };
     prefixed(loc, msg)
@@ -268,6 +276,10 @@ mod tests {
                 msg(FailKind::ReshapeCount, "a.imp:3", &[5], &[2, 3]),
                 "a.imp:3: cannot reshape shape [2, 3] to shape [5]: element counts differ",
             ),
+            (
+                msg(FailKind::AllocOverflow, "", &[1 << 62, 4], &[]),
+                "allocation of 4611686018427387904 elements of 4 bytes overflows usize",
+            ),
         ];
         assert_eq!(cases.len(), FailKind::ALL.len());
         for (got, want) in cases {
@@ -292,6 +304,10 @@ mod tests {
         assert_eq!(
             msg(FailKind::AllocFailed, "", &[], &[]),
             "allocation of ? bytes failed"
+        );
+        assert_eq!(
+            msg(FailKind::AllocOverflow, "", &[3], &[]),
+            "allocation of 3 elements of ? bytes overflows usize"
         );
     }
 

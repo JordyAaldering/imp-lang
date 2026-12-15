@@ -1,6 +1,6 @@
 pub mod rt;
 
-use std::{ffi::c_void, fmt, mem, slice};
+use std::{ffi::c_void, fmt, mem, ptr, slice};
 
 #[derive(Clone, Debug)]
 pub struct ImpArray<T>
@@ -91,13 +91,14 @@ where
         &self.data
     }
 
-    pub fn into_raw(mut self) -> ImpArrayRaw {
+    /// Hands the shape and data buffers over to IMP. An empty one (a scalar's shape, an empty
+    /// array's data) is passed as null, never as a dangling pointer that `from_raw` could
+    /// `free`.
+    pub fn into_raw(self) -> ImpArrayRaw {
         let len = self.data.len();
         let dim = self.shp.len();
-        let shp_ptr = self.shp.as_mut_ptr();
-        let data_ptr = self.data.as_mut_ptr() as *mut c_void;
-        mem::forget(self.shp);
-        mem::forget(self.data);
+        let shp_ptr = leak_or_null(self.shp);
+        let data_ptr = leak_or_null(self.data) as *mut c_void;
         ImpArrayRaw {
             len,
             dim,
@@ -106,6 +107,9 @@ where
         }
     }
 
+    /// Takes the buffers of `raw` back and `free`s every one that is not null, also one of
+    /// length 0 (`imp.alloc` gives `[]` a 1-byte buffer). A null buffer is neither read nor
+    /// freed.
     pub unsafe fn from_raw(raw: ImpArrayRaw) -> Self {
         let shp = if raw.shp_ptr.is_null() {
             Vec::new()
@@ -124,6 +128,15 @@ where
         };
 
         Self { shp, data }
+    }
+}
+
+/// The buffer of `v`, which the caller now owns, or null when `v` is empty.
+fn leak_or_null<U>(v: Vec<U>) -> *mut U {
+    if v.is_empty() {
+        ptr::null_mut()
+    } else {
+        mem::ManuallyDrop::new(v).as_mut_ptr()
     }
 }
 
@@ -161,3 +174,21 @@ impl fmt::Display for ImpError {
 }
 
 impl std::error::Error for ImpError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_buffers_round_trip_as_null() {
+        let raw = ImpArray::<i32>::new(vec![2, 0], vec![]).into_raw();
+        assert!(raw.data_ptr.is_null());
+        let a = unsafe { ImpArray::<i32>::from_raw(raw) };
+        assert_eq!((a.shape(), a.data()), (&[2, 0][..], &[][..]));
+
+        let raw = ImpArray::scalar(7i32).into_raw();
+        assert!(raw.shp_ptr.is_null());
+        let a = unsafe { ImpArray::<i32>::from_raw(raw) };
+        assert_eq!((a.shape(), a.data()), (&[][..], &[7][..]));
+    }
+}

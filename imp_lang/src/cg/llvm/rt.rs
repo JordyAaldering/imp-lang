@@ -1,0 +1,227 @@
+//! The runtime that `CGL`'s code calls: the declarations of `imp_rt_fail`,
+//! `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc` (D6), the
+//! `%ImpArrayRaw` type (D5), and the module's one IR helper, `imp.alloc` (D7).
+
+use imp_core::rt::FailKind;
+use inkwell::{
+    AddressSpace, IntPredicate,
+    attributes::{Attribute, AttributeLoc},
+    builder::Builder,
+    context::Context,
+    intrinsics::Intrinsic,
+    module::{Linkage, Module},
+    types::{IntType, StructType},
+    values::{IntValue, PointerValue},
+};
+
+/// The name of the allocation helper.
+pub(super) const ALLOC: &str = "imp.alloc";
+
+/// `%ImpArrayRaw = type { iN len, iN dim, ptr shp, ptr data }`, `imp_core`'s `#[repr(C)]
+/// ImpArrayRaw`. `len` is the element count, `dim` the rank.
+pub(super) fn raw_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> StructType<'ctx> {
+    let raw_t = context.opaque_struct_type("ImpArrayRaw");
+    let ptr_t = context.ptr_type(AddressSpace::default());
+    raw_t.set_body(
+        &[usize_t.into(), usize_t.into(), ptr_t.into(), ptr_t.into()],
+        false,
+    );
+    raw_t
+}
+
+/// Declares the runtime functions that generated code calls (D6, D7) and defines `imp.alloc`.
+/// `usize` is the target's pointer-sized integer; Rust's `bool` parameter is `i1 zeroext`.
+pub(super) fn declare_runtime<'ctx>(
+    context: &'ctx Context,
+    module: &Module<'ctx>,
+    usize_t: IntType<'ctx>,
+) {
+    let ptr_t = context.ptr_type(AddressSpace::default());
+    let u32_t = context.i32_type();
+    let bool_t = context.bool_type();
+    let void_t = context.void_type();
+    let attr =
+        |name: &str| context.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0);
+
+    // imp_rt_fail(kind, loc, loc_len, name, name_len, a, a_len, b, b_len) -> !
+    let fail_t = void_t.fn_type(
+        &[
+            u32_t.into(),
+            ptr_t.into(),
+            usize_t.into(),
+            ptr_t.into(),
+            usize_t.into(),
+            ptr_t.into(),
+            usize_t.into(),
+            ptr_t.into(),
+            usize_t.into(),
+        ],
+        false,
+    );
+    let fail = module.add_function("imp_rt_fail", fail_t, None);
+    fail.add_attribute(AttributeLoc::Function, attr("noreturn"));
+    fail.add_attribute(AttributeLoc::Function, attr("cold"));
+
+    // imp_rt_debug_print(header, header_len, tuple, n, vals)
+    let print_t = void_t.fn_type(
+        &[
+            ptr_t.into(),
+            usize_t.into(),
+            bool_t.into(),
+            usize_t.into(),
+            ptr_t.into(),
+        ],
+        false,
+    );
+    let print = module.add_function("imp_rt_debug_print", print_t, None);
+    print.add_attribute(AttributeLoc::Param(2), attr("zeroext"));
+
+    module.add_function("malloc", ptr_t.fn_type(&[usize_t.into()], false), None);
+    let calloc_t = ptr_t.fn_type(&[usize_t.into(), usize_t.into()], false);
+    module.add_function("calloc", calloc_t, None);
+
+    define_alloc(context, module, usize_t);
+}
+
+/// `ptr imp.alloc(iN count, iN elem_size, i1 zeroed)`: `count * elem_size` bytes from
+/// `calloc` (zeroed) or `malloc`, at least 1, so that 0 is never passed. A byte count that
+/// overflows fails with `AllocOverflow` (a: `[count, elem_size]`), a null result with
+/// `AllocFailed` (a: `[bytes]`). Neither knows a source location.
+fn define_alloc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: IntType<'ctx>) {
+    let ptr_t = context.ptr_type(AddressSpace::default());
+    let fn_t = ptr_t.fn_type(
+        &[usize_t.into(), usize_t.into(), context.bool_type().into()],
+        false,
+    );
+    let alloc = module.add_function(ALLOC, fn_t, Some(Linkage::Internal));
+    let [count, size, zeroed] = [0, 1, 2].map(|i| alloc.get_nth_param(i).unwrap());
+    let (count, size, zeroed) = (
+        count.into_int_value(),
+        size.into_int_value(),
+        zeroed.into_int_value(),
+    );
+    let bb = |name| context.append_basic_block(alloc, name);
+    let (entry, overflow, sized, calloc_bb, malloc_bb, done, null, ok) = (
+        bb("entry"),
+        bb("overflow"),
+        bb("sized"),
+        bb("calloc"),
+        bb("malloc"),
+        bb("done"),
+        bb("null"),
+        bb("ok"),
+    );
+    let b = context.create_builder();
+
+    b.position_at_end(entry);
+    // Two slots for the numbers that a failure reports.
+    let numbers = b.build_alloca(usize_t.array_type(2), "numbers").unwrap();
+    let mul = Intrinsic::find("llvm.umul.with.overflow")
+        .and_then(|i| i.get_declaration(module, &[usize_t.into()]))
+        .expect("LLVM has `llvm.umul.with.overflow`");
+    let product = b
+        .build_call(mul, &[count.into(), size.into()], "")
+        .unwrap()
+        .try_as_basic_value()
+        .unwrap_basic()
+        .into_struct_value();
+    let bytes = b.build_extract_value(product, 0, "bytes").unwrap();
+    let bytes = bytes.into_int_value();
+    let overflowed = b.build_extract_value(product, 1, "").unwrap();
+    b.build_conditional_branch(overflowed.into_int_value(), overflow, sized)
+        .unwrap();
+
+    b.position_at_end(overflow);
+    b.build_store(numbers, count).unwrap();
+    let second = unsafe { b.build_gep(usize_t, numbers, &[usize_t.const_int(1, false)], "") };
+    b.build_store(second.unwrap(), size).unwrap();
+    call_fail(
+        &b,
+        module,
+        usize_t,
+        FailKind::AllocOverflow,
+        None,
+        (numbers, usize_t.const_int(2, false)),
+        None,
+    );
+
+    b.position_at_end(sized);
+    let is_zero = b
+        .build_int_compare(IntPredicate::EQ, bytes, usize_t.const_zero(), "")
+        .unwrap();
+    let one = usize_t.const_int(1, false);
+    let n = b.build_select(is_zero, one, bytes, "n").unwrap();
+    b.build_conditional_branch(zeroed, calloc_bb, malloc_bb)
+        .unwrap();
+
+    b.position_at_end(calloc_bb);
+    let calloc = module.get_function("calloc").unwrap();
+    let zeroed_p = b.build_call(calloc, &[n.into(), one.into()], "").unwrap();
+    b.build_unconditional_branch(done).unwrap();
+
+    b.position_at_end(malloc_bb);
+    let malloc = module.get_function("malloc").unwrap();
+    let plain_p = b.build_call(malloc, &[n.into()], "").unwrap();
+    b.build_unconditional_branch(done).unwrap();
+
+    b.position_at_end(done);
+    let p = b.build_phi(ptr_t, "p").unwrap();
+    let zeroed_p = zeroed_p.try_as_basic_value().unwrap_basic();
+    let plain_p = plain_p.try_as_basic_value().unwrap_basic();
+    p.add_incoming(&[(&zeroed_p, calloc_bb), (&plain_p, malloc_bb)]);
+    let p = p.as_basic_value().into_pointer_value();
+    b.build_conditional_branch(b.build_is_null(p, "").unwrap(), null, ok)
+        .unwrap();
+
+    b.position_at_end(null);
+    b.build_store(numbers, n).unwrap();
+    call_fail(
+        &b,
+        module,
+        usize_t,
+        FailKind::AllocFailed,
+        None,
+        (numbers, one),
+        None,
+    );
+
+    b.position_at_end(ok);
+    b.build_return(Some(&p)).unwrap();
+}
+
+/// A pointer and a length: a string or a `usize` slice for `imp_rt_fail`.
+pub(super) type Slice<'ctx> = (PointerValue<'ctx>, IntValue<'ctx>);
+
+/// Emits a call of `imp_rt_fail` at the builder's position, then `unreachable`. A `None` for
+/// `loc` or `b` passes a null pointer and 0; the name is always empty.
+pub(super) fn call_fail<'ctx>(
+    builder: &Builder<'ctx>,
+    module: &Module<'ctx>,
+    usize_t: IntType<'ctx>,
+    kind: FailKind,
+    loc: Option<Slice<'ctx>>,
+    a: Slice<'ctx>,
+    b: Option<Slice<'ctx>>,
+) {
+    let context = usize_t.get_context();
+    let none = (
+        context.ptr_type(AddressSpace::default()).const_null(),
+        usize_t.const_zero(),
+    );
+    let (loc, b) = (loc.unwrap_or(none), b.unwrap_or(none));
+    let kind = context.i32_type().const_int(kind as u64, false);
+    let fail = module.get_function("imp_rt_fail").unwrap();
+    let args = [
+        kind.into(),
+        loc.0.into(),
+        loc.1.into(),
+        none.0.into(),
+        none.1.into(),
+        a.0.into(),
+        a.1.into(),
+        b.0.into(),
+        b.1.into(),
+    ];
+    builder.build_call(fail, &args, "").unwrap();
+    builder.build_unreachable().unwrap();
+}

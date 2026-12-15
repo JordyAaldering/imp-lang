@@ -29,6 +29,13 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] User-defined types (UDTs) were removed (llvm-codegen Q28): the parser rejects an
       identifier in base-type position. Reintroduce them with their own design.
 
+## Memory
+
+- [ ] Reference counting for array buffers (llvm-codegen Q32). Until then leaks are
+      accepted. Open ownership issues it must settle: `from_raw` frees with libc `free` a
+      buffer IMP may hand back from the host (only sound with the `System` allocator), and
+      a tuple result `(a, a)` (S21) returns one buffer twice.
+
 ## Overloading and dispatch
 
 - [ ] Reject ambiguous instances (doc/overloading.md), such as `foo(int[5] a, int[n] b)` with
@@ -59,8 +66,12 @@ Use `cucumber` for BDD-style (integration) tests?
 
 - [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
 - [ ] `TI` does not check that a binary scalar primitive's operands share a base type
-      (`@ltSxS(i32, u32)`), or that `@andSxS`/`@orSxS`/`@notS` get `bool`s. `CGL` panics on
-      both as an invariant violation; `TI` should reject them (llvm-codegen S7 check).
+      (`@ltSxS(i32, u32)`), that `@andSxS`/`@orSxS`/`@notS` get `bool`s, that
+      `@addSxS`/`@subSxS`/`@mulSxS`/`@divSxS`/`@modSxS`/`@negS` do not (llvm-codegen Q30;
+      `TI` already rejects a `bool` first operand of `@modSxS`, so only its second gets
+      through), or that a scalar primitive's operands are surely scalars
+      (`@addSxS(i32[d:s], i32)`). `CGL` panics on all four as an invariant violation; `TI`
+      should reject them (llvm-codegen S7, F7 and S9 checks).
 - [ ] `CGC`'s `%` is floored (`codegen_c.rs`, test `modulo_is_floored`), but `@modSxS`
       truncates (llvm-codegen Q19), as `CGL` emits it. The S14 parity check differs on
       negative signed `%` by design; this goes away with the C backend (S15).

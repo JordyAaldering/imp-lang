@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "examples/basics",
+    "examples/cells",
     "examples/conway",
     # "examples/mandelbrot",
     "examples/matmul",

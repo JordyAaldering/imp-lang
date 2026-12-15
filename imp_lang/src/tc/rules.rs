@@ -45,12 +45,14 @@
 //! - `@shapeA` gives `usize[k]` only when the rank is known.
 //! - `@modSxS` checks only the first operand's base type, like the other arithmetic
 //!   primitives; it must be an integer type.
-//! - The binary scalar primitives do not check that their operands share a base type, and
-//!   `@andSxS`, `@orSxS` and `@notS` do not check that theirs are `bool`. `CGL` asserts
-//!   both (TODO.md).
+//! - The binary scalar primitives do not check that their operands share a base type,
+//!   `@andSxS`, `@orSxS` and `@notS` do not check that theirs are `bool`, the arithmetic
+//!   primitives (`@addSxS` .. `@modSxS`, `@negS`) do not reject `bool`s (a `bool` first
+//!   operand of `@modSxS` is rejected, so only its second gets through), and no scalar
+//!   primitive rejects an operand that may be an array. `CGL` asserts all four (TODO.md).
 //! - `@reshapeVxA(shp, a)` gives `k` axes of `_` only when the length `k` of `shp` is a
-//!   constant, and `_:_` otherwise; the extents are never known. The element counts are
-//!   assumed, not checked, to agree.
+//!   constant, and `_:_` otherwise; the extents are never known. The element counts are not
+//!   checked here; `CGL` checks them at run time under `--checks`.
 //! - The conversions `@tobool` .. `@tof64` give a scalar of their target base type; like the
 //!   arithmetic primitives, a non-scalar operand is not rejected.
 

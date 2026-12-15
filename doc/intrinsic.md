@@ -47,9 +47,9 @@ These can probably be replaced by intrinsics.
 This is not a problem for the type checker, because the intrinsic would be defined as:
 
 ```rust
-intrinsic fn tobool(i32 x) -> bool = "...";
+intrinsic fn tobool(i32) -> bool = "...";
 
-intrinsic fn tobool(f64 x) -> bool = "...";
+intrinsic fn tobool(f64) -> bool = "...";
 ```
 
 So the type checker still knows the resulting type.
@@ -61,9 +61,9 @@ This will most likely only exist in the standard library anyway, or for advanced
 An intrinsic is declared similarly to an ordinary function, but its implementation is identified by a string:
 
 ```rust
-intrinsic fn sqrt(f64 x) -> f64 = "llvm.sqrt.f64";
-intrinsic fn exp(f64 x) -> f64 = "llvm.exp.f64";
-intrinsic fn log(f64 x) -> f64 = "llvm.log.f64";
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+intrinsic fn exp(f64) -> f64 = "llvm.exp.f64";
+intrinsic fn log(f64) -> f64 = "llvm.log.f64";
 ```
 
 The string identifies the LLVM operation to generate. The compiler is responsible for translating the declaration into the corresponding LLVM instructions or intrinsic calls.
@@ -87,10 +87,10 @@ This avoids having to translate between `imp`'s internal data representations an
 If users want to apply an intrinsic to an array, they should use a tensor comprehension:
 
 ```rust
-intrinsic fn sqrt(f64 x) -> f64 = "llvm.sqrt.f64";
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
 
-fn sqrt_array(f64[n] values) -> f64[n] {
-    [sqrt(values[i]) | i < n]
+fn sqrt(f64[n] arr) -> f64[n] {
+    { sqrt(arr[iv]) | iv < [n] }
 }
 ```
 
@@ -130,7 +130,7 @@ When processing an intrinsic declaration, it should:
 For example:
 
 ```rust
-intrinsic fn sqrt(f64 x) -> f64 = "llvm.sqrt.f64";
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
 ```
 
 Conceptually generates:
@@ -152,11 +152,11 @@ Intrinsics will primarily be exposed through the standard library.
 For example, the mathematical functions can be declared there:
 
 ```rust
-intrinsic fn sqrt(f64 x) -> f64 = "llvm.sqrt.f64";
-intrinsic fn exp(f64 x) -> f64 = "llvm.exp.f64";
-intrinsic fn log(f64 x) -> f64 = "llvm.log.f64";
-intrinsic fn sin(f64 x) -> f64 = "llvm.sin.f64";
-intrinsic fn cos(f64 x) -> f64 = "llvm.cos.f64";
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+intrinsic fn exp(f64) -> f64 = "llvm.exp.f64";
+intrinsic fn log(f64) -> f64 = "llvm.log.f64";
+intrinsic fn sin(f64) -> f64 = "llvm.sin.f64";
+intrinsic fn cos(f64) -> f64 = "llvm.cos.f64";
 ```
 
 This keeps the compiler's primitive operation set relatively small while still providing a useful collection of mathematical functions.

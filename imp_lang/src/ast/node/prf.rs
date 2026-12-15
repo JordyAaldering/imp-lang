@@ -13,6 +13,10 @@ use crate::{
 };
 
 /// Primitive function call
+///
+/// TODO: it might turn out that we only ever need the scalar cases.
+/// (So not, for example, @addVxV for vector-vector addition.)
+/// If that's the case, the SxS components could be removed
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prf<Op> {
     //
@@ -67,6 +71,8 @@ pub enum Prf<Op> {
     /// Selection of a vector in an array, where the
     /// length of the vector must match the array's rank.
     /// I.e., the result is a scalar.
+    /// An index of another length or outside the shape aborts in debug builds
+    /// (`--checks`) and is undefined behaviour otherwise.
     ///
     /// `A[V]`
     SelVxA(Op, Op),
@@ -75,7 +81,8 @@ pub enum Prf<Op> {
     /// Changes the shape of an array to a new shape, given as a vector.
     /// Only changes the internal shape representation, does not move any data.
     /// The number of elements must remain the same ($prod(shape) == prod(shape(arr))$);
-    /// this is assumed, not checked.
+    /// a different count aborts in debug builds (`--checks`) and is undefined behaviour
+    /// otherwise.
     ReshapeVxA(Op, Op),
 
     //

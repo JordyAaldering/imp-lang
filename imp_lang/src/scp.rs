@@ -37,7 +37,7 @@
 //!   `t.0.1` is an error, because the lexer reads `0.1` as a real; `(t.0).1` is not. An index
 //!   with a leading zero (`t.01`) is an error, as in Rust.
 //! - Every assignment starts with `let` (Q74); a type annotation follows the name
-//!   (`let y: myty[_] = x;`). A result followed by `=`, `,` or `:` (`y = x;`, `a, b = g(x);`,
+//!   (`let y: i32[_] = x;`). A result followed by `=`, `,` or `:` (`y = x;`, `a, b = g(x);`,
 //!   `y: i32 = x;`) is reported as a missing `let` at the result; before `,` the message adds
 //!   that a tuple result needs parentheses, since `{ a, b }` is likelier a missing `(`. `let` is
 //!   a keyword.

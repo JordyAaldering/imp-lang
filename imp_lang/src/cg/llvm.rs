@@ -2,8 +2,9 @@
 //!
 //! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF. The module
 //! carries the target's triple and data layout and declares the runtime it calls:
-//! `imp_rt_fail` and `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc`.
-//! Later steps add arrays, the dispatch wrappers and the dry-run clones.
+//! `imp_rt_fail` and `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc`,
+//! which it reaches through one internal helper, `imp.alloc`. Later steps add the dispatch
+//! wrappers and the dry-run clones.
 //!
 //! **Runs:** after `DCR`, before `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** the verified module as IR text.
@@ -14,29 +15,56 @@
 //! ; fn id(i32 x) -> i32 { x }
 //! define i32 @IMP_id__i32_0(i32 %0) { ... call fastcc i32 @IMP_id__i32_0.body(i32 %0) ... }
 //! define internal fastcc i32 @IMP_id__i32_0.body(i32 %0) { ... }
+//! ; fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }
+//! define void @IMP_s__i32_d0_t(ptr %out, ptr %a) { ... }
+//! define internal fastcc %ImpArrayRaw @IMP_s__i32_d0_t.body(%ImpArrayRaw %a) { ... }
 //! ```
 //!
 //! ## Edge cases
 //!
 //! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
-//!   body (Q24).
+//!   body; arrays by pointer; an array result (also one that may be a scalar, `T[d:s]`)
+//!   through an out-pointer, the first parameter (Q24).
+//! - A value that is surely a scalar is an LLVM scalar, any other an `%ImpArrayRaw` by value.
+//!   Where the two meet (call arguments and results, `Cond` branches, the fundef's result,
+//!   array primitive operands), the scalar is boxed into a fresh rank-0 array (`shp` null) or
+//!   the array unboxed; typing proves its rank is 0.
+//! - `bool` array elements are one byte, like Rust's `bool`.
+//! - With `ctx.checks`: a selection whose index length is not the rank or that lies outside
+//!   the shape fails with `OutOfBounds`, and `@reshapeVxA` to another element count with
+//!   `ReshapeCount`, both at the `Let`'s `<file>:<line>`. Without, both are undefined.
+//! - Allocation (`imp.alloc`) is always checked: a byte count that overflows fails with
+//!   `AllocOverflow`, a null from `malloc`/`calloc` with `AllocFailed`. It never asks for 0
+//!   bytes, so `[]` gets a valid buffer.
+//! - `@reshapeVxA` shares its operand's data; `@shapeA` copies the shape.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
 //!   float to integer saturates; float comparisons with NaN are `false` except `!=`, and
 //!   `@tobool(NaN)` is `true` (Q10, Q15, Q16, Q19).
-//! - A binary scalar primitive whose operands differ in base type, or `@andSxS`/`@orSxS`/
-//!   `@notS` on a non-`bool`, panics as an invariant violation: `TI` does not reject them yet.
+//! - `TI` does not yet reject some ill-typed scalar primitives; each panics as an invariant
+//!   violation (`fundef.rs`, `check_operands`): an operand that is not surely a scalar, a
+//!   binary primitive whose operands differ in base type, `@andSxS`/`@orSxS`/`@notS` on a
+//!   non-`bool`, and arithmetic (`@addSxS` ... `@modSxS`, `@negS`) on a `bool`.
 //! - `ctx.target` is passed to LLVM unchanged (`None` is the host). A triple that LLVM does
 //!   not know, such as Rust's `riscv64gc-*`, panics with "LLVM does not know target `<t>`".
 //! - A module that fails `Module::verify` is a compiler bug: it panics with the verifier's
 //!   message and the IR.
 //! - `debug_print` emits nothing without `ctx.debug_print`.
+//! - Comprehensions follow CGC's Edge cases: partitions in reverse source order, zero-fill
+//!   unless one partition without `lb`, extents clamped to 0, `iv < []` running once. The
+//!   bound checks (`BoundRank`, `BoundLength`, `PartitionLength`) are always on, unless the
+//!   types show them; a result whose element count overflows fails with `ShapeOverflow`.
+//! - Folds follow CGC's Edge cases: one flat loop over the frame, but a non-scalar cell is a
+//!   copy of its part of the array, not a view, so it may escape. Unless the neutral is surely
+//!   a scalar, the split is checked before the loop, also for an empty frame, and fails with
+//!   `FoldSplit`. A frame or cell length that overflows fails with `ShapeOverflow`.
 //!
 //! ## Implementation
 //!
 //! Every UDF is declared first (`fundef::declare_udf`), so a body can call any UDF, then
 //! emitted (`fundef::emit_udf`). `FunGen` emits one body with an alloca per `VarId`; O2
 //! promotes them. Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond, Call, Const,
-//! the scalar primitives).
+//! array literals, the scalar and array primitives), `tensor.rs` (comprehensions with scalar
+//! cells), `fold.rs` (folds), `rt.rs` (the runtime declarations, `%ImpArrayRaw` and `imp.alloc`).
 //!
 //! `target_machine` is shared with `OBJ`, so both agree on the target. It initialises every
 //! LLVM target once, so cross targets work. The machine uses the generic CPU without extra
@@ -44,17 +72,17 @@
 //!
 //! ## Limitations
 //!
-//! - Only scalar signatures and variables; anything else is `todo!` naming the step that adds
-//!   it: arrays and the array primitives (S9), comprehensions (S11), folds (S12), dispatch
-//!   wrappers (S13), `debug_print` with `ctx.debug_print` (S20), tuples (S21).
+//! - Not yet supported, each a `todo!` naming the step that adds it: dispatch wrappers
+//!   (S13), `debug_print` with `ctx.debug_print` (S20), tuples (S21), literal elements that
+//!   are not surely scalars (S22), comprehension cells that are not surely scalars (S23).
+//! - Memory is never freed.
+//! - A fold over a comprehension builds the comprehension first.
 
 use std::sync::Once;
 
 use inkwell::{
-    AddressSpace, OptimizationLevel,
-    attributes::{Attribute, AttributeLoc},
+    OptimizationLevel,
     context::Context,
-    module::Module,
     targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple},
 };
 
@@ -66,7 +94,10 @@ use crate::{
     driver::Ctx,
 };
 
+mod fold;
 mod fundef;
+mod rt;
+mod tensor;
 #[cfg(test)]
 pub(crate) mod test_jit;
 
@@ -76,12 +107,15 @@ pub fn codegen_llvm(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnos
     let module = context.create_module(&ctx.module_name);
     module.set_triple(&machine.get_triple());
     module.set_data_layout(&machine.get_target_data().get_data_layout());
-    declare_runtime(&context, &module, &machine);
+    let usize_t = context.ptr_sized_int_type(&machine.get_target_data(), None);
+    rt::declare_runtime(&context, &module, usize_t);
     let cx = fundef::Cx {
         context: &context,
         module: &module,
         ctx,
-        usize_t: context.ptr_sized_int_type(&machine.get_target_data(), None),
+        fundefs: &p.fundefs,
+        usize_t,
+        raw_t: rt::raw_type(&context, usize_t),
     };
     let names = link_names(p);
     let mut udfs = IndexVec::new();
@@ -123,55 +157,6 @@ pub fn target_machine(ctx: &Ctx) -> TargetMachine {
             CodeModel::Default,
         )
         .unwrap_or_else(|| panic!("LLVM cannot create a target machine for `{name}`"))
-}
-
-/// Declares the runtime functions that generated code calls (D6, D7). `usize` is the target's
-/// pointer-sized integer; Rust's `bool` parameter is `i1 zeroext`.
-fn declare_runtime<'ctx>(context: &'ctx Context, module: &Module<'ctx>, machine: &TargetMachine) {
-    let usize_t = context.ptr_sized_int_type(&machine.get_target_data(), None);
-    let ptr_t = context.ptr_type(AddressSpace::default());
-    let u32_t = context.i32_type();
-    let bool_t = context.bool_type();
-    let void_t = context.void_type();
-    let attr =
-        |name: &str| context.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0);
-
-    // imp_rt_fail(kind, loc, loc_len, name, name_len, a, a_len, b, b_len) -> !
-    let fail_t = void_t.fn_type(
-        &[
-            u32_t.into(),
-            ptr_t.into(),
-            usize_t.into(),
-            ptr_t.into(),
-            usize_t.into(),
-            ptr_t.into(),
-            usize_t.into(),
-            ptr_t.into(),
-            usize_t.into(),
-        ],
-        false,
-    );
-    let fail = module.add_function("imp_rt_fail", fail_t, None);
-    fail.add_attribute(AttributeLoc::Function, attr("noreturn"));
-    fail.add_attribute(AttributeLoc::Function, attr("cold"));
-
-    // imp_rt_debug_print(header, header_len, tuple, n, vals)
-    let print_t = void_t.fn_type(
-        &[
-            ptr_t.into(),
-            usize_t.into(),
-            bool_t.into(),
-            usize_t.into(),
-            ptr_t.into(),
-        ],
-        false,
-    );
-    let print = module.add_function("imp_rt_debug_print", print_t, None);
-    print.add_attribute(AttributeLoc::Param(2), attr("zeroext"));
-
-    module.add_function("malloc", ptr_t.fn_type(&[usize_t.into()], false), None);
-    let calloc_t = ptr_t.fn_type(&[usize_t.into(), usize_t.into()], false);
-    module.add_function("calloc", calloc_t, None);
 }
 
 #[cfg(test)]

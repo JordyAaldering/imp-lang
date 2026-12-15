@@ -1,0 +1,8 @@
+// A smoke test of the LLVM backend (always built with it) on a real host link. It grows
+// into the examples of the llvm-codegen design as the backend supports them.
+
+fn wrap(u32 a) -> u32 { @subSxS(a, 1u32) }
+// wrap(0) = 4294967295
+
+fn swap(i32[2] a) -> i32[2] { [@selVxA([1usize], a), @selVxA([0usize], a)] }
+// swap([1, 2]) = [2, 1]
