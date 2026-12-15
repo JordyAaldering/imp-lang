@@ -5,6 +5,7 @@ The syntax is even wrong in some cases.
 # Examples
 
 - `Basics` small programs with asserted results; `scripts/test.sh` runs it as the end-to-end test.
+- `Cells` a smoke test of the LLVM backend on a real host link; `scripts/test.sh` runs it too. It grows into the examples of the llvm-codegen design.
 - `Matmul` a canonical matrix multiplication example; can't do without one :D.
 - `Mandelbrot` generates a Mandelbrot set with _imp_ and visualizes the output through Rust.
 - `Stencil` a simple nine-point stencil computation. Reads an image through Rust, applies the stencil with _imp_, and outputs the result through Rust.
@@ -32,3 +33,5 @@ Any other cool things we might want???
 - In Green Software some students worked on a Cell Simulation, that might be a good fit.
 
 Astar? (Pathfinding)
+
+voxel light propagation? (like i do in my game: https://github.com/JordyAaldering/bevy-voxel-game-tutorial)
