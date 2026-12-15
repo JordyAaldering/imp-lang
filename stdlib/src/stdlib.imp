@@ -1,38 +1,65 @@
+{% set unsigned = ["usize", "u32", "u64"] %}
+{% set signed = ["i32", "i64"] %}
+{% set int = unsigned + signed %}
+{% set real = ["f32", "f64"] %}
+{% set num = int + real %}
+{% set bool = ["bool"] %}
+{% set basetype = num + bool %}
+
+// ==================================================
+//
+// Dimensionality and shape
+//
+// ==================================================
+
+{% macro dim(typ) %}
+fn dim({{ typ }}[d:shp] arr) -> usize {
+    d
+}
+{% endmacro %}
+
+{% macro shape(typ) %}
+fn shape({{ typ }}[d:shp] arr) -> usize[d] {
+    shp
+}
+{% endmacro %}
+
+{% for typ in basetype %}
+    {{ dim(typ) }}
+    {{ shape(typ) }}
+{% endfor %}
+
+// ==================================================
 //
 // Selection
 //
+// ==================================================
 
-// i32
-
-fn sel(usize[n] idx, i32[n:shp] arr) -> i32 {
-    @selVxA(idx, arr)
+/// Concatenate two vectors
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    { @selVxA([i], a)   | [0] <= [i] < [n];
+      @selVxA([i-n], b) | [n] <= [i] < [n+m] }
 }
 
-fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
+{% macro sel(typ) %}
+fn sel(usize[o] idx, {{ typ }}[o:oshp,i:ishp] arr) -> {{ typ }}[i:ishp] {
+    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+}
+
+fn sel(usize idx, {{ typ }}[n,i:ishp] arr) -> {{ typ }}[i:ishp] {
     { @selVxA(cat([idx], iv), arr) | iv < ishp }
 }
+{% endmacro %}
 
-// fn sel(usize[n] idx, i32[n:shp,i>0:ishp] arr) -> i32[i>0:ishp] {
-//     { @selVxA(cat(idx, iv), arr) | iv < ishp }
-// }
+{% for typ in basetype %}
+    {{ sel(typ) }}
+{% endfor %}
 
-// usize
-
-fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
-    @selVxA(idx, arr)
-}
-
-fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
-}
-
-// fn sel(usize[n] idx, usize[n:shp,i>0:ishp] arr) -> usize[i>0:ishp] {
-//     { @selVxA(cat(idx, iv), arr) | iv < ishp }
-// }
-
+// ==================================================
 //
 // Arithmetic
 //
+// ==================================================
 
 {% macro arithmetic(typ, name, intrinsic) %}
 fn {{ name }}({{ typ }} a, {{ typ }} b) -> {{ typ }} {
@@ -52,16 +79,50 @@ fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] 
 }
 {% endmacro %}
 
-{% for typ in ["usize", "u32", "u64", "i32", "i64", "f32", "f64"] %}
+{% for typ in num %}
     {{ arithmetic(typ, "add", "addSxS") }}
     {{ arithmetic(typ, "sub", "subSxS") }}
     {{ arithmetic(typ, "mul", "mulSxS") }}
     {{ arithmetic(typ, "div", "divSxS") }}
 {% endfor %}
-
-{% for typ in ["usize", "u32", "u64", "i32", "i64"] %}
+{% for typ in int %}
     {{ arithmetic(typ, "mod", "modSxS") }}
 {% endfor %}
+
+// ==================================================
+//
+// Equality
+//
+// ==================================================
+
+{% macro equality(typ, name, intrinsic) %}
+fn {{ name }}({{ typ }} a, {{ typ }} b) -> bool {
+    @{{ intrinsic }}(a, b)
+}
+
+fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }} b) -> bool[d>0:shp] {
+    { @{{ intrinsic }}(@selVxA(iv, a), b) | iv < shp }
+}
+
+fn {{ name }}({{ typ }} a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
+    { @{{ intrinsic }}(a, @selVxA(iv, a)) | iv < shp }
+}
+
+fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
+    { @{{ intrinsic }}(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+}
+{% endmacro %}
+
+{% for typ in basetype %}
+    {{ equality(typ, "eq", "eqSxS") }}
+    {{ equality(typ, "ne", "neSxS") }}
+    {{ equality(typ, "lt", "ltSxS") }}
+    {{ equality(typ, "le", "leSxS") }}
+    {{ equality(typ, "gt", "gtSxS") }}
+    {{ equality(typ, "ge", "geSxS") }}
+{% endfor %}
+
+// ==================================================
 
 //
 // Array constructors
@@ -131,11 +192,4 @@ fn prod(usize[d:shp] arr) -> usize {
 
 fn reverse(usize[n] shp) -> usize[n] {
     { shp[n - i - 1] | [i] < [n] }
-}
-
-/// Concatenate two vectors
-fn cat(usize[n] a, usize[m] b) -> usize[o] {
-    let o = n + m;
-    { @selVxA([i], a)   | [0] <= [i] < [n];
-      @selVxA([i-n], b) | [n] <= [i] < [o] }
 }
