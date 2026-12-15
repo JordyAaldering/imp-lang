@@ -765,7 +765,7 @@ the `RD` line in `lib.rs` (records line starts).
   `cg/llvm/fold.rs`. Done when: a JIT test where the fold function returns its cell
   (`second`/`last` from the S12 check) runs and drops the result without a crash, a JIT test
   for the overflow abort passes, and the two new tests pass.
-- [ ] F12: Fixes from the F11 check. (1) `@reshapeVxA` (`fundef.rs`) shares `arr`'s data buffer
+- [x] F12: Fixes from the F11 check. (1) `@reshapeVxA` (`fundef.rs`) shares `arr`'s data buffer
   with its result, so both can reach a free (Q32: a double free is a bug). First reproduce it
   with a JIT test where the argument and the result are both freed; then copy the data, or show
   in the doc comment why the case cannot arise. (2) `sum_of_rows` doc in `fold.rs`: the cells
@@ -1233,6 +1233,18 @@ not its alignment on every target. The overflow test builds the array through a 
 shape's product. Each iteration leaks its cell copy (Q32). Every overflow is checked, also
 the cell length's, which only an empty frame lets through.
 
+### F12
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`reshape` copies `arr`'s data into a fresh buffer
+with `memcpy`; its doc comment; the `reshape` JIT test also frees the argument),
+`imp_lang/src/cg/llvm/fold.rs` (`extent_product` becomes `pub(super)`, its doc names it the
+one overflow check; `sum_of_rows` doc), `imp_lang/src/cg/llvm/tensor.rs` (`shape_count`
+removed, `tensor` calls `extent_product(shp, 0, dim, dim, span)`), `imp_lang/src/cg/llvm.rs`
+(`//!` reshape bullet). Tests: 502 unit tests passed, basics ok, cells ok. The extended
+`reshape` test aborted with `free(): chunks in smallbin corrupted` before the fix, and passes
+after it; the overflow tests (`ShapeOverflow` in folds and comprehensions) still pass.
+Deviations: none. The merged helper lives in `fold.rs`, where `extent_product` was, rather
+than in a new shared place.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1668,3 +1680,22 @@ Findings (most severe first):
 2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:140-174: `extent_product` is a near-copy of `tensor.rs` `shape_count` (lines 284-316). `shape_count(shp, dim)` is exactly `extent_product(shp, 0, dim, dim)`. Suggested fix: keep one helper, for example in tensor.rs or fundef.rs, so the two overflow checks cannot drift apart.
 3. [test] fold.rs:344: only the frame overflow path is tested. The cell-length overflow, an empty frame with an overflowing cell such as `[0, MAX, 2]` with a rank-2 neutral, has no test. It is the same helper, so this is low priority.
 4. [design, minor] Because of Q33, whether a zero-element shape aborts depends on axis order and on the split. `[MAX, 2, 0]` with a vector neutral aborts. `[0, MAX, 2]` with a scalar neutral does not, because the running product is 0 before `MAX`. This follows from the user's answer and matches tensor.rs's left-to-right product. If it matters, the Design's "a shape whose element count ... overflows" sentence could say that the product is taken left to right.
+
+### F12 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 502 unit tests passed, basics ok, cells ok. No failures. rustfmt --check is clean for fold.rs, fundef.rs and tensor.rs.
+
+Findings (most severe first):
+1. [design, minor] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:1008-1013: `@reshapeVxA` now copies the whole data buffer, which is O(n). CGC shares the buffer instead. The Design's Performance model says "Same as C" and lists the cell copies, but it does not mention this copy. The only user today is examples/matmul/src/matmul.imp:53. Suggested fix: add one line to the Performance model ("`@reshapeVxA` copies its data until reference counting, Q32"), and a note in the TODO.md refcount item that the copy can be dropped once refcounting exists.
+2. [nit] fundef.rs:976-997: `reshape` still has a third `umul.with.overflow` product loop of its own. Its semantics differ (it saturates rather than failing), so keeping it separate is defensible. The doc on `extent_product` ("The one overflow check for folds and comprehensions") is accurate. Suggested fix: one sentence in the `reshape` doc saying why it does not use `extent_product`, so a later reader does not "merge" it by mistake.
+3. [nit] fold.rs:141: the shared helper is still in fold.rs, but tensor.rs now calls it as well. Other cross-file array helpers (`alloc`, `copy_usizes`, `elem_size`) are in fundef.rs. The log states this choice, and it is not wrong, but fundef.rs would be easier to find.
+4. [nit] fold.rs:82-88 and fundef.rs:1008-1013 repeat the same "alloc + bytes = len*elem_size + memcpy(align 1)" sequence. A `copy_elems(dst, src, count, base)` next to `copy_usizes` would stop these two from drifting apart, which is the same reason item (3) of this step merged the overflow checks.
+5. [test, low] The `reshape` JIT test (fundef.rs:1672) covers neither an empty operand nor a `bool` operand. An empty array from the host has a null `data` (`into_raw`), so the new `memcpy(dst, null, 0)` path is never run. `llvm.memcpy` with length 0 is defined, so this is a test gap, not a bug.
+
+The plan's items (1)-(3) are all done:
+- The reshape test frees both arrays. The log reports glibc's "free(): chunks in smallbin corrupted" abort before the fix.
+- The `sum_of_rows` doc is fixed.
+- `shape_count` is replaced by `extent_product(shp, 0, dim, dim, span)`, which is equivalent: same products and the same `(shp, dim)` reported.
+
+The `//!` bullet in /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs was updated as well. That file is not in the plan, but it is a necessary doc fix and the log lists it. The log has no deviations, so no answered questions were needed.
