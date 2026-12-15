@@ -18,9 +18,9 @@
 //!
 //! - `imp_rt_debug_print` prints only the header; the value formatter comes later (S19).
 
+use std::{fmt::Write as _, io::Write, slice};
+
 use crate::ImpArrayRaw;
-use std::io::Write;
-use std::{fmt::Write as _, slice};
 
 /// The kind of a runtime error, passed to `imp_rt_fail` as `kind as u32`.
 #[repr(u32)]
@@ -52,17 +52,17 @@ pub enum FailKind {
 
 impl FailKind {
     const ALL: [FailKind; 11] = [
-        FailKind::NoMatchingUdf,
-        FailKind::BoundLength,
-        FailKind::BoundRank,
-        FailKind::PartitionLength,
-        FailKind::FoldSplit,
-        FailKind::AllocFailed,
-        FailKind::ShapeOverflow,
-        FailKind::OutOfBounds,
-        FailKind::CellShape,
-        FailKind::ReshapeCount,
-        FailKind::AllocOverflow,
+        Self::NoMatchingUdf,
+        Self::BoundLength,
+        Self::BoundRank,
+        Self::PartitionLength,
+        Self::FoldSplit,
+        Self::AllocFailed,
+        Self::ShapeOverflow,
+        Self::OutOfBounds,
+        Self::CellShape,
+        Self::ReshapeCount,
+        Self::AllocOverflow,
     ];
 
     /// The kind with code `code`, if any.
@@ -98,6 +98,7 @@ pub fn fail_message(kind: u32, loc: &str, name: &str, a: &[usize], b: &[usize]) 
     let Some(kind) = FailKind::from_u32(kind) else {
         return prefixed(loc, format!("runtime error of unknown kind {kind}"));
     };
+
     let msg = match kind {
         FailKind::NoMatchingUdf => format!("no UDF of `{name}` accepts these arguments"),
         FailKind::BoundLength => format!(
@@ -135,6 +136,7 @@ pub fn fail_message(kind: u32, loc: &str, name: &str, a: &[usize], b: &[usize]) 
             a.get(1).map_or_else(|| "?".to_string(), |x| x.to_string())
         ),
     };
+
     prefixed(loc, msg)
 }
 
@@ -159,8 +161,10 @@ fn shape(s: &[usize]) -> String {
         if i > 0 {
             out.push_str(", ");
         }
+
         write!(out, "{x}").unwrap();
     }
+
     out.push(']');
     out
 }
