@@ -495,7 +495,11 @@ LLVM path writes `<module>.ll`, `<module>.rs` and `lib<module>.a` (one member `<
 written with the pure-Rust `ar` crate). Both print `cargo:rustc-link-search=native=<OUT_DIR>`,
 `cargo:rustc-link-lib=static=<module>`, `cargo:rerun-if-changed=<infile>` and
 `cargo:rerun-if-env-changed=IMP_BACKEND`. The seven `build.rs` files become a single call, and
-their `cc` build-dependencies go.
+their `cc` build-dependencies go (also in `nbody` and `perlin`, which list `cc` but have no
+`build.rs`). The archive has no symbol index, because `ar` does not write one; lld and GNU
+`ld` both link it, and S10 tests the real link. The C path calls `cc` with
+`cargo_metadata(false)`, so the link lines are printed once; this also drops `cc`'s
+`rerun-if-env-changed` lines (`CC`, `CFLAGS`, ...) until S15.
 
 **D15 Reuse.** `names.rs` (renamed `link_names`/`LinkNames`, "C names" becomes "link
 names"; the mangling is unchanged), `dispatch_plan.rs`, `rules::fold_cells`, CGC's Edge cases
@@ -638,11 +642,19 @@ the `RD` line in `lib.rs` (records line starts).
   `cg/llvm.rs`: `!p.fundefs.is_empty()`. Files: `main.rs`, `doc/architecture.md`,
   `scripts/README.md`, `cg/llvm.rs`. Done when: tests pass; `scripts/run.sh` on an
   example without UDFs prints IR for `cgl`; `--backend c -b cgl` is rejected.
-- [ ] S5: `imp_lang::build::build_module` (D14), plus `build_module_llvm` for crates that are
+- [x] S5: `imp_lang::build::build_module` (D14), plus `build_module_llvm` for crates that are
   always LLVM (until S15), and all seven `build.rs` switched to `build_module`; `cc` moved from
   the build-deps into `imp_lang`. Files: `imp_lang/src/build.rs`, `lib.rs`,
   `imp_lang/Cargo.toml`, `examples/*/{build.rs,Cargo.toml}`, `stdlib/{build.rs,Cargo.toml}`.
   Done when: every workspace member builds and runs as before (C).
+- [x] F4: Doc fixes from the S5 check, no code. (1) Implementation log: move the S5 entry
+  below the end of the F3 entry (F3's `IndexVec::is_empty` deviation paragraph currently
+  follows S5). (2) D14: one sentence each that the archive has no symbol index (lld and GNU
+  ld link it; S10 tests the real link) and that the C path's `cargo_metadata(false)` also
+  drops `cc`'s `rerun-if-env-changed` lines until S15 (user-approved, with dropping `cc`
+  from `nbody`/`perlin`). (3) `TODO.md:148`: `examples/matmul` now builds but segfaults in
+  the generated C (`IMP_sel__usize_0__usize_n_i0_ishp`, via `reverse`/`transpose`), also at
+  HEAD. Files: this doc, `TODO.md`. Done when: the log reads in order; tests pass.
 - [ ] S6: Scalar UDFs, part 1: types (D5), thunks and `.body` (D4) for scalar signatures,
   `Let`, `Const`, `Cond`, a direct `Call`, the JIT harness. Files: `cg/llvm.rs`,
   `cg/llvm/fundef.rs`, `cg/llvm/test_jit.rs`, `test_util.rs`. Done when: JIT tests for
@@ -898,10 +910,30 @@ resolution from `-b`, explicit/default backend, the conflict error), basics ok.
 `scripts/run.sh <empty file> cgl` prints the IR; `--backend c -b cgl` exits 2 with "phase CGL
 does not run with --backend c". `-b cgl` on every existing program (all have UDFs) hits the
 S6 `todo!`, so the snapshot's `cgl`/`obj` files show that panic until S6.
+
 Deviations: `IndexVec` had no `is_empty`, so (3) adds one next to `len`. `--backend` is now
 `Option<Backend>`; a free `resolve_backend` in `main.rs` picks it, and a conflict is a clap
 `ArgumentConflict` error (exit 2, usage line). Besides the diagram, `architecture.md` gets one
 sentence on the `-b` rule.
+
+### S5
+Files: `imp_lang/src/{build,lib}.rs`, `imp_lang/Cargo.toml` (`ar 0.9`, `cc`), `Cargo.lock`,
+`examples/{basics,conway,mandelbrot,matmul,stencil,xoshiro}/build.rs`, `stdlib/build.rs`, the
+`Cargo.toml` of every example and `stdlib`. Tests: 433 unit tests passed (new: the archive
+holds the object, also for a name over 16 bytes), basics ok; `conway`, `stencil` and the
+`stdlib` tests build and run as before. `IMP_BACKEND=llvm` reaches CGL (the S6 `todo!`).
+Deviations: the C path calls `cc` with `cargo_metadata(false)`, so the link lines are printed
+once by `build`, as D14 says, and not also by `cc`. The archive uses `ar::GnuBuilder` (GNU
+name table), since `ar 0.9` writes no symbol index; GNU `ld` links an index-less archive
+(checked with `ar rcS`), and S10 checks the real link. `nbody` and `perlin` have no `build.rs`
+but listed `cc`; it is dropped there too. `matmul` now builds but segfaults in the generated C
+(`IMP_sel__usize_0__usize_n_i0_ishp` from `reverse`/`transpose`); its C is identical to the
+CLI's, so this is not S5 (TODO.md still says it does not build).
+
+### F4
+Files: `doc/design/llvm-codegen.md` (Implementation log, D14), `TODO.md`. Tests: 433 unit
+tests passed, basics ok.
+Deviations: none.
 
 ## Check report
 
@@ -1026,3 +1058,27 @@ Findings:
 1. [nit] /home/jordy/Documents/imp-lang/scripts/snapshot.sh: no existing program is free of UDFs, so every new `cgl`/`obj` snapshot file now holds the S6 `todo!` panic. That panic text includes `llvm.rs:46:9`, so the line number will change with any edit to llvm.rs before S6 and show up as snapshot diffs that mean nothing. The log mentions this. Possible fix: add a UDF-free fixture under imp_lang/tests/snapshot/ so CGL/OBJ get real coverage until S6, or just accept the churn.
 2. [nit] /home/jordy/Documents/imp-lang/doc/architecture.md:17: the new sentence describes how `-b` picks the backend, but not that an explicit `--backend` that conflicts with `-b` is an error. Adding half a sentence would keep the doc in line with `resolve_backend` in /home/jordy/Documents/imp-lang/imp_lang/src/main.rs.
 3. [nit] Not part of F3, noted for scope only: the untracked /home/jordy/Documents/imp-lang/tools/pipeline (a hello-world stub) is listed as a workspace member in /home/jordy/Documents/imp-lang/Cargo.toml. No plan step or log entry mentions it. It looks like your own work rather than the implementer's. If so, ignore this.
+
+### S5 2026-12-15
+
+Verdict: pass
+
+Tests: `scripts/test.sh` passes: 433 unit tests, 0 failed, and basics ok. I also built `stdlib`, `conway`, `matmul` and `stencil`, and the `stdlib` tests pass (18). `conway -i 3 -s 0` gives byte-identical output in the working tree and in a `git archive HEAD` export (built under the scratchpad). `matmul` dumps core at HEAD too, so that is pre-existing and not caused by S5. `mandelbrot`, `nbody`, `perlin` and `xoshiro` are not workspace members and cannot be built on their own, also pre-existing.
+
+S5 meets its "Done when": every workspace member builds and runs as before on C. `build.rs` follows D14: it reads `OUT_DIR`, `PROFILE`, `TARGET` and `IMP_BACKEND`, sets both `debug_print` and `checks` from the profile, sets `file` to the given path, prints the D14 cargo lines once, and builds the `ar` archive with one `<module>.o` member. The rustc default linker here is lld, so I also tried an archive with no symbol index on a small scratch crate: it links with both lld and `-fuse-ld=bfd`. That backs the log's claim until S10 tests the real link.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md:902-914: the new "### S5" log entry was inserted in the middle of the F3 entry. F3's own "Deviations: `IndexVec` had no `is_empty`..." paragraph now comes after S5's deviations, so it reads as S5's. Fix: move the S5 block below that paragraph.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/build.rs:57 (`cargo_metadata(false)`): this also drops all of `cc`'s `cargo:rerun-if-env-changed` lines (`CC`, `CFLAGS`, `AR`, ...; checked in the build-script stdout). Changing the C compiler or its flags therefore no longer reruns the build script. The log does not mention this. It only matters until S15, so either log it or set `.cargo_metadata(true)` and drop the duplicate link lines instead.
+3. [nit] Implementation log, S5 deviations: none of the three has an answered question. They are: `cargo_metadata(false)`, an archive with no symbol index (D14 does not mention one), and dropping `cc` from the non-member crates `nbody` and `perlin`. All three are implementation choices within the Plan's scope, so a sentence in D14 would be enough, at least for the missing index.
+4. [nit] /home/jordy/Documents/imp-lang/TODO.md:148: the entry still says `examples/matmul` does not build. It now builds (also at HEAD) but segfaults in the generated C. The log notes this, but TODO.md was not updated, which CLAUDE.md asks for with known problems that are not fixed.
+
+### F4 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 433 unit tests passed, 0 failed; basics ok. No failures.
+
+F4 does everything the Plan asks for. (1) The "### S5" log entry now comes after F3's `IndexVec::is_empty` deviation paragraph, so the log reads in order. (2) D14 now says that the archive has no symbol index (lld and GNU ld both link it, and S10 tests the real link). It also says that `cargo_metadata(false)` drops `cc`'s `rerun-if-env-changed` lines until S15, and that `cc` is dropped from nbody/perlin. (3) TODO.md:148 now says matmul builds but segfaults in the generated C, also at HEAD. Only the design doc and TODO.md changed for this step, and the F4 log entry is there.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md:931: the S5 log entry still ends with "(TODO.md still says it does not build)". F4 changed TODO.md, so this remark is out of date. Fix: drop the parenthetical, or add "(fixed in F4)".

@@ -145,8 +145,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Infrastructure
 
-- [ ] `examples/matmul` does not build: its IMP source compiles, but `src/main.rs` passes
-      `iota(..)` (`ImpArray<usize>`) to `reshape`, which expects `ImpArray<f64>`.
+- [ ] `examples/matmul` builds but segfaults at run time in the generated C
+      (`IMP_sel__usize_0__usize_n_i0_ishp`, reached via `reverse`/`transpose`). The same
+      happens at HEAD before llvm-codegen S5; the C is identical to the CLI's.
 
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
