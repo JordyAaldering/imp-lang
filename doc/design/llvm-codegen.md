@@ -49,6 +49,9 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q31 [answered] (F9 check) F9 deviations: no `Cond` predicate assert in CGL, and a new `FailKind::AllocOverflow` instead of reusing `ShapeOverflow`. OK? (asked in: implement) → Yes: `TI` already rejects a non-scalar-`bool` predicate, and the new kind gives a truthful message (user, 2026-12-15). Plan D6, F9.
 - Q32 [answered] (F10 check, finding 3) Buffer ownership between host and IMP: a returned argument buffer is freed with libc `free` though Rust allocated it, and from S21 `(a, a)` would return one buffer twice. Decide now? (asked in: implement) → Defer: reference counting will come later, so leaks are acceptable for now and need no fix steps. Double frees, freeing with the wrong allocator, and dangling pointers are UB and remain bugs (user, 2026-12-15). TODO.md.
 - Q33 [answered] (S12 check, finding 2) A frame whose extent product overflows while the cell length is 0 wraps silently, but the Design says an overflowing shape aborts. Check it? (asked in: implement) → Yes: compute the product with `umul.with.overflow` and fail with `ShapeOverflow` (user, 2026-12-15). Plan F11.
+- Q34 [answered] (S14, implementer) Confirm the S14 triage: (1) `basics` does not build with `IMP_BACKEND=llvm` in the debug profile, because it uses `debug_print` (a `todo!` until S20); in release it matches C. Accept "every example builds with LLVM" in release only until S20? (2) `matmul` (debug) is C exit 139 (segfault) vs LLVM exit 134 (out-of-bounds abort at `matmul.imp:41`); in release both segfault. Cause: the known `ATP` segment-binding bug (TODO.md), not a backend bug; CGL's abort is the Q11 check. No CGL fix? (asked in: implement) → (1) Yes: basics is compared in release only until S20, then fully in debug. (2) Agreed: ATP bug, not a backend difference; no CGL fix.
+- Q35 [answered] (F15 check, finding 1) The basics debug reference holds C's placeholder `debug_print` lines on stdout, which LLVM sends to stderr (Q5). Keep them and compare with an exception in S20, or drop them? (asked in: implement) → Drop them: the file holds only the expected LLVM stdout, and S20 is an exact match (F16).
+- Q36 [answered] (S15, implementer) After S15, `basics` always builds with LLVM, and in the debug profile (which `scripts/test.sh` uses via `cargo run -p basics`) it hits `todo!("debug_print in CGL (S20)")` at `basics.imp:65`, so S15's "Done when" (all examples pass) cannot hold. Options: (a) move S15 after S20; (b) until S20, CGL skips `Stmt::DebugPrint` (as if `--debug-print` were off) instead of `todo!`; (c) until S20, `test.sh` runs `basics` with `--release`; (d) comment out the `debug_print` in `basics.imp` until S20. Implementer's preference: (b), the smallest change, and it keeps `test.sh` and the debug checks of `basics` running. (asked in: implement) → (b), decided by fixer: until S20, CGL treats `Stmt::DebugPrint` as a no-op even with `ctx.debug_print` (replaces both arms in `block`, doc comments reworded). S20 replaces this placeholder; its stderr child test cannot pass while the no-op remains. (c) would drop debug checks on `basics`, (d) hides the gap in a test program, (a) restructures the plan.
 
 ## Design
 
@@ -226,6 +229,7 @@ link and run.
   when the space is empty and the cell is not AKS.
 - Debug builds pay a compare per selection and per cell; release builds pay nothing.
 - No memory is freed yet (TODO.md), as in C.
+- `@reshapeVxA` copies its data rather than sharing it, until reference counting exists (Q32).
 
 ### Examples (run by check)
 
@@ -488,7 +492,11 @@ the families called through `Callee::Wrapper`, and each gets an internal functio
 evaluates `dispatch_plan` and calls the first matching `.body`. Otherwise it fails with
 `NoMatchingUdf`. Unlike C, a wrapper parameter or result is a scalar where every UDF of the
 family has a scalar there (the rule `CGRS` uses, moved to `cg.rs` as `scalar_positions`), so
-those positions need no boxing.
+those positions need no boxing. An argument at such a position that is not surely a scalar is
+checked at the call site: if its rank is not 0, the call fails with `NoMatchingUdf` (family
+name and call site, as in the wrapper) before unboxing it. The wrapper does not know its call
+site, so every caller passes its `<file>:<line>` as two trailing parameters (a `ptr` and its
+`usize` length).
 
 **D13 debug_print (Design, Q5).** Emitted only when `ctx.debug_print`. The header
 `<file>:<line>` is a private global string constant (`ctx.file`, `ctx.line_of(span)`); no
@@ -773,14 +781,51 @@ the `RD` line in `lib.rs` (records line starts).
   into one helper, so the two overflow checks cannot drift apart. Files: `cg/llvm/fundef.rs`,
   `cg/llvm/fold.rs`, `cg/llvm/tensor.rs`. Done when: the reshape JIT test runs and drops both
   arrays without a crash, and the existing overflow tests still pass.
-- [ ] S13: Dispatch wrappers (D12), `Reached` and `scalar_positions` moved to `cg.rs`. Files:
+- [x] F13: Fixes from the F12 check. (1) Design, Performance model: one line saying that
+  `@reshapeVxA` copies its data until reference counting exists (Q32); in `TODO.md`'s refcount
+  item, note that this copy can be dropped once refcounting exists. (2) `reshape` doc in
+  `fundef.rs`: one sentence on why it has its own product loop rather than `extent_product`
+  (it saturates rather than failing). (3) A `copy_elems(dst, src, count, base)` helper next to
+  `copy_usizes` in `fundef.rs`, used by both the alloc+memcpy in `fold.rs` and the one in
+  `reshape`. Files: `doc/design/llvm-codegen.md`, `TODO.md`, `cg/llvm/fundef.rs`,
+  `cg/llvm/fold.rs`. Done when: both copies go through `copy_elems` and `scripts/test.sh` passes.
+- [x] S13: Dispatch wrappers (D12), `Reached` and `scalar_positions` moved to `cg.rs`. Files:
   `cg.rs`, `cg/llvm/dispatch.rs`, `cg/codegen_{c,ffi}.rs`. Done when: JIT tests for a dispatch
   through a wrapper, a fold function through a wrapper, a fold with a neutral of run-time rank
   (CGC test `g`, S12 check finding 4), and the `NoMatchingUdf` abort pass.
-- [ ] S14: Parity: `scripts/diff-backends.sh`; every workspace example builds and runs with
+- [x] F14: Fixes from the S13 check. (1) `call_wrapper`: when a wrapper position is scalar but
+  the argument is not surely a scalar, test `dim == 0` before unboxing and fail with
+  `NoMatchingUdf` at the call site (family name and call-site loc, as the wrapper does). Amend
+  D12 to state this rule. (2) `dispatch.rs` `//!` header: say where the rank of a scalar
+  position is checked. (3) Add a line to D12 saying the call site reaches the wrapper as two
+  trailing `<file>:<line>` parameters. (4) `///` doc on `cg.rs` `scalar_positions` (panics on a
+  bad family; `ret` is `false` for tuples). (5) Rewrap the `//!` lines over 100 columns in
+  `codegen_ffi.rs` and `llvm.rs`. (6) TODO.md: for `same(i32[d:s], i32[d:s])` next to
+  `same(i32[d:s], i32[n])`, dispatch resolution always picks the second, so the first is
+  unreachable (overload ordering in TC?). Files: `doc/design/llvm-codegen.md`, `TODO.md`,
+  `cg.rs`, `cg/codegen_ffi.rs`, `cg/llvm.rs`, `cg/llvm/dispatch.rs`. Done when: a JIT
+  `assert_aborts` test for `fn bar(i32 a) -> i32 { a }  fn g(i32[d:s] x) -> i32 { bar(x) }`
+  with `g([1,2,3])` passes, and `scripts/test.sh` passes.
+- [x] S14: Parity: `scripts/diff-backends.sh`; every workspace example builds and runs with
   `IMP_BACKEND=llvm`. Each difference is triaged with the user and logged in the
   Implementation log: a C bug (logged) or a CGL bug (fixed in this step). Files: the script,
   CGL fixes. Done when: no untriaged difference is left.
+- [x] F15: S14 check fixes. (1) Save the C backend's debug-profile stdout of `basics` as a
+  tracked reference file (e.g. `examples/basics/expected_debug.stdout`), and add to S20's
+  "Done when" that the LLVM debug stdout of `basics` matches it. (2) `diff-backends.sh`: when
+  both backends exit with the same non-zero code, report it as a shared failure, not plain
+  "same". (3) Usage comment in `diff-backends.sh`: stderr is not compared, and `cells` is
+  always built with LLVM. Files: the script, the reference file, this doc's S20. Done when:
+  the reference file exists, `diff-backends.sh matmul` reports the shared crash in release,
+  and `scripts/test.sh` passes.
+- [x] F16: F15 check fixes (user-confirmed). (1) Delete the four `Hello, arr_0` lines (C's
+  placeholder `debug_print` output) from `examples/basics/expected_debug.stdout`, so it holds
+  only what LLVM's stdout must contain (`debug_print` goes to stderr, Q5). (2) Reword S20's
+  "Done when" to an exact match of LLVM's debug stdout of `basics` against the file. (3)
+  `diff-backends.sh`: stop bash's own crash messages ("Segmentation fault ...") reaching the
+  script's stderr. Files: the reference file, the script, this doc's S20. Done when: the file
+  has no `Hello, arr_0` line, `diff-backends.sh --release matmul` prints no shell crash
+  message, and `scripts/test.sh` passes.
 - [ ] S15: Delete C: `codegen_{c,h}.rs`, `CGH`, `CGC`, `Backend`/`--backend`, `IMP_BACKEND`,
   `build_module_llvm`, `cc`, `Native`, the C path in `CGRS`, `diff-backends.sh`, and the C-only
   TODO.md items. `run.sh`'s default phase becomes `CGL`; `tests/cli.rs` and the `scripts/` docs
@@ -803,7 +848,9 @@ the `RD` line in `lib.rs` (records line starts).
 - [ ] S20: `debug_print` codegen (D13), and a `TI` test that `debug_print` of a tuple is
   accepted. Files: `cg/llvm/fundef.rs`, `tc/type_infer.rs` (test only). Done when: a child test
   captures stderr for a scalar, a matrix and a tuple, and nothing is printed without
-  `ctx.debug_print`.
+  `ctx.debug_print`; the LLVM debug-profile stdout of `basics` matches
+  `examples/basics/expected_debug.stdout` exactly (the C reference without C's placeholder
+  `debug_print` lines, since LLVM prints those entries on stderr; see Q34, Q35).
 - [ ] S21: Tuples: `Tuple`, `Proj`, tuple results in `.body` and in thunks (D4); `divmod` in
   `examples/cells`. Files: `cg/llvm/fundef.rs`, `examples/cells/*`. Done when: JIT tests for a
   tuple from a `Cond` and `let a, b = f(x)` pass, and `divmod(7, 2)` passes on the host.
@@ -1244,6 +1291,85 @@ removed, `tensor` calls `extent_product(shp, 0, dim, dim, span)`), `imp_lang/src
 after it; the overflow tests (`ShapeOverflow` in folds and comprehensions) still pass.
 Deviations: none. The merged helper lives in `fold.rs`, where `extent_product` was, rather
 than in a new shared place.
+
+### F13
+Files: `doc/design/llvm-codegen.md` (Performance model line on `@reshapeVxA`'s copy, Q32),
+`TODO.md` (refcount item: the copy can be dropped), `imp_lang/src/cg/llvm/fundef.rs` (new
+`copy_elems(dst, src, count, base)` next to `copy_usizes`, used by `reshape`; one sentence in
+the `reshape` doc on why it has its own saturating product loop), `imp_lang/src/cg/llvm/fold.rs`
+(the non-scalar cell copy uses `copy_elems`). Tests: 502 unit tests passed, basics ok, cells
+ok. No new tests: a refactor of two existing copies, covered by the `reshape` and fold JIT
+tests. Deviations: none.
+
+### S13
+Files: `imp_lang/src/cg.rs` (`Reached`, now with `Reached::families`, moved from
+`codegen_c.rs`; new `ScalarPositions` and `scalar_positions`; `//!`),
+`imp_lang/src/cg/codegen_c.rs` (uses `Reached::families`), `imp_lang/src/cg/codegen_ffi.rs`
+(uses `scalar_positions`; `array_ret` removed), `imp_lang/src/cg/llvm/dispatch.rs` (new:
+`Wrapper`, `declare_wrapper`, `emit_wrapper`, `FunGen::call_wrapper`, the plan's tests, JIT
+tests), `imp_lang/src/cg/llvm/fundef.rs` (`Callees` holds the UDFs and the wrappers;
+`FunGen::new`; `call` takes the `Let`'s span; `call_callee` picks `.body` or the wrapper;
+`loc` extracted from `fail_unless`; `FASTCC`, `array_type`, `scalar_type`, `represent` become
+`pub(super)`), `imp_lang/src/cg/llvm/fold.rs` (calls through `call_callee`),
+`imp_lang/src/cg/llvm/rt.rs` (`call_fail` takes a `name`), `imp_lang/src/cg/llvm.rs` (declares
+and emits the wrappers; `//!`). Tests: 509 unit tests passed (new: the wrapper exists only for
+a family reached through it; dispatch in plan order; a family mixing scalar and array
+positions (unbox the argument, box the result); segment equality of two arguments; a fold
+function through a wrapper; a fold with a neutral of run-time rank (CGC's `g`, ranks 0 to 2);
+the `NoMatchingUdf` abort with the family and the call site), basics ok, cells ok.
+Deviations: (1) The call site for `NoMatchingUdf` is passed to the wrapper as two trailing
+parameters (`ptr`, `usize`), since one wrapper serves every call site; the plan did not say
+how `loc` reaches it. (2) `FunGen` emits the wrapper too (with an empty `Vars` owned by the
+family's first UDF), to reuse boxing, `count_loop` and `field`; for that, `udfs` became
+`Callees { udfs, wrappers }` and slot creation moved into `FunGen::new`. (3) `Reached` gained
+`families(p)`, so C and LLVM share the six lines that collect the reached families.
+
+### F14
+Files: `imp_lang/src/cg/llvm/dispatch.rs` (`Wrapper::name`; `call_wrapper` tests `dim == 0` of
+every argument at a scalar position that is not surely a scalar, and fails with
+`NoMatchingUdf` through the new `fail_no_matching_udf_unless`; `//!` says where the rank of a
+scalar position is checked; JIT tests), `imp_lang/src/cg.rs` (`///` on `scalar_positions`),
+`imp_lang/src/cg/codegen_ffi.rs` and `imp_lang/src/cg/llvm.rs` (`//!` rewrapped to 100
+columns), `doc/design/llvm-codegen.md` (D12: the call-site rank check and the two trailing
+call-site parameters), `TODO.md` (`same` overloads: the first is unreachable). Tests: 511 unit
+tests passed (new: a scalar position of the wrapper given a run-time-rank argument of rank 0
+passes it; of rank 1 aborts with `NoMatchingUdf` for `bar` at `<input>:3`), basics
+ok, cells ok. Deviations: none.
+
+### S14
+Files: `scripts/diff-backends.sh` (new; `--release` selects the release profile; per-example
+program arguments (`conway -s 0`) and output files (`stencil`'s `assets/blurred.png`, compared
+and then restored)), `scripts/README.md`, `TODO.md` (the `matmul` item gets its cause and the
+LLVM behaviour). Parity, debug: `cells`, `conway`, `stencil` same; `basics` does not build with
+LLVM (`todo!("debug_print in CGL (S20)")`); `matmul` differs: C segfaults (139), LLVM aborts
+(134) with "src/matmul.imp:41: index [1, 0] out of bounds for shape [2]". Release: all five
+same (`matmul` segfaults in both). Triage (user-confirmed, Q34): `matmul` is the `ATP`
+segment-binding bug (`ishp = @shapeA(arr)` in `sel(usize idx, usize[n,i:ishp] arr)`, see
+`-b DCR`), shared by both backends; CGL's abort is the Q11 debug check, not a CGL bug.
+`basics` is compared in release only until S20, then fully in debug. No CGL fixes were
+needed. Tests: 511 unit tests passed, basics ok, cells ok. Deviations: (1) `--release` flag,
+since `basics` can only be compared in release until S20 (see Q34).
+
+### F15
+Files: `examples/basics/expected_debug.stdout` (new: the C backend's debug-profile stdout of
+`basics`, 20 lines), `scripts/diff-backends.sh` (equal non-zero exits are reported as
+`same, both FAILED (exit N)` and make the script fail; the usage comment says stderr is not
+compared and `cells` is always built with LLVM), `doc/design/llvm-codegen.md` (S20's "Done
+when" compares the LLVM debug stdout of `basics` with the reference). Tests:
+`diff-backends.sh --release matmul` prints `matmul: same, both FAILED (exit 139)`; 511 unit
+tests passed, basics ok, cells ok.
+Deviations: (1) The C reference holds four `Hello, arr_0` lines from C's placeholder
+`debug_print`, which LLVM prints on stderr in the Design's format, so S20 compares stdout
+without those lines. The file is kept as C's raw output rather than edited.
+
+### F16
+Files: `examples/basics/expected_debug.stdout` (the four `Hello, arr_0` lines removed, 16
+lines left, Q35), `doc/design/llvm-codegen.md` (S20's "Done when" is an exact match against
+the file), `scripts/diff-backends.sh` (the run is wrapped in a `{ ...; } 2>"$out.stderr"`
+group, so bash's "Segmentation fault ..." notice goes into the per-example stderr file rather
+than the script's stderr). Tests: `diff-backends.sh --release matmul` prints only
+`matmul: same, both FAILED (exit 139)`; 511 unit tests passed, basics ok, cells ok.
+Deviations: none.
 
 ## Check report
 
@@ -1699,3 +1825,104 @@ The plan's items (1)-(3) are all done:
 - `shape_count` is replaced by `extent_product(shp, 0, dim, dim, span)`, which is equivalent: same products and the same `(shp, dim)` reported.
 
 The `//!` bullet in /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs was updated as well. That file is not in the plan, but it is a necessary doc fix and the log lists it. The log has no deviations, so no answered questions were needed.
+
+### F13 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 502 unit tests passed, basics ok, cells ok. Nothing failed.
+
+I found no bugs. All three F13 items are in place:
+- `imp_lang/src/cg/llvm/fundef.rs:801` adds `copy_elems`. Both element copies now go through it: the fold cell copy in `imp_lang/src/cg/llvm/fold.rs:84` and `reshape` in `fundef.rs:1022`. The only other `build_memcpy` left is `copy_usizes`, which is expected.
+- The `reshape` doc now explains why it has its own saturating product loop.
+- The Performance model line and the TODO.md refcount note are both there, and Q32 is the answered question they refer to.
+
+The Implementation log lists no deviations, and I found none. The working tree also holds the F12 changes (the `shape_count` to `extent_product` merge in `tensor.rs`, and the `llvm.rs` header saying `@reshapeVxA` copies). They were already reviewed, and F13 is consistent with them.
+
+Findings:
+1. [nit] `fundef.rs:801`, `copy_elems` doc: `count * elem_size` is an unchecked multiply. It is only safe because `dst` was already allocated through `imp.alloc` with the same `count`, which fails on byte-count overflow. One sentence saying so would stop a future caller from passing a `count` that was never allocated.
+2. [nit] `fundef.rs:788`: `copy_usizes` duplicates `copy_elems` except for the alignment (usize alignment there, 1 here). It could be `copy_elems(..., &BaseType::Usize)` if `copy_elems` took the element type's alignment. Not required by the plan.
+
+### S13 2026-12-15
+
+Verdict: changes needed
+Tests: scripts/test.sh: 509 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures.
+
+Findings (most severe first):
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:180-185 (`call_wrapper`). This is also a gap in Plan D12. When every UDF of a family has a scalar at a position, the wrapper takes a plain scalar there. But an IMP caller can pass an argument whose rank is unknown. `call_wrapper` then unboxes it with `represent(.., from_scalar=false, to_scalar=true)`, which reads `data[0]` without checking the rank. Inside the wrapper the dims of that position are the constant 0, so its `RankEq(_, 0)` test always passes (the IR shows `br i1 true`). Reproduced with:
+   `fn bar(i32 a) -> i32 { a }  fn g(i32[d:s] x) -> i32 { bar(x) }`
+   `-b cgl --backend llvm` shows `g` loading `x.data[0]` and calling `@IMP_bar__i32(i32 ...)`. So `g([1,2,3])` returns 1 where it should abort with `NoMatchingUdf`, and `g(i32[0])` reads out of bounds, which is UB. CGC and CGRS do not have this problem: C wrappers take arrays and test the rank, and the host's Rust types guarantee a scalar. So this also breaks the S14 parity. The represent doc's claim that "rank 0 [is] proven by typing" does not hold here.
+   Fix, either: (a) in `call_wrapper`, when the argument is not surely a scalar and the position is a scalar, test `dim == 0` before unboxing and fail with `NoMatchingUdf` at the call site, using the name and loc the wrapper already uses; or (b) make a scalar position also require that every call's argument is surely a scalar. (a) is cheap and local. Add a JIT `assert_aborts` test for the repro and amend D12 to state the rule.
+2. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:9-13. The header says "A caller converts its arguments ... as for a UDF". That wording hides the unchecked unbox from finding 1. Once fixed, the header should state where the rank of a scalar position is checked.
+3. [process] Implementation log S13 lists three deviations with no matching answered question. (1) The call site reaches the wrapper as two trailing parameters. (2) `FunGen` also emits the wrapper, using an empty `Vars` and `Callees`. (3) `Reached::families` is shared by C and LLVM. All three are implementation-level, so (2) and (3) are reasonable without a question. (1) fills a gap in the Plan, since D12/D6 do not say how `loc` reaches the wrapper. It should get a short Q entry, or a line in D12.
+4. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg.rs:84. `pub fn scalar_positions` has no `///` doc; only `ScalarPositions` is documented. Add a one-line doc. It panics on a bad `fam`, and `ret` is `false` for tuples.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:33 and /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs (the Limitations bullet and the "Submodules:" line). Rewrapped `//!` lines run past 100 columns. rustfmt does not wrap comments, so rewrap them by hand.
+6. [nit] The working tree also holds the F12/F13 changes: reshape copy, `copy_elems`, and the `shape_count` to `extent_product` merge. I looked at them only where S13 touches them (`fold.rs` `call_callee`) and saw nothing wrong.
+
+What the step does meet: every planned file is touched and nothing outside the plan is. All four "Done when" JIT tests exist and pass: dispatch through a wrapper, a fold function through a wrapper, the neutral of run-time rank (CGC `g`), and the `NoMatchingUdf` abort with the family and call site. `Reached` walks into folds and nested blocks. Wrappers are declared only for reached families. The segment-equality test's early exit to `next` from inside `count_loop` is sound.
+
+### F14 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 511 unit tests passed, 0 failed; basics ok; cells ok. No failures, so nothing pre-existing to set aside.
+
+All six F14 items are done and match the "Done when" criteria.
+- (1) `call_wrapper` (/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:177-212) checks `dim == 0` for every scalar wrapper position whose argument is not surely a scalar. It joins the checks with `and`. It fails with `NoMatchingUdf`, the family name and the call-site loc before `represent` unboxes anything. Folds reach it too, through `call_callee` (fold.rs). D12 has been amended to state the rule.
+- (2) The dispatch.rs `//!` header now names `call_wrapper` as the place that checks rank.
+- (3) D12 now says the call site goes to the wrapper as two trailing parameters, a `ptr` and a `usize`.
+- (4) The `///` doc on `scalar_positions` in /home/jordy/Documents/imp-lang/imp_lang/src/cg.rs covers both the panic and `ret == false` for tuples.
+- (5) No `//!` line over 100 columns is left in codegen_ffi.rs or llvm.rs. The only lines still over 100 are IMP source strings inside tests.
+- (6) The TODO.md entry has been added under "Overloading and dispatch".
+- Tests: `scalar_position_rejects_an_array` is the test the plan asked for, and it would fail without the fix (unboxing would just return `1`). `scalar_position_accepts_rank_zero` covers the path that should pass.
+- The Implementation log says "Deviations: none", and I found no unplanned change for this step.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs (`//!` bullet on dispatch wrappers): it describes which positions get boxed but not the call-site rank check, which only the dispatch.rs header covers. If you want the phase header to list every abort site, add a clause like "a scalar position given an argument of run-time rank is checked for rank 0 at the call site".
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:151-168 and :224-238: the code that builds the family-name string and calls `imp_rt_fail(NoMatchingUdf, ...)` appears twice, once in `emit_wrapper` and once in `fail_no_matching_udf_unless`. Both copies could share one helper. Each checked call site also emits its own global for the family name. LLVM can merge those, so this is cosmetic.
+
+### S14 2026-12-15
+
+Verdict: pass (one plan-level issue to settle before S15)
+Tests: scripts/test.sh: 511 unit tests passed, 0 failed; basics ok, cells ok. No pre-existing failures.
+
+I reran parity with `scripts/diff-backends.sh basics cells conway matmul`. I left out stencil because it rewrites the tracked `assets/blurred.png`; the implementer's outputs in `target/diff-backends/` show it as the same.
+- Debug: cells and conway are the same. basics does not build with LLVM (`todo!("debug_print in CGL (S20)")`). matmul differs: C exits 139, LLVM exits 134 with "src/matmul.imp:41: index [1, 0] out of bounds for shape [2]".
+- Release: basics, cells, conway and matmul are the same (matmul exits 139 in both).
+- This matches the S14 log. Both differences are triaged in Q34 (answered), and the `--release` deviation is covered by Q34.
+- S14 itself needed no CGL changes. The other diffs in the tree belong to S13, F12, F13 and F14.
+
+Findings (most severe first):
+1. [design] doc/design/llvm-codegen.md, Q34 and the S15 step: Q34 says basics is "compared in release only until S20, then fully in debug". But S15 deletes the C backend and `diff-backends.sh` before S20, so that debug comparison can never run. As planned, basics' debug parity is silently dropped. Fix: save the C debug stdout of basics as a reference before S15 and compare against it in S20, move S20 before S15, or change Q34's answer to say debug parity of basics is dropped.
+2. [test] scripts/diff-backends.sh:58-60: when both backends crash with the same code, the script prints "same", e.g. "matmul: same (exit 139)". A shared crash reads like a pass. Suggest flagging a non-zero exit, e.g. "same (exit 139, both FAILED)".
+3. [nit] scripts/diff-backends.sh:50: stderr is captured but never compared or shown. In debug that is right, because abort messages differ by design. But a backend that wrongly prints, or skips a debug_print, will never show up here. One sentence in the usage comment saying stderr is not compared would make that explicit.
+4. [nit] The cells member is always built with LLVM (`build_module_llvm`), so comparing it here proves nothing. Either skip it or note it in the usage comment.
+5. [nit] Expected but worth noting: no workspace example uses `%` on negative signed values, so the planned C-versus-LLVM difference for floored `%` (F7 item 4) is never exercised by parity. It is recorded in TODO.md, so nothing to fix.
+
+### F15 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh gives 511 unit tests passed, 0 failed; basics ok; cells ok. No failures.
+
+Checks against F15's "Done when":
+- The reference file `examples/basics/expected_debug.stdout` exists. I rebuilt `basics` with `IMP_BACKEND=c` in the debug profile and its stdout matches the file byte for byte.
+- `scripts/diff-backends.sh --release matmul` prints `matmul: same, both FAILED (exit 139)` and exits 1. In the debug profile it still reports DIFFERENT (139 vs 134), which is the triaged case in Q34.
+- S20's "Done when" in the Plan now compares the LLVM debug stdout of `basics` with the reference.
+- The usage comment says that stderr is not compared and that `cells` is always built with LLVM.
+- I found no unplanned changes for this step. The other modified files belong to earlier steps.
+- The run restores `assets/blurred.png` afterwards, and `git status` shows it clean.
+
+Findings (most severe first):
+1. [docs] doc/design/llvm-codegen.md, Implementation log F15, deviation (1): no answered question covers it. S20 compares stdout "without its four `Hello, arr_0` lines", which is a narrower check than F15 asked for. Q34 only says basics is compared fully in debug after S20. The choice is reasonable, since C's placeholder `debug_print` goes to stdout and LLVM's goes to stderr. Fix: add a short question (or amend Q34) and have the user confirm it, so the log matches.
+2. [nit] /home/jordy/Documents/imp-lang/scripts/diff-backends.sh:41: when a run crashes, bash prints its own job message ("line 41: ... Segmentation fault (core dumped) IMP_BACKEND=...") to the script's stderr, twice per crashing example. That clutters output that agents read. Fix: wrap the run in a subshell, e.g. `( ... ) || status=$?`, or send the shell's stderr to `$out.stderr` too.
+3. [nit] /home/jordy/Documents/imp-lang/examples/basics/expected_debug.stdout: nothing automated reads it. It is only used by hand in S20, and S15 removes C without saying whether the file then stays as a fixture or is removed. Consider noting its fate in S15 or S16, or having `scripts/test.sh` compare against it after S20.
+
+### F16 2026-12-15
+
+Verdict: pass
+Tests: scripts/test.sh: 511 unit tests passed, 0 failed; basics ok, cells ok. No failures.
+
+I found nothing wrong in F16. All three "Done when" criteria hold:
+- /home/jordy/Documents/imp-lang/examples/basics/expected_debug.stdout has no `Hello, arr_0` line. It is 16 lines, and they are the program's own `println` output.
+- In /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md, S20's "Done when" now asks for an exact match against that file. The wording is consistent with Q35, which is answered. The implementation log lists no deviations, which is correct.
+- I ran `scripts/diff-backends.sh --release matmul`. It printed only `matmul: same, both FAILED (exit 139)`. The `{ ...; } 2>"$out.stderr"` group in /home/jordy/Documents/imp-lang/scripts/diff-backends.sh works: bash's "Segmentation fault (core dumped) ..." notice now goes to target/diff-backends/matmul.*.stderr and does not reach the script's stderr. This only works because `cargo run` replaces itself with the program on Unix, so bash itself sees the signal. The script comment states the effect correctly.
+
+As expected before S20: `IMP_BACKEND=llvm cargo run -p basics` in the debug profile prints nothing to stdout, because `debug_print` is still a `todo!`. So the reference file cannot be matched yet. This is not an F16 finding.
