@@ -12,5 +12,4 @@ members = [
     "imp_core",
     "imp_lang",
     "stdlib",
-    "tools/pipeline",
 ]

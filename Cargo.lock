@@ -74,10 +74,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "ar"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d67af77d68a931ecd5cbd8a3b5987d63a1d1d1278f7f6a60ae33db485cdebb69"
+
+[[package]]
 name = "basics"
 version = "0.1.0"
 dependencies = [
- "cc",
  "imp_core",
  "imp_lang",
 ]
@@ -165,7 +170,6 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 name = "conway"
 version = "0.1.0"
 dependencies = [
- "cc",
  "clap",
  "imp_core",
  "imp_lang",
@@ -261,6 +265,8 @@ version = "0.1.0"
 name = "imp_lang"
 version = "0.1.0"
 dependencies = [
+ "ar",
+ "cc",
  "clap",
  "codespan-reporting",
  "env_logger",
@@ -382,7 +388,6 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "matmul"
 version = "0.1.0"
 dependencies = [
- "cc",
  "imp_core",
  "imp_lang",
 ]
@@ -440,10 +445,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "pipeline"
-version = "0.1.0"
 
 [[package]]
 name = "png"
@@ -578,7 +579,6 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 name = "stdlib"
 version = "0.1.0"
 dependencies = [
- "cc",
  "imp_core",
  "imp_lang",
  "parameterized",
@@ -588,7 +588,6 @@ dependencies = [
 name = "stencil"
 version = "0.1.0"
 dependencies = [
- "cc",
  "imp_core",
  "imp_lang",
  "png",
