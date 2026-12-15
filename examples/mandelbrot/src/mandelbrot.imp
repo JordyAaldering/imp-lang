@@ -159,10 +159,6 @@ fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
 // Do we really need loops? Or just a subset: a fixpoint.
 //
 
-fn escaped(usize t, f64[2] v, usize depth) -> bool {
-    (t >= depth) || (norm_sq(v) > 4f64)
-}
-
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
     // Returns the value after the fixpoint has been reached
     fixpoint(
@@ -175,7 +171,7 @@ fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
         // The old fold(init, foo(x, _, y, _, z), arr) syntax should be removed.
         // A nicer approach is to implement local/lambda functions:
         // fold(init, |a, b| { foo(x, a, y, b, z) }, arr)
-        |(t, v)| { !escaped(t, v, depth) },
+        |(t, v)| { (t < depth) || (norm_sq(v) <= 4f64) },
         // Update function, updates value for the next iteration
         |(t, v)| {
             let t = t + 1;
