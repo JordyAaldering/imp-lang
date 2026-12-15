@@ -8,6 +8,8 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 Use `internment` instead of implementing interning manually?
 
+Use `cucumber` for BDD-style (integration) tests?
+
 ## Type patterns
 
 - [ ] `ATP` defines pattern variables at their first occurrence, not at their defining
