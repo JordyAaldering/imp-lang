@@ -34,7 +34,8 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] Reference counting for array buffers (llvm-codegen Q32). Until then leaks are
       accepted. Open ownership issues it must settle: `from_raw` frees with libc `free` a
       buffer IMP may hand back from the host (only sound with the `System` allocator), and
-      a tuple result `(a, a)` (S21) returns one buffer twice.
+      a tuple result `(a, a)` (S21) returns one buffer twice. Once it exists, `@reshapeVxA`
+      (`cg/llvm/fundef.rs`) can share its operand's data instead of copying it.
 
 ## Overloading and dispatch
 
@@ -44,6 +45,9 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] `SO` compares precision per argument using shape knowledge only. That ignores shared
       pattern variables: `foo(int[n] a, int[n] b)` and `foo(int[n] a, int[m] b)` compare as
       "equal" (treated as disjoint), although the first is more precise and they overlap.
+- [ ] With `same(i32[d:s] a, i32[d:s] b)` next to `same(i32[d:s] a, i32[n] b)`, dispatch
+      always picks the second, so the first is unreachable (llvm-codegen S13 check). Probably
+      the overload ordering in `SO`, like the item above.
 - [ ] `SO` sorts with a comparator that is not a total order (`Equal` for unordered
       instances). `sort_by` may panic on that since Rust 1.81. Use a topological sort of the
       "more precise than" relation instead.
@@ -72,14 +76,6 @@ Use `cucumber` for BDD-style (integration) tests?
       through), or that a scalar primitive's operands are surely scalars
       (`@addSxS(i32[d:s], i32)`). `CGL` panics on all four as an invariant violation; `TI`
       should reject them (llvm-codegen S7, F7 and S9 checks).
-- [ ] `CGC`'s `%` is floored (`codegen_c.rs`, test `modulo_is_floored`), but `@modSxS`
-      truncates (llvm-codegen Q19), as `CGL` emits it. The S14 parity check differs on
-      negative signed `%` by design; this goes away with the C backend (S15).
-- [ ] Generated C never frees memory.
-- [ ] `CGC` emits unused shape-prelude variables (`shp_2`, `d_1`, `n_5`, ...), so building
-      `examples`/`stdlib` gives dozens of gcc `-Wunused-variable` warnings. Either `CGC` skips
-      unread prelude variables or `DCR` drops unused prelude statements (ast-refactor F33
-      check, finding 1).
 - [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
       `Type` in `ast/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
       the cfg'd tests (ast-refactor F33 check, finding 2).
@@ -107,11 +103,6 @@ Use `cucumber` for BDD-style (integration) tests?
       but looser than doc/fold.md's `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`. The
       `type_infer.rs` header and `fold` doc should say which type each is checked against
       (ast-refactor F27 check, finding 1).
-- [ ] `CGC` rejects a comprehension with a non-scalar body, so
-      `fold({ 0i32 | _ < [n] }, +, { arr[iv] | iv < shp })` no longer compiles to C: since
-      fold-array the comprehension is built before the fold (fold-array Q9). Lifting it needs
-      the comprehension's result shape before the first body is evaluated, and a rule for an
-      empty index space with a non-scalar body (SaC's default element): a language decision.
 - [ ] Comprehension coverage is not checked (tensor-partitions Q2, Q6, Q7): an element that no
       partition covers is 0. A statically uncovered element, as in `{ 7 | [2] <= i < [4] }`,
       should be a compile-time error, with one rule for any number of partitions; and once
@@ -135,14 +126,6 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
       folds it, so `fold(0i32, +, { arr[iv] | iv < shp })` copies `arr`. Fuse the two loops
       (fold-array, Performance model).
-- [ ] `CGC`'s "not yet supported" diagnostic for a non-scalar array element repeats once per
-      occurrence: `[a, a]` reports the same error twice, both at the parameter (the flat form has
-      no use-site spans). Dedupe by `VarId` within one literal (ast-refactor F31 check, finding 2).
-- [ ] The test `wildcard_index_vector_is_not_a_reserved_c_name` only checks `" __"`, so `(__2`
-      or `[__2` would pass. Check at an identifier boundary (ast-refactor F31 check, finding 3).
-- [ ] `CGC`'s `wrapper_prototype` still writes `()` for a family without parameters, unlike the
-      `(void)` UDF prototypes. Probably unreachable; reuse the `void` rule or add a comment
-      (ast-refactor F31 check, finding 4).
 - [ ] `CGRS` does not check generated Rust function names for clashes (`foo_i32` from
       overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98
       solved for C names (ast-refactor S20, listed under Limitations in `codegen_ffi.rs`).
@@ -152,10 +135,6 @@ Use `cucumber` for BDD-style (integration) tests?
       condition and records what it reads (ast-refactor F32 check, finding 1).
 - [ ] `CGRS`: a position that is a scalar in every UDF still gets `let shp0: &[usize] = &[];`
       and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
-- [ ] `CGC` declares the index vector of a statically empty index space (`iv < []`) as
-      `size_t iv__data[0] = { };`. A zero-length array and an empty initialiser are a GNU/C23
-      extension, not C99/C11; gcc and clang accept it. Use a one-element array or `NULL` data
-      instead (ast-refactor F35 check, F36).
 - [ ] `CGC` repeats its bound checks: an always-false `if (lb_0.len != lb_0.len)` when `lb` and
       `ub` are the same variable (`lb <= iv < lb`), both a "lower" and an "upper" `dim != 1`
       check on that variable, and a rank check re-run on every iteration when a nested
@@ -165,17 +144,16 @@ Use `cucumber` for BDD-style (integration) tests?
 - [ ] `CGC`'s `lb`/`ub` length-mismatch abort names the IMP function (`self.f.name`), not which
       instance of an overloaded family failed. Use the mangled C name or the signature
       (ast-refactor F36 check, finding 4).
-- [ ] The `CGC` test `empty_static_index_vector_gives_the_body_once` asserts on SSA names
-      (`size_t _3 = _2;`), so it breaks when numbering changes; the run test already covers the
-      behaviour (ast-refactor F36 check, finding 5). Likewise F38's `run_c` test calls the
-      mangled name `IMP_count__usize_X0_X` and breaks if the mangling changes (F38 check,
-      finding 2).
 
 ## Infrastructure
 
 - [ ] `examples/matmul` builds but segfaults at run time in the generated C
       (`IMP_sel__usize_0__usize_n_i0_ishp`, reached via `reverse`/`transpose`). The same
-      happens at HEAD before llvm-codegen S5; the C is identical to the CLI's.
+      happens at HEAD before llvm-codegen S5; the C is identical to the CLI's. Cause: the
+      `ATP` segment-binding item above. In `sel(usize idx, usize[n,i:ishp] arr)`, `ishp` is
+      the whole shape of `arr`, so `cat([idx], iv)` is one index too long. With LLVM the debug
+      build aborts with "src/matmul.imp:41: index [1, 0] out of bounds for shape [2]"; the
+      release build segfaults like C (llvm-codegen S14).
 
 - [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
       refactor.
@@ -190,7 +168,7 @@ Use `cucumber` for BDD-style (integration) tests?
       S12 check, finding 6).
 - [ ] Move phases' `match`es in a parent hook to the per-node hooks added by ast-per-node
       (Decision 12: out of scope there, because the refactor must not change behaviour):
-      `cg/codegen_c.rs` `Reached::visit_expr` (matches `Expr::Call`) to `visit_call`;
+      `cg.rs` `Reached::visit_expr` (matches `Expr::Call`) to `visit_call`;
       `opt/dead_code_removal.rs` `HasPrint::visit_stmt` to `visit_let` and `visit_debug_print`;
       `tc/type_infer.rs` `visit_stmt_mut` (only handles `Stmt::Let`) to `visit_let_mut`.
       `opt/constant_fold.rs` `visit_expr_mut` stays: it replaces the whole `Expr`.

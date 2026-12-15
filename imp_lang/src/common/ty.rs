@@ -138,14 +138,6 @@ impl<N> Type<N> {
         }
     }
 
-    pub fn c_str(&self) -> String {
-        if self.is_array().is_none_or(|x| x) {
-            "ImpArrayRaw".to_string()
-        } else {
-            self.base.c_str()
-        }
-    }
-
     pub fn rs_str(&self) -> String {
         if self.is_array().is_none_or(|x| x) {
             "ImpArrayRaw".to_string()
@@ -329,20 +321,6 @@ impl BaseType {
             Self::I64 => "i64".to_string(),
             Self::F32 => "f32".to_string(),
             Self::F64 => "f64".to_string(),
-        }
-    }
-
-    /// C type name for this base type.
-    pub fn c_str(&self) -> String {
-        match self {
-            Self::Bool => "bool".to_string(),
-            Self::Usize => "size_t".to_string(),
-            Self::U32 => "uint32_t".to_string(),
-            Self::U64 => "uint64_t".to_string(),
-            Self::I32 => "int32_t".to_string(),
-            Self::I64 => "int64_t".to_string(),
-            Self::F32 => "float".to_string(),
-            Self::F64 => "double".to_string(),
         }
     }
 }

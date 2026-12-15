@@ -1,10 +1,11 @@
 //! # LLVM code generation (`CGL`)
 //!
-//! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF. The module
-//! carries the target's triple and data layout and declares the runtime it calls:
+//! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF, and an
+//! internal dispatch wrapper per family that some call reaches through `Callee::Wrapper`. The
+//! module carries the target's triple and data layout and declares the runtime it calls:
 //! `imp_rt_fail` and `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc`,
-//! which it reaches through one internal helper, `imp.alloc`. Later steps add the dispatch
-//! wrappers and the dry-run clones.
+//! which it reaches through one internal helper, `imp.alloc`. A later step adds the dry-run
+//! clones.
 //!
 //! **Runs:** after `DCR`, before `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** the verified module as IR text.
@@ -36,7 +37,8 @@
 //! - Allocation (`imp.alloc`) is always checked: a byte count that overflows fails with
 //!   `AllocOverflow`, a null from `malloc`/`calloc` with `AllocFailed`. It never asks for 0
 //!   bytes, so `[]` gets a valid buffer.
-//! - `@reshapeVxA` shares its operand's data; `@shapeA` copies the shape.
+//! - `@reshapeVxA` copies its operand's data, so the result never shares a buffer with it;
+//!   `@shapeA` copies the shape.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
 //!   float to integer saturates; float comparisons with NaN are `false` except `!=`, and
 //!   `@tobool(NaN)` is `true` (Q10, Q15, Q16, Q19).
@@ -48,11 +50,14 @@
 //!   not know, such as Rust's `riscv64gc-*`, panics with "LLVM does not know target `<t>`".
 //! - A module that fails `Module::verify` is a compiler bug: it panics with the verifier's
 //!   message and the IR.
-//! - `debug_print` emits nothing without `ctx.debug_print`.
+//! - `debug_print` emits nothing yet, even with `ctx.debug_print`; S20 adds codegen (D13).
 //! - Comprehensions follow CGC's Edge cases: partitions in reverse source order, zero-fill
 //!   unless one partition without `lb`, extents clamped to 0, `iv < []` running once. The
 //!   bound checks (`BoundRank`, `BoundLength`, `PartitionLength`) are always on, unless the
 //!   types show them; a result whose element count overflows fails with `ShapeOverflow`.
+//! - A dispatch wrapper calls the first UDF of its `dispatch_plan` whose tests pass, else fails
+//!   with `NoMatchingUdf` at the call site. Its parameters and result are scalars where every
+//!   UDF of the family has a scalar (`scalar_positions`), so only mixed positions are boxed.
 //! - Folds follow CGC's Edge cases: one flat loop over the frame, but a non-scalar cell is a
 //!   copy of its part of the array, not a view, so it may escape. Unless the neutral is surely
 //!   a scalar, the split is checked before the loop, also for an empty frame, and fails with
@@ -60,11 +65,13 @@
 //!
 //! ## Implementation
 //!
-//! Every UDF is declared first (`fundef::declare_udf`), so a body can call any UDF, then
-//! emitted (`fundef::emit_udf`). `FunGen` emits one body with an alloca per `VarId`; O2
-//! promotes them. Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond, Call, Const,
-//! array literals, the scalar and array primitives), `tensor.rs` (comprehensions with scalar
-//! cells), `fold.rs` (folds), `rt.rs` (the runtime declarations, `%ImpArrayRaw` and `imp.alloc`).
+//! Every UDF and every wrapper that `Reached` finds is declared first (`fundef::declare_udf`,
+//! `dispatch::declare_wrapper`), so a body can call any of them, then emitted
+//! (`fundef::emit_udf`, `dispatch::emit_wrapper`). `FunGen` emits one body with an alloca per
+//! `VarId`; O2 promotes them. Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond,
+//! Call, Const, array literals, the scalar and array primitives), `tensor.rs` (comprehensions
+//! with scalar cells), `fold.rs` (folds), `dispatch.rs` (dispatch wrappers), `rt.rs` (the
+//! runtime declarations, `%ImpArrayRaw` and `imp.alloc`).
 //!
 //! `target_machine` is shared with `OBJ`, so both agree on the target. It initialises every
 //! LLVM target once, so cross targets work. The machine uses the generic CPU without extra
@@ -72,9 +79,9 @@
 //!
 //! ## Limitations
 //!
-//! - Not yet supported, each a `todo!` naming the step that adds it: dispatch wrappers
-//!   (S13), `debug_print` with `ctx.debug_print` (S20), tuples (S21), literal elements that
-//!   are not surely scalars (S22), comprehension cells that are not surely scalars (S23).
+//! - Not yet supported, each a `todo!` naming the step that adds it: tuples (S21), literal
+//!   elements that are not surely scalars (S22), comprehension cells that are not surely
+//!   scalars (S23).
 //! - Memory is never freed.
 //! - A fold over a comprehension builds the comprehension first.
 
@@ -88,12 +95,13 @@ use inkwell::{
 
 use crate::{
     ast::{Program, Typed},
-    cg::link_names,
-    common::index_vec::IndexVec,
+    cg::{Reached, link_names},
+    common::index_vec::{FamilyId, Idx, IndexVec},
     diag::Diagnostic,
     driver::Ctx,
 };
 
+mod dispatch;
 mod fold;
 mod fundef;
 mod rt;
@@ -122,8 +130,19 @@ pub fn codegen_llvm(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnos
     for (id, f) in p.fundefs.iter_enumerated() {
         udfs.push(fundef::declare_udf(&cx, f, &names.udfs[id]));
     }
+    let reached = Reached::families(p);
+    let mut wrappers = IndexVec::new();
+    for i in 0..p.families.len() {
+        let fam = FamilyId::new(i);
+        wrappers
+            .push((reached.contains(&fam)).then(|| dispatch::declare_wrapper(&cx, p, &names, fam)));
+    }
+    let callees = fundef::Callees { udfs, wrappers };
     for (id, f) in p.fundefs.iter_enumerated() {
-        fundef::emit_udf(&cx, &udfs, f, udfs[id]);
+        fundef::emit_udf(&cx, &callees, f, callees.udfs[id]);
+    }
+    for &fam in &reached {
+        dispatch::emit_wrapper(&cx, &callees, p, fam);
     }
     if let Err(msg) = module.verify() {
         panic!(

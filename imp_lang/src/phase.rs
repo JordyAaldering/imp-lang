@@ -26,10 +26,6 @@ pub enum Phase {
     CF,
     /// Dead code removal
     DCR,
-    /// C header code generation
-    CGH,
-    /// C code generation
-    CGC,
     /// LLVM IR code generation
     CGL,
     /// Native object emission
@@ -55,8 +51,6 @@ impl Phase {
             Self::DR => "dr",
             Self::CF => "cf",
             Self::DCR => "dcr",
-            Self::CGC => "cgc",
-            Self::CGH => "cgh",
             Self::CGL => "cgl",
             Self::OBJ => "obj",
             Self::CGRS => "cgrs",
@@ -77,8 +71,6 @@ impl Phase {
             Self::DR => "imp_lang::phase::dr",
             Self::CF => "imp_lang::phase::cf",
             Self::DCR => "imp_lang::phase::dcr",
-            Self::CGC => "imp_lang::phase::cgc",
-            Self::CGH => "imp_lang::phase::cgh",
             Self::CGL => "imp_lang::phase::cgl",
             Self::OBJ => "imp_lang::phase::obj",
             Self::CGRS => "imp_lang::phase::cgrs",

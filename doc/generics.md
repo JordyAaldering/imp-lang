@@ -23,7 +23,16 @@ Then, the syntax could be simpler:
 fn add<T>(T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n] {
     { a[iv] + b[iv] | iv < shp }
 }
+```
 
 Then, so long as vector-addition is defined for the type T, we get the higher-dimensional addition for free.
 This is probably highly complex to implement, might lead to weird edge cases or unclear behaviour to the user.
 How would this work with respect to modules?
+
+## Polymorphism?
+
+There are some functions that are truly polymorphic (that is, they don't touch the underlying type at all), meaning that one function can work for multiple types.
+An example is list reversal, which can be defined for any type of list.
+Still, one polymorphic implementation is not enough: types can have different sizes in memory (e.g. `i32` vs `i64`).
+I'm not sure if with LLVM we can make a truly polymorphic function.
+If not, I don't think it is worth the effort to implement polymorphism if practically speaking we still need to generate many versions.

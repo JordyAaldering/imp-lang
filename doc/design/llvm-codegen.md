@@ -826,7 +826,7 @@ the `RD` line in `lib.rs` (records line starts).
   script's stderr. Files: the reference file, the script, this doc's S20. Done when: the file
   has no `Hello, arr_0` line, `diff-backends.sh --release matmul` prints no shell crash
   message, and `scripts/test.sh` passes.
-- [ ] S15: Delete C: `codegen_{c,h}.rs`, `CGH`, `CGC`, `Backend`/`--backend`, `IMP_BACKEND`,
+- [x] S15: Delete C: `codegen_{c,h}.rs`, `CGH`, `CGC`, `Backend`/`--backend`, `IMP_BACKEND`,
   `build_module_llvm`, `cc`, `Native`, the C path in `CGRS`, `diff-backends.sh`, and the C-only
   TODO.md items. `run.sh`'s default phase becomes `CGL`; `tests/cli.rs` and the `scripts/` docs
   are updated. Files: as listed. Done when: tests and all examples pass with LLVM only.
@@ -850,7 +850,8 @@ the `RD` line in `lib.rs` (records line starts).
   captures stderr for a scalar, a matrix and a tuple, and nothing is printed without
   `ctx.debug_print`; the LLVM debug-profile stdout of `basics` matches
   `examples/basics/expected_debug.stdout` exactly (the C reference without C's placeholder
-  `debug_print` lines, since LLVM prints those entries on stderr; see Q34, Q35).
+  `debug_print` lines, since LLVM prints those entries on stderr; see Q34, Q35). Replaces
+  S15's placeholder no-op for `Stmt::DebugPrint` (Q36).
 - [ ] S21: Tuples: `Tuple`, `Proj`, tuple results in `.body` and in thunks (D4); `divmod` in
   `examples/cells`. Files: `cg/llvm/fundef.rs`, `examples/cells/*`. Done when: JIT tests for a
   tuple from a `Cond` and `let a, b = f(x)` pass, and `divmod(7, 2)` passes on the host.
@@ -1370,6 +1371,31 @@ group, so bash's "Segmentation fault ..." notice goes into the per-example stder
 than the script's stderr). Tests: `diff-backends.sh --release matmul` prints only
 `matmul: same, both FAILED (exit 139)`; 511 unit tests passed, basics ok, cells ok.
 Deviations: none.
+
+### S15
+Files: deleted `imp_lang/src/cg/codegen_c.rs`, `imp_lang/src/cg/codegen_h.rs`,
+`scripts/diff-backends.sh`; `imp_lang/src/phase.rs` (`CGH`, `CGC` gone),
+`imp_lang/src/driver.rs` (`Backend` and `Native` gone; `Output { ir, obj, rs }`;
+`write_output` writes `.ll`, `.o`, `.rs`), `imp_lang/src/lib.rs` (one pipeline tail
+`CGL, OBJ, CGRS`), `imp_lang/src/main.rs` (`--backend` and `resolve_backend` with its tests
+gone), `imp_lang/src/build.rs` (`build_module` only, no `IMP_BACKEND`, no `cc`; `//!`),
+`imp_lang/Cargo.toml` (`cc` dropped), `examples/cells/build.rs` (`build_module`),
+`imp_lang/src/cg.rs` (`//!`, module list), `imp_lang/src/cg/codegen_ffi.rs` (the C ABI path
+gone, always the D4 thunk ABI; `//!`; tests now expect the D4 ABI, the C tuple test dropped),
+`imp_lang/src/cg/llvm/fundef.rs` (`Stmt::DebugPrint` is a no-op, Q36; new test),
+`imp_lang/src/cg/llvm.rs` (`//!`: `debug_print` emits nothing yet), the LLVM tests
+(`fundef.rs`, `dispatch.rs`, `test_jit.rs`: no `ctx.backend`), `imp_lang/src/common/ty.rs`
+(the now unused `c_str` methods), `imp_lang/src/test_util.rs` (doc), `scripts/run.sh` (default
+`CGL`), `scripts/test.sh` (cc comments and filter), `scripts/README.md`, `TODO.md` (nine C-only
+items removed; the `Reached` path updated). Tests: 473 unit tests passed (the C tests and the
+three `resolve_backend` tests are gone; new: `debug_print_emits_nothing_yet`), basics ok,
+cells ok; `conway -s 0` and `stencil` run; `matmul` aborts at `matmul.imp:41` as triaged in
+Q34; the debug stdout of `basics` already matches `examples/basics/expected_debug.stdout`.
+Deviations: (1) `CGL` treats `Stmt::DebugPrint` as a no-op until S20, even with
+`ctx.debug_print`, so `basics` builds in the debug profile (see Q36). (2) `tests/cli.rs`
+needed no change: it only breaks at `LOWER`. (3) TODO.md items that S16 rewrites against
+`CGL` (zero-fill, repeated bound checks, fold split check, the `lb`/`ub` abort message, the
+`matmul` item) were left for S16.
 
 ## Check report
 

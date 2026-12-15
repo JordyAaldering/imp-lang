@@ -141,6 +141,7 @@ fn define_alloc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: In
         usize_t,
         FailKind::AllocOverflow,
         None,
+        None,
         (numbers, usize_t.const_int(2, false)),
         None,
     );
@@ -181,6 +182,7 @@ fn define_alloc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: In
         usize_t,
         FailKind::AllocFailed,
         None,
+        None,
         (numbers, one),
         None,
     );
@@ -193,13 +195,14 @@ fn define_alloc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: In
 pub(super) type Slice<'ctx> = (PointerValue<'ctx>, IntValue<'ctx>);
 
 /// Emits a call of `imp_rt_fail` at the builder's position, then `unreachable`. A `None` for
-/// `loc` or `b` passes a null pointer and 0; the name is always empty.
+/// `loc`, `name` or `b` passes a null pointer and 0; only `NoMatchingUdf` has a `name`.
 pub(super) fn call_fail<'ctx>(
     builder: &Builder<'ctx>,
     module: &Module<'ctx>,
     usize_t: IntType<'ctx>,
     kind: FailKind,
     loc: Option<Slice<'ctx>>,
+    name: Option<Slice<'ctx>>,
     a: Slice<'ctx>,
     b: Option<Slice<'ctx>>,
 ) {
@@ -208,15 +211,15 @@ pub(super) fn call_fail<'ctx>(
         context.ptr_type(AddressSpace::default()).const_null(),
         usize_t.const_zero(),
     );
-    let (loc, b) = (loc.unwrap_or(none), b.unwrap_or(none));
+    let (loc, name, b) = (loc.unwrap_or(none), name.unwrap_or(none), b.unwrap_or(none));
     let kind = context.i32_type().const_int(kind as u64, false);
     let fail = module.get_function("imp_rt_fail").unwrap();
     let args = [
         kind.into(),
         loc.0.into(),
         loc.1.into(),
-        none.0.into(),
-        none.1.into(),
+        name.0.into(),
+        name.1.into(),
         a.0.into(),
         a.1.into(),
         b.0.into(),

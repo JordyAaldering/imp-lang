@@ -19,7 +19,6 @@
 use imp_core::rt::FailKind;
 use inkwell::{
     AddressSpace, IntPredicate,
-    intrinsics::Intrinsic,
     values::{IntValue, PointerValue},
 };
 
@@ -87,7 +86,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 .expect("a comprehension has a partition");
             g.store_elem(shp, d, &BaseType::Usize, max.into());
         });
-        let len = self.shape_count(shp, dim, span);
+        let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
         let single = t.parts.len() == 1 && first.lb.is_none();
         let base = self.base(lhs).clone();
         let data = self.alloc(len, &base, !single);
@@ -173,7 +172,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
         let iv_data = self.alloc(b.n, &BaseType::Usize, false);
         self.set_iv(p.iv, b.n, iv_data);
-        // No overflow: each extent is at most the result's, whose count `shape_count` checked.
+        // No overflow: each extent is at most the result's, whose count `extent_product` checked.
         let count = self.entry_alloca(self.cx.usize_t, "count");
         self.builder.build_store(count, self.cx.usize(1)).unwrap();
         self.count_loop(b.n, |g, d| {
@@ -279,41 +278,6 @@ impl<'ctx> FunGen<'_, 'ctx> {
             g.builder.build_store(pos, acc).unwrap();
         });
         self.load_usize(pos)
-    }
-
-    /// The element count of the shape `shp` of rank `dim`; fails with `ShapeOverflow` at
-    /// `span` when the product overflows `usize` (D7).
-    fn shape_count(
-        &mut self,
-        shp: PointerValue<'ctx>,
-        dim: IntValue<'ctx>,
-        span: Span,
-    ) -> IntValue<'ctx> {
-        let usize_t = self.cx.usize_t;
-        let count = self.entry_alloca(usize_t, "count");
-        self.builder.build_store(count, self.cx.usize(1)).unwrap();
-        let mul = Intrinsic::find("llvm.umul.with.overflow")
-            .and_then(|i| i.get_declaration(self.cx.module, &[usize_t.into()]))
-            .expect("LLVM has `llvm.umul.with.overflow`");
-        self.count_loop(dim, |g, d| {
-            let acc = g.load_usize(count);
-            let extent = g.usize_at(shp, d);
-            let product = (g.builder)
-                .build_call(mul, &[acc.into(), extent.into()], "")
-                .unwrap()
-                .try_as_basic_value()
-                .unwrap_basic()
-                .into_struct_value();
-            let value = g.builder.build_extract_value(product, 0, "").unwrap();
-            let overflowed = g.builder.build_extract_value(product, 1, "").unwrap();
-            let fits = (g.builder)
-                .build_not(overflowed.into_int_value(), "")
-                .unwrap();
-            let none = g.no_numbers();
-            g.fail_unless(fits, FailKind::ShapeOverflow, span, (shp, dim), none);
-            g.builder.build_store(count, value).unwrap();
-        });
-        self.load_usize(count)
     }
 
     /// `v`'s array type. A bound, `iv`, or a fold's neutral or array is never a tuple.

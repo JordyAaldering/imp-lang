@@ -34,14 +34,6 @@ impl Repr for String {
     }
 }
 
-/// The code generator at the end of the pipeline, until the C backend is removed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
-pub enum Backend {
-    #[default]
-    C,
-    Llvm,
-}
-
 /// Read-only context for phases: CLI options, the module name, the target, the source data
 /// (`file`, `line_starts`), and the phase that runs. Phases only read it; `compile` fills
 /// `line_starts` after `RD`, and the driver sets `phase`.
@@ -59,7 +51,6 @@ pub struct Ctx {
     pub file: String,
     /// The target triple; `None` is the host.
     pub target: Option<String>,
-    pub backend: Backend,
     /// The byte offset of every line start in the source, filled by `compile` after `RD`.
     pub line_starts: Vec<u32>,
     /// Set by the driver before each phase.
@@ -75,7 +66,6 @@ impl Ctx {
             module_name: module_name.into(),
             file: "<input>".to_owned(),
             target: None,
-            backend: Backend::C,
             line_starts: Vec::new(),
             phase: Phase::RD,
         }
@@ -107,35 +97,19 @@ pub enum Stop {
     Errors(Vec<Diagnostic>),
 }
 
-/// The generated code.
+/// The generated code: the LLVM IR text, the native object, and the Rust FFI wrapper.
 #[derive(Clone, Debug)]
 pub struct Output {
-    pub native: Native,
+    pub ir: String,
+    pub obj: Vec<u8>,
     pub rs: String,
 }
 
-/// The generated native code, per backend.
-#[derive(Clone, Debug)]
-pub enum Native {
-    /// The C header and implementation.
-    C { h: String, c: String },
-    /// The LLVM IR text and the native object.
-    Llvm { ir: String, obj: Vec<u8> },
-}
-
-/// Writes `out` to `dir` as `<module_name>.h` and `.c`, or `.ll` and `.o`, and `.rs`.
+/// Writes `out` to `dir` as `<module_name>.ll`, `.o` and `.rs`.
 pub fn write_output(out: &Output, dir: &Path, module_name: &str) -> io::Result<()> {
     let path = dir.join(module_name);
-    match &out.native {
-        Native::C { h, c } => {
-            fs::write(path.with_extension("h"), h)?;
-            fs::write(path.with_extension("c"), c)?;
-        }
-        Native::Llvm { ir, obj } => {
-            fs::write(path.with_extension("ll"), ir)?;
-            fs::write(path.with_extension("o"), obj)?;
-        }
-    }
+    fs::write(path.with_extension("ll"), &out.ir)?;
+    fs::write(path.with_extension("o"), &out.obj)?;
     fs::write(path.with_extension("rs"), &out.rs)
 }
 
@@ -344,8 +318,8 @@ mod tests {
 
     #[test]
     fn emit_stops_at_breakpoint_with_text() {
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CGC));
-        match d.emit(Phase::CGC, &Dummy(0), |_, ctx| {
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CGL));
+        match d.emit(Phase::CGL, &Dummy(0), |_, ctx| {
             Ok(format!("// {}", ctx.module_name))
         }) {
             Err(Stop::Breakpoint {

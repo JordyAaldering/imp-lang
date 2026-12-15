@@ -5,11 +5,8 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{CommandFactory, Parser, ValueEnum, error::ErrorKind};
-use imp_lang::{
-    Phase,
-    driver::{Backend, Ctx, Driver, Stop},
-};
+use clap::Parser;
+use imp_lang::driver::{Ctx, Driver, Stop};
 
 #[derive(Parser)]
 pub struct Options {
@@ -31,11 +28,6 @@ pub struct Options {
     /// Turn on the debug checks in the generated code (bounds, cell shapes, reshape counts).
     #[arg(long("checks"))]
     pub checks: bool,
-
-    /// The code generator to use. Without it, a `-b` on a backend's phase selects that
-    /// backend, and otherwise the default backend is used.
-    #[arg(long("backend"), value_enum, ignore_case(true))]
-    pub backend: Option<Backend>,
 
     /// Validate the program after every phase, also in a release build.
     #[arg(long("validate"))]
@@ -61,36 +53,10 @@ fn main() -> ExitCode {
 
     log::debug!("Hello, world");
 
-    let backend = resolve_backend(options.backend, options.b).unwrap_or_else(|msg| {
-        Options::command()
-            .error(ErrorKind::ArgumentConflict, msg)
-            .exit()
-    });
-
-    compile(&options, backend)
+    compile(&options)
 }
 
-/// The backend that runs: the explicit `--backend`, else the one whose phase `-b` names, else the
-/// default. An explicit backend that does not run the `-b` phase is an error, so that a
-/// breakpoint never silently prints nothing.
-fn resolve_backend(explicit: Option<Backend>, b: Option<Phase>) -> Result<Backend, String> {
-    let needed = match b {
-        Some(Phase::CGH | Phase::CGC) => Some(Backend::C),
-        Some(Phase::CGL | Phase::OBJ) => Some(Backend::Llvm),
-        _ => None,
-    };
-    match (explicit, needed) {
-        (Some(e), Some(n)) if e != n => Err(format!(
-            "phase {} does not run with --backend {}",
-            b.unwrap().name().to_uppercase(),
-            e.to_possible_value().unwrap().get_name()
-        )),
-        (Some(backend), _) | (None, Some(backend)) => Ok(backend),
-        (None, None) => Ok(Backend::default()),
-    }
-}
-
-fn compile(options: &Options, backend: Backend) -> ExitCode {
+fn compile(options: &Options) -> ExitCode {
     let file_name = options.infile.display().to_string();
     let src = match fs::read_to_string(&options.infile) {
         Ok(src) => src,
@@ -104,7 +70,6 @@ fn compile(options: &Options, backend: Backend) -> ExitCode {
     ctx.debug_print = options.debug_print;
     ctx.checks = options.checks;
     ctx.file = file_name.clone();
-    ctx.backend = backend;
     ctx.validate = options.validate;
     let mut d = Driver::new(ctx, options.b);
 
@@ -165,33 +130,6 @@ mod tests {
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(String::from_utf8(out).unwrap(), "fn f@0() {}\n");
         assert_eq!(String::from_utf8(err).unwrap(), format!("error: {msg}\n"));
-    }
-
-    #[test]
-    fn break_on_a_backend_phase_selects_that_backend() {
-        assert_eq!(resolve_backend(None, Some(Phase::CGL)), Ok(Backend::Llvm));
-        assert_eq!(resolve_backend(None, Some(Phase::OBJ)), Ok(Backend::Llvm));
-        assert_eq!(resolve_backend(None, Some(Phase::CGC)), Ok(Backend::C));
-        assert_eq!(resolve_backend(None, Some(Phase::CGH)), Ok(Backend::C));
-    }
-
-    #[test]
-    fn without_a_backend_phase_the_explicit_or_default_backend_runs() {
-        assert_eq!(resolve_backend(None, None), Ok(Backend::default()));
-        assert_eq!(
-            resolve_backend(None, Some(Phase::TI)),
-            Ok(Backend::default())
-        );
-        let llvm = Some(Backend::Llvm);
-        assert_eq!(resolve_backend(llvm, Some(Phase::CGRS)), Ok(Backend::Llvm));
-        assert_eq!(resolve_backend(llvm, Some(Phase::OBJ)), Ok(Backend::Llvm));
-    }
-
-    #[test]
-    fn explicit_backend_that_skips_the_break_phase_is_an_error() {
-        let err = resolve_backend(Some(Backend::C), Some(Phase::CGL)).unwrap_err();
-        assert_eq!(err, "phase CGL does not run with --backend c");
-        assert!(resolve_backend(Some(Backend::Llvm), Some(Phase::CGC)).is_err());
     }
 
     #[test]

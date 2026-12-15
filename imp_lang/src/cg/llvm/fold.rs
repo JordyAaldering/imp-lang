@@ -28,20 +28,16 @@ use inkwell::{
 
 use super::fundef::{DATA, DIM, FunGen, SHP};
 use crate::{
-    ast::{Callee, Fold, Typed},
+    ast::{Fold, Typed},
     common::{index_vec::VarId, span::Span, ty::BaseType},
     tc::rules::fold_cells,
 };
 
 impl<'ctx> FunGen<'_, 'ctx> {
     /// A fold, its accumulator in `lhs`'s slot. The first placeholder of the fold function is
-    /// the accumulator, any other the cell. `span` locates the split check. A fold function
-    /// called through a dispatch wrapper is S13.
+    /// the accumulator, any other the cell. `span` locates the split check and is the call
+    /// site of a fold function called through a dispatch wrapper.
     pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Typed>, span: Span) {
-        let udf = match f.fun.callee {
-            Callee::Udf { udf, .. } => udf,
-            Callee::Wrapper(_) => todo!("dispatch wrappers in CGL (S13)"),
-        };
         self.assign(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
         let cell_is_scalar = fold_cells(neutral_ty, arr_ty)
@@ -80,13 +76,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 g.copy_usizes(cell_shp, g.elem_ptr(shp, lead, &BaseType::Usize), dn);
                 let offset = g.builder.build_int_mul(k, clen, "").unwrap();
                 let cell_data = g.alloc(clen, &base, false);
-                let bytes = (g.builder)
-                    .build_int_mul(clen, g.cx.elem_size(&base), "")
-                    .unwrap();
                 let from = g.elem_ptr(data, offset, &base);
-                (g.builder)
-                    .build_memcpy(cell_data, 1, from, 1, bytes)
-                    .unwrap();
+                g.copy_elems(cell_data, from, clen, &base);
                 (g.raw(clen, dn, cell_shp, cell_data).into(), false)
             };
             let mut holes = 0;
@@ -102,7 +93,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                     }
                 })
                 .collect();
-            g.call_udf(lhs, udf, &args);
+            g.call_callee(lhs, f.fun.callee, &args, span);
         });
     }
 
@@ -135,9 +126,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// The product of the extents `shp[from..to]` of a shape of rank `dim`; fails with
-    /// `ShapeOverflow` at `span`, reporting the whole shape, when it overflows `usize`. That
-    /// can only happen when another extent is 0, as in `[huge, huge, 0]`.
-    fn extent_product(
+    /// `ShapeOverflow` at `span`, reporting the whole shape, when it overflows `usize`. The one
+    /// overflow check for folds and comprehensions. For an existing array's shape it can only
+    /// overflow when another extent is 0, as in `[huge, huge, 0]`.
+    pub(super) fn extent_product(
         &mut self,
         shp: PointerValue<'ctx>,
         from: IntValue<'ctx>,
@@ -239,7 +231,7 @@ mod tests {
         assert_eq!(unsafe { h.call(5, &ones(vec![2, 2, 3])) }, 17);
     }
 
-    /// A vector neutral folds the rows: the cells are views of the trailing axis.
+    /// A vector neutral folds the rows: the cells are copies of the rows.
     #[test]
     fn sum_of_rows() {
         let j = jit(FOLDS);

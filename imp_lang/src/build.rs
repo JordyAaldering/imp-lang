@@ -4,35 +4,19 @@
 //! link it, so a host's `build.rs` is a single call. Debug builds of the host keep
 //! `debug_print` and the debug checks, like `debug_assertions`.
 //!
-//! The C backend compiles `<module>.c` with `cc`. The LLVM backend writes `<module>.ll`,
-//! `<module>.o` and `lib<module>.a` (one member, `<module>.o`). Both write `<module>.rs` and
-//! link `lib<module>.a` statically. Errors panic with the rendered diagnostics, which Cargo
-//! shows as a build-script failure.
+//! It writes `<module>.ll`, `<module>.o`, `<module>.rs` and `lib<module>.a` (one member,
+//! `<module>.o`), and links `lib<module>.a` statically. Errors panic with the rendered
+//! diagnostics, which Cargo shows as a build-script failure.
 
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
 };
 
-use crate::driver::{Backend, Ctx, Driver, Native, Stop, write_output};
+use crate::driver::{Ctx, Driver, Stop, write_output};
 
-/// Compiles `infile` (relative to the crate root) as `module_name`, with the backend that
-/// `IMP_BACKEND` names: `c` (the default) or `llvm`.
+/// Compiles `infile` (relative to the crate root) as `module_name`.
 pub fn build_module(infile: &str, module_name: &str) {
-    let backend = match env::var("IMP_BACKEND").as_deref() {
-        Err(_) | Ok("c") => Backend::C,
-        Ok("llvm") => Backend::Llvm,
-        Ok(other) => panic!("IMP_BACKEND must be `c` or `llvm`, not `{other}`"),
-    };
-    build(infile, module_name, backend);
-}
-
-/// Like `build_module`, but always with the LLVM backend, for crates that never use C.
-pub fn build_module_llvm(infile: &str, module_name: &str) {
-    build(infile, module_name, Backend::Llvm);
-}
-
-fn build(infile: &str, module_name: &str, backend: Backend) {
     let outdir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let debug = env::var("PROFILE").unwrap() == "debug";
     let src = fs::read_to_string(infile).unwrap_or_else(|e| panic!("cannot read {infile}: {e}"));
@@ -42,7 +26,6 @@ fn build(infile: &str, module_name: &str, backend: Backend) {
     ctx.checks = debug;
     ctx.file = infile.to_owned();
     ctx.target = Some(env::var("TARGET").unwrap());
-    ctx.backend = backend;
 
     let out = match crate::compile(&mut Driver::new(ctx, None), &src) {
         Ok(out) => out,
@@ -50,22 +33,11 @@ fn build(infile: &str, module_name: &str, backend: Backend) {
         Err(Stop::Breakpoint { .. }) => unreachable!("no breakpoint is set"),
     };
     write_output(&out, &outdir, module_name).unwrap();
-
-    match &out.native {
-        Native::C { .. } => cc::Build::new()
-            .file(outdir.join(format!("{module_name}.c")))
-            .include(&outdir)
-            .flag("-Wno-unused-but-set-variable")
-            .flag("-Wno-unused-variable")
-            .cargo_metadata(false)
-            .compile(module_name),
-        Native::Llvm { obj, .. } => write_archive(&outdir, module_name, obj).unwrap(),
-    }
+    write_archive(&outdir, module_name, &out.obj).unwrap();
 
     println!("cargo:rustc-link-search=native={}", outdir.display());
     println!("cargo:rustc-link-lib=static={module_name}");
     println!("cargo:rerun-if-changed={infile}");
-    println!("cargo:rerun-if-env-changed=IMP_BACKEND");
 }
 
 /// Writes `lib<module_name>.a` to `dir` with `obj` as its only member, `<module_name>.o`.

@@ -15,12 +15,12 @@ mod tc;
 mod test_util;
 mod tp;
 
-use driver::{Backend, Driver, Native, Output, Stop};
+use driver::{Driver, Output, Stop};
 
 pub use phase::Phase;
 
-/// Compiles `src` to native code (C and its header, or LLVM IR and an object, per
-/// `Ctx::backend`) and the Rust FFI wrapper, one phase per line, in order.
+/// Compiles `src` to LLVM IR, a native object and the Rust FFI wrapper, one phase per line, in
+/// order.
 pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let src = d.run_into(Phase::RD, src, |src: &str, _| Ok(src.to_owned()))?;
     d.ctx.line_starts = driver::line_starts(&src);
@@ -34,20 +34,14 @@ pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let mut ir = d.run_into(Phase::DR, ir, tc::resolve_dispatch)?;
     d.run(Phase::CF, &mut ir, opt::constant_fold)?;
     d.run(Phase::DCR, &mut ir, opt::dead_code_removal)?;
-    let native = match d.ctx.backend {
-        Backend::C => {
-            let h = d.emit(Phase::CGH, &ir, cg::codegen_h)?;
-            let c = d.emit(Phase::CGC, &ir, cg::codegen_c)?;
-            Native::C { h, c }
-        }
-        Backend::Llvm => {
-            let ll = d.emit(Phase::CGL, &ir, cg::llvm::codegen_llvm)?;
-            let obj = d.run_into(Phase::OBJ, ll.as_str(), cg::object::emit_object)?;
-            Native::Llvm { ir: ll, obj: obj.0 }
-        }
-    };
+    let ll = d.emit(Phase::CGL, &ir, cg::llvm::codegen_llvm)?;
+    let obj = d.run_into(Phase::OBJ, ll.as_str(), cg::object::emit_object)?;
     let rs = d.emit(Phase::CGRS, &ir, cg::codegen_ffi)?;
-    Ok(Output { native, rs })
+    Ok(Output {
+        ir: ll,
+        obj: obj.0,
+        rs,
+    })
 }
 
 #[cfg(test)]
@@ -72,16 +66,10 @@ mod tests {
     }
 
     #[test]
-    fn llvm_backend_produces_ir_and_object() {
-        let mut ctx = Ctx::new("IMPtest");
-        ctx.backend = Backend::Llvm;
+    fn compile_produces_ir_and_object() {
+        let ctx = Ctx::new("IMPtest");
         let out = compile(&mut Driver::new(ctx, None), "").unwrap_or_else(|_| panic!("stopped"));
-        match out.native {
-            Native::Llvm { ir, obj } => {
-                assert!(ir.contains("declare void @imp_rt_fail("), "{ir}");
-                assert!(!obj.is_empty());
-            }
-            Native::C { .. } => panic!("expected LLVM output"),
-        }
+        assert!(out.ir.contains("declare void @imp_rt_fail("), "{}", out.ir);
+        assert!(!out.obj.is_empty());
     }
 }

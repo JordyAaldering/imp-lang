@@ -27,11 +27,14 @@ use inkwell::{
     },
 };
 
-use super::rt::{self, Slice};
+use super::{
+    dispatch::Wrapper,
+    rt::{self, Slice},
+};
 use crate::{
     ast::{Block, Call, Callee, Cond, Const, Expr, Fundef, Prf, Stmt, Typed, Vars},
     common::{
-        index_vec::{FundefId, IndexVec, VarId},
+        index_vec::{FamilyId, FundefId, IndexVec, VarId},
         span::Span,
         ty::{BaseType, Type, ValueType},
     },
@@ -39,7 +42,7 @@ use crate::{
 };
 
 /// LLVM's `fastcc`, the calling convention of every `.body`.
-const FASTCC: u32 = LLVMCallConv::LLVMFastCallConv as u32;
+pub(super) const FASTCC: u32 = LLVMCallConv::LLVMFastCallConv as u32;
 
 /// What every function of the module shares.
 pub(super) struct Cx<'a, 'ctx> {
@@ -82,7 +85,7 @@ impl<'ctx> Cx<'_, 'ctx> {
 
     /// The LLVM type of an array type: its base type if it is surely a scalar, otherwise
     /// `%ImpArrayRaw`.
-    fn array_type(&self, ty: &Type<VarId>) -> BasicTypeEnum<'ctx> {
+    pub(super) fn array_type(&self, ty: &Type<VarId>) -> BasicTypeEnum<'ctx> {
         if ty.is_definitely_scalar() {
             self.scalar_type(&ty.base)
         } else {
@@ -91,7 +94,7 @@ impl<'ctx> Cx<'_, 'ctx> {
     }
 
     /// The LLVM type of a scalar of base type `base` in a register.
-    fn scalar_type(&self, base: &BaseType) -> BasicTypeEnum<'ctx> {
+    pub(super) fn scalar_type(&self, base: &BaseType) -> BasicTypeEnum<'ctx> {
         match base {
             BaseType::Bool => self.context.bool_type().into(),
             BaseType::Usize => self.usize_t.into(),
@@ -186,11 +189,11 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str
 /// arguments on, and returns the result or stores it through the out-pointer.
 pub(super) fn emit_udf<'ctx>(
     cx: &Cx<'_, 'ctx>,
-    udfs: &IndexVec<FundefId, Udf<'ctx>>,
+    callees: &Callees<'ctx>,
     f: &Fundef<Typed>,
     udf: Udf<'ctx>,
 ) {
-    emit_body(cx, udfs, f, udf.body);
+    emit_body(cx, callees, f, udf.body);
     let builder = cx.context.create_builder();
     builder.position_at_end(cx.context.append_basic_block(udf.thunk, "entry"));
     let params = udf.thunk.get_params();
@@ -223,29 +226,11 @@ pub(super) fn emit_udf<'ctx>(
 
 fn emit_body<'ctx>(
     cx: &Cx<'_, 'ctx>,
-    udfs: &IndexVec<FundefId, Udf<'ctx>>,
+    callees: &Callees<'ctx>,
     f: &Fundef<Typed>,
     function: FunctionValue<'ctx>,
 ) {
-    let builder = cx.context.create_builder();
-    builder.position_at_end(cx.context.append_basic_block(function, "entry"));
-    let slots = f
-        .vars
-        .iter_enumerated()
-        .map(|(_, info)| {
-            let ty = cx.value_type(&info.ty);
-            let name = info.name.map_or("", |n| n.as_str());
-            (ty, builder.build_alloca(ty, name).unwrap())
-        })
-        .collect();
-    let mut g = FunGen {
-        cx,
-        udfs,
-        vars: &f.vars,
-        function,
-        builder,
-        slots,
-    };
+    let mut g = FunGen::new(cx, callees, &f.vars, function);
     for (param, value) in f.params.iter().zip(function.get_params()) {
         g.store(param.var, value);
     }
@@ -254,10 +239,17 @@ fn emit_body<'ctx>(
     g.builder.build_return(Some(&result)).unwrap();
 }
 
+/// The functions a body can call: every UDF, and the dispatch wrapper of every family that
+/// some call reaches through `Callee::Wrapper` (`None` for the others).
+pub(super) struct Callees<'ctx> {
+    pub udfs: IndexVec<FundefId, Udf<'ctx>>,
+    pub wrappers: IndexVec<FamilyId, Option<Wrapper<'ctx>>>,
+}
+
 /// Emits one function's statements.
 pub(super) struct FunGen<'a, 'ctx> {
     pub(super) cx: &'a Cx<'a, 'ctx>,
-    udfs: &'a IndexVec<FundefId, Udf<'ctx>>,
+    pub(super) callees: &'a Callees<'ctx>,
     pub(super) vars: &'a Vars<Typed>,
     pub(super) function: FunctionValue<'ctx>,
     pub(super) builder: Builder<'ctx>,
@@ -265,7 +257,34 @@ pub(super) struct FunGen<'a, 'ctx> {
     slots: Vec<(BasicTypeEnum<'ctx>, PointerValue<'ctx>)>,
 }
 
-impl<'ctx> FunGen<'_, 'ctx> {
+impl<'a, 'ctx> FunGen<'a, 'ctx> {
+    /// A `FunGen` for `function`, positioned in a new entry block that holds a slot for each
+    /// of `vars`.
+    pub(super) fn new(
+        cx: &'a Cx<'a, 'ctx>,
+        callees: &'a Callees<'ctx>,
+        vars: &'a Vars<Typed>,
+        function: FunctionValue<'ctx>,
+    ) -> Self {
+        let builder = cx.context.create_builder();
+        builder.position_at_end(cx.context.append_basic_block(function, "entry"));
+        let slots = (vars.iter_enumerated())
+            .map(|(_, info)| {
+                let ty = cx.value_type(&info.ty);
+                let name = info.name.map_or("", |n| n.as_str());
+                (ty, builder.build_alloca(ty, name).unwrap())
+            })
+            .collect();
+        FunGen {
+            cx,
+            callees,
+            vars,
+            function,
+            builder,
+            slots,
+        }
+    }
+
     pub(super) fn load(&self, v: VarId) -> BasicValueEnum<'ctx> {
         let (ty, slot) = self.slots[v.index()];
         self.builder.build_load(ty, slot, "").unwrap()
@@ -278,13 +297,13 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// The block's statements; its `ret` is left for the caller to load. `debug_print` emits
-    /// nothing without `ctx.debug_print`.
+    /// nothing yet; S20 adds codegen (D13).
     pub(super) fn block(&mut self, b: &Block<Typed>) {
         for s in &b.stmts {
             match s {
                 Stmt::Let(l) => self.let_(l.lhs, &l.rhs, l.span),
-                Stmt::DebugPrint(_) if !self.cx.ctx.debug_print => {}
-                Stmt::DebugPrint(_) => todo!("debug_print in CGL (S20)"),
+                // Emits nothing until S20, even with `ctx.debug_print` (Q36).
+                Stmt::DebugPrint(_) => {}
             }
         }
     }
@@ -295,7 +314,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         use Prf::*;
         match rhs {
             Expr::Const(c) => self.store(lhs, self.constant(*c)),
-            Expr::Call(c) => self.call(lhs, c),
+            Expr::Call(c) => self.call(lhs, c, span),
             Expr::Cond(c) => self.cond(lhs, c),
             Expr::Prf(p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..))) => {
                 self.array_prf(lhs, p, span)
@@ -323,27 +342,34 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
     }
 
-    /// A direct call of the callee's `.body`. A call through a dispatch wrapper is S13.
-    fn call(&mut self, lhs: VarId, c: &Call<Typed>) {
-        let udf = match c.callee {
-            Callee::Udf { udf, .. } => udf,
-            Callee::Wrapper(_) => todo!("dispatch wrappers in CGL (S13)"),
-        };
+    /// A call of the callee's `.body` or its family's dispatch wrapper; `span` is the call
+    /// site that a failed dispatch reports.
+    fn call(&mut self, lhs: VarId, c: &Call<Typed>, span: Span) {
         let args: Vec<_> = (c.args.iter())
             .map(|&a| (self.load(a), self.is_scalar(a)))
             .collect();
-        self.call_udf(lhs, udf, &args);
+        self.call_callee(lhs, c.callee, &args, span);
+    }
+
+    /// Calls `callee` with `args`, each a value and whether it is a scalar, and stores the
+    /// result in `lhs`'s slot: a UDF's `.body` directly, a wrapper with `span` as the call site.
+    pub(super) fn call_callee(
+        &mut self,
+        lhs: VarId,
+        callee: Callee,
+        args: &[(BasicValueEnum<'ctx>, bool)],
+        span: Span,
+    ) {
+        match callee {
+            Callee::Udf { udf, .. } => self.call_udf(lhs, udf, args),
+            Callee::Wrapper(fam) => self.call_wrapper(lhs, fam, args, span),
+        }
     }
 
     /// Calls `udf`'s `.body` with `args`, each a value and whether it is a scalar, and stores
     /// the result in `lhs`'s slot. Each argument and the result are converted to the callee's
     /// or `lhs`'s representation.
-    pub(super) fn call_udf(
-        &mut self,
-        lhs: VarId,
-        udf: FundefId,
-        args: &[(BasicValueEnum<'ctx>, bool)],
-    ) {
+    fn call_udf(&mut self, lhs: VarId, udf: FundefId, args: &[(BasicValueEnum<'ctx>, bool)]) {
         let callee = &self.cx.fundefs[udf];
         let args: Vec<BasicMetadataValueEnum> = (args.iter().zip(&callee.params))
             .map(|(&(value, from_scalar), p)| {
@@ -353,7 +379,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .collect();
         let call = self
             .builder
-            .build_call(self.udfs[udf].body, &args, "")
+            .build_call(self.callees.udfs[udf].body, &args, "")
             .unwrap();
         call.set_call_convention(FASTCC);
         let result = call.try_as_basic_value().unwrap_basic();
@@ -665,7 +691,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// `value` of base type `base`, converted from a scalar or an `%ImpArrayRaw`
     /// (`from_scalar`) to one (`to_scalar`): boxed into a fresh rank-0 array, or unboxed to its
     /// one element. Unboxing assumes rank 0, which typing has proven (D5).
-    fn represent(
+    pub(super) fn represent(
         &self,
         value: BasicValueEnum<'ctx>,
         base: &BaseType,
@@ -798,6 +824,19 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .unwrap();
     }
 
+    /// Copies `count` elements of type `base` from `src` to `dst`.
+    pub(super) fn copy_elems(
+        &self,
+        dst: PointerValue<'ctx>,
+        src: PointerValue<'ctx>,
+        count: IntValue<'ctx>,
+        base: &BaseType,
+    ) {
+        let size = self.cx.elem_size(base);
+        let bytes = self.builder.build_int_mul(count, size, "").unwrap();
+        (self.builder).build_memcpy(dst, 1, src, 1, bytes).unwrap();
+    }
+
     /// A slot of type `ty` in the entry block, for a helper value that a loop updates.
     pub(super) fn entry_alloca(&self, ty: impl BasicType<'ctx>, name: &str) -> PointerValue<'ctx> {
         let entry = self.function.get_first_basic_block().unwrap();
@@ -846,6 +885,16 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.position_at_end(exit);
     }
 
+    /// `span`'s `<file>:<line>`, a global string, for `imp_rt_fail`.
+    pub(super) fn loc(&self, span: Span) -> Slice<'ctx> {
+        let loc = format!("{}:{}", self.cx.ctx.file, self.cx.ctx.line_of(span));
+        let ptr = (self.builder)
+            .build_global_string_ptr(&loc, "loc")
+            .unwrap()
+            .as_pointer_value();
+        (ptr, self.cx.usize(loc.len() as u64))
+    }
+
     /// Calls `imp_rt_fail` with `kind` at `span` unless `ok` holds; emission continues where it
     /// does.
     pub(super) fn fail_unless(
@@ -863,14 +912,18 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .build_conditional_branch(ok, ok_bb, fail_bb)
             .unwrap();
         self.builder.position_at_end(fail_bb);
-        let loc = format!("{}:{}", self.cx.ctx.file, self.cx.ctx.line_of(span));
-        let loc_ptr = (self.builder)
-            .build_global_string_ptr(&loc, "loc")
-            .unwrap()
-            .as_pointer_value();
-        let loc = (loc_ptr, self.cx.usize(loc.len() as u64));
+        let loc = self.loc(span);
         let (module, usize_t) = (self.cx.module, self.cx.usize_t);
-        rt::call_fail(&self.builder, module, usize_t, kind, Some(loc), a, Some(b));
+        rt::call_fail(
+            &self.builder,
+            module,
+            usize_t,
+            kind,
+            Some(loc),
+            None,
+            a,
+            Some(b),
+        );
         self.builder.position_at_end(ok_bb);
     }
 
@@ -954,11 +1007,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.load_elem(data, flat, &base)
     }
 
-    /// `@reshapeVxA(shp, arr)`: `arr`'s data, shared, under a copy of `shp`. With
-    /// `ctx.checks`, the element count of `shp` must be `arr`'s, else `ReshapeCount`; without,
-    /// a different count is undefined behaviour. The count saturates at `usize::MAX`, which no
-    /// array's element count reaches.
+    /// `@reshapeVxA(shp, arr)`: a copy of `arr`'s data under a copy of `shp`. The data is
+    /// copied, not shared, so freeing both the operand and the result is no double free (Q32).
+    /// With `ctx.checks`, the element count of `shp` must be `arr`'s, else `ReshapeCount`;
+    /// without, a different count is undefined behaviour. The count saturates at `usize::MAX`,
+    /// which no array's element count reaches. It has its own product loop rather than
+    /// `extent_product` because it must saturate, where `extent_product` fails.
     fn reshape(&mut self, shp: VarId, arr: VarId, span: Span) -> StructValue<'ctx> {
+        let base = self.base(arr).clone();
         let (new, arr) = (self.raw_of(shp), self.raw_of(arr));
         let n = self.field(new, LEN).into_int_value();
         let extents = self.field(new, DATA).into_pointer_value();
@@ -1003,7 +1059,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
         let new_shp = self.alloc(n, &BaseType::Usize, false);
         self.copy_usizes(new_shp, extents, n);
-        let data = self.field(arr, DATA).into_pointer_value();
+        let data = self.alloc(len, &base, false);
+        let from = self.field(arr, DATA).into_pointer_value();
+        self.copy_elems(data, from, len, &base);
         self.raw(len, n, new_shp, data)
     }
 
@@ -1062,7 +1120,7 @@ mod tests {
     use crate::{
         Phase,
         cg::llvm::test_jit::{assert_aborts, jit, jit_with},
-        driver::{Backend, Ctx},
+        driver::Ctx,
         test_util::run_to_with,
     };
 
@@ -1070,8 +1128,7 @@ mod tests {
         ir_with(src, Ctx::new("IMPtest"))
     }
 
-    fn ir_with(src: &str, mut ctx: Ctx) -> String {
-        ctx.backend = Backend::Llvm;
+    fn ir_with(src: &str, ctx: Ctx) -> String {
         run_to_with(src, Phase::CGL, ctx).unwrap_or_else(|d| panic!("{d:?}"))
     }
 
@@ -1097,6 +1154,15 @@ mod tests {
         dim: usize,
         shp: *const usize,
         data: *const u8,
+    }
+
+    /// Until S20, `debug_print` emits nothing, even with `ctx.debug_print` (Q36).
+    #[test]
+    fn debug_print_emits_nothing_yet() {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.debug_print = true;
+        let ir = ir_with("fn f(i32 x) -> i32 { debug_print(x); x }", ctx);
+        assert!(!ir.contains("call void @imp_rt_debug_print"), "{ir}");
     }
 
     #[test]
@@ -1662,7 +1728,7 @@ mod tests {
         }
     }
 
-    /// The data is shared, the shape is new.
+    /// The data and the shape are new.
     #[test]
     fn reshape() {
         let j = jit("fn r(usize[2] s, i32[d:t] a) -> i32[_,_] { @reshapeVxA(s, a) }");
@@ -1677,6 +1743,9 @@ mod tests {
                 (r.shape(), r.data()),
                 (&[3, 2][..], &[1, 2, 3, 4, 5, 6][..])
             );
+            // The argument's buffers are its own, so freeing it too is no double free (Q32).
+            let a = ImpArray::<i32>::from_raw(a);
+            assert_eq!(a.data(), &[1, 2, 3, 4, 5, 6][..]);
         }
     }
 

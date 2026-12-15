@@ -14,7 +14,7 @@ use inkwell::{
 use crate::{
     Phase,
     cg::llvm::target_machine,
-    driver::{Backend, Ctx},
+    driver::Ctx,
     test_util::run_to_with,
 };
 
@@ -28,9 +28,8 @@ pub fn jit(src: &str) -> Jit {
     jit_with(src, Ctx::new("IMPtest"))
 }
 
-/// `src` compiled with `ctx` (its backend set to LLVM). Panics on a diagnostic.
-pub fn jit_with(src: &str, mut ctx: Ctx) -> Jit {
-    ctx.backend = Backend::Llvm;
+/// `src` compiled with `ctx`. Panics on a diagnostic.
+pub fn jit_with(src: &str, ctx: Ctx) -> Jit {
     let ir = run_to_with(src, Phase::CGL, ctx.clone()).unwrap_or_else(|d| panic!("{d:?}"));
     // The engine borrows the context for as long as the test runs, so the context is leaked.
     let context: &'static Context = Box::leak(Box::new(Context::create()));
