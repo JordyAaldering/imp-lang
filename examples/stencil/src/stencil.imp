@@ -87,9 +87,10 @@ fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
 
 fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    { sum({ w[ov] * arr[iv + ov - r] | ov < [n,n] })
-          | [r,r] <= iv < shp-r;
-      // Default clause: outer ring unchanged
-      arr[iv] | iv < shp
+    {
+        sum({ w[ov] * arr[iv + ov - r] | ov < [n,n] })
+            | [r,r] <= iv < shp-r;
+        // Default clause: outer ring unchanged
+        arr[iv] | iv < shp
     }
 }

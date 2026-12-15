@@ -160,12 +160,13 @@ fn escape_time_and_value(f64[2:shp,2] arr, usize depth) -> (usize[2:shp], f64[2:
 }
 
 fn normalize_values(usize[2:shp] ts, f64[2:shp,2] vs) -> f64[2:shp,2] {
-    { let t = ts[iv];
-      let v = vs[iv];
-      if norm_sq(v) <= 4f64 {
-          [0f64, 0f64]
-      } else {
-          @tof64(t + 1) - log2(log2(norm(v)))
-      }
+    {
+        let t = ts[iv];
+        let v = vs[iv];
+        if norm_sq(v) <= 4f64 {
+            [0f64, 0f64]
+        } else {
+            @tof64(t + 1) - log2(log2(norm(v)))
+        }
     | iv < shp }
 }
