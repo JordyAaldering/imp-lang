@@ -140,70 +140,22 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
     | [y,x] < [yres,xres] }
 }
 
-/// We don't have loops yet, so we'll have to make do with a recursive implementation
-fn escape_time_and_value_helper(f64[2] c, usize depth, usize t, f64[2] v) -> (usize, f64[2]) {
-    if t < depth && norm_sq(v) <= 4f64 {
-        let v = v * v + c;
-        let t = t + 1;
-        escape_time_and_value_helper(c, depth, t, v)
-    } else {
-        (t, v)
-    }
-}
-
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    escape_time_and_value_helper(c, depth, 0, c)
-}
-
-//
-// Do we really need loops? Or just a subset: a fixpoint.
-//
-
-fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    // Returns the value after the fixpoint has been reached
     fixpoint(
-        // One initial value, a tuple if we need more.
+        // Initial value
         (0, c),
-        // Fixpoint check, return a boolean indicating whether the fixpoint is reached
-        // Can be just a function pointer if that function only has one argument
-        // of the same type as the initial argument.
-        //
-        // The old fold(init, foo(x, _, y, _, z), arr) syntax should be removed.
-        // A nicer approach is to implement local/lambda functions:
-        // fold(init, |a, b| { foo(x, a, y, b, z) }, arr)
-        |(t, v)| { (t < depth) || (norm_sq(v) <= 4f64) },
-        // Update function, updates value for the next iteration
+        // Continue condition
+        |(t, v)| {
+            (t < depth) && (norm_sq(v) <= 4f64)
+        },
+        // Update function
         |(t, v)| {
             let t = t + 1;
             let v = v * v + c;
             (t, v)
         }
     )
-
-    // In some cases, we might want to check for a fixpoint by comparing the current value against the previous one
-    // let step = 9.9;
-    // fixpoint2(
-    //     // Initial value
-    //     100.0,
-    //     // The checker now gets two arguments, rather than one. The previous and current value
-    //     // these could be two tuples. How does this work in the first iteration,
-    //     // where there is no prev yet. We could only start checking after the second
-    //     // iteration, but that makes it diverge from fixpoint, which always checks
-    //     // I don't think we should implement a fixpoint2 yet, but we should keep it in
-    //     // mind for a potential future direction.
-    //     //
-    //     // Actually, I don't think we even need this.
-    //     // The update function could return the new value, alongside the delta.
-    //     // Yes. I've made up my mind: no fixpoint2 is needed.
-    //     |prev, cur| { prev - cur < 0.01 },
-    //     // Update function
-    //     |prev| { prev / step }
-    // )
 }
-
-//
-// END
-//
 
 fn escape_time_and_value(f64[2:shp,2] arr, usize depth) -> (usize[2:shp], f64[2:shp,2]) {
     { escape_time_and_value(arr[iv], depth) | iv < shp }
