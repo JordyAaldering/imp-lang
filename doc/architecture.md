@@ -166,7 +166,7 @@ depend on the invariant, so a later phase can apply them again on `Program<Typed
 
 ### Code generation
 
-The generators share what they must agree on: `cg::c_names` names every UDF, dispatch wrapper
+The generators share what they must agree on: `cg::link_names` names every UDF, dispatch wrapper
 and tuple struct, and `cg::dispatch_plan` lists the runtime tests that select a UDF of a
 family, used by both the C dispatch wrappers and the Rust host interface.
 

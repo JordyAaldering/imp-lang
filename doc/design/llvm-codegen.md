@@ -1,6 +1,6 @@
 # llvm-codegen
 
-**Stage:** refine
+**Stage:** implement
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -36,6 +36,11 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q19 [answered] (second design review, finding 5) Integer division rounding: `@modSxS` is documented as floored, LLVM `sdiv` truncates. (asked in: design) → Truncate both: `/` and `%` round toward zero like C, Rust and LLVM, so `a == (a/b)*b + a%b` holds and `%` has the sign of the dividend. `@modSxS`'s doc (floored) changes accordingly (user, 2026-12-15).
 - Q20 [answered] (second design review, finding 4) `debug_print` layout for rank >= 2? (asked in: design) → numpy's rule always, truncated or not (user, 2026-12-15).
 - Q13 [answered] Array literal with array elements `[a, b, c]`: shape `[3] ++ shape(a)`, all elements the same shape (`TI` error when provably different, otherwise Q12)? Empty literal `[]` unchanged? (asked in: design) → Agreed (user, 2026-12-15).
+- Q21 [answered] How does dry-run mode reach callees (Q14)? (asked in: refine) → Cloned functions. Since only the shape of the result is needed, a clone may return the shape instead of the value, so that optimisations can remove the out-of-bounds reads that do not matter (user, 2026-12-15). Plan D11: `.shape` clones where only the shape is used, `.dry` clones where the value is.
+- Q22 [answered] Where does the runtime support live (debug_print formatting, error messages)? (asked in: refine) → Rust, in `imp_core::rt`, called from the IR (user, 2026-12-15). Plan D6.
+- Q23 [answered] `--debug-print` also controls the debug checks: rename to `--debug`? (asked in: refine) → No: keep `--debug-print` and add `--checks`; `build.rs` sets both from the profile (user, 2026-12-15). Plan D2.
+- Q24 [answered] Host thunk ABI? (asked in: refine) → Scalars by value, arrays by pointer; an any-rank result is an array (a scalar wrapped), which is one reason for specialisation later. The user noted that tuples will become nestable (`(usize, (f32, f32[3,3]), bool[d:shp])`) and asked whether tuples are in the type system yet. Claude: yes, as `ValueType::Tuple`, but flat (`TI` rejects nested tuples); nesting is a language change for a later feature, and the ABI mirrors the tuple as a `#[repr(C)]` struct behind an out-pointer, which can nest later (user, 2026-12-15). Plan D4.
+- Q25 [answered] (plan review, finding 7) `let y = x; debug_print(y)` prints `x`, because the copy is propagated away. Which name should the entry show? (asked in: refine) → None: an entry is `<file>:<line> <type> = <value>` (user, 2026-12-15). Revises Q5's "source name".
 
 ## Design
 
@@ -107,7 +112,7 @@ them reaches the host as `Err`; that is a later feature.
 `debug_print(x)` writes one entry to stderr:
 
 ```text
-<file>:<line> <source name>: <type> = <value>
+<file>:<line> <type> = <value>
 ```
 
 - `<type>` is the dynamic type: base type and full shape, `i32` for a scalar, `i32[2,3]`.
@@ -116,10 +121,10 @@ them reaches the host as `Err`; that is a later feature.
   own line, indented to sit under the opening brackets, and one blank line between blocks per
   axis beyond the last two.
   ```text
-  main.imp:3 v: i32[3] = [1, 2, 3]
-  main.imp:4 m: i32[2,2] = [[1, 2],
+  main.imp:3 i32[3] = [1, 2, 3]
+  main.imp:4 i32[2,2] = [[1, 2],
    [3, 4]]
-  main.imp:5 t: i32[2,2,2] = [[[1, 2],
+  main.imp:5 i32[2,2,2] = [[[1, 2],
     [3, 4]],
 
    [[5, 6],
@@ -130,7 +135,7 @@ them reaches the host as `Err`; that is a later feature.
 - An array with more than 1000 elements is truncated numpy-style: each axis longer than 6
   shows its first and last 3 entries around `...`; shorter axes show every entry.
   ```text
-  main.imp:4 big: i32[1000,1000] = [[0, 1, 2, ..., 997, 998, 999],
+  main.imp:4 i32[1000,1000] = [[0, 1, 2, ..., 997, 998, 999],
    [1000, 1001, 1002, ..., 1997, 1998, 1999],
    [2000, 2001, 2002, ..., 2997, 2998, 2999],
    ...,
@@ -140,10 +145,9 @@ them reaches the host as `Err`; that is a later feature.
   ```
 - Floats print like Rust's `{:?}`: `1.0`, `0.1`, `NaN`, `inf`, `-inf`. `bool` prints
   `true`/`false`.
-- `<file>` is the source path as given to the compiler. `<source name>` is the name the user
-  wrote; for an argument that is not a plain name it is `_`.
+- `<file>` is the source path as given to the compiler. No variable name is printed (Q25).
 - A tuple prints as `(<value>, <value>)` with type `(T1, T2)`. `debug_print` is a statement,
-  not a call, so "tuples are never arguments" does not apply; `TI` must accept it.
+  not a call, so "tuples are never arguments" does not apply; `TI` already accepts it.
 - Each entry is written with a single write, so entries from several threads do not
   interleave.
 - A `debug_print` never prints during a dry run.
@@ -251,7 +255,7 @@ fn wrap(u32 a) -> u32 { @subSxS(a, 1u32) }
 
 fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }
 // debug build, show([[1, 2], [3, 4]]) writes to stderr:
-//   <file>:<line> a: i32[2,2] = [[1, 2],
+//   <file>:<line> i32[2,2] = [[1, 2],
 //    [3, 4]]
 // release build: nothing
 ```
@@ -287,127 +291,405 @@ Errors (debug build, process aborts with one stderr line):
 <!-- Stage: refine. Compiler-level: AST node and invariant changes, new or changed phases (position in
      the pipeline, input and output invariants), which visit_*/rebuild_* methods change, drafts of
      the `//!` headers, test plan, and implementation steps small enough to review one by one.
-     Every step compiles and passes tests on its own. Format each step as "- " followed by:
+     Every step compiles and passes tests on its own. -->
+
+### Toolchain (checked 2026-12-15)
+
+LLVM 23.1.6 with headers and `llvm-config` is installed; `.cargo/config.toml` sets
+`LLVM_SYS_231_PREFIX`; `imp_lang` already depends on `inkwell 0.11` (`llvm23-1`) and
+`cargo check` passes. Every machine that builds a host needs llvm-devel 23, because `imp_lang`
+is a build-dependency. That replaces the C compiler.
+
+### Decisions
+
+**D1 Phases.** `CGH` and `CGC` are replaced by two phases:
+- `CGL` (`cg/llvm.rs`, emit shape): `Program<Typed>` → LLVM IR text. It builds an inkwell
+  `Module` (triple and data layout from `Ctx::target`), runs `Module::verify` (a failure is a
+  compiler bug: panic with the verifier's message and the IR), and returns `print_to_string`.
+- `OBJ` (`cg/object.rs`, by value): IR text → `Object(Vec<u8>)`. It parses the IR
+  (`Context::create_module_from_ir`), runs `run_passes("default<O2>")` and writes an object
+  with a `TargetMachine` (`RelocMode::PIC`, because Rust links PIE; `CodeModel::Default`).
+  `Object` implements `Repr`: `show` is `object: <n> bytes`, `validate` does nothing.
+
+  *Reason:* the IR text keeps inkwell's `'ctx` lifetime out of the driver, `-b CGL` prints
+  readable IR, and hand-edited IR can be fed to `OBJ`. Both phases create their
+  `TargetMachine` with one shared helper (`cg::llvm::target_machine(ctx)`).
+  `Target::initialize_all` is called once, so cross targets work.
+
+**D2 Ctx and CLI (user, Q23).** `--debug-print` keeps its meaning. A new `--checks` flag
+(`Ctx::checks`) turns on the debug checks: out-of-bounds selection, cell shape disagreement,
+and `@reshapeVxA` element count. `build_module` sets both from the host's `PROFILE == "debug"`.
+Also new in `Ctx`: `file: String` (the source path as given, default `<input>`), `target:
+Option<String>` (`None` is the host; `build_module` passes Cargo's `TARGET` unchanged. A Rust
+triple that LLVM does not know, such as `riscv64gc-*`, makes `target_machine` fail with a
+clear "LLVM does not know target `<t>`" panic; mapping Rust triples is a TODO.md item), and `backend: Backend { C, Llvm }` (CLI
+`--backend`, until S15). Source lines: `compile` stores `line_starts(src)` in
+`d.ctx.line_starts` right after `RD`, and `Ctx::line_of(span) -> usize` (1-based) reads it.
+`compile` is the only writer; phases still only read `Ctx`.
+
+**D3 Output.** Until S15: `Output { native: Native, rs: String }` with
+`enum Native { C { h, c }, Llvm { ir, obj } }`. `write_output` writes `.h`/`.c` or `.ll`/`.o`,
+and `.rs`. After S15: `Output { ir, obj, rs }`.
+
+**D4 Host ABI (user, Q24).** Every UDF has an exported thunk named by `link_names` (C
+calling convention, external linkage) and an internal body (`<link name>.body`, `internal`,
+`fastcc`, natural LLVM types). The thunk converts:
+- Scalar parameter (surely a scalar in the UDF): by value; `bool` is `i1 zeroext`.
+- Array parameter: `ptr` to an `ImpArrayRaw`. The callee takes ownership of its buffers.
+- Scalar result: returned by value (`zeroext i1` for `bool`).
+- Array result (also any result that may be a scalar at run time, `T[_:_]`, which is a rank-0
+  array then): `void` return, and the first parameter is `ptr` to an `ImpArrayRaw` to fill.
+- Tuple result: `void` return, and the first parameter is `ptr` to the family's `#[repr(C)]`
+  tuple struct from `link_names` (`TupleStruct`, unchanged: a scalar field where every UDF
+  returns a scalar there, an `ImpArrayRaw` otherwise; `bool` fields are one byte). The LLVM
+  struct type mirrors that layout, so it matches `repr(C)` under the target's data layout.
+  Nested tuples (a later feature, Q22) extend this to nested structs.
+
+  `CGRS` generates the matching Rust: `unsafe extern "C" { fn IMP_f(out: *mut ImpArrayRaw,
+  arg0: *const ImpArrayRaw, arg1: i32); }`, `let a0 = arg0.into_raw(); let mut out =
+  MaybeUninit::uninit(); unsafe { IMP_f(out.as_mut_ptr(), &a0, arg1) }` and
+  `ImpArray::from_raw(out.assume_init())`. Until S15, `CGRS` takes `ctx.backend`.
+
+**D5 Value representation.**
+- `usize` is the target's pointer-sized integer (`TargetData::ptr_sized_int_type`); the other
+  scalars map directly. `bool` is `i1` in registers and `i8` in memory (array elements, the
+  tuple struct, thunk out-pointers): store with `zext`, load with `trunc`. This matches Rust's
+  `bool` in `ImpArray<bool>`.
+- An array value that is not surely a scalar is `%ImpArrayRaw = type { iN len, iN dim, ptr shp,
+  ptr data }` by value (it must match `imp_core`'s `#[repr(C)] ImpArrayRaw`). A rank-0 array
+  has `dim = 0` and a 1-element `data`; `shp` may be anything (`from_raw` frees it only if
+  non-null, so CGL uses `null`).
+- A tuple value is an LLVM struct of its element values (as above, `bool` as `i1`).
+- Every `VarId` gets an entry-block `alloca`, and O2's `mem2reg` removes them (no hand-built
+  phis).
+- Boxing and unboxing, as in CGC's first Edge case: where a call's argument or result, a
+  fold's neutral, a conditional's branch or a fundef's result differs in "surely a scalar"
+  from what is expected, the value is boxed into a rank-0 array (malloc'd: it may escape) or
+  unboxed (`data[0]`, rank 0 proven by typing or dispatch tests).
+
+**D6 Runtime (user, Q22) in `imp_core::rt`.** `#[unsafe(no_mangle)] pub extern "C"` functions
+that the IR declares and calls:
+- `imp_rt_fail(kind: u32, loc: *const u8, loc_len: usize, a: *const usize, a_len: usize,
+  b: *const usize, b_len: usize) -> !`: writes one line to stderr, `<loc>: <message>`
+  (without `<loc>: ` when `loc_len == 0`), then `std::process::abort()`. `kind` is
+  `rt::FailKind as u32`. `a` and `b` are kind-specific numbers or shapes. Kinds and messages
+  (a, b): `NoMatchingUdf` ("no UDF of `<name>` accepts these arguments"; the name is passed as
+  `loc`), `BoundLength` (lb length, ub length), `BoundRank` (rank), `PartitionLength` (two
+  lengths), `FoldSplit` (array shape, neutral shape), `AllocFailed` (bytes), `ShapeOverflow`
+  (the shape), `OutOfBounds` (index, shape), `CellShape` (expected shape, cell shape),
+  `ReshapeCount` (new shape, old shape).
+- `imp_rt_debug_print(header: *const u8, header_len: usize, tuple: bool, n: usize, vals:
+  *const ImpRtVal)` with `#[repr(C)] struct ImpRtVal { base: u32, raw: ImpArrayRaw }`. `base`
+  is `rt::BaseCode` (`Bool`, `Usize`, ..., `F64`). A scalar is passed as a rank-0 raw whose
+  `data` points at a stack slot. It formats the whole entry in a `String` (the Design's format)
+  and writes it with one `write_all` on a locked `stderr`.
+
+`imp_lang` depends on `imp_core` (normal dependency) for `FailKind`/`BaseCode` and, in tests,
+for the symbols the JIT maps (`ExecutionEngine::add_global_mapping`). Memory stays libc
+`malloc`/`calloc`, so `ImpArray::from_raw`'s `free` still matches. Link order: the generated `.rs` always
+contains `#[used] static IMP_RT: [*const (); 2] = [imp_core::rt::imp_rt_fail as _,
+imp_core::rt::imp_rt_debug_print as _];`. The host's own object then references both, so the
+linker keeps them whatever the order of `lib<module>.a` and the `imp_core` rlib. The smoke step
+S10 checks this on a real link.
+
+**D7 Allocation.** One IR helper per module, `imp.alloc(count, elem_size, zeroed)`. It
+computes `count * elem_size` with `llvm.umul.with.overflow` (overflow: `ShapeOverflow`), calls
+`malloc`/`calloc` with at least 1 byte (so 0 is never passed), and on `null` fails with
+`AllocFailed`. A shape's element count is a product of extents computed with
+`umul.with.overflow` (overflow: `ShapeOverflow`, with the shape).
+
+**D8 Arithmetic (Design, Q10, Q15, Q16, Q19).** `add`/`sub`/`mul` have no `nsw`/`nuw`; `negS` is
+`sub 0, x` (`fneg` for floats). `/` and `%`: `sdiv`/`srem` for signed, `udiv`/`urem` for
+unsigned, `fdiv`/`frem` for floats, with no guard. Integer to integer: `trunc`, `sext` (signed
+source) or `zext`. Integer to float: `sitofp`/`uitofp`. Float to integer:
+`llvm.fpto{s,u}i.sat`. Float to float: `fpext`/`fptrunc`. `bool` source: `zext` or `uitofp`.
+`@tobool`: `icmp ne 0`, or `fcmp une 0.0` (NaN is `true`). Comparisons: `icmp s*`/`u*`; float
+`fcmp olt/ole/ogt/oge/oeq`, and `une` for `!=`. `and`/`or`/`not` on `i1`. `@modSxS`'s `///` doc
+in `ast/node/prf.rs` changes to truncation (Q19). `CF` folds only `u32`, so it is unaffected.
+
+**D9 Comprehensions, scalar cells.** CGC's Edge cases list is the specification (partitions
+in reverse source order, zero-fill unless one partition without `lb`, per-axis loops for a
+static `iv` length, else a flat loop with row-major unravelling, extents clamped to 0, the
+`lb`/`ub` length, rank and partition-length checks, `iv < []` running once). The `iv` buffer
+(and its shape `[k]`) is an entry-block `alloca` per partition. It is safe because nothing
+outlives an iteration except the body's value, which is copied into the result. A static
+length 0 gets a 1-element alloca, which removes the C99 `iv__data[0]` problem.
+
+**D10 Non-scalar cells (Design, Q6, Q12, Q13).**
+- *Typing* (`TI`): new `rules::meet_type(a, b) -> Option<Type>`. If both have known axes
+  (`axes_of`), each axis takes the more precise extent (a constant over a pattern variable over
+  `_`; two different constants give `None`; two different pattern variables keep `a`'s; the dropped one is not proven, so its cell is checked
+  at run time like any other). If
+  only one has known axes, that one wins, otherwise `a`. `array_type` and `tensor_type` use it
+  for the cell instead of `join_type`. A `None` is the existing "provably differ" error.
+- *Cell shape at run time*: a cell type is **closed** when its normal form has only constant
+  extents, pattern-variable extents and segments with a pattern-variable shape. A closed cell's
+  shape is computed from those variables, which are always in scope: types name only the
+  fundef's `pattern_vars`, whose prelude `Let`s `DCR` keeps (Q28).
+- *Literal* `[a, b]`: the shape is `[k] ++ shape(a)`; each element's data is `memcpy`'d. With
+  `ctx.checks`, each element whose type is not AKS is compared with element 0's shape
+  (`CellShape`).
+- *Comprehension*: with a closed cell, the result is allocated up front (frame ++ cell shape).
+  Otherwise it is allocated **lazily**: the result's `data` starts `null`, and the first body
+  that runs allocates frame ++ its cell's shape (zero-filled by the usual rule). After all
+  partitions, if `data` is still `null`, no body ran, and the cell shape comes from the dry run
+  (D11). With `ctx.checks`, every cell whose body type is not AKS is compared with the result's
+  cell shape (`CellShape`). A closed cell is still checked, because `TI` does not prove
+  pattern variables in return types (Q92), so the types may be wrong there; in release builds
+  that is UB, as the Design allows. The cell is copied with `llvm.memcpy` at
+  `flat(iv) * cell_len`.
+- *Fold* with a non-scalar neutral already works through cell views (CGC).
+
+**D11 Dry run (user, Q21): cloned functions.** A dry run emits the first partition's body a
+second time, inline, in **dry mode**, with `iv` all zeros of `ub`'s run-time length. It
+overwrites the `VarId` slots; their allocas are reused. Only the shape of the body's result is
+kept. In dry mode:
+- `@selVxA` tests `len(idx) == dim(arr)` and every `idx[d] < shp[d]`. If the test fails, it
+  yields a zero of the element type and does not load (a branch, not a `select`).
+- `debug_print` emits nothing.
+- A call goes to a clone of the callee instead of `.body`:
+  - `<link name>.shape` when the call's result is used only for its shape: the call defines the
+    dry block's result variable, or the result variable of a `.shape` clone's body, or of a
+    `Cond` branch in that position. It returns `{ iN dim, ptr shp }`.
+  - `<link name>.dry` otherwise: the same signature as `.body`.
+  Both clones are the UDF (or the dispatch wrapper, whose clones call clones) emitted in dry
+  mode. They are generated on demand from a worklist and are `internal`, so O2 drops unused
+  ones. A `.shape` clone builds its value and returns only the shape. The data stores and the
+  selections that feed only them are then dead and O2 removes them, so most out-of-range
+  reads disappear. A selection whose value feeds a bound (`j < [x[iv] - 1]`) keeps the
+  guarded load.
+- Everything else is as normal: nested comprehensions, folds, all aborts and every check
+  except the selection's own bounds check (Design, Q18).
+
+- A comprehension inside dry mode that itself needs a dry run does it the same way: dry mode
+  is a flag of `FunGen`, a nested dry run stays in dry mode, and clones request further clones
+  from the worklist.
+- `.shape` of a scalar result returns `{ 0, null }`. A tuple result never needs `.shape`
+  (a comprehension body is never a tuple, Q75).
+
+A dry run is skipped when the cell is closed (D10).
+
+**D12 Dispatch wrappers.** As in CGC: `Reached` (moved from `codegen_c.rs` to `cg.rs`) finds
+the families called through `Callee::Wrapper`, and each gets an internal function that
+evaluates `dispatch_plan` and calls the first matching `.body`. Otherwise it fails with
+`NoMatchingUdf`. Unlike C, a wrapper parameter or result is a scalar where every UDF of the
+family has a scalar there (the rule `CGRS` uses, moved to `cg.rs` as `scalar_positions`), so
+those positions need no boxing.
+
+**D13 debug_print (Design, Q5).** Emitted only when `ctx.debug_print`. The header
+`<file>:<line>` is a private global string constant (`ctx.file`, `ctx.line_of(span)`); no
+name (Q25). The value is passed as `ImpRtVal`s (one per tuple element). The
+runtime prints the type and value.
+
+**D14 Building.** New `pub mod build` in `imp_lang` with `build_module(infile, module_name)`
+for `build.rs`. It reads `OUT_DIR`, `PROFILE`, `TARGET` and (until S15) `IMP_BACKEND=c|llvm`
+(default `c`), and sets up `Ctx` (D2). It compiles and renders diagnostics with a panic, as
+the `build.rs` files do now. The C path runs `cc` (an `imp_lang` dependency until S15). The
+LLVM path writes `<module>.ll`, `<module>.rs` and `lib<module>.a` (one member `<module>.o`,
+written with the pure-Rust `ar` crate). Both print `cargo:rustc-link-search=native=<OUT_DIR>`,
+`cargo:rustc-link-lib=static=<module>`, `cargo:rerun-if-changed=<infile>` and
+`cargo:rerun-if-env-changed=IMP_BACKEND`. The seven `build.rs` files become a single call, and
+their `cc` build-dependencies go.
+
+**D15 Reuse.** `names.rs` (renamed `link_names`/`LinkNames`, "C names" becomes "link
+names"; the mangling is unchanged), `dispatch_plan.rs`, `rules::fold_cells`, CGC's Edge cases
+as the specification. CGL never reads CGC's code paths for tuples or non-scalar cells (they
+are `todo!`/diagnostics there).
+
+**D16 C side by side (Q2).** Until S15, `Ctx::backend` picks the pipeline tail:
+`CGH, CGC, CGRS` or `CGL, OBJ, CGRS`. While an LLVM step is incomplete, a construct it does
+not support yet is `todo!("<construct> in CGL (S<n>)")`; only `IMP_BACKEND=llvm`, `--backend
+llvm` and the JIT tests reach it.
+
+### `//!` headers (drafts)
+
+```rust
+//! # LLVM code generation (`CGL`)
+//!
+//! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF, a dispatch
+//! wrapper per family that some call reaches through `Callee::Wrapper`, and the `.dry` and
+//! `.shape` clones that dry runs need. Runtime errors call `imp_rt_fail`, `debug_print` calls
+//! `imp_rt_debug_print` (both in `imp_core::rt`); memory comes from libc `malloc`/`calloc`.
+//!
+//! **Runs:** after `DCR`, before `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.
+//! **Output:** the verified module as IR text.
+//!
+//! ## Examples
+//!
+//! ```llvm
+//! ; fn inc(i32[n] a) -> i32[n]
+//! define void @IMP_inc__i32_n(ptr %out, ptr %a) { ... call fastcc @IMP_inc__i32_n.body ... }
+//! define internal fastcc %ImpArrayRaw @IMP_inc__i32_n.body(%ImpArrayRaw %a) { ... }
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - Host ABI: scalars by value (`bool` as `i1 zeroext`), arrays by pointer, an array or
+//!   tuple result through an out-pointer as the first parameter (Q24).
+//! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
+//!   float to integer saturates (Q10, Q15, Q16, Q19).
+//! - With `ctx.checks`: selections, cell shapes and `@reshapeVxA` counts are checked; the
+//!   bound, fold-split, allocation and overflow checks are always on. Every failure calls
+//!   `imp_rt_fail` with the source location where known.
+//! - Comprehensions: <the CGC list, plus: non-scalar cells are copied; lazy allocation when
+//!   the cell is not closed; the dry run when no body runs>.
+//! - Dry mode: out-of-range selections yield zero without a load, `debug_print` is dropped,
+//!   calls go to `.shape`/`.dry` clones.
+//!
+//! ## Implementation
+//!
+//! `FunGen` emits one function (`.body`, `.dry` or `.shape`) with an alloca per `VarId`;
+//! O2 promotes them. A worklist of clone requests drains after the bodies. Wrappers come from
+//! `dispatch_plan`. Submodules: `fundef.rs` (Let, Block, Cond, Call, Prf, Const, Tuple, Proj),
+//! `tensor.rs`, `fold.rs`, `dispatch.rs`, `rt.rs` (declarations and `imp.alloc`).
+//!
+//! ## Limitations
+//!
+//! - Memory is never freed.
+//! - A fold over a comprehension builds the comprehension first.
+//! - A closed cell shape trusts `TI`'s pattern variables in return types (Q92).
+```
+
+```rust
+//! # Object emission (`OBJ`)
+//!
+//! Parses `CGL`'s IR, optimises it with LLVM's `default<O2>` pipeline, and writes a native
+//! object for `ctx.target` (the host when `None`), position independent.
+//!
+//! **Runs:** after `CGL`, before `CGRS`. **Input:** IR text. **Output:** `Object`.
+//! (Examples: none. Edge cases: an IR parse failure is a compiler bug and panics with
+//! LLVM's message. Limitations: always O2, in both profiles.)
+```
+
+Changed headers: `TI` (cells and literal elements are a meet, D10), `CGRS` (ABI D4, until
+S15 per backend), `cg.rs` (CGL/OBJ, `Reached`, `scalar_positions`), `names.rs` (link names),
+the `RD` line in `lib.rs` (records line starts).
+
+### Test plan
+
+- **JIT harness** (`cg/llvm/test_jit.rs`, `#[cfg(test)]`): `jit(src)` runs the front end
+  (`test_util::typed`, extended to take a `Ctx`), `CGL`, the O2 pipeline, and an MCJIT
+  `ExecutionEngine` with the `imp_rt_*` symbols mapped. Typed helpers call thunks through the
+  D4 ABI with `ImpArray`s. Every CGL step adds JIT tests for what it enables.
+- **Abort tests**: `assert_aborts(test_name, expected_stderr_substring)` re-runs the current
+  test binary (`std::env::current_exe()`, `--exact <name> --nocapture`, env `IMP_ABORT_CHILD=1`).
+  The child runs the call and aborts; the parent asserts on the abort and the stderr line.
+- **`imp_core::rt` unit tests**: every `FailKind` message, and every `debug_print` format
+  example from the Design (scalar, vector, rank 2 and 3, empty `i32[2,0]`, truncated
+  `i32[1000,1000]`, an axis of 7, floats `1.0 0.1 NaN inf -inf`, bool, a tuple).
+- **Text checks** (`-b CGL`): the thunk shapes, the dispatch order, and that a clone exists
+  only when a dry run needs it.
+- **`TI`**: `meet_type` unit tests; the literal `[a, b]` with `i32[2]`/`i32[n]` gives
+  `i32[2,2]`; `i32[2,_]`/`i32[_,3]` gives `i32[2,3]`; two constants are an error.
+- **Examples**: a new workspace member `examples/cells`, always built with LLVM, is created
+  in the smoke step S10 and grows with each step until it holds every Design example (`rows`,
+  `pairs`, `whole`, `colsum`, `divmod`, `wrap`, `show`) plus the `sel`/`cat` instances it
+  needs. Its `main.rs` asserts the Design's results. Its two error cases (out-of-bounds,
+  cell disagreement) are `assert_aborts` JIT tests. `scripts/test.sh` also runs it.
+- **Failure paths**: `ShapeOverflow` from the wrapped bound `{ 0 | j < [n - 1] }` with `n = 0`
+  (S11), `AllocFailed` from a huge allocation that does not overflow (S9), a dry run that
+  aborts (Q18) and a dry run that goes through a dispatch wrapper's clones (S24).
+- **Parity (S14)**: `scripts/diff-backends.sh` builds and runs each workspace example under
+  `IMP_BACKEND=c` and `=llvm` and diffs stdout and exit status.
+- `scripts/snapshot.sh` before and after each step: front-end phases unchanged, except in S17
+  (meet).
 
 ### Steps
 
-  [ ] S1: <title>. Files: <paths>. Done when: <observable result>.
--->
-
-
-### Draft from the planning session (input for /refine, not yet reviewed)
-
-#### Toolchain facts (checked on this machine)
-
-- Installed: LLVM 23 runtime libs. Missing: headers and `llvm-config`.
-- inkwell supports LLVM 23 (feature `llvm23-1`), so we use the system LLVM:
-  `dnf install llvm-devel` and `inkwell = { features = ["llvm23-1"] }`. If llvm-sys doesn't
-  find `llvm-config` on PATH, set `LLVM_SYS_231_PREFIX` in a workspace `.cargo/config.toml`
-  `[env]`. The user has to install it; I can't.
-- Every machine that builds a host needs llvm-devel (LLVM 23), because `imp_lang` is a
-  build-dependency. This replaces the C compiler requirement. We only hand the linker a native
-  object.
-
-#### Key design choices (recommended)
-
-1. **FFI ABI by pointer.** LLVM IR does no C ABI lowering. A function returning the 32-byte
-   `ImpArrayRaw` by value would need target-specific `sret`/`byval` handling (and that differs
-   between x86-64 and aarch64). We generate both sides, so the exported entry points instead take
-   `ImpArrayRaw` arguments as `ptr` and return array or tuple results through an out-pointer.
-   Scalars pass directly (`bool` as `i1 zeroext`, `i8` in memory). Internal UDF-to-UDF calls use
-   natural LLVM signatures (`internal` linkage, `fastcc`). Each exported symbol is a thin thunk.
-   `CGRS` changes to match. While C still exists, `codegen_ffi` takes a backend flag.
-2. **Phases.** `CGH`/`CGC` are replaced by:
-   - `CGL`: builds the inkwell `Module` and runs `Module::verify`. Returns the IR text through
-     the existing `Driver::emit` (String), so `-b CGL` prints readable IR and `-d cgl` traces.
-   - `OBJ`: parses that IR (`Module::parse_bitcode`/`parse_ir` from a memory buffer), runs
-     `run_passes("default<O2>")` (which gives mem2reg, vectorisation and so on), and writes the
-     object with `TargetMachine` (host triple, PIC). The result is `Vec<u8>`.
-   - Using the IR text as the phase boundary keeps inkwell's `'ctx` lifetimes out of the
-     driver, and lets you feed in hand-edited IR.
-   `driver::Output` becomes `{ obj: Vec<u8>, ir: String, rs: String }`.
-3. **Linking without `cc`.** A new `imp_lang::build::build_module(infile, module_name)` replaces
-   the six near-identical `build.rs` files (`examples/*/build.rs`, `stdlib/build.rs`). It writes
-   `lib<module>.a` (with the small pure-Rust `ar` crate), the `.ll` (for inspection) and the
-   `.rs`, and prints the `rustc-link-search`/`rustc-link-lib=static` and `rerun-if-changed`
-   lines. During the side-by-side period it reads `IMP_BACKEND=c|llvm`.
-4. **Codegen structure.** Locals use `alloca` + the O2 mem2reg (no hand-built phis). Runtime
-   support uses libc only: `malloc`/`calloc`, `llvm.memcpy`, `dprintf(2, …)`, `abort`,
-   `printf`. That avoids link-order problems with Rust symbols in `imp_core`, and memory stays
-   compatible with `ImpArray::from_raw`'s `free`. Module layout in `imp_lang/src/cg/llvm/`:
-   - `mod.rs`: `codegen_llvm`, type mapping, runtime declarations, ABI thunks
-   - `fundef.rs`: `FunGen` (Let, Block, Cond, Call, Prf, Constant)
-   - `tensor.rs`: comprehensions (per-axis and flat loops, partitions, checks)
-   - `fold.rs`
-   - `dispatch.rs`: wrappers from `dispatch_plan`
-   - `rt.rs`: abort/print helpers emitted as IR functions
-5. **Reuse, don't rewrite:** `cg/names.rs` (`c_names` → rename to `link_names`; the mangling
-   stays), `cg/dispatch_plan.rs`, `tc::rules::fold_cells`, and the `Reached` visitor and
-   semantics described in `codegen_c.rs`'s `//!` header (its Edge cases list is the spec for
-   S3–S7). The ImpArrayRaw layout is `%ImpArrayRaw = type { i64, i64, ptr, ptr }`, which must
-   match `imp_core/src/lib.rs` `#[repr(C)] ImpArrayRaw`.
-6. **Tests execute code.** New unit tests JIT the module (inkwell `ExecutionEngine`), call
-   functions and assert on results, instead of matching emitted text like most of the 33
-   `codegen_c` tests do. A few `-b CGL` text checks stay for structure (thunks, dispatch order).
-
-#### Steps (each compiles and passes `scripts/test.sh`)
-
-- **S0** Design doc `doc/design/llvm-codegen.md` holding this plan and `doc/llvm.md`. Run
-  `/design` for debug_print format, tuple values across FFI, and non-scalar element semantics.
-- **S1** Toolchain and skeleton: inkwell dependency, `.cargo/config.toml`, `Phase::{CGL, OBJ}`,
-  an empty module that produces an object, `imp_lang::build` with `IMP_BACKEND` (default `c`),
-  and all `build.rs` switched to it. Done when the examples still build via C.
-- **S2** Types and ABI thunks, pointer-ABI `CGRS` under the backend flag, and scalar UDFs
-  (Constant, Prf arithmetic/compare/conversions, Let, Cond, direct Call). Done when JIT tests
-  pass for scalar functions.
-- **S3** Arrays: boxing/unboxing, array literals (scalar elements), selection/shape prfs, and
-  allocation.
-- **S4** Comprehensions: partitions in reverse order, zero-fill, per-axis versus flat loops,
-  empty index space, and the `lb`/`ub` length and rank checks with aborts.
-- **S5** Folds: frame/cell views and the split check.
-- **S6** Dispatch wrappers (`Callee::Wrapper`) and the dispatch-failure abort.
-- **S7** Parity: `IMP_BACKEND=llvm` builds and runs basics, conway, mandelbrot, matmul and
-  stencil. `scripts/diff-backends.sh` (temporary) compares stdout of both backends. Each
-  difference is triaged with the user: either a C bug (logged in the design doc) or an LLVM
-  bug (fixed).
-- **S8** Delete C: `codegen_c.rs`, `codegen_h.rs`, `CGH`/`CGC`, the `cc` build-deps, the
-  `IMP_BACKEND` switch, the C path in `CGRS`, and `diff-backends.sh`. Update `CLAUDE.md`,
-  `doc/architecture.md`, `cg.rs` and phase `//!` headers, `scripts/README.md`/`phases.sh`/
-  `run.sh` (default phase `CGL`), `tutorial/`, and `imp_lang/tests/cli.rs`. In TODO.md, remove
-  the C-only items (unused vars, `iv__data[0]`, …) and rewrite the ones that still apply
-  (zero-fill, repeated bound checks, fold check) against `CGL`.
-- **S9** debug_print prints values (format from S0).
-- **S10** Non-scalar array/comprehension elements (cells copied into the result).
-- **S11** Tuples (Q47): `Tuple`, `Proj`, and tuple results via the out-pointer struct from
-  `names.rs`.
-
-Ordering rationale: C can't run the programs that S9–S11 enable, so there is nothing to compare
-against. Fixing them after deletion keeps the side-by-side period short.
-
-#### Critical files
-
-`imp_lang/src/lib.rs` (pipeline), `driver.rs` (`Output`, `write_output`), `phase.rs`,
-`cg.rs`, `cg/codegen_ffi.rs`, `cg/names.rs`, new `cg/llvm/*`, new `imp_lang/src/build.rs`,
-`imp_lang/Cargo.toml`, workspace `.cargo/config.toml`, `examples/*/build.rs` + `Cargo.toml`,
-`stdlib/build.rs`, `imp_core/src/lib.rs` (read only, unless the ABI demands otherwise).
-
-#### Verification
-
-- `scripts/test.sh`: unit tests including the JIT tests, plus the basics program.
-- `scripts/run.sh examples/basics/src/basics.imp CGL` prints valid IR. `-b OBJ` fails cleanly
-  or reports the object size.
-- S7: `scripts/diff-backends.sh` on every workspace example. After S8:
-  `cargo run -p <example>` for each one, with mandelbrot/conway output checked by eye.
-- `scripts/snapshot.sh` before and after each step for the front-end phases, to show that
-  nothing before `CGL` changed.
-- Run `checker` per step, as `/implement` does.
-
-#### Risks / open points for /design and /refine
-
-- llvm-devel (LLVM 23) availability on other machines.
-- inkwell JIT inside `cargo test` needs `Target::initialize_native` and works on host only.
-- Out-pointer ABI changes the generated Rust's `unsafe` blocks. Check that `CGRS` tests still
-  hold.
+- [ ] S1: Rename `c_names`/`CNames` to `link_names`/`LinkNames` (pure refactor). Files:
+  `cg/names.rs`, `cg.rs`, `cg/codegen_{h,c,ffi}.rs`. Done when: tests pass, snapshot unchanged.
+- [ ] S2: `Ctx::{checks, file, target, backend, line_starts}`, `Ctx::line_of`, CLI `--checks`,
+  `--backend`; `compile` fills `line_starts`. Files: `driver.rs`, `main.rs`, `lib.rs`. Done
+  when: tests pass; `line_of` unit test; snapshot unchanged.
+- [ ] S3: `imp_core::rt`: `FailKind`, `BaseCode`, `ImpRtVal`, `imp_rt_fail` (a message per
+  kind) and a stub `imp_rt_debug_print` that prints the header only. `imp_lang` depends on
+  `imp_core`. Files: `imp_core/src/{lib,rt}.rs`, `imp_lang/Cargo.toml`. Done when: message unit
+  tests pass.
+- [ ] S4: Skeleton: `Phase::{CGL, OBJ}`, `cg/llvm.rs` (empty module with triple, data layout
+  and runtime declarations), `cg/object.rs`, `Object`, `Output`/`Native`, the backend switch in
+  `compile`, `write_output`. Files: `phase.rs`, `lib.rs`, `driver.rs`, `cg.rs`, `cg/llvm.rs`,
+  `cg/object.rs`, `scripts/phases.sh` if needed. Done when: `--backend llvm -b OBJ` on a program
+  without UDFs reports an object, a unit test sees the object magic, an unknown triple gives
+  the D2 panic, and C is unchanged.
+- [ ] S5: `imp_lang::build::build_module` (D14), plus `build_module_llvm` for crates that are
+  always LLVM (until S15), and all seven `build.rs` switched to `build_module`; `cc` moved from
+  the build-deps into `imp_lang`. Files: `imp_lang/src/build.rs`, `lib.rs`,
+  `imp_lang/Cargo.toml`, `examples/*/{build.rs,Cargo.toml}`, `stdlib/{build.rs,Cargo.toml}`.
+  Done when: every workspace member builds and runs as before (C).
+- [ ] S6: Scalar UDFs, part 1: types (D5), thunks and `.body` (D4) for scalar signatures,
+  `Let`, `Const`, `Cond`, a direct `Call`, the JIT harness. Files: `cg/llvm.rs`,
+  `cg/llvm/fundef.rs`, `cg/llvm/test_jit.rs`, `test_util.rs`. Done when: JIT tests for
+  constants, a conditional and nested calls pass.
+- [ ] S7: Scalar UDFs, part 2: every scalar `Prf` (D8), `@modSxS` doc. Files:
+  `cg/llvm/fundef.rs`, `ast/node/prf.rs`. Done when: JIT tests pass for `wrap(0) =
+  4294967295`, `-7 / 2 = -3`, `-7 % 2 = -1`, `@negS(MIN) = MIN`, the saturating
+  float-to-int conversions (NaN, ±inf, out of range), `@tobool(NaN) = true`, and the float
+  comparisons with NaN.
+- [ ] S8: `CGRS` with the D4 ABI and the `#[used]` runtime reference (D6) under
+  `Backend::Llvm`. Files: `cg/codegen_ffi.rs`. Done when: text tests for a scalar, an array, an
+  AUD and a tuple result pass, and the C output is unchanged.
+- [ ] S9: Arrays: `%ImpArrayRaw`, boxing and unboxing, `imp.alloc` (D7), a literal of scalar
+  elements and `[]`, `@dimA`, `@shapeA`, `@selVxA` and `@reshapeVxA` with their `ctx.checks`
+  checks, array parameters and results in thunks. Files: `cg/llvm/{fundef,rt}.rs`. Done when:
+  JIT tests pass, including the aborts for out-of-bounds selection, reshape count and
+  `AllocFailed`.
+- [ ] S10: Smoke test of a real host link: `examples/cells` (always LLVM, `build_module_llvm`)
+  with `wrap` and a function taking and returning an array, in the workspace and in
+  `scripts/test.sh`. Files: `examples/cells/*`, `Cargo.toml`, `scripts/test.sh`. Done when:
+  `cargo run -p cells` links (the `imp_rt_*` symbols resolve) and its asserts pass in debug
+  and release.
+- [ ] S11: Comprehensions with scalar cells (D9). Files: `cg/llvm/tensor.rs`. Done when: JIT
+  tests cover per-axis and flat loops, several partitions overwriting, `lb > ub`, `iv < []`, a
+  zero extent, the three bound-check aborts and the `ShapeOverflow` abort.
+- [ ] S12: Folds (CGC semantics, `FoldSplit`). Files: `cg/llvm/fold.rs`. Done when: JIT tests
+  for `sum` over rank 1 to 3, `sumlast`, an empty frame, and the split abort pass.
+- [ ] S13: Dispatch wrappers (D12), `Reached` and `scalar_positions` moved to `cg.rs`. Files:
+  `cg.rs`, `cg/llvm/dispatch.rs`, `cg/codegen_{c,ffi}.rs`. Done when: JIT tests for a dispatch
+  through a wrapper, a fold function through a wrapper, and the `NoMatchingUdf` abort pass.
+- [ ] S14: Parity: `scripts/diff-backends.sh`; every workspace example builds and runs with
+  `IMP_BACKEND=llvm`. Each difference is triaged with the user and logged in the
+  Implementation log: a C bug (logged) or a CGL bug (fixed in this step). Files: the script,
+  CGL fixes. Done when: no untriaged difference is left.
+- [ ] S15: Delete C: `codegen_{c,h}.rs`, `CGH`, `CGC`, `Backend`/`--backend`, `IMP_BACKEND`,
+  `build_module_llvm`, `cc`, `Native`, the C path in `CGRS`, `diff-backends.sh`, and the C-only
+  TODO.md items. `run.sh`'s default phase becomes `CGL`; `tests/cli.rs` and the `scripts/` docs
+  are updated. Files: as listed. Done when: tests and all examples pass with LLVM only.
+- [ ] S16: Docs for the switch: `CLAUDE.md`, `doc/architecture.md`, `cg.rs` and the phase
+  headers, `scripts/README.md`, `tutorial/`, and TODO.md rewritten against `CGL` (zero-fill,
+  repeated bound checks, fold check; new: Rust-to-LLVM triple mapping). Done when:
+  `grep -ri '\bC\b\|codegen_c\|CGC'` finds only intended history.
+- [ ] S17: `TI` meet (D10): `rules::meet_type`, used by `array_type` and `tensor_type`; the
+  `TI` and `rules` headers. Files: `tc/rules.rs`, `tc/type_infer.rs`. Done when: the meet tests
+  in the test plan pass, every example still builds and passes, and every snapshot change is a
+  cell or literal type (listed in the Implementation log; existing examples may change).
+- [ ] S18: Stdlib partial `sel` with `cat` (Q17); the same instances in `examples/cells`.
+  Partial `sel` itself has a scalar body, but `rows`/`whole`/`colsum` have array cells and wait
+  for S23. Files: `stdlib/src/stdlib.imp`, `examples/cells/*`. Done when: the stdlib and
+  `examples/cells` build, and a JIT test of `sel([1], [[1, 2], [3, 4]]) = [3, 4]` passes.
+- [ ] S19: The `debug_print` formatter in `imp_core::rt` (the Design's format, numpy layout,
+  truncation, `{:?}` floats, tuples). Files: `imp_core/src/rt.rs` (perhaps `rt/print.rs`).
+  Done when: the format tests in the test plan pass.
+- [ ] S20: `debug_print` codegen (D13), and a `TI` test that `debug_print` of a tuple is
+  accepted. Files: `cg/llvm/fundef.rs`, `tc/type_infer.rs` (test only). Done when: a child test
+  captures stderr for a scalar, a matrix and a tuple, and nothing is printed without
+  `ctx.debug_print`.
+- [ ] S21: Tuples: `Tuple`, `Proj`, tuple results in `.body` and in thunks (D4); `divmod` in
+  `examples/cells`. Files: `cg/llvm/fundef.rs`, `examples/cells/*`. Done when: JIT tests for a
+  tuple from a `Cond` and `let a, b = f(x)` pass, and `divmod(7, 2)` passes on the host.
+- [ ] S22: Non-scalar literal elements (D10); `pairs` in `examples/cells`. Files:
+  `cg/llvm/fundef.rs`, `examples/cells/*`. Done when: `pairs(5)` passes, and the cell-shape
+  abort for a literal fires under `ctx.checks` and not without it.
+- [ ] S23: Non-scalar comprehension cells with a closed cell or lazy allocation (D10). A space
+  where no body runs and whose cell is not closed is `todo!` until S24. Files:
+  `cg/llvm/tensor.rs`, `examples/cells/*`. Done when: `rows`, `whole` and `colsum` on non-empty
+  inputs, the closed empty case `rows(i32[0,3])`, and the cell-shape abort pass.
+- [ ] S24: Dry run (D11): dry mode, `.dry`/`.shape` clones, the guarded selection, nested dry
+  runs; `show` in `examples/cells`. Files: `cg/llvm/{fundef,tensor}.rs`, `cg/llvm/clone.rs` if
+  useful, `examples/cells/*`. Done when: an empty space with an AUD cell gets its shape from a
+  dry run (`colsum(i32[0,3]) = [0, 0, 0]` through a rank-polymorphic `sel`), a dry run reading
+  an empty array does not crash, a dry run through a dispatch wrapper uses its clones, a dry
+  run that aborts (Q18) aborts, a dry-run `debug_print` prints nothing, and `-b CGL` shows clones
+  only where needed.
 
 ## Reviews
 
@@ -483,6 +765,47 @@ Doc reviewed: /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md (also /h
 5. Resolved by Q19: `/` and `%` both truncate; `@modSxS`'s doc changes.
 6. Accepted: element count or byte size.
 7. Accepted: the `rows` comment gives only the shape. `_` as an index name is legal (`basics.imp` uses `{ 0 | _ < [n] }`).
+
+### Plan review 2026-12-15
+
+Verdict: revise
+Findings (most important first):
+1. [gap] S21 and S22 (and S19 "host tests"): their "Done when" tests use `rows` and `colsum`. Both need the partial `sel` instances that S23 enables. The host example `examples/cells` also only arrives in S23. As ordered, S21 and S22 cannot pass. Suggested change: move the stdlib partial `sel`/`cat` part of S23 before S20, or say that the JIT tests define their own `sel`. Either drop "host tests" from S19 or create `examples/cells` earlier.
+2. [risk] D6 link order: no LLVM host link happens until S13. That covers `imp_rt_*` resolving from the `imp_core` rlib through `lib<module>.a`, and the D4 thunk ABI against the real `CGRS` output. JIT tests map these symbols by hand, so they do not exercise the link. Suggested change: right after S9, add a smoke step that builds one small example with `IMP_BACKEND=llvm` and runs it. Make the `rustc-link-arg` fallback a concrete decision rather than "if not".
+3. [gap] Design `debug_print` tuples: the Design says "`TI` must accept it", but the `TI` header (type_infer.rs:25) says "a tuple operand of anything but `Proj` is an error". No step changes `TI` for this. S18 lists only `fundef.rs`. Suggested change: add the `TI` change, plus a `TI` test, to S18 or S19, or confirm in the plan that `DebugPrint` is already exempt.
+4. [gap] Test plan, failure paths: S9 covers out-of-bounds and reshape aborts. No test covers `ShapeOverflow`/`AllocFailed`, for example the Design's wrapped bound `{ .. | j < [n - 1] }` with `n = 0`. No test covers a dry run that aborts (Q18) or a dry run reached through a dispatch wrapper (`.shape`/`.dry` wrapper clones). Suggested change: add these to the "Done when" of S9/S10 and S22.
+5. [ambiguity] D11: it is unclear whether `.shape`/`.dry` clones of a function that itself needs a dry run nest correctly, i.e. a dry run inside dry mode. It is also unclear what `.shape` returns for a scalar result (dim 0, null `shp`?). Suggested change: state both.
+6. [risk] D2/D14: `Ctx::target` is Cargo's `TARGET`, and that is a Rust triple. Some Rust triples are not valid LLVM triples (e.g. `riscv64gc-*`, `*-apple-darwin` variants). Suggested change: say whether the plan normalises Rust triples to LLVM ones or accepts only targets where the names match, and how a mismatch fails.
+7. [ambiguity] D13/Design: `<source name>` is "`_` for an argument that is not a plain name". `ParseDebugPrint.var` is a `Symbol` (debug_print.rs), so that case cannot occur. A copy `let y = x` keeps `x`'s name (vars.rs:25), so `debug_print(y)` may print `x`. Suggested change: decide which name prints (the name the user wrote is easy, because the span has it) and record it.
+8. [risk] S14 (delete C) comes before S16–S23: the features the port adds, and the `TI` meet, land with no C fallback. That is acceptable, but S16 ("snapshot changes only in cell types") should say that the literal typing change may alter existing examples. Its "Done when" should also include all examples still passing.
+9. [nit] S2: running `snapshot.sh` with `--checks` adds nothing, because no front-end phase reads `checks`. Drop it, or explain why it is there.
+10. [nit] D10 says "two different pattern variables keep `a`'s" in the meet. Say that the extent dropped this way is the one checked at run time (Q12), so the implementer does not skip that check.
+Questions for the user:
+- When an example has `debug_print(y)` after `let y = x`, should the entry show `y` (what was written) or `x` (the name the VarInfo keeps)?
+- Should the plan keep building with no C fallback after S14 for the work that goes beyond parity (S16–S23), or should C stay until S23?
+
+Files reviewed: /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md (Summary, Questions, Design, Plan), /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs, /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/debug_print.rs, /home/jordy/Documents/imp-lang/imp_lang/src/ast/vars.rs, /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs.
+
+**Resolution** (2026-12-15):
+1. Accepted: the stdlib partial `sel` is now S18, before the cell steps. `examples/cells` is
+   created in S10 and grows per step. `rows`/`whole`/`colsum` stay in S23, since their cells are
+   arrays.
+2. Accepted: new smoke step S10 links a real host. The fallback is now a decision: the
+   generated `.rs` always holds a `#[used]` reference to the `imp_rt_*` functions (D6).
+3. Rejected: verified before planning that `-b DR` keeps and types `debug_print(t)` for a tuple
+   `t`. The `TI` rule is about expression operands, and `debug_print` is a statement. S20 adds a
+   `TI` test to pin it, and the Design's wording now says "already accepts".
+4. Accepted: `AllocFailed` (S9), `ShapeOverflow` (S11), and a dry run that aborts or goes
+   through a wrapper's clones (S24).
+5. Accepted: nested dry runs and `.shape` of a scalar result are stated in D11.
+6. Accepted: Cargo's `TARGET` is passed unchanged, and an unknown triple panics clearly (D2).
+   Mapping Rust triples to LLVM ones is a TODO.md item (S16).
+7. Resolved by Q25: no name is printed. The entry is `<file>:<line> <type> = <value>`.
+8. Accepted: C is still deleted before the new features (user). S17 now requires every
+   example to pass and the snapshot changes to be logged.
+9. Accepted: `--checks` dropped from `snapshot.sh`.
+10. Accepted: D10 says that the dropped extent is checked at run time.
+Steps are renumbered: S1–S24.
 
 ## Implementation log
 
