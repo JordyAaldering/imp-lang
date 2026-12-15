@@ -175,9 +175,19 @@ See [architecture.md](architecture.md) for how these fit together.
   [design/fold-array.md](design/fold-array.md).
 - **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
   `fold(neutral, f, arr)`. The fold iterates over the frame. Usual APL/J/SaC term.
-- **Cell**: one sub-array `arr[iv]` over the trailing `rank(neutral)` axes, for an index `iv`
-  in the frame. It has the neutral's shape and is what `f` combines. See
-  [design/fold-array.md](design/fold-array.md).
+- **Cell**: one sub-array over the trailing axes of an array, below its frame. In
+  `fold(neutral, f, arr)`, a cell is `arr[iv]` over the trailing `rank(neutral)` axes, for an
+  index `iv` in the frame; it has the neutral's shape and is what `f` combines (see
+  [design/fold-array.md](design/fold-array.md)). In a tensor comprehension or array literal,
+  a cell is the value of one body or element: the result's shape is the frame shape
+  (`max(ub...)`, or the element count) followed by the cell shape, and all cells must have the
+  same shape (see [design/llvm-codegen.md](design/llvm-codegen.md)).
+- **Dry run** *(proposed)*: one evaluation of a comprehension's first partition body at
+  `iv = 0 * ub`, done only to learn the cell shape when no body runs and `TI` does not know
+  the cell shape statically. Its value is discarded and it never prints. Every out-of-range
+  selection in it yields zeros without touching memory. Whether it is performed at all is
+  unspecified, because the compiler may compute the cell shape another way. See
+  [design/llvm-codegen.md](design/llvm-codegen.md) (Q6, Q14, Q18).
 - **Body annotation** *(proposed)*: a type on an assignment in a
   body, `let y: T = e;`. It is a static assertion that the compiler proves or rejects with a compile
   error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its

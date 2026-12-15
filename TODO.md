@@ -41,6 +41,11 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Phases
 
+- [ ] `examples/stencil` `wrapping_stencil`: `(iv + ov - r) % shp` is `usize` arithmetic, so at
+      the edge (`iv + ov < r`) it wraps to `2^64 - k`, and `% shp` is then not the periodic
+      neighbour unless `shp` divides `2^64`. Write it as `(iv + ov + shp - r) % shp`
+      (found in llvm-codegen design).
+
 - [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
 - [ ] Generated C never frees memory.
 - [ ] `CGC` emits unused shape-prelude variables (`shp_2`, `d_1`, `n_5`, ...), so building
