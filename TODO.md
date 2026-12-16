@@ -63,6 +63,10 @@ Use `cucumber` for BDD-style (integration) tests?
       caller's segment pattern variables, so `a + b` with `a, b: usize[d:shp]` is typed
       `usize[_:_]`, not `usize[d:shp]`. A segment binds only to a fully known shape. Belongs to
       pattern-variable resolution.
+      The same gap hits value occurrences (atp-segments check, finding 2): `rules::equal_vec` and
+      `rules::axes` cannot prove `Elems(p)` equal to a segment that is the same caller shape
+      variable, so `g(usize[j] s, i32[j:s] b) { t(s, b) }` and `h(i32[2:q] b) { t(q, b) }`
+      always take the wrapper's run-time check, with result `usize[_:_]` / `usize[_,_]`.
 - [ ] `rules::fold_cells` never proves a split shared through a segment shape variable: with
       neutral `i32[2:s]` and array `i32[d:shp,2:s]`, the cell is typed `i32[_,_]` and the
       run-time split check stays needed. Conservative and sound (fold-array, S2 check finding 3).

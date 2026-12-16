@@ -43,14 +43,14 @@
 //! - An `AxisRef` is a boundary between axes: `Front(k)` has `k` axes before it, `Back(k)` has
 //!   `k` axes after it. An extent is read from the axis that starts at its boundary, so
 //!   `Back(1)` is the last axis.
-//! - A `Len` is a constant plus the values of measures (Q95). As a number, a `Rank` or `Extent`
-//!   measure is its value and a `Segment` its length.
-//! - A parameter used in a pattern is a value occurrence (Q21): `Value(p)` is the value of a
-//!   rank-0 `usize` parameter, `Elems(p)` the elements of a rank-1 one, and its length as a
-//!   number.
+//! - A `Len` is a constant plus the values of measures (ast-refactor Q95). As a number, a
+//!   `Rank` or `Extent` measure is its value and a `Segment` its length.
+//! - A parameter used in a pattern is a value occurrence (atp-segments Q21): `Value(p)` is the
+//!   value of a rank-0 `usize` parameter, `Elems(p)` the elements of a rank-1 one, and its
+//!   length as a number.
 //! - `EqualNum` compares two measures as numbers. `EqualVec` compares two segments or `Elems` as
 //!   shapes: their lengths first, and shapes of unequal lengths are unequal.
-//! - `LenGe(len, k)`: the value of `len` is at least `k` (Q96).
+//! - `LenGe(len, k)`: the value of `len` is at least `k` (ast-refactor Q96).
 //! - `Test::display` shows a test in source terms for `TI`'s "no matching instance" message
 //!   (D9): a rank is `dim(a)`, an extent `shape(a)[i]`, a segment `shape(a)[i..j]`, and a
 //!   `Back(l)` boundary `dim(a) - l`.

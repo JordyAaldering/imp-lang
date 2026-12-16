@@ -860,11 +860,18 @@ the `RD` line in `lib.rs` (records line starts).
   Files: `tc/rules.rs`, `tc/type_infer.rs` (formats the message), this doc. Done when: a unit test checks the
   new message, and `scripts/test.sh` passes as it did after S17. The stdlib/basics `include_str!`
   tests were removed by the user on purpose; do not restore them.
-- [ ] S18: Stdlib partial `sel` with `cat` (Q17); the same instances in `examples/cells`.
+- [x] S18: Stdlib partial `sel` with `cat` (Q17); the same instances in `examples/cells`.
   Partial `sel` itself has a scalar body, but `rows`/`whole`/`colsum` have array cells and wait
   for S23. Files: `stdlib/src/stdlib.imp`, `examples/cells/*`. Done when: the stdlib and
   `examples/cells` build, and a JIT test of `sel([1], [[1, 2], [3, 4]]) = [3, 4]` passes.
-- [ ] S19: The `debug_print` formatter in `imp_core::rt` (the Design's format, numpy layout,
+- [x] F19: fixes from the S18 check. (a) A host assertion in `examples/cells/src/main.rs` that
+  `sel([0, 0, 0], m)` (index longer than the rank) returns `Err(NoMatchingUdf)`. (b) A JIT
+  test that `sel([0], i32[2,0])` gives an empty cell of shape `[0]`. (c) A comment on the `SEL`
+  test source in `cg/llvm/tensor.rs` naming `examples/cells/src/cells.imp` as the reference
+  copy (no `include_str!`, see F18). (d) The S18 Implementation log names `cg/llvm/tensor.rs`
+  as an unplanned, test-only file. Files: `examples/cells/src/main.rs`, `cg/llvm/tensor.rs`,
+  this doc. Done when: both new tests pass and `scripts/test.sh` passes as it did after S18.
+- [x] S19: The `debug_print` formatter in `imp_core::rt` (the Design's format, numpy layout,
   truncation, `{:?}` floats, tuples). Files: `imp_core/src/rt.rs` (perhaps `rt/print.rs`).
   Done when: the format tests in the test plan pass.
 - [ ] S20: `debug_print` codegen (D13), and a `TI` test that `debug_print` of a tuple is
@@ -1482,6 +1489,37 @@ variables, so the message is formatted there as for `BodiesDiffer`. (2) (c): the
 ("`T[_:_]` only when the cell's rank is unknown") does not match the code either: the result
 is `T[_:_]` only when the length of `ub` is unknown, and a cell of unknown rank stays a
 segment (`i32[_,d:s]`, check finding 5). The Design now says that, plus the known rank wins.
+### S18
+Files: `examples/cells/src/main.rs` (asserts `sel([1], [[1, 2], [3, 4]]) = [3, 4]` and
+`sel(0, [[1, 2], [3, 4]]) = [1, 2]` through the host wrapper), `imp_lang/src/cg/llvm/tensor.rs`
+(JIT tests `partial_sel`: `[1]` gives the row `[3, 4]`, `[]` the whole array, `[1, 0]` the
+rank-0 cell `3`; `partial_sel_with_a_scalar_index`). The stdlib's `cat`/`sel` and the cells
+instances were already in place (Q37) and needed no change; they work now that atp-segments
+fixed the segment binding. Tests: `scripts/test.sh`: 547 unit tests passed, basics ok, cells ok.
+Deviations: `imp_lang/src/cg/llvm/tensor.rs` is not in the step's files; it is an unplanned,
+test-only file (the JIT tests live there because the comprehension runs them).
+### F19
+Files: `examples/cells/src/main.rs` (asserts that `sel([0, 0, 0], m)`, an index longer than
+the rank, returns `Err(NoMatchingUdf { function: "sel" })`), `imp_lang/src/cg/llvm/tensor.rs`
+(the `SEL` comment names `examples/cells/src/cells.imp` as the reference copy; new JIT test
+`partial_sel_of_an_empty_cell`: `sel([0], i32[2,0])` gives shape `[0]`, no data), this doc
+(the S18 log names `tensor.rs` as an unplanned test-only file). Tests: `scripts/test.sh`:
+548 unit tests passed, basics ok, cells ok.
+Deviations: none.
+
+### S19
+Files: `imp_core/src/rt.rs` (`mod print`, `BaseCode::from_u32`, `imp_rt_debug_print` now
+formats the whole entry; an unknown base code prints `<header> ? = ?`), new
+`imp_core/src/rt/print.rs` (the formatter on safe slices, with the Design's format tests:
+scalar, vector, rank 2, 3 and 4, empty `i32[2,0]` and others, truncated `i32[1000,1000]`, an
+axis of 7, no truncation at exactly 1000, floats, bool, every base name, tuples),
+`imp_core/src/array.rs`. Tests: `scripts/test.sh`: 565 unit tests passed, basics ok, cells ok.
+Deviations: (1) `ImpArrayRaw`'s fields became `pub(crate)` (`array.rs`, not in the Files list)
+so `rt` can read a raw value. (2) Two layout cases the Design leaves open, decided by its
+"sit under the opening brackets" rule: a multi-line array inside a tuple is indented from its
+own start column (`([[1, 2],⏎  [3, 4]], [[1, 2],⏎            [3, 4]])`); an array with no
+elements prints every level on one line (`i32[2,1,0]` is `[[[]], [[]]]`), generalising the
+Design's `[[], []]`.
 
 ## Check report
 
@@ -2166,3 +2204,75 @@ Findings:
    - Suggested fix: add a short answered Q, or amend the F18 Plan text, so that the Plan, Design and log agree.
 2. [nit] `imp_lang/src/tc/type_infer.rs:251`: for `index == 1`, "differs from the earlier elements" is plural even though only element 0 came before. It is harmless; "from the elements before it" would read correctly for every index.
 3. [nit] `imp_lang/src/tc/type_infer.rs:251`: the `format!` string goes past 100 columns. rustfmt will not wrap a string literal. `BodiesDiffer`'s message just above it is shorter and stays within the limit.
+
+### S18 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 547 unit tests passed, basics ok, cells ok. `cargo build -p stdlib` builds. matmul, conway and stencil also run cleanly now (matmul aborted before atp-segments, Q34).
+
+S18 is complete. The stdlib (`/home/jordy/Documents/imp-lang/stdlib/src/stdlib.imp`, generated for every base type) and `/home/jordy/Documents/imp-lang/examples/cells/src/cells.imp` already held `cat` and both partial `sel` overloads (Q37). `-b dcr` shows the segment binding is now correct: `i = @dimA(arr) - o`, and `ishp = take(i, drop(o, shape(arr)))`. The JIT test `partial_sel` covers `[1]` giving `[3, 4]`, plus `[]` (whole array) and `[1, 0]` (rank-0 cell). The cells host test goes through the generated dispatch wrapper, which checks the scalar overload first and then `shp1.len() >= shp0[0]`, so the overloads are exercised as a family too.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:559: the JIT tests sit in `tensor.rs`, which is not in S18's Files list (only `stdlib/src/stdlib.imp` and `examples/cells/*` are). The log lists the file but still says "Deviations: none". It is harmless, since the comprehension is what runs the tests. For accuracy, the log could call it an unplanned test-only file.
+2. [test] /home/jordy/Documents/imp-lang/examples/cells/src/main.rs:14: nothing covers the partial-`sel` failure cases or empty arrays:
+   - an index vector longer than the rank (`sel([0,0,0], m)`) should give `Err(NoMatchingUdf)` at the host;
+   - an empty cell (`sel([0], i32[2,0])`) should give shape `[0]`;
+   - a rank-0 `arr` with `idx = []`;
+   - an out-of-bounds index (`sel([5], m)`) should abort under checks.
+   S18's "Done when" does not require these, but adding one host assertion for the `Err` case and one JIT test for an empty cell would be cheap, and both would catch regressions in the new atp-segments binding.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:560: the `SEL` test source repeats `cells.imp` word for word. If either copy changes, they can drift apart unnoticed. Consider `include_str!` of the cells file, or a comment saying which copy is the reference.
+
+Implementation log: it lists no deviations, which is accurate apart from finding 1. The step needed no new question beyond Q37, which is answered.
+
+### F19 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 548 unit tests passed, 0 failed; basics ok; cells ok. There are no pre-existing failures.
+
+F19's four items are all done:
+- (a) /home/jordy/Documents/imp-lang/examples/cells/src/main.rs:24-26 checks that `sel([0, 0, 0], m)` returns `Err(ImpError::NoMatchingUdf { function: "sel" })`. This goes through the generated dispatch wrapper: the scalar overload is ruled out by rank, and the vector overload's `len(shape(arr)) >= idx[0]`-style test fails. The test passes under test.sh.
+- (b) /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:597 `partial_sel_of_an_empty_cell` checks that `sel([0], i32[2,0])` gives shape `[0]` with no data. It would fail if the `ishp` binding or the empty-space shape were wrong.
+- (c) The `SEL` doc comment names `examples/cells/src/cells.imp` as the reference copy. I compared the two by hand and the function text is identical. It uses no `include_str!`, as F18 requires.
+- (d) The S18 log now records `cg/llvm/tensor.rs` as an unplanned, test-only file. The F19 log entry matches the diff, and "Deviations: none" is accurate.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:597-614: the new test repeats the `jit(SEL)` and `j.get::<Out2<...>>("IMP_sel__usize_o__i32_o0_oshp_i0_ishp")` setup from `partial_sel`. A small shared helper would keep the mangled name in one place. This is optional.
+2. [scope note] The working tree also has changes outside F19: `imp_lang/src/common/derivation.rs` (only Q-reference prefixes in `//!` comments), `TODO.md` (an atp-segments check item), and `doc/design/atp-segments.md`. They belong to the atp-segments feature, not to this step, so I did not review them.
+
+S18 check finding 2 left two cases uncovered: a rank-0 `arr` with `idx = []`, and an out-of-bounds `sel([5], m)` aborting under checks. F19 did not plan them, so they are not findings here.
+
+### Feature 2026-12-16
+
+Verdict: changes needed. The feature is not finished, and there is one memory-safety bug.
+
+Tests: `scripts/test.sh` gives 548 unit tests passed, 0 failed; basics ok, cells ok. No pre-existing failures. The Design's literal-typing examples behave as specified at `TI`: `[a, b]` with `i32[2]`/`i32[n]` is typed `i32[2,2]`, and two different constants give the new error message. `whole` compiles. The others (`pairs`, `rows`, `colsum`, `divmod`, `show`) still hit their `todo!` in CGL.
+
+Findings (most severe first):
+
+1. [design] /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md (Plan, S19–S24): six steps are still unchecked, so the steps do not yet add up to the Design.
+   - Missing: `debug_print` output, tuples, non-scalar literal elements, non-scalar comprehension cells, and the dry run (D11).
+   - The Design's examples `pairs`, `rows`, `colsum`, `divmod` and `show` and both abort examples can't run yet. `Stmt::DebugPrint` is still the Q36 no-op.
+   - The doc's Stage correctly still says "implement". A whole-feature review only makes sense after S24; please re-run it then.
+
+2. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:60-67 (the `k == Some(0)` branch): with `iv < []`, the result is the body's value. That value can be `iv` itself (or a call that returns it), and `iv`'s `data` and `shp` are entry-block allocas (`set_iv`).
+   - Reproduced: `fn f() -> usize[_] { { iv | iv < [] } }`. Running it to CGL shows `@IMP_f__void.body` returning `%ImpArrayRaw` with `ptr %iv_shp` and `ptr %iv1`, both stack slots.
+   - The thunk hands these to the host, and `ImpArray::from_raw` then reads and `free`s stack memory. That is UB, which Q32 says remains a bug. `{ id(iv) | iv < [] }` has the same problem.
+   - The module header's claim that "only the body's scalar value outlives the iteration" (tensor.rs:18-19) is false for this branch.
+   - Fix: copy the value into fresh `imp.alloc` buffers when the body's result may alias `iv`, or always for a non-scalar result in this branch. Add a JIT test that frees the result.
+   - S23's cell copy will need the same care for the dynamic-length flat loop, whose `iv` buffer is reused across iterations.
+
+3. [docs] Implementation log deviations that change behaviour have no answered question (only Q31, Q34–Q36 cover logged deviations):
+   - S11: a run-time `iv` buffer comes from `imp.alloc`, not an entry-block alloca as D9 says. Also, bound elements are read as `usize` whatever the bound's base type.
+   - S12/F11: alignment-1 memcpy, and a leaked cell copy per iteration.
+   - S17 (2): a new "differs" error semantics, comparing against the meet of the earlier elements.
+   - S17 (3): identical patterns are kept rather than meeting by axes.
+   - F18 (1): the message is formatted in `type_infer.rs`.
+   - Fix: add one batched answered question, as atp-segments Q46/Q47 did.
+
+4. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm.rs:34-37: the Design's build-profile table (lines 26-31) lists three debug-only checks. CGL also checks `@takeSxV`/`@dropSxV` counts under `--checks` and reports them as `OutOfBounds`. Add that row to the Design table, or reference it from D2, so the Design and the code agree on what is undefined in release.
+
+5. [test] There is no test for a body that returns `iv`, or for the `k == 0` branch with a non-scalar body. A test such as `{ a | iv < [] }` returning `a` exists only implicitly, through `whole` (untested). Add JIT tests that free the result of both, including the case in finding 2.
+
+6. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:559-576: the `SEL` copy of `cells.imp` is fine per F18/F19. Note that `cells.imp`'s header still says "smoke test… grows into the examples", which stays accurate only once S21–S24 land.
+
+The S18/F19 working-tree changes themselves (partial `sel` JIT tests, host asserts, the `derivation.rs` doc citations, the TODO.md line) are correct and do not need changes.

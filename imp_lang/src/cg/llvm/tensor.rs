@@ -555,4 +555,73 @@ mod tests {
             },
         );
     }
+
+    /// The stdlib's `cat` and partial `sel` for `i32` (S18). A copy of
+    /// `examples/cells/src/cells.imp`, which is the reference: keep the two in sync.
+    const SEL: &str = "
+        fn cat(usize[n] a, usize[m] b) -> usize[o] {
+            { @selVxA([i], a)             | [0] <= [i] < [n];
+              @selVxA([@subSxS(i, n)], b) | [n] <= [i] < [@addSxS(n, m)] }
+        }
+        fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
+            { @selVxA(cat(idx, iv), arr) | iv < ishp }
+        }
+        fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
+            { @selVxA(cat([idx], iv), arr) | iv < ishp }
+        }
+    ";
+
+    /// Partial `sel` with an index vector gives the cell at that index: a row, the whole
+    /// array for `[]`, and a rank-0 cell for a full index.
+    #[test]
+    fn partial_sel() {
+        let j = jit(SEL);
+        let sel = unsafe {
+            j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>(
+                "IMP_sel__usize_o__i32_o0_oshp_i0_ishp",
+            )
+        };
+        let call = |idx: Vec<usize>| {
+            let (idx, a) = (
+                ImpArray::vector(idx).into_raw(),
+                raw(vec![2, 2], vec![1i32, 2, 3, 4]),
+            );
+            out::<i32>(|o| unsafe { sel.call(o, &idx, &a) })
+        };
+        assert_eq!(call(vec![1]), (vec![2], vec![3, 4]));
+        assert_eq!(call(vec![]), (vec![2, 2], vec![1, 2, 3, 4]));
+        assert_eq!(call(vec![1, 0]), (vec![], vec![3]));
+    }
+
+    /// Partial `sel` into an array with an empty axis gives an empty cell of the right shape.
+    #[test]
+    fn partial_sel_of_an_empty_cell() {
+        let j = jit(SEL);
+        let sel = unsafe {
+            j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>(
+                "IMP_sel__usize_o__i32_o0_oshp_i0_ishp",
+            )
+        };
+        let (idx, a) = (
+            ImpArray::vector(vec![0usize]).into_raw(),
+            raw(vec![2, 0], Vec::<i32>::new()),
+        );
+        assert_eq!(
+            out::<i32>(|o| unsafe { sel.call(o, &idx, &a) }),
+            (vec![0], vec![])
+        );
+    }
+
+    /// Partial `sel` with a scalar index gives that row.
+    #[test]
+    fn partial_sel_with_a_scalar_index() {
+        let j = jit(SEL);
+        let sel =
+            unsafe { j.get::<Out2<usize, *const ImpArrayRaw>>("IMP_sel__usize_0__i32_n_i0_ishp") };
+        let a = raw(vec![2, 2], vec![1i32, 2, 3, 4]);
+        assert_eq!(
+            out::<i32>(|o| unsafe { sel.call(o, 0, &a) }),
+            (vec![2], vec![1, 2])
+        );
+    }
 }

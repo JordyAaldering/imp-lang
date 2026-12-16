@@ -1,6 +1,6 @@
 # atp-segments
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -186,6 +186,15 @@ which patterns are rejected as ambiguous, and which checks are static and which 
   argument's length from its type (as D2 says); before S9 it was `_`. Accept? (asked in:
   implement)
   → Accepted: this follows D2.
+- Q46 [answered] (Feature check, finding 1) Behavioural deviations logged without a
+  question: S3-3 identical tests are dropped, not only guards; S4-3 the prelude reads a count
+  from an earlier variable and cancels common boundary terms; S5-2 new misuse messages for a
+  parameter used as a return rank; S6-2 a `Front` boundary at the argument's own `dim` counts
+  as its end, `Back(0)`. Accept? (asked in: check) → Yes, accepted (each step was approved
+  when checked).
+- Q47 [answered] (Feature check, finding 1) File-list and test choices logged without a
+  question: S3 (1, 4), F2 (1), S4 (1, 2, 4), S5 (1), S6 (1, 3, 4), F9 (1), S10 (stale glossary
+  entries corrected). Accept? (asked in: check) → Yes, accepted.
 
 ## Design
 
@@ -1601,3 +1610,45 @@ What I checked for F10:
 
 Findings:
 1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:37: when the new sentence was added to the `//!` header, the paragraph was not rewrapped, so line 37 ("in the back ends. `can_match` is ...") is clearly shorter than the lines around it. This is the same kind of stray short line that F8 fixed elsewhere. Rewrap the paragraph to 100 columns.
+
+### Feature 2026-12-16
+
+Verdict: pass. The code does what the Design promises; the findings below are about the docs, plus one minor design point.
+
+Note: while I was reviewing, the working tree was committed as 206939e ("atp fix"). Earlier steps are in 4f7173c. I reviewed both, together with the current files.
+
+Tests: `scripts/test.sh` gives 545 unit tests passed and 0 failed; basics ok, cells ok. `cargo run -p matmul` runs without the abort. I found no pre-existing failures.
+
+I checked every "Expected results for the check stage" item. Each is covered by a test or by `examples/basics`:
+- `sel([1], m)` and `sel([], m)`.
+- `sumlast` on 2x2x3 (`fold::sum_of_rows`, and basics).
+- The `f`, `r` and `t` tables as host calls.
+- The `k` and `m` ambiguous-split messages (I also ran them through CTP).
+- `same` aborting in the JIT and returning `Err` through the host.
+- `bnd` with scalars.
+- The `sel([0,1,0], m)` compile error naming `dim(arr) >= shape(idx)[0] (2 < 3)`.
+- `e(7)` is `Ok` and `p(7)` is `Err`.
+
+I also ran my own programs through ATP, TI, CGL and CGRS:
+- A value occurrence that checks a rank defined earlier: `foo(i32[n:s] a, usize n)`.
+- A value in a `Back` boundary: `baz(usize n, i32[_>0:_, n:s] a)`.
+- An anonymous bound on an `Elems` shape: `qux(usize[k] v, i32[_>0:v] a)`.
+- An AUD caller passing into a value position.
+- `t([], y)`, which gives a scalar result.
+- Q43 calls through a caller's pattern variable.
+
+All of these give correct preludes and correct test order: every rank test comes before a data or extent read, and sums are checked for overflow in both back ends. None panicked.
+
+Findings (most severe first):
+1. [docs] doc/design/atp-segments.md, Implementation log: several deviations have no matching answered question. Ones that change behaviour:
+   - S4 (3): the prelude reads a count from an earlier variable and cancels common boundary terms.
+   - S6 (2): a `Front` boundary at the argument's own `dim` counts as its end, `Back(0)`.
+   - S5 (2): new misuse messages for a parameter used as a return rank.
+   - S3 (3): identical tests are dropped, not only guards.
+   - Smaller ones: S3 (1, 4), F2 (1), S4 (1, 2, 4), S5 (1), S6 (1, 3, 4), F9 (1), and S10 (stale glossary entries corrected).
+   Most are file-list or test choices. Fix: add one answered "accepted" question for the behavioural ones (S3-3, S4-3, S5-2, S6-2), and one batched question for the file-list and test choices.
+2. [design] imp_lang/src/tc/rules.rs:1186 (`equal_vec`), :1288 (`axes`): static matching cannot prove `Elems` equal to a segment that is the same caller shape variable. So `g(usize[j] s, i32[j:s] b) { t(s, b) }` and `h(i32[2:q] b) { t(q, b) }` always go through the wrapper and pay the run-time check, and the result type is `usize[_:_]` or `usize[_,_]`. This is sound and follows from Q52 (no symbolic segments). But the Design's performance model says value occurrences only need AKV knowledge, and here knowing the shape symbolically is not enough. Fix: mention it under the TODO.md item on symbolic segment bindings.
+3. [nit] imp_lang/src/common/derivation.rs:46,53: the header cites Q95 and Q96, which are ast-refactor questions, next to Q21 from atp-segments, without naming the doc. Write them as "ast-refactor Q95" and "ast-refactor Q96".
+4. [nit] Files outside every step's file list have formatting-only (rustfmt) edits: stdlib/build.rs, imp_lang/src/cg/llvm/fundef.rs:318 and :1796ff, imp_lang/src/cg/llvm/test_jit.rs, and examples/basics/src/main.rs:49ff. They are harmless, but the log does not mention them.
+
+Nothing else: the derivation, ATP, CTP, TI, CGL and CGRS changes add up to the Design and fit together.

@@ -12,10 +12,10 @@ where
 #[repr(C)]
 #[derive(Clone, Debug)]
 pub struct ImpArrayRaw {
-    len: usize,
-    dim: usize,
-    shp_ptr: *mut usize,
-    data_ptr: *mut c_void,
+    pub(crate) len: usize,
+    pub(crate) dim: usize,
+    pub(crate) shp_ptr: *mut usize,
+    pub(crate) data_ptr: *mut c_void,
 }
 
 unsafe extern "C" {

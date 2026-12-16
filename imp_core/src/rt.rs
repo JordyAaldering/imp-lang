@@ -1,8 +1,8 @@
 //! # Runtime support (`imp_core::rt`)
 //!
 //! The functions that the IR emitted by `CGL` declares and calls: `imp_rt_fail` reports a
-//! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry. Both write to
-//! stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the matching codes, so the numbering
+//! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry (formatted by
+//! `rt::print`). Both write to stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the matching codes, so the numbering
 //! is shared by construction.
 //!
 //! ## Edge cases
@@ -13,14 +13,14 @@
 //!   codegen bug) prints as `?`, so the line is still written.
 //! - An unknown `kind` (a compiler bug) still prints a line and aborts.
 //! - A pointer whose length is 0 may be null; it is never read.
-//!
-//! ## Limitations
-//!
-//! - `imp_rt_debug_print` prints only the header; the value formatter comes later (S19).
+//! - A `debug_print` value with an unknown `base` (a compiler bug) prints as type and value `?`.
+
+mod print;
 
 use std::{fmt::Write as _, io::Write, slice};
 
 use crate::ImpArrayRaw;
+use print::{Elems, Value};
 
 /// The kind of a runtime error, passed to `imp_rt_fail` as `kind as u32`.
 #[repr(u32)]
@@ -83,6 +83,24 @@ pub enum BaseCode {
     I64 = 5,
     F32 = 6,
     F64 = 7,
+}
+
+impl BaseCode {
+    const ALL: [BaseCode; 8] = [
+        Self::Bool,
+        Self::Usize,
+        Self::U32,
+        Self::U64,
+        Self::I32,
+        Self::I64,
+        Self::F32,
+        Self::F64,
+    ];
+
+    /// The base type with code `code`, if any.
+    pub fn from_u32(code: u32) -> Option<BaseCode> {
+        Self::ALL.into_iter().find(|b| *b as u32 == code)
+    }
 }
 
 /// One value for `imp_rt_debug_print`: its base type and its data. A scalar is a rank-0
@@ -207,23 +225,54 @@ pub unsafe extern "C" fn imp_rt_fail(
     std::process::abort()
 }
 
-/// Writes one `debug_print` entry to stderr: for now only the header.
+/// Writes one `debug_print` entry, `<header> <type> = <value>`, to stderr with a single write.
 ///
 /// # Safety
 /// `header` points at `header_len` bytes; `vals` at `n` values (one per tuple element when
-/// `tuple`).
+/// `tuple`). Each value's `shp` points at `dim` extents and its `data` at `len` elements of its
+/// base type, where `len` is the product of the extents (1 for a scalar).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn imp_rt_debug_print(
     header: *const u8,
     header_len: usize,
-    _tuple: bool,
-    _n: usize,
-    _vals: *const ImpRtVal,
+    tuple: bool,
+    n: usize,
+    vals: *const ImpRtVal,
 ) {
-    let header = unsafe { slice_or_empty(header, header_len) };
-    let mut err = std::io::stderr().lock();
-    let _ = err.write_all(header);
-    let _ = err.write_all(b"\n");
+    let header = String::from_utf8_lossy(unsafe { slice_or_empty(header, header_len) });
+    let vals = unsafe { slice_or_empty(vals, n) };
+    let line = match vals
+        .iter()
+        .map(|v| unsafe { value(v) })
+        .collect::<Option<Vec<_>>>()
+    {
+        Some(vals) => print::entry(&header, tuple, &vals),
+        None => format!("{header} ? = ?\n"),
+    };
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}
+
+/// The safe view of `v`, or `None` when its base code is unknown.
+///
+/// # Safety
+/// As for `imp_rt_debug_print`.
+unsafe fn value(v: &ImpRtVal) -> Option<Value<'_>> {
+    let raw = &v.raw;
+    let shp = unsafe { slice_or_empty(raw.shp_ptr as *const usize, raw.dim) };
+    let data = raw.data_ptr as *const ();
+    let elems = unsafe {
+        match BaseCode::from_u32(v.base)? {
+            BaseCode::Bool => Elems::Bool(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::Usize => Elems::Usize(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::U32 => Elems::U32(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::U64 => Elems::U64(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::I32 => Elems::I32(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::I64 => Elems::I64(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::F32 => Elems::F32(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::F64 => Elems::F64(slice_or_empty(data.cast(), raw.len)),
+        }
+    };
+    Some(Value { shp, elems })
 }
 
 #[cfg(test)]
@@ -332,10 +381,44 @@ mod tests {
     }
 
     #[test]
+    fn debug_print_reads_raw_values() {
+        let m = crate::ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]).into_raw();
+        let b = crate::ImpArray::scalar(true).into_raw();
+        let vals = [
+            ImpRtVal {
+                base: BaseCode::I32 as u32,
+                raw: m,
+            },
+            ImpRtVal {
+                base: BaseCode::Bool as u32,
+                raw: b,
+            },
+        ];
+        let vals: Vec<_> = vals.iter().map(|v| unsafe { value(v) }.unwrap()).collect();
+        assert_eq!(
+            print::entry("a.imp:1", true, &vals),
+            "a.imp:1 (i32[2,2], bool) = ([[1, 2],\n  [3, 4]], true)\n"
+        );
+    }
+
+    #[test]
+    fn debug_print_unknown_base() {
+        let v = ImpRtVal {
+            base: 99,
+            raw: crate::ImpArray::scalar(1i32).into_raw(),
+        };
+        assert!(unsafe { value(&v) }.is_none());
+    }
+
+    #[test]
     fn codes_round_trip() {
         for k in FailKind::ALL {
             assert_eq!(FailKind::from_u32(k as u32), Some(k));
         }
         assert_eq!(FailKind::from_u32(FailKind::ALL.len() as u32), None);
+        for b in BaseCode::ALL {
+            assert_eq!(BaseCode::from_u32(b as u32), Some(b));
+        }
+        assert_eq!(BaseCode::from_u32(BaseCode::ALL.len() as u32), None);
     }
 }
