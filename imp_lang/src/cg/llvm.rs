@@ -60,7 +60,9 @@
 //!   with `NoMatchingUdf` at the call site. A family reached only through `Callee::Udf` gets
 //!   no wrapper; a fold whose function is called through `Callee::Wrapper` reaches that
 //!   family too. A wrapper's parameters and result are scalars where every UDF of the family
-//!   has a scalar (`scalar_positions`), so only mixed positions are boxed.
+//!   has a scalar (`scalar_positions`), so only mixed positions are boxed. A value occurrence
+//!   reads the argument's data after its rank test: the scalar, `data[0]` of a boxed scalar,
+//!   or a vector's elements. A sum of measures that overflows fails its test (Q9).
 //! - Folds (`fold.rs`): one flat loop over the frame; a non-scalar cell is a copy of its part
 //!   of the array, not a view, so it may escape. Unless the neutral is surely a scalar, the
 //!   split is checked before the loop, also for an empty frame, and fails with `FoldSplit`. A

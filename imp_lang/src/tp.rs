@@ -77,8 +77,7 @@ mod tests {
         assert_eq!(at, expected_at);
     }
 
-    /// Q33: a clash that the return type completes is reported once at the return type. A
-    /// clash within the parameters is reported only at the parameter.
+    /// Q33: a clash that the return type completes is reported once at the return type.
     #[parameterized(src_var = {
         ("fn f(i32[d:s] a) -> i32[d:d] { a }", "d"),
         ("fn h(i32[n] a) -> i32[d:d] { a }", "d"),
@@ -97,22 +96,44 @@ mod tests {
             at,
             &src[src.find("->").unwrap() + 3..src.find(" {").unwrap()]
         );
-        let (_, at) = error_at("fn c(i32[n:n] a) -> i32[n:n] { a }", Phase::CTP);
-        assert_eq!(at, "i32[n:n] a");
     }
 
-    /// F4: a parameter used as a rank in another parameter's pattern gets the Q79 error, and
-    /// the split stays ambiguous because a parameter defines nothing before S7.
+    /// Q33: a clash within the parameters is reported only at the parameter, even when the
+    /// return type repeats it.
     #[test]
-    fn ctp_param_as_rank_in_param_pattern() {
-        let msgs = errors("fn f(usize d, i32[d:s, e:t] a) -> i32 { 1i32 }", Phase::CTP);
+    fn ctp_param_clash_not_reported_again_at_return_type() {
+        let src = "fn c(i32[n:n] a) -> i32[n:n] { a }";
+        let diags = run_to(src, Phase::CTP).expect_err("expected a diagnostic");
+        let got: Vec<(&str, &str)> = diags
+            .iter()
+            .map(|d| {
+                (
+                    d.message.as_str(),
+                    &src[d.span.lo as usize..d.span.hi as usize],
+                )
+            })
+            .collect();
         assert_eq!(
-            msgs,
-            [
-                "pattern variable `d` has the same name as a parameter",
-                "ambiguous split of `a`: the rank of `d`, `e` cannot be derived",
-            ]
+            got,
+            [(
+                "pattern variable `n` is used both as a number (an extent or a rank) and as a shape",
+                "i32[n:n] a"
+            )]
         );
+    }
+
+    /// D10: a `usize` parameter may be an extent or a rank and a `usize` vector a shape in
+    /// another parameter's pattern (value occurrences). The value of `d` derives the split
+    /// (rule 1).
+    #[parameterized(src = {
+        "fn f(usize d, i32[d:s, e:t] a) -> i32 { 1i32 }",
+        "fn f(usize d, i32[d:s] a) -> i32 { 1i32 }",
+        "fn r(usize n, i32[n] a) -> i32 { 1i32 }",
+        "fn t(usize[k] shp, i32[k:shp, _:_] a) -> i32 { 1i32 }",
+        "fn f(usize[1:q] v, i32[_:v] a) -> i32 { 1i32 }",
+    })]
+    fn ctp_accepts_value_occurrences(src: &str) {
+        run_to(src, Phase::CTP).unwrap();
     }
 
     /// D10: derivation is per parameter and order-independent, and the return type may use
@@ -131,33 +152,52 @@ mod tests {
         run_to(src, Phase::CTP).unwrap();
     }
 
-    /// Q79: a pattern variable named like a parameter is rejected at the parameter that names it.
-    /// Reported once per name, also when the parameter comes first.
+    /// D10: a parameter in its own pattern is rejected at that parameter, once, and not also
+    /// as a misuse.
     #[parameterized(src_var_at = {
         ("fn f(i32[a, n] a) -> i32 { 1i32 }", "a", "i32[a, n] a"),
         ("fn f(i32[d:s] d) -> i32 { 1i32 }", "d", "i32[d:s] d"),
         ("fn f(i32[2:s] s) -> i32 { 1i32 }", "s", "i32[2:s] s"),
-        ("fn f(i32 n, i32[n, n] a) -> i32 { 1i32 }", "n", "i32[n, n] a"),
+        ("fn foo(usize[n] n) -> i32 { 1i32 }", "n", "usize[n] n"),
     })]
-    fn ctp_rejects_pattern_variable_named_like_param(src_var_at: (&str, &str, &str)) {
+    fn ctp_rejects_parameter_in_its_own_pattern(src_var_at: (&str, &str, &str)) {
         let (src, var, expected_at) = src_var_at;
         let (msg, at) = error_at(src, Phase::CTP);
-        assert_eq!(
-            msg,
-            format!("pattern variable `{var}` has the same name as a parameter")
-        );
+        assert_eq!(msg, format!("parameter `{var}` occurs in its own pattern"));
         assert_eq!(at, expected_at);
     }
 
-    /// A parameter name does not bind a pattern variable (Q79), and a parameter as a return rank
-    /// must be a `usize` scalar.
+    /// D10, Q81, Q82: a parameter in another parameter's pattern where its value does not fit
+    /// is rejected at the parameter whose type names it, once per name.
+    #[parameterized(src_msg_at = {
+        ("fn f(i32 n, i32[n, n] a) -> i32 { 1i32 }", "parameter `n` is used as an extent but is not `usize`", "i32[n, n] a"),
+        ("fn f(f32 n, i32[n] a) -> i32 { 1i32 }", "parameter `n` is used as an extent but is not `usize`", "i32[n] a"),
+        ("fn f(usize[3] v, i32[v] a) -> i32 { 1i32 }", "parameter `v` is used as an extent but is not a scalar", "i32[v] a"),
+        ("fn f(usize[_:_] v, i32[_:v] a) -> i32 { 1i32 }", "parameter `v` is used as a shape but is not a vector", "i32[_:v] a"),
+        ("fn f(i32[k] v, i32[k:v] a) -> i32 { 1i32 }", "parameter `v` is used as a shape but is not `usize`", "i32[k:v] a"),
+    })]
+    fn ctp_rejects_misused_param_in_param_pattern(src_msg_at: (&str, &str, &str)) {
+        let (src, expected_msg, expected_at) = src_msg_at;
+        let (msg, at) = error_at(src, Phase::CTP);
+        assert_eq!(msg, expected_msg);
+        assert_eq!(at, expected_at);
+    }
+
+    /// Q39: a parameter used as a number and as a shape gets only its misuse error, not also
+    /// the clash.
     #[test]
-    fn ctp_param_names_are_not_bound_pattern_variables() {
-        let msgs = errors("fn f(usize d, i32[d:s] a) -> i32 { 1i32 }", Phase::CTP);
-        assert_eq!(
-            msgs,
-            ["pattern variable `d` has the same name as a parameter"]
+    fn ctp_misused_param_has_no_clash_error() {
+        let (msg, at) = error_at(
+            "fn f(usize n, i32[n] a, i32[_:n] b) -> i32 { 1i32 }",
+            Phase::CTP,
         );
+        assert_eq!(msg, "parameter `n` is used as a shape but is not a vector");
+        assert_eq!(at, "i32[_:n] b");
+    }
+
+    /// Q82: a parameter as a return rank must be a `usize` scalar.
+    #[test]
+    fn ctp_param_as_return_rank_must_be_usize() {
         let msgs = errors("fn f(i32 d) -> i32[d:s] { 1i32 }", Phase::CTP);
         assert_eq!(msgs, ["parameter `d` is used as a rank but is not `usize`"]);
     }
@@ -272,6 +312,28 @@ mod tests {
         ]),
     })]
     fn atp_prelude_from_derivation(src_prelude: (&str, &[&str])) {
+        let (src, prelude) = src_prelude;
+        let text = run_to(src, Phase::ATP).unwrap();
+        let lets: String = prelude.iter().map(|l| format!("    {l}\n")).collect();
+        let expected = format!("    // prelude\n{lets}    // body\n");
+        assert!(text.contains(&expected), "{text}");
+    }
+
+    /// D7: a parameter used in a pattern defines nothing, and a count read from it is the
+    /// parameter, or the length of a vector parameter.
+    #[parameterized(src_prelude = {
+        ("fn t(usize[k] shp, i32[k:shp, _:_] a) -> i32 { 1i32 }", &[
+            "let k = @selVxA([0], @shapeA(shp));",
+        ]),
+        ("fn r(usize n, i32[n:s] a) -> i32 { 1i32 }", &[
+            "let s = @takeSxV(n, @dropSxV(0, @shapeA(a)));",
+        ]),
+        ("fn u(usize[k] v, i32[_:v, m] a) -> i32 { 1i32 }", &[
+            "let k = @selVxA([0], @shapeA(v));",
+            "let m = @selVxA([k], @shapeA(a));",
+        ]),
+    })]
+    fn atp_parameter_defines_nothing(src_prelude: (&str, &[&str])) {
         let (src, prelude) = src_prelude;
         let text = run_to(src, Phase::ATP).unwrap();
         let lets: String = prelude.iter().map(|l| format!("    {l}\n")).collect();

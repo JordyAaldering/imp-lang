@@ -6,18 +6,18 @@
 //! **Runs:** after `SCP`, before `ATP`. **Input:** `ast::ParseProgram`. Only signatures are
 //! inspected. **Establishes:** every signature's parameter patterns derive (`derive` returns
 //! `Ok`); no pattern variable is both a number and a shape, in the parameter and return types
-//! together (Q33); no pattern variable in a parameter type has the same name as a parameter
-//! (Q79); the return type names a parameter only where its value fits: a rank-0 `usize`
-//! parameter as an extent or a segment's rank, a rank-1 `usize` parameter as a segment's
-//! shape (Q81, Q82).
+//! together (Q33); a parameter in a pattern is not in its own pattern, and is named only where
+//! its value fits: a rank-0 `usize` parameter as an extent or a segment's rank, a rank-1
+//! `usize` parameter as a segment's shape (D10, Q81, Q82).
 //!
 //! ## Examples
 //!
 //! ```imp
 //! fn foo(i32[d1:shp1,d2:shp2] a) -> i32   // rejected: ambiguous split of `a` (`d1`, `d2`)
 //! fn bar(i32[n] a, i32[_:n] b) -> i32     // rejected: `n` is a number and a shape
-//! fn baz(i32[a, n] a) -> i32              // rejected: pattern variable `a` is a parameter
+//! fn baz(i32[a, n] a) -> i32              // rejected: `a` is in its own pattern
 //! fn h(i32[d1:s1, d2:s2] a, usize[d1] b)  // accepted: `b` defines `d1`, so `a` splits
+//! fn r(usize n, i32[n] a) -> i32          // accepted: a value occurrence of `n` (D7)
 //! fn cat(i32[n] a, i32[m] b) -> i32[o]    // accepted: `o` is a return-only variable (Q6)
 //! ```
 //!
@@ -33,12 +33,17 @@
 //! - A name used both as a number and as a shape is reported once, at the first parameter at
 //!   which both uses have occurred, or at the return type when it takes the return type to
 //!   clash (Q33): `fn f(i32[d:s] a) -> i32[d:d]` and `fn h(i32[n] a) -> i32[d:d]`. A
-//!   parameter name in the return type is left to the Q81 checks.
+//!   parameter name in the return type is left to the Q81 checks. A parameter name with a
+//!   misuse error gets no clash error (Q39): `fn f(usize n, i32[n] a, i32[_:n] b)` reports
+//!   only that `n` is not a vector.
 //! - The return type may use return-only variables and `_:_` (Q6): it is static information.
-//! - A pattern variable named like any parameter is rejected (Q79): `a` is an array but would
-//!   be a scalar in its pattern, and `ATP`'s prelude, which names parameters by name, would
-//!   read the pattern variable instead (`let d = @dimA(d); let s = @shapeA(d);`). It is
-//!   reported once per name at each parameter whose type names it.
+//! - A parameter in its own pattern is rejected (D10): `fn f(usize[n] n)`. A parameter named
+//!   in another parameter's pattern is checked like one in the return type (below), and
+//!   reported at the parameter whose type names it, once per name there:
+//!   `fn f(i32 n, i32[n] a)` ("is used as an extent but is not `usize`"). These are the
+//!   signatures `derive` rejects with `DeriveError::Value`, with a message per misuse. Should
+//!   the two rule sets drift apart, a `Value` error with no misuse reported gets a fallback
+//!   error per parameter ("does not fit its use in a type pattern").
 //! - The return type may name a parameter for its value (Q81): `fn f(usize n) -> usize[n]`,
 //!   `fn f(usize n, i32[d:s] a) -> i32[n:s]` and `fn f(usize[o] sv, i32[o:s] a) -> i32[o:sv]`
 //!   are accepted. A rank-1 parameter is one whose type is exactly one extent axis or exactly
@@ -56,11 +61,11 @@
 //! ## Implementation
 //!
 //! Calls `derive` on the parameter types and turns its error into diagnostics: one per
-//! underived parameter at that parameter, one per clashing name at the parameter found by
-//! `clash_span`. `return_clashes` adds the names that clash only with the return types
-//! counted, reported at the return type. The Q79 and Q81/Q82 checks walk the types by name. Errors are diagnostics: a
-//! pattern variable named like a parameter at the parameter whose type names it, a misused
-//! parameter name at the return type (`ParseFundef::ret_span`).
+//! underived parameter at that parameter, one per clashing name that is not a misused parameter
+//! at the parameter found by `clash_span`. `return_clashes` adds the names that clash only with
+//! the return types counted, reported at the return type. The own-pattern and Q81/Q82 checks
+//! walk the types by name, and report a misused parameter name at the parameter whose type
+//! names it, or at the return type (`ParseFundef::ret_span`).
 //!
 //! ## Limitations
 //!
@@ -97,16 +102,23 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
     phase_log!("validating type patterns of {}", fundef.name);
 
     let param_names: HashSet<Symbol> = fundef.params.iter().map(|p| p.name).collect();
+    // The parameter names with an own-pattern or misuse error, in any parameter's type.
+    let mut misused = HashSet::new();
     for param in &fundef.params {
         let mut reported = HashSet::new();
-        for (var, _) in pattern_uses(&param.ty) {
-            if param_names.contains(&var) && reported.insert(var) {
-                diags.push(Diagnostic::error(
-                    param.span,
-                    format!("pattern variable `{var}` has the same name as a parameter"),
-                ));
+        if pattern_uses(&param.ty).any(|(var, _)| var == param.name) {
+            reported.insert(param.name);
+            diags.push(Diagnostic::error(
+                param.span,
+                format!("parameter `{}` occurs in its own pattern", param.name),
+            ));
+        }
+        for (var, misuse) in misused_params(&param.ty, fundef) {
+            if reported.insert(var) {
+                diags.push(Diagnostic::error(param.span, misuse.message(var)));
             }
         }
+        misused.extend(reported);
     }
 
     let params: Vec<_> = (fundef.params.iter())
@@ -132,12 +144,29 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
                 ));
             }
         }
+        // A misused parameter's clash follows from the misuse, so only the misuse is reported
+        // (Q39).
         Err(DeriveError::Clash(names)) => {
-            for name in names {
+            for name in names.into_iter().filter(|name| !misused.contains(name)) {
                 diags.push(Diagnostic::error(
                     clash_span(fundef, name),
                     clash_message(name),
                 ));
+            }
+        }
+        // Reported above, with a message per misuse. The fallback covers a misfit that those
+        // checks miss, so that `ATP` never sees a signature `derive` rejects.
+        Err(DeriveError::Value(names)) => {
+            if misused.is_empty() {
+                for name in names {
+                    let param = (fundef.params.iter())
+                        .find(|p| p.name == name)
+                        .expect("`derive` names misfit parameters");
+                    diags.push(Diagnostic::error(
+                        param.span,
+                        format!("parameter `{name}` does not fit its use in a type pattern"),
+                    ));
+                }
             }
         }
     }
@@ -211,7 +240,7 @@ fn clash_span(fundef: &ParseFundef, name: Symbol) -> Span {
     unreachable!("`derive` reports a clash only for a name used both ways")
 }
 
-/// How a return type misuses a parameter name (Q81).
+/// How a type misuses a parameter name (Q81).
 #[derive(Clone, Copy)]
 enum Misuse {
     /// As an extent, but the parameter is not a scalar.
@@ -247,7 +276,7 @@ impl Misuse {
     }
 }
 
-/// The parameter names that return type `ty` uses where their value does not fit (Q81, Q82),
+/// The parameter names that type `ty` uses where their value does not fit (Q81, Q82),
 /// in order, with repeats. Allowed: a rank-0 `usize` parameter as an extent or a segment's
 /// rank, a rank-1 `usize` parameter (exactly one extent axis, or exactly one segment of
 /// constant rank 1) as a segment's shape. A wrong rank is reported instead of a wrong base

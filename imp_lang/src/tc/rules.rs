@@ -2,10 +2,11 @@
 //! them again on `Program<Typed>` (Q23).
 //!
 //! - `type_of` types every expression except `Call` and `Fold`, from its operands' types.
-//! - `bind` matches a UDF's parameter patterns against argument types and binds the UDF's
-//!   pattern variables to what the caller knows. `can_match` and `surely_matches` read the
-//!   result. `resolve` picks a `Callee` from a family with them, and `type_of_call` types the
-//!   call by substituting the bindings into the UDF's return type (Q25).
+//! - `bind` evaluates a UDF's `derive` tests on the argument types (static matching, D8).
+//!   `can_match` and `surely_matches` read the result, and `failure` names the first test
+//!   proven false (Q13, D9). `resolve` picks a `Callee` from a family with them, and
+//!   `type_of_call` types the call by substituting the bindings into the UDF's return type
+//!   (Q25).
 //! - `join` is the least precise common type, used for conditionals, dispatch wrappers and a
 //!   fold's accumulator; `meet_type` is the most precise one, used for comprehension cells
 //!   and literal elements (D10); `provably_differs` tells when two types cannot be one (Q91).
@@ -16,21 +17,36 @@
 //!
 //! ## Binding
 //!
-//! Parameters are bound left to right, and bindings found so far fix the length of a later
-//! segment whose rank variable is already bound to a constant. Within one parameter, axes are
-//! matched from the left until a segment of unknown length (or an argument segment of unknown
-//! rank), then from the right. What remains in the middle is matched exactly only when it is a
-//! single segment; otherwise every variable there binds to "unknown". A variable bound by
-//! several occurrences reads as the most precise of them, converting between kinds where it is
-//! used both as a rank and as an extent (Q52).
+//! `bind` runs the callee's derivation (`common::derivation`), so static matching and the
+//! run-time checks of `dispatch_plan` test the same conditions. A measure evaluates to a number
+//! or a shape in the caller's space: a constant, a caller pattern variable, or `_`, with a lower
+//! bound for an unknown rank. An argument's rank comes from its type (exact, or a minimum), its
+//! extents from the axes before its first segment of unknown rank and after its last one. A
+//! boundary is a constant count, from the front when the rank is known; a front boundary at the
+//! argument's own `dim` is its end.
 //!
-//! `surely_matches` (Q34) requires every rank and constant extent proven, and every repeated
-//! variable proven equal: by equal constants, the same caller extent variable, or the same
-//! axes of the same argument `VarId` (`foo(a, a)`) bound as the same kind (an extent and a rank
-//! read from one axis are not proven equal). Segments are not tracked symbolically (Q52): a
-//! caller's own segment variables never reach a binding. In a substituted return type, a
-//! segment of known rank `k` and unknown shape becomes `k` `_` axes, so a type has one normal
-//! form. `normal_form` puts the declared parameter types and the annotations in that form too.
+//! A value occurrence reads what the caller knows of the argument (`Arg`, from `Defs`): `Value`
+//! is a `usize` constant, a caller pattern variable, or `_`, and `Elems` the elements of an
+//! array literal, each read the same way; as a number, `Elems` is the argument's length.
+//!
+//! Each test is true, false or unknown. Two numbers are equal when they are equal constants,
+//! the same caller variable, or the same read (rank, extent or segment at the same boundaries)
+//! of the same argument `VarId` (`foo(a, a)`). Two shapes are equal when they are the same read,
+//! or have equal lengths and every axis is proven equal; unequal lengths or two different
+//! constants on one axis are false. A sum that overflows `usize` (a large value) is false, as
+//! in the back ends. `can_match` is "no test is false", `surely_matches` (Q34)
+//! "every test is true". Substitution (Q17) gives each variable the most precise value among its
+//! occurrences, which is sound because the UDF runs only when they are all equal. A parameter
+//! named in the return type (D7) has its value among them: `iota(usize n) -> usize[n]` called
+//! on `5` is `usize[5]`. Segments are not tracked symbolically (Q52): a caller's own segment
+//! variables never reach a binding. In a substituted return type, a segment of known rank `k`
+//! and unknown shape becomes `k` `_` axes, so a type has one normal form. `normal_form` puts the
+//! declared parameter types and the annotations in that form too.
+//!
+//! `satisfies` does not derive, since an erased type (`i32[_:_,_:_]`) often has no derivation
+//! (D12): it checks the base type, a rank proven to fit, and each constant extent of the
+//! annotation, read from the front of the type or, after a segment of variable rank, from its
+//! back.
 //!
 //! ## Comprehensions
 //!
@@ -45,7 +61,7 @@
 //!
 //! ## Limitations
 //!
-//! - Proofs are syntactic (Q34). An ambiguous split binds nothing precise.
+//! - Proofs are syntactic (Q34).
 //! - `@shapeA` gives `usize[k]` only when the rank is known.
 //! - `@modSxS` checks only the first operand's base type, like the other arithmetic
 //!   primitives; it must be an integer type.
@@ -72,6 +88,7 @@ use super::signatures::{Signature, Signatures};
 use crate::{
     ast::{Array, Callee, Cond, Const, Expr, Inv, Partition, Prf, Proj, Tensor, Tuple},
     common::{
+        derivation::{AxisRef, Len, Measure, Test, derive},
         index_vec::{FamilyId, FundefId, VarId, VarMap},
         span::Span,
         symbol::Symbol,
@@ -167,8 +184,9 @@ impl Def {
     }
 }
 
-/// What a fundef's variables are defined as, for the leading axes of a comprehension (Q90).
-/// A mutating phase fills `defs` as it passes each `Let`, so it never borrows the body.
+/// What a fundef's variables are defined as, for the leading axes of a comprehension (Q90) and
+/// the values of call arguments (D8). A mutating phase fills `defs` as it passes each `Let`, so
+/// it never borrows the body.
 pub struct Defs<'a> {
     pub defs: VarMap<Def>,
     /// The fundef's pattern variables: only these may appear in a type.
@@ -182,6 +200,19 @@ impl Defs<'_> {
             Def::Usize(k) => Extent::Const(k),
             _ if self.pattern_vars.values().any(|&p| p == v) => Extent::Var(v),
             _ => Extent::Any,
+        }
+    }
+
+    /// Argument `v` of type `ty`, with what its definition shows of its value (D8).
+    pub fn arg<'t>(&self, v: VarId, ty: &'t Type<VarId>) -> Arg<'t> {
+        Arg {
+            var: Some(v),
+            ty,
+            value: self.extent(v),
+            elems: match &self.defs[v] {
+                Def::Array(elems) => Some(elems.iter().map(|&e| self.extent(e)).collect()),
+                _ => None,
+            },
         }
     }
 }
@@ -754,53 +785,58 @@ pub fn erase_pattern_vars(ty: &Type<VarId>) -> Type<Never> {
     Type::new(ty.base.clone(), axes)
 }
 
-/// Whether `ty` is proven to be at least as precise as the annotation `ann`: same base type,
-/// rank proven to fit, and every constant extent of `ann` a constant extent of `ty`.
+/// Whether `ty` is proven to be at least as precise as the annotation `ann` (D12): same base
+/// type, rank proven to fit, and every constant extent of `ann` a constant extent of `ty`. An
+/// extent is read from the front while the ranks of `ann` before it are constant, else from
+/// the back; one between two segments of variable rank is not proven.
 pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
-    let pattern = ann.map_vars(|never| match *never {});
-    let mut m = Match::new();
-    m.match_param(&pattern, None, ty);
-    m.surely_matches()
-}
-
-/// What a callee pattern variable is bound to, in the caller's `VarId` space.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Binding {
-    Extent(Extent<VarId>),
-    Rank(Option<usize>),
-    Shape(Option<Vec<Extent<VarId>>>),
-}
-
-impl Binding {
-    /// The value as a number, if it is a constant extent or a known rank.
-    fn number(&self) -> Option<usize> {
-        match self {
-            Binding::Extent(Extent::Const(k)) | Binding::Rank(Some(k)) => Some(*k),
-            _ => None,
-        }
+    if ty.base != ann.base {
+        return false;
     }
-
-    fn as_extent(&self) -> Extent<VarId> {
-        match self {
-            Binding::Extent(e) => e.clone(),
-            Binding::Rank(Some(k)) => Extent::Const(*k),
-            Binding::Rank(None) | Binding::Shape(_) => Extent::Any,
-        }
-    }
-
-    fn as_rank(&self) -> Option<usize> {
-        match self {
-            Binding::Extent(_) | Binding::Rank(_) => self.number(),
-            Binding::Shape(_) => None,
-        }
-    }
-
-    fn as_shape(&self) -> Option<&Vec<Extent<VarId>>> {
-        match self {
-            Binding::Shape(shape) => shape.as_ref(),
-            Binding::Extent(_) | Binding::Rank(_) => None,
-        }
-    }
+    let ty = ArgView::of(&Arg::unknown(ty));
+    let items = &ann.shape.0;
+    // Each item's rank, `None` for a segment of variable rank.
+    let ranks: Vec<Option<usize>> = (items.iter())
+        .map(|item| match item {
+            AxisPattern::Extent(_) => Some(1),
+            AxisPattern::Segment {
+                rank: Rank::Const(k),
+                ..
+            } => Some(*k),
+            AxisPattern::Segment {
+                rank: Rank::Var { .. },
+                ..
+            } => None,
+        })
+        .collect();
+    let fixed: usize = ranks.iter().flatten().sum();
+    let fits = if ranks.contains(&None) {
+        let mins: usize = (items.iter())
+            .map(|item| match item {
+                AxisPattern::Segment {
+                    rank: Rank::Var { min, .. },
+                    ..
+                } => *min,
+                _ => 0,
+            })
+            .sum();
+        ty.min_rank() >= fixed + mins
+    } else {
+        ty.rank() == Some(fixed)
+    };
+    fits && items.iter().enumerate().all(|(i, item)| {
+        let AxisPattern::Extent(Extent::Const(k)) = item else {
+            return true;
+        };
+        let front: Option<usize> = ranks[..i].iter().copied().sum();
+        let back: Option<usize> = ranks[i + 1..].iter().copied().sum();
+        let pos = match (front, back) {
+            (Some(front), _) => Pos::Front(front),
+            (None, Some(back)) => Pos::Back(back + 1),
+            (None, None) => return false,
+        };
+        ty.extent(pos) == Extent::Const(*k)
+    })
 }
 
 /// Whether extent `a` is strictly more precise than `b`: a constant over a variable over `_`.
@@ -811,29 +847,95 @@ fn more_precise(a: &Extent<VarId>, b: &Extent<VarId>) -> bool {
     )
 }
 
-/// An axis boundary of an argument, counted from the front of its shape or from its back.
+/// A boundary between the axes of an argument, as a count: `Front(k)` has `k` axes before it,
+/// `Back(k)` has `k` axes after it (as `derivation::AxisRef`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AxisRef {
+enum Pos {
     Front(usize),
     Back(usize),
 }
 
-/// The axes `start..end` of the argument `arg` that a binding was read from.
+/// Where a number or shape was read in the caller: two reads of the same axes of the same
+/// variable have the same value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Origin {
-    arg: VarId,
-    start: AxisRef,
-    end: AxisRef,
+enum Origin {
+    Rank(VarId),
+    Extent(VarId, Pos),
+    /// Read as a number, the segment's length; as a shape, its extents.
+    Segment(VarId, Pos, Pos),
 }
 
+/// A number in the caller's space, as far as the argument types show it.
 #[derive(Clone, Debug)]
-struct Occurrence {
-    binding: Binding,
-    /// `None` when the axes are not known, as in an ambiguous split.
+struct Num {
+    val: Extent<VarId>,
+    /// A lower bound.
+    min: usize,
     origin: Option<Origin>,
 }
 
+impl Num {
+    fn new(val: Extent<VarId>, origin: Option<Origin>) -> Self {
+        let min = match val {
+            Extent::Const(k) => k,
+            _ => 0,
+        };
+        Num { val, min, origin }
+    }
+
+    /// The value for a message: the constant, else its lower bound.
+    fn show(&self) -> String {
+        match self.val {
+            Extent::Const(k) => k.to_string(),
+            _ if self.min > 0 => format!("at least {}", self.min),
+            _ => "_".to_owned(),
+        }
+    }
+}
+
+/// What the argument types show about one test.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Truth {
+    True,
+    Unknown,
+    /// The values that differ, for the "no matching instance" message (D9): `2 < 3`.
+    False(String),
+}
+
+/// Whether `x == y`: equal constants, the same caller variable, or the same read.
+fn equal(x: &Num, y: &Num) -> Truth {
+    match (&x.val, &y.val) {
+        (Extent::Const(p), Extent::Const(q)) if p != q => {
+            return Truth::False(format!("{p} != {q}"));
+        }
+        (Extent::Const(_), Extent::Const(_)) => return Truth::True,
+        (Extent::Var(p), Extent::Var(q)) if p == q => return Truth::True,
+        _ => {}
+    }
+    if x.origin.is_some() && x.origin == y.origin {
+        return Truth::True;
+    }
+    match (&x.val, &y.val) {
+        (_, Extent::Const(q)) if x.min > *q => Truth::False(format!("{} != {q}", x.show())),
+        (Extent::Const(p), _) if y.min > *p => Truth::False(format!("{p} != {}", y.show())),
+        _ => Truth::Unknown,
+    }
+}
+
+/// Whether `x >= y`, from the bounds, or because both are the same value.
+fn at_least(x: &Num, y: &Num) -> Truth {
+    if equal(x, y) == Truth::True {
+        return Truth::True;
+    }
+    match (&x.val, &y.val) {
+        (_, Extent::Const(q)) if x.min >= *q => Truth::True,
+        (Extent::Const(p), _) if *p < y.min => Truth::False(format!("{p} < {}", y.show())),
+        _ => Truth::Unknown,
+    }
+}
+
 /// One element of an argument's shape: a known axis, or a run of axes of unknown length.
+#[derive(Clone, Debug)]
 enum ArgElem {
     Axis(Extent<VarId>),
     Run { min: usize },
@@ -868,79 +970,155 @@ fn known_axes(elems: &[ArgElem]) -> Option<Vec<Extent<VarId>>> {
         .collect()
 }
 
-/// The result of binding a callee's parameters against argument types.
+/// A call argument, as the caller knows it (D8).
 #[derive(Clone, Debug)]
-pub struct Match {
-    /// Every binding of each callee pattern variable, in the order found.
-    occurrences: IndexMap<VarId, Vec<Occurrence>>,
-    /// No rank or constant extent is proven to differ.
-    possible: bool,
-    /// Every rank and constant extent is proven.
-    proven: bool,
+pub struct Arg<'a> {
+    /// The caller's variable; `None` for a fold's accumulator and cell.
+    pub var: Option<VarId>,
+    pub ty: &'a Type<VarId>,
+    /// The value read as a `usize` scalar: a constant, a caller pattern variable, or `_`.
+    pub value: Extent<VarId>,
+    /// The elements, when the argument is an array literal, each read as `value` is.
+    pub elems: Option<Vec<Extent<VarId>>>,
 }
 
-/// Binds the callee pattern variables of `sig` against the arguments, left to right. An
-/// argument's `VarId` only lets two bindings be proven equal because they were read from the
-/// same axes of the same variable; an argument without one (`None`, such as a fold's
-/// accumulator) proves nothing equal that way.
-pub fn bind(sig: &Signature, args: &[(Option<VarId>, &Type<VarId>)]) -> Match {
-    let mut m = Match::new();
-    if sig.params.len() != args.len() {
-        m.possible = false;
-        return m;
+impl<'a> Arg<'a> {
+    /// An argument of type `ty` whose value and variable are unknown.
+    pub fn unknown(ty: &'a Type<VarId>) -> Self {
+        Arg {
+            var: None,
+            ty,
+            value: Extent::Any,
+            elems: None,
+        }
     }
-    for (param, (arg, ty)) in sig.params.iter().zip(args) {
-        m.match_param(param, *arg, ty);
+}
+
+/// An argument as static matching sees it: the caller's variable, if any, its type's axes, and
+/// its value.
+#[derive(Clone, Debug)]
+struct ArgView {
+    var: Option<VarId>,
+    elems: Vec<ArgElem>,
+    value: Extent<VarId>,
+    values: Option<Vec<Extent<VarId>>>,
+}
+
+impl ArgView {
+    fn of(a: &Arg) -> Self {
+        ArgView {
+            var: a.var,
+            elems: arg_elems(a.ty),
+            value: a.value.clone(),
+            values: a.elems.clone(),
+        }
     }
+
+    /// The rank, if the type shows it.
+    fn rank(&self) -> Option<usize> {
+        known_axes(&self.elems).map(|axes| axes.len())
+    }
+
+    fn min_rank(&self) -> usize {
+        (self.elems.iter())
+            .map(|e| match e {
+                ArgElem::Axis(_) => 1,
+                ArgElem::Run { min } => *min,
+            })
+            .sum()
+    }
+
+    /// The index into `elems` of boundary `p`, if every element on its side is a known axis.
+    fn index(&self, p: Pos) -> Option<usize> {
+        let n = self.elems.len();
+        let known = |elems: &[ArgElem]| elems.iter().all(|e| matches!(e, ArgElem::Axis(_)));
+        match p {
+            Pos::Front(k) => (k <= n && known(&self.elems[..k])).then_some(k),
+            Pos::Back(k) => (k <= n && known(&self.elems[n - k..])).then_some(n - k),
+        }
+    }
+
+    /// The extent of the axis that starts at `p`, `_` if the type does not show it.
+    fn extent(&self, p: Pos) -> Extent<VarId> {
+        match self.index(p).and_then(|i| self.elems.get(i)) {
+            Some(ArgElem::Axis(e)) => e.clone(),
+            _ => Extent::Any,
+        }
+    }
+
+    /// The extents of the axes from `p` to `q`, if the type shows them all.
+    fn axes(&self, p: Pos, q: Pos) -> Option<Vec<Extent<VarId>>> {
+        let (i, j) = (self.index(p)?, self.index(q)?);
+        known_axes(self.elems.get(i..j)?)
+    }
+}
+
+/// A callee's derivation evaluated on the argument types (D8).
+#[derive(Clone, Debug)]
+pub struct Match {
+    args: Vec<ArgView>,
+    /// The callee's parameter variables, which a return type may name (Q17, D7).
+    params: Vec<VarId>,
+    /// Every occurrence of each callee pattern variable in the parameter patterns.
+    occurrences: IndexMap<VarId, Vec<Measure>>,
+    /// The derivation's tests in order, with what the argument types show about each.
+    tests: Vec<(Test, Truth)>,
+}
+
+/// Evaluates the derivation of `sig` on the arguments. An argument's `VarId` only lets two
+/// reads be proven equal because they read the same axes of the same variable; an argument
+/// without one (`None`, such as a fold's accumulator) proves nothing equal that way. A value
+/// occurrence reads the argument's `value` or `elems`. The arguments have the base types of the
+/// parameters, as the family's base signature ensures.
+pub fn bind(sig: &Signature, args: &[Arg]) -> Match {
+    debug_assert!(
+        sig.params.len() == args.len()
+            && (sig.params.iter().zip(args)).all(|(p, a)| p.base == a.ty.base),
+        "bind: the arguments have the parameters' base types"
+    );
+    let params: Vec<_> = sig.param_vars.iter().copied().zip(&sig.params).collect();
+    let d = derive(&params).expect("CTP rejects underivable signatures");
+    let mut m = Match {
+        args: args.iter().map(ArgView::of).collect(),
+        params: sig.param_vars.clone(),
+        occurrences: d.occurrences,
+        tests: Vec::new(),
+    };
+    m.tests = (d.tests.into_iter())
+        .map(|t| {
+            let truth = m.test(&t);
+            (t, truth)
+        })
+        .collect();
     m
 }
 
 impl Match {
-    fn new() -> Self {
-        Match {
-            occurrences: IndexMap::new(),
-            possible: true,
-            proven: true,
-        }
-    }
-
-    /// No contradiction is provable.
+    /// No test is proven false.
     pub fn can_match(&self) -> bool {
-        self.possible
-            && !self
-                .occurrences
-                .values()
-                .any(|occs| has_contradiction(occs))
+        !(self.tests.iter()).any(|(_, truth)| matches!(truth, Truth::False(_)))
     }
 
-    /// The match is proven (Q34).
+    /// Every test is proven (Q34).
     pub fn surely_matches(&self) -> bool {
-        self.can_match()
-            && self.proven
-            && self.occurrences.values().all(|occs| {
-                // Every occurrence equals an earlier one, so all are equal.
-                (1..occs.len()).all(|i| {
-                    occs[..i]
-                        .iter()
-                        .any(|earlier| proven_equal(earlier, &occs[i]))
-                })
-            })
+        (self.tests.iter()).all(|(_, truth)| *truth == Truth::True)
     }
 
-    /// `v`'s binding, read as the kind of its first occurrence; `None` if `v` is unbound.
-    pub fn binding(&self, v: VarId) -> Option<Binding> {
-        Some(match &self.occurrences.get(&v)?.first()?.binding {
-            Binding::Extent(_) => Binding::Extent(self.extent(v)),
-            Binding::Rank(_) => Binding::Rank(self.rank(v)),
-            Binding::Shape(_) => Binding::Shape(self.shape(v)),
+    /// The first test proven false, with the values that differ (D9).
+    pub fn failure(&self) -> Option<(&Test, &str)> {
+        self.tests.iter().find_map(|(t, truth)| match truth {
+            Truth::False(values) => Some((t, values.as_str())),
+            _ => None,
         })
     }
 
-    /// `v` read as an extent: the most precise of its occurrences, `_` if unbound.
+    /// `v` read as a number: the most precise value among its occurrences (Q17), `_` if it
+    /// has none. A parameter's value is one of them.
     pub fn extent(&self, v: VarId) -> Extent<VarId> {
+        let value = self.param(v).map(Measure::Value);
         let mut best = Extent::Any;
-        for occ in self.occurrences(v) {
-            let e = occ.binding.as_extent();
+        for m in self.occurrences(v).chain(&value) {
+            let e = self.number(m).val;
             if more_precise(&e, &best) {
                 best = e;
             }
@@ -948,285 +1126,180 @@ impl Match {
         best
     }
 
-    /// `v` read as a rank, if any occurrence knows it.
+    /// `v` read as a rank, if an occurrence shows it.
     pub fn rank(&self, v: VarId) -> Option<usize> {
-        self.occurrences(v).find_map(|occ| occ.binding.as_rank())
+        match self.extent(v) {
+            Extent::Const(k) => Some(k),
+            _ => None,
+        }
     }
 
-    /// `v` read as a segment's shape, if any occurrence knows its length. Each extent is the most
-    /// precise among the occurrences of that length.
+    /// `v` read as a segment's shape, if an occurrence shows all its extents. Each extent is the
+    /// most precise among the occurrences of that length. A parameter's elements are one of
+    /// them.
     pub fn shape(&self, v: VarId) -> Option<Vec<Extent<VarId>>> {
-        let mut shapes = self.occurrences(v).filter_map(|occ| occ.binding.as_shape());
-        let mut best = shapes.next()?.clone();
+        let elems = self.param(v).map(Measure::Elems);
+        let mut shapes = (self.occurrences(v).chain(&elems)).filter_map(|m| self.axes(m));
+        let mut best = shapes.next()?;
         let len = best.len();
         for shape in shapes.filter(|s| s.len() == len) {
             for (b, e) in best.iter_mut().zip(shape) {
-                if more_precise(e, b) {
-                    *b = e.clone();
+                if more_precise(&e, b) {
+                    *b = e;
                 }
             }
         }
         Some(best)
     }
 
-    fn occurrences(&self, v: VarId) -> impl Iterator<Item = &Occurrence> {
+    fn occurrences(&self, v: VarId) -> impl Iterator<Item = &Measure> {
         self.occurrences.get(&v).into_iter().flatten()
     }
 
-    fn record(&mut self, v: VarId, binding: Binding, origin: Option<Origin>) {
-        self.occurrences
-            .entry(v)
-            .or_default()
-            .push(Occurrence { binding, origin });
+    /// The position of `v` among the callee's parameters, if it is one.
+    fn param(&self, v: VarId) -> Option<usize> {
+        self.params.iter().position(|&p| p == v)
     }
 
-    /// The number of axes `item` covers, if known: a segment's rank variable may be bound by
-    /// an earlier parameter.
-    fn len_of(&self, item: &AxisPattern<VarId>) -> Option<usize> {
-        match item {
-            AxisPattern::Extent(_) => Some(1),
-            AxisPattern::Segment {
-                rank: Rank::Const(k),
-                ..
-            } => Some(*k),
-            AxisPattern::Segment {
-                rank: Rank::Var { name, .. },
-                ..
-            } => name.and_then(|r| self.rank(r)),
+    fn test(&self, t: &Test) -> Truth {
+        let overflow = || Truth::False("the sum overflows".to_owned());
+        let rank = |a: &usize| self.number(&Measure::Rank(*a));
+        match t {
+            Test::RankEq(a, l) => self.len(l).map_or_else(overflow, |n| equal(&rank(a), &n)),
+            Test::RankGe(a, l) => self
+                .len(l)
+                .map_or_else(overflow, |n| at_least(&rank(a), &n)),
+            Test::ExtentEq { arg, axis, value } => equal(
+                &self.number(&Measure::Extent(*arg, axis.clone())),
+                &Num::new(Extent::Const(*value), None),
+            ),
+            Test::EqualNum(x, y) => equal(&self.number(x), &self.number(y)),
+            Test::EqualVec(x, y) => self.equal_vec(x, y),
+            Test::LenGe(l, k) => self.len(l).map_or_else(overflow, |n| {
+                at_least(&n, &Num::new(Extent::Const(*k), None))
+            }),
         }
     }
 
-    /// Matches one parameter pattern against an argument type. `arg` is `None` for an
-    /// annotation, which has no pattern variables, and for an argument without a `VarId`.
-    fn match_param(&mut self, pattern: &Type<VarId>, arg: Option<VarId>, ty: &Type<VarId>) {
-        if pattern.base != ty.base {
-            self.possible = false;
+    /// Whether segments or `Elems` `x` and `y` are equal as shapes: the same read, or equal
+    /// lengths and every axis proven equal.
+    fn equal_vec(&self, x: &Measure, y: &Measure) -> Truth {
+        let (nx, ny) = (self.number(x), self.number(y));
+        if nx.origin.is_some() && nx.origin == ny.origin {
+            return Truth::True;
         }
-        let items = &pattern.shape.0;
-        let elems = arg_elems(ty);
-        let n = elems.len();
-        let rank_known = elems.iter().all(|e| matches!(e, ArgElem::Axis(_)));
-        let origin = |start: AxisRef, end: AxisRef| {
-            // With a known rank every position is counted from the front, so equal axes compare
-            // equal.
-            let norm = |r| match r {
-                AxisRef::Back(k) if rank_known => AxisRef::Front(n - k),
-                r => r,
-            };
-            arg.map(|arg| Origin {
-                arg,
-                start: norm(start),
-                end: norm(end),
-            })
+        if let Truth::False(lengths) = equal(&nx, &ny) {
+            return Truth::False(format!("lengths {lengths}"));
+        }
+        let (Some(a), Some(b)) = (self.axes(x), self.axes(y)) else {
+            return Truth::Unknown;
         };
-        let (mut ci, mut cj) = (0, items.len());
-        let (mut ai, mut aj) = (0, n);
-        // From the left.
-        while ci < cj {
-            let Some(len) = self.len_of(&items[ci]) else {
-                break;
-            };
-            if aj - ai < len {
-                break;
+        let mut truth = Truth::True;
+        for (i, (p, q)) in a.iter().zip(&b).enumerate() {
+            match equal(&Num::new(p.clone(), None), &Num::new(q.clone(), None)) {
+                Truth::False(values) => return Truth::False(format!("axis {i}: {values}")),
+                Truth::Unknown => truth = Truth::Unknown,
+                Truth::True => {}
             }
-            let Some(axes) = known_axes(&elems[ai..ai + len]) else {
-                break;
-            };
-            self.match_item(
-                &items[ci],
-                axes,
-                origin(AxisRef::Front(ai), AxisRef::Front(ai + len)),
-            );
-            ci += 1;
-            ai += len;
         }
-        // From the right.
-        while ci < cj {
-            let Some(len) = self.len_of(&items[cj - 1]) else {
-                break;
-            };
-            if aj - ai < len {
-                break;
-            }
-            let Some(axes) = known_axes(&elems[aj - len..aj]) else {
-                break;
-            };
-            let end = n - aj;
-            self.match_item(
-                &items[cj - 1],
-                axes,
-                origin(AxisRef::Back(end + len), AxisRef::Back(end)),
-            );
-            cj -= 1;
-            aj -= len;
-        }
-        self.match_middle(
-            &items[ci..cj],
-            &elems[ai..aj],
-            origin(AxisRef::Front(ai), AxisRef::Back(n - aj)),
-        );
+        truth
     }
 
-    /// Matches one pattern item against exactly the axes it covers.
-    fn match_item(
-        &mut self,
-        item: &AxisPattern<VarId>,
-        axes: Vec<Extent<VarId>>,
-        origin: Option<Origin>,
-    ) {
-        match item {
-            AxisPattern::Extent(Extent::Const(k)) => match axes[0] {
-                Extent::Const(a) if a == *k => {}
-                Extent::Const(_) => self.possible = false,
-                Extent::Var(_) | Extent::Any => self.proven = false,
+    /// The value of `l`, `None` when its lower bound overflows `usize` (a large `Value`). No
+    /// real rank or length is that large, so a test that reads it is false, as in `CGL` and
+    /// `CGRS` (F7).
+    fn len(&self, l: &Len) -> Option<Num> {
+        let nums: Vec<Num> = l.plus.iter().map(|m| self.number(m)).collect();
+        let min = (nums.iter()).try_fold(l.axes, |sum, n| sum.checked_add(n.min))?;
+        Some(match &nums[..] {
+            [n] if l.axes == 0 => n.clone(),
+            _ if (nums.iter()).all(|n| matches!(n.val, Extent::Const(_))) => {
+                Num::new(Extent::Const(min), None)
+            }
+            _ => Num {
+                val: Extent::Any,
+                min,
+                origin: None,
             },
-            AxisPattern::Extent(Extent::Var(v)) => {
-                self.record(*v, Binding::Extent(axes[0].clone()), origin)
-            }
-            AxisPattern::Extent(Extent::Any) => {}
-            AxisPattern::Segment { rank, shp } => {
-                if let Rank::Var { name, min } = rank {
-                    if axes.len() < *min {
-                        self.possible = false;
-                    }
-                    if let Some(r) = name {
-                        self.record(*r, Binding::Rank(Some(axes.len())), origin);
-                    }
-                }
-                if let Some(s) = shp {
-                    self.record(*s, Binding::Shape(Some(axes)), origin);
-                }
-            }
+        })
+    }
+
+    /// Boundary `r` of argument `arg` as a count, from the front when the rank is known. A front
+    /// boundary at the argument's own rank is its end, `Back(0)`. `None` when `l` overflows; the
+    /// argument's rank test sums at least the same, so it is already false.
+    fn pos(&self, arg: usize, r: &AxisRef) -> Option<Pos> {
+        let (AxisRef::Front(l) | AxisRef::Back(l)) = r;
+        let len = self.len(l)?;
+        let Extent::Const(k) = len.val else {
+            let own_rank = self.args[arg].var.map(Origin::Rank);
+            let at_end =
+                matches!(r, AxisRef::Front(_)) && own_rank.is_some() && len.origin == own_rank;
+            return at_end.then_some(Pos::Back(0));
+        };
+        match (r, self.args[arg].rank()) {
+            (AxisRef::Front(_), _) => Some(Pos::Front(k)),
+            (AxisRef::Back(_), Some(n)) => n.checked_sub(k).map(Pos::Front),
+            (AxisRef::Back(_), None) => Some(Pos::Back(k)),
         }
     }
 
-    /// Matches what neither end could: exactly when it is one segment of unknown length,
-    /// otherwise by rank bounds only, binding every variable there to "unknown".
-    fn match_middle(
-        &mut self,
-        items: &[AxisPattern<VarId>],
-        elems: &[ArgElem],
-        origin: Option<Origin>,
-    ) {
-        let known = elems
-            .iter()
-            .filter(|e| matches!(e, ArgElem::Axis(_)))
-            .count();
-        let run_min: usize = (elems.iter())
-            .map(|e| match e {
-                ArgElem::Axis(_) => 0,
-                ArgElem::Run { min } => *min,
-            })
-            .sum();
-        let has_run = known < elems.len();
-        let (arg_min, arg_max) = (known + run_min, if has_run { None } else { Some(known) });
-
-        if let [
-            seg @ AxisPattern::Segment {
-                rank: Rank::Var { name, min },
-                shp,
-            },
-        ] = items
-            && self.len_of(seg).is_none()
-        {
-            if let Some(axes) = known_axes(elems) {
-                self.match_item(seg, axes, origin);
-            } else {
-                if arg_min < *min {
-                    self.proven = false;
-                }
-                if let Some(r) = name {
-                    self.record(*r, Binding::Rank(None), origin);
-                }
-                if let Some(s) = shp {
-                    self.record(*s, Binding::Shape(None), origin);
-                }
-            }
-            return;
-        }
-
-        let (mut pat_min, mut pat_max) = (0, Some(0));
-        for item in items {
-            let len = self.len_of(item);
-            match (len, item) {
-                (Some(k), _) => {
-                    pat_min += k;
-                    pat_max = pat_max.map(|m| m + k);
-                }
-                (
-                    None,
-                    AxisPattern::Segment {
-                        rank: Rank::Var { min, .. },
-                        ..
+    /// The value of `m` read as a number; a segment's is its length.
+    fn number(&self, m: &Measure) -> Num {
+        match m {
+            Measure::Rank(a) => {
+                let arg = &self.args[*a];
+                let origin = arg.var.map(Origin::Rank);
+                match arg.rank() {
+                    Some(n) => Num::new(Extent::Const(n), origin),
+                    None => Num {
+                        val: Extent::Any,
+                        min: arg.min_rank(),
+                        origin,
                     },
-                ) => {
-                    pat_min += min;
-                    pat_max = None;
-                }
-                (None, _) => unreachable!("only a segment of variable rank has an unknown length"),
-            }
-            match item {
-                AxisPattern::Extent(Extent::Const(_)) => self.proven = false,
-                AxisPattern::Extent(Extent::Var(v)) => {
-                    self.record(*v, Binding::Extent(Extent::Any), None)
-                }
-                AxisPattern::Extent(Extent::Any) => {}
-                AxisPattern::Segment { rank, shp } => {
-                    if let (Rank::Var { name: Some(r), .. }, None) = (rank, len) {
-                        self.record(*r, Binding::Rank(None), None);
-                    }
-                    if let Some(s) = shp {
-                        self.record(*s, Binding::Shape(None), None);
-                    }
                 }
             }
-        }
-        if pat_max.is_some_and(|m| arg_min > m) || arg_max.is_some_and(|m| pat_min > m) {
-            self.possible = false;
-        }
-        if arg_min < pat_min || pat_max.is_some_and(|p| arg_max.is_none_or(|a| a > p)) {
-            self.proven = false;
+            Measure::Extent(a, r) => {
+                let pos = self.pos(*a, r);
+                let val = pos.map_or(Extent::Any, |p| self.args[*a].extent(p));
+                let origin = (self.args[*a].var.zip(pos)).map(|(v, p)| Origin::Extent(v, p));
+                Num::new(val, origin)
+            }
+            Measure::Segment { arg, start, end } => {
+                let (p, q) = (self.pos(*arg, start), self.pos(*arg, end));
+                let len = match (p, q) {
+                    (Some(Pos::Front(i)), Some(Pos::Front(j))) if i <= j => Some(j - i),
+                    (Some(Pos::Back(i)), Some(Pos::Back(j))) if i >= j => Some(i - j),
+                    _ => self.axes(m).map(|axes| axes.len()),
+                };
+                let origin = match (self.args[*arg].var, p, q) {
+                    (Some(v), Some(p), Some(q)) => Some(Origin::Segment(v, p, q)),
+                    _ => None,
+                };
+                Num::new(len.map_or(Extent::Any, Extent::Const), origin)
+            }
+            Measure::Value(a) => Num::new(self.args[*a].value.clone(), None),
+            // As a number, `Elems` is the vector's length (D2).
+            Measure::Elems(a) => self.number(&Measure::Extent(*a, AxisRef::Front(Len::default()))),
         }
     }
-}
 
-/// Two occurrences provably differ: two different numbers, or two known shapes of different
-/// lengths or with different constants on one axis.
-fn has_contradiction(occs: &[Occurrence]) -> bool {
-    occs.iter().enumerate().any(|(i, a)| {
-        occs[i + 1..]
-            .iter()
-            .any(|b| match (&a.binding, &b.binding) {
-                (Binding::Shape(Some(x)), Binding::Shape(Some(y))) => {
-                    x.len() != y.len()
-                        || x.iter().zip(y).any(
-                            |pair| matches!(pair, (Extent::Const(p), Extent::Const(q)) if p != q),
-                        )
-                }
-                (a, b) => matches!((a.number(), b.number()), (Some(p), Some(q)) if p != q),
-            })
-    })
-}
-
-/// Two occurrences provably bind the same value: equal constants, the same caller extent
-/// variable, or the same axes of the same argument bound as the same kind. An extent and a rank
-/// read from one axis differ unless the axis has extent 1, so that is not proven.
-fn proven_equal(a: &Occurrence, b: &Occurrence) -> bool {
-    let all_const = |s: &[Extent<VarId>]| s.iter().all(|e| matches!(e, Extent::Const(_)));
-    let same_kind = std::mem::discriminant(&a.binding) == std::mem::discriminant(&b.binding);
-    (same_kind && a.origin.is_some() && a.origin == b.origin)
-        || matches!((a.binding.number(), b.binding.number()), (Some(p), Some(q)) if p == q)
-        || matches!((&a.binding, &b.binding), (Binding::Extent(Extent::Var(x)), Binding::Extent(Extent::Var(y))) if x == y)
-        || matches!((&a.binding, &b.binding), (Binding::Shape(Some(x)), Binding::Shape(Some(y))) if x == y && all_const(x))
+    /// The extents of segment `m` if the argument's type shows them all, or the elements of
+    /// `Elems` if the argument is an array literal.
+    fn axes(&self, m: &Measure) -> Option<Vec<Extent<VarId>>> {
+        match m {
+            Measure::Segment { arg, start, end } => {
+                let (p, q) = (self.pos(*arg, start)?, self.pos(*arg, end)?);
+                self.args[*arg].axes(p, q)
+            }
+            Measure::Elems(a) => self.args[*a].values.clone(),
+            _ => None,
+        }
+    }
 }
 
 /// The family's UDFs that can match, in order, up to the first that surely matches (the
 /// selectable set of Q45); and whether that one was found.
-fn selectable(
-    family: FamilyId,
-    sigs: &Signatures,
-    args: &[(Option<VarId>, &Type<VarId>)],
-) -> (Vec<FundefId>, bool) {
+fn selectable(family: FamilyId, sigs: &Signatures, args: &[Arg]) -> (Vec<FundefId>, bool) {
     let mut udfs = Vec::new();
     for &udf in &sigs.families[family] {
         let m = bind(&sigs.fundefs[udf], args);
@@ -1242,11 +1315,7 @@ fn selectable(
 
 /// The callee of a call to `family`: `None` when no UDF can match, `Udf` when exactly one is
 /// selectable and it surely matches (Q34), otherwise the family's dispatch wrapper.
-pub fn resolve(
-    family: FamilyId,
-    sigs: &Signatures,
-    args: &[(Option<VarId>, &Type<VarId>)],
-) -> Option<Callee> {
+pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[Arg]) -> Option<Callee> {
     match selectable(family, sigs, args) {
         (udfs, _) if udfs.is_empty() => None,
         (udfs, true) if udfs.len() == 1 => Some(Callee::Udf {
@@ -1260,11 +1329,7 @@ pub fn resolve(
 /// The type of a call to `target`: the UDF's return type with its bindings substituted (Q25),
 /// or for a dispatch wrapper the join of the selectable UDFs' (Q45). Panics on a wrapper with
 /// no selectable UDF, which `resolve` never returns.
-pub fn type_of_call(
-    target: &Callee,
-    sigs: &Signatures,
-    args: &[(Option<VarId>, &Type<VarId>)],
-) -> ValueType {
+pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[Arg]) -> ValueType {
     let ret = |udf: FundefId| {
         let sig = &sigs.fundefs[udf];
         substitute(&sig.ret, &bind(sig, args))
@@ -1934,7 +1999,11 @@ mod tests {
         assert_eq!(v(meet_type(&n, &ty(I32, &[Some(5)]))).unwrap(), "i32[5]");
         assert_eq!(v(meet_type(&ty(I32, &[None]), &n)).unwrap(), "i32[v7]");
         assert_eq!(
-            v(meet_type(&ty(I32, &[Some(2), None]), &ty(I32, &[None, Some(3)]))).unwrap(),
+            v(meet_type(
+                &ty(I32, &[Some(2), None]),
+                &ty(I32, &[None, Some(3)])
+            ))
+            .unwrap(),
             "i32[2,3]"
         );
         // Two different pattern variables keep the first.
@@ -2115,6 +2184,36 @@ mod tests {
         assert!(!satisfies(&ty(F64, &[None]), &ann(&[None])));
     }
 
+    /// D12: `sel`'s body `i32[o:oshp, i:ishp]` against its erased return type `i32[_:_,_:_]`,
+    /// which does not derive; a constant extent is read from the front or the back.
+    #[test]
+    fn satisfies_two_segments_and_back_extents() {
+        let seg = |d, s| AxisPattern::Segment {
+            rank: Rank::Var {
+                name: Some(var(d)),
+                min: 0,
+            },
+            shp: Some(var(s)),
+        };
+        let body = Type::new(I32, vec![seg(0, 1), seg(2, 3)]);
+        let erased = erase_pattern_vars(&body);
+        assert_eq!(erased.to_string(), "i32[_:_,_:_]");
+        assert!(satisfies(&body, &erased));
+
+        let ty = Type::new(I32, vec![seg(0, 1), AxisPattern::Extent(Extent::Const(5))]);
+        let five = AxisPattern::<Never>::Extent(Extent::Const(5));
+        // `_>min:_`
+        let any = |min| AxisPattern::Segment {
+            rank: Rank::Var { name: None, min },
+            shp: None,
+        };
+        assert!(satisfies(&ty, &Type::new(I32, vec![any(0), five.clone()])));
+        assert!(!satisfies(&ty, &Type::new(I32, vec![any(1), five.clone()])));
+        // An extent between two segments of variable rank is not proven.
+        let between = Type::new(I32, vec![any(0), five, any(0)]);
+        assert!(!satisfies(&ty, &between));
+    }
+
     // Signatures from source, called with a caller's parameters as arguments.
 
     fn program(src: &str) -> Program<Untyped> {
@@ -2147,14 +2246,14 @@ mod tests {
         }
     }
 
-    /// The parameters of `caller` at `positions`, as call arguments.
-    fn args<'f>(
-        caller: &'f Fundef<Untyped>,
-        positions: &[usize],
-    ) -> Vec<(Option<VarId>, &'f Type<VarId>)> {
+    /// The parameters of `caller` at `positions`, as call arguments of unknown value.
+    fn args<'f>(caller: &'f Fundef<Untyped>, positions: &[usize]) -> Vec<Arg<'f>> {
         positions
             .iter()
-            .map(|&i| (Some(caller.params[i].var), &caller.params[i].ty))
+            .map(|&i| Arg {
+                var: Some(caller.params[i].var),
+                ..Arg::unknown(&caller.params[i].ty)
+            })
             .collect()
     }
 
@@ -2240,7 +2339,7 @@ fn g(i32[_] a) -> i32 { 0i32 }",
         let sig = &sigs.fundefs[FundefId::new(0)];
         let a = args(fundef(&p, "g"), &[0, 0]);
         assert!(bind(sig, &a).surely_matches());
-        let anonymous: Vec<_> = a.iter().map(|&(_, ty)| (None, ty)).collect();
+        let anonymous: Vec<_> = a.iter().map(|a| Arg::unknown(a.ty)).collect();
         let m = bind(sig, &anonymous);
         assert!(m.can_match());
         assert!(!m.surely_matches());
@@ -2296,17 +2395,11 @@ fn g(usize[2] idx, i32[5,6,7] arr, i32[_:_] any) -> i32 { 0i32 }",
         let a = args(g, &[0, 1]);
         let m = bind(&sigs.fundefs[FundefId::new(0)], &a);
         assert!(m.surely_matches());
-        assert_eq!(m.binding(var("o")), Some(Binding::Extent(c(2))));
+        assert_eq!(m.extent(var("o")), c(2));
         assert_eq!(m.rank(var("o")), Some(2));
-        assert_eq!(
-            m.binding(var("oshp")),
-            Some(Binding::Shape(Some(vec![c(5), c(6)])))
-        );
-        assert_eq!(m.binding(var("i")), Some(Binding::Rank(Some(1))));
-        assert_eq!(
-            m.binding(var("ishp")),
-            Some(Binding::Shape(Some(vec![c(7)])))
-        );
+        assert_eq!(m.shape(var("oshp")), Some(vec![c(5), c(6)]));
+        assert_eq!(m.rank(var("i")), Some(1));
+        assert_eq!(m.shape(var("ishp")), Some(vec![c(7)]));
         let ty = |name, i| shown(g, &type_of_call(&udf(&p, name, i), &sigs, &a));
         assert_eq!(ty("take", 0), "i32[_,_,7]");
         assert_eq!(ty("sel", 0), "i32[7]");
@@ -2333,10 +2426,7 @@ fn g(usize[d] iv, usize[r:s] a, usize[2] two, usize[4,5] b, usize[4,5,6] c) -> u
         let sig = &sigs.fundefs[FundefId::new(0)];
 
         let m = bind(sig, &args(g, &[0, 1]));
-        assert_eq!(
-            m.binding(n),
-            Some(Binding::Extent(Extent::Var(pattern_var(g, "d"))))
-        );
+        assert_eq!(m.extent(n), Extent::Var(pattern_var(g, "d")));
         assert_eq!(m.rank(n), None);
         assert!(m.can_match());
         assert!(!m.surely_matches());
@@ -2344,7 +2434,7 @@ fn g(usize[d] iv, usize[r:s] a, usize[2] two, usize[4,5] b, usize[4,5,6] c) -> u
         let m = bind(sig, &args(g, &[2, 3]));
         assert!(m.surely_matches());
         let shape = Some(vec![Extent::Const(4), Extent::Const(5)]);
-        assert_eq!(m.binding(shp), Some(Binding::Shape(shape)));
+        assert_eq!(m.shape(shp), shape);
 
         assert!(!bind(sig, &args(g, &[2, 4])).can_match());
     }
@@ -2380,5 +2470,66 @@ fn g(i32[k] c) -> i32 { 0i32 }",
         let callee = resolve(family(&p, "pair"), &sigs, &a).unwrap();
         assert_eq!(callee, udf(&p, "pair", 0));
         assert_eq!(shown(g, &type_of_call(&callee, &sigs, &a)), "(i32[k], i32)");
+    }
+
+    /// `h`'s `d1` comes from the later argument `b`, so `a` splits once `b`'s length is known.
+    #[test]
+    fn bind_derives_from_a_later_argument() {
+        let p = program(
+            "\
+fn h(i32[d1:s1, d2:s2] a, usize[d1] b) -> i32[d2:s2] { a }
+fn g(i32[2,3,4] a, usize[1] one, usize[4] four, i32[_:_] any) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let (h, g) = (family(&p, "h"), fundef(&p, "g"));
+        let a = args(g, &[0, 1]);
+        let callee = resolve(h, &sigs, &a).unwrap();
+        assert_eq!(callee, udf(&p, "h", 0));
+        assert_eq!(shown(g, &type_of_call(&callee, &sigs, &a)), "i32[3,4]");
+        assert_eq!(resolve(h, &sigs, &args(g, &[0, 2])), None);
+        let a = args(g, &[3, 1]);
+        assert_eq!(resolve(h, &sigs, &a), Some(Callee::Wrapper(h)));
+        assert_eq!(
+            shown(g, &type_of_call(&Callee::Wrapper(h), &sigs, &a)),
+            "i32[_:_]"
+        );
+    }
+
+    /// The same caller variable read the same way proves a shared rank and shape equal, also
+    /// when its rank is not known.
+    #[test]
+    fn same_argument_proves_shared_segments() {
+        let p = program(
+            "\
+fn foo(i32[d:s] a, i32[d:s] b) -> i32 { 0i32 }
+fn g(i32[_:_] x, i32[_:_] y) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let (foo, g) = (family(&p, "foo"), fundef(&p, "g"));
+        assert_eq!(
+            resolve(foo, &sigs, &args(g, &[0, 0])),
+            Some(udf(&p, "foo", 0))
+        );
+        assert_eq!(
+            resolve(foo, &sigs, &args(g, &[0, 1])),
+            Some(Callee::Wrapper(foo))
+        );
+    }
+
+    /// A rank bound is proven only by the argument's lower bound (`Num::min`) when its rank
+    /// is unknown.
+    #[test]
+    fn rank_bound_is_proven_by_a_lower_bound() {
+        let p = program(
+            "\
+fn p(i32[_>0:_] a) -> i32 { 0i32 }
+fn g(i32[_>1:_] x, i32[_:_] y, i32 z) -> i32 { 0i32 }",
+        );
+        let sigs = signatures(&p);
+        let (pf, g) = (family(&p, "p"), fundef(&p, "g"));
+        let call = |pos| resolve(pf, &sigs, &args(g, &[pos]));
+        assert_eq!(call(0), Some(udf(&p, "p", 0)));
+        assert_eq!(call(1), Some(Callee::Wrapper(pf)));
+        assert_eq!(call(2), None);
     }
 }

@@ -136,6 +136,56 @@ which patterns are rejected as ambiguous, and which checks are static and which 
 - Q34 [answered] (F4 check) The return-type clash check skips parameter names, so
   `fn f(usize n) -> i32[n:n]` gets only the Q81 misuse error and no clash error. → Keep: a
   parameter is a value, not a pattern variable, and Q81 already rejects using it both ways.
+- Q35 [answered] (S7 deviation 1) Rule 1 applies in the pass that emits the parameter's rank
+  test, not "from the start" as D7 says. An earlier argument may then define the name first
+  (`foo(i32[n:s] a, usize n)`), and the value is checked against it. OK? (asked in:
+  implement) → Yes: a value is read only after its rank test by construction. It is
+  equivalent to D7 while every parameter has a fixed rank, which S8's `CTP` rules require.
+- Q36 [answered] (S7 deviation 2) `Value` or `Elems` is chosen by how the name is used (number
+  or shape, as in Q30), not by the parameter's declared rank. OK? (asked in: implement) →
+  Yes; S8 makes the two agree (`derive` and `CTP` reject a value parameter that is not a
+  `usize` scalar or vector).
+- Q37 [answered] (S7 deviation 5) A parameter named in a signature pattern now gets
+  `LOWER`'s "pattern variable `n` in a body annotation" message instead of the "local" one.
+  OK? (asked in: implement) → Yes.
+- Q38 [answered] (S7 deviations 3, 4) Files outside S7's list changed so the new `Measure`
+  variants compile (`tc/rules.rs` reads a value as `Unknown`, `CGL`/`CGRS` are
+  `unreachable!` until S8), and F4's `ctp_param_as_rank_in_param_pattern` now expects only
+  the Q79 error. OK? (asked in: implement) → Yes.
+- Q39 [answered] (S8 deviation 4) A parameter used both as a number and as a shape got
+  the misuse error and also the clash error. Keep both? (asked in: implement) → No. When a
+  misuse error is reported for a parameter, drop its clash error (done in F7).
+- Q40 [answered] (S8 deviations 1-3) `derive` returns a new `DeriveError::Value(Vec<N>)`
+  that `CTP` ignores in favour of its own per-misuse messages; the planned `minus` prelude
+  test is a unit test, since no signature mixes `Elems(v)` and `Extent(v, Front(0))`; the
+  `CGL` header in `cg/llvm.rs` changed outside S8's file list. OK? (asked in: implement)
+  → Yes, with a fallback diagnostic for the ignored error (F7).
+- Q41 [answered] (F7 deviations 1-4) `CGL` and `CGRS` check every `Len` sum, not only sums
+  that contain a `Value` (keeps the back ends identical; shape-only sums cannot overflow);
+  the `CGL` header in `cg/llvm.rs` changed outside F7's file list; the `CTP` fallback for
+  `DeriveError::Value` is unreachable today and untested; the JIT test gives `w` a second
+  UDF so a non-match returns 0 instead of aborting. OK? (asked in: implement)
+  → Yes, all four accepted.
+- Q42 [answered] (F8 deviation 1) `q` has a single UDF in the JIT test and in `basics`,
+  because a fallback `q(usize n, usize k, i32[_:_] a)` makes `SO` panic with "No clear
+  ordering". This is a new crash on an ordinary program: before S8 the precise signature
+  was rejected. Accept the single-UDF test, and how to handle the `SO` crash: a TODO.md
+  item, or a fix in a later step? (asked in: implement)
+  → Accept the single-UDF test. Record the `SO` crash in TODO.md (F9).
+- Q43 [answered] (S9 deviation 2) A static value may also be one of the caller's own pattern
+  variables, read with `Defs::extent`, not only a `usize` constant or an array literal of them
+  (beyond D8). So `iota(m)` inside `h(usize m, i32[m] a)` is typed `usize[m]`, and a call can
+  be proven through a symbolic value. Sound by D7. Accept? (asked in: implement)
+  → Yes, approved.
+- Q44 [answered] (S9 deviation 1) `Arg` holds `value: Extent<VarId>` and
+  `elems: Option<Vec<Extent<VarId>>>` instead of D8's `def: Def`, because `bind` cannot look
+  up the element `VarId`s of a `Def::Array`; `TI` resolves them in `Defs::arg`. Accept?
+  (asked in: implement)
+  → Accepted: an internal representation choice with the same meaning as D8.
+- Q45 [answered] (S9 deviation 3) An `Elems` occurrence read as a number is now the
+  argument's length from its type (as D2 says); before S9 it was `_`. Accept? (asked in:
+  implement)
+  → Accepted: this follows D2.
 
 ## Design
 
@@ -471,7 +521,7 @@ gives `i32[_,_]`.
   }
   pub struct Underived<N> { pub args: Vec<(usize, Vec<N>)> }
   pub fn derive<N: Clone + Eq + Hash>(params: &[(N, &Type<N>)]) -> Result<Derivation<N>, DeriveError<N>>
-  pub enum DeriveError<N> { Underived(Underived<N>), Clash(Vec<N>) }
+  pub enum DeriveError<N> { Underived(Underived<N>), Clash(Vec<N>), Value(Vec<N>) }
   ```
   `Underived::args` lists each argument that keeps an axis pattern of underived rank, with
   the rank variables of its own underived segments (Q32), so a fully anonymous
@@ -708,25 +758,76 @@ Each step updates the `//!` header of every phase or module it changes (see Head
   `common/derivation.rs` (`Test::display`), `tc/type_infer.rs`, `examples/basics/src/*`.
   Done when: the S6 tests pass. If the diff grows past about 250 lines, split the message
   into its own step.
-- [ ] F5: `resolve` unit test in `tc/rules.rs` that depends on `Num::min` (lower bound of an
+- [x] F5: `resolve` unit test in `tc/rules.rs` that depends on `Num::min` (lower bound of an
   unknown rank): `p(i32[_>0:_])` called with `i32[_>1:_]` resolves to the UDF (S6 check,
   finding 3). Files: `tc/rules.rs`. Done when: `scripts/test.sh` passes.
-- [ ] S7: Value occurrences in the front end. Rule 1 in `derive` (`Value`/`Elems`, read
+- [x] S7: Value occurrences in the front end. Rule 1 in `derive` (`Value`/`Elems`, read
   after the rank test), `pattern_vars` in `LOWER` (D7), and no prelude for parameters in
   `ATP`. `CTP` still rejects parameters in argument patterns (Q79), so only return types
   change for source programs. Files: `common/derivation.rs`, `lower.rs`,
   `tp/analyse_tp.rs`. Done when: the S7 tests pass.
-- [ ] S8: Value occurrences in dispatch, and `CTP` accepts them (D10). `CGL` and `CGRS`
+- [x] F6: S7 check findings 1, 3, 4. Record S7's deviations as answered Q35–Q37 (rule 1
+  applies in the pass that emits the rank test, valid while every parameter has a fixed
+  rank; `Value`/`Elems` chosen by use, not declared rank; a parameter in a body annotation
+  gets the "pattern variable" message), with deviations 3 and 4 on one line. In `ATP`,
+  treat `Elems(p)` read as a number like `Extent(p, Front(0))`, so the prelude reuses `k`
+  (test `u`). Drop the stale "Inherits ATP's prelude" Limitations line in `lower.rs`.
+  Files: `doc/design/atp-segments.md`, `tp/analyse_tp.rs`, `tp.rs`, `lower.rs`. Done when:
+  `scripts/test.sh` passes and test `u`'s prelude has no repeated `@selVxA`.
+- [x] S8: Value occurrences in dispatch, and `CTP` accepts them (D10). `CGL` and `CGRS`
   read `Value`/`Elems`, and `CTP` replaces Q79 with the value-occurrence rules. These go
   together because the reads cannot be reached from source until `CTP` accepts them.
+  `derive` itself returns an error when a value parameter is not a `usize` scalar or vector,
+  or appears in its own pattern, so it does not rely on `CTP` alone (S7 check, finding 2);
+  test `foo(usize[n] n)`, `foo(usize[3] v, i32[v] a)` and `foo(usize[_:_] v, i32[_:v] a)`.
+  In `ATP`, `minus` (used by `Prelude::length`) normalises with `as_number`, so `Elems(v)`
+  and `Extent(v, Front(0))` cancel (F6 check, finding 1); add a prelude test for it.
   Files: `cg/llvm/dispatch.rs`, `cg/codegen_ffi.rs`, `tp/validate_tp.rs`,
-  `examples/basics/src/*`. Done when: the S8 tests pass. `TI` still treats values as
+  `common/derivation.rs`, `tp/analyse_tp.rs`, `tp.rs`, `examples/basics/src/*`. Done when: the S8 tests pass. `TI` still treats values as
   `Unknown`, so these calls go through the wrapper.
-- [ ] S9: Static values (D8, `Arg`) and Q17 for parameters in return types. Files:
+- [x] F7: S8 check findings 1, 3, 5, and Q39. (1) A `Len` sum that includes a `Value` can
+  overflow: evaluate `Len` with checked addition in both back ends, where overflow means
+  no match (`CGL`: `llvm.uadd.with.overflow` or equivalent, branching to the no-match
+  path; `CGRS`: `checked_add`, `None` is no match), so a mismatch stays an `Err`, never UB
+  or a panic (Q9). (3) In `CTP`, the `Err(DeriveError::Value(_))` arm emits a fallback
+  diagnostic when no misuse was reported for that function. (Q39) When a misuse error is
+  reported for a parameter, suppress its clash error. (5) Tests: JIT and `CGRS` tests with
+  `usize::MAX` for `fn w(usize n, i32[_:_, n:s, m] a)`, plus an end-to-end value
+  occurrence feeding a `Len` sum or `Back` boundary; a `CTP` test that
+  `fn f(usize n, i32[n] a, i32[_:n] b)` gives only the misuse error. Files:
+  `cg/llvm/dispatch.rs`, `cg/codegen_ffi.rs`, `tp/validate_tp.rs`, `tp.rs`,
+  `examples/basics/src/*` if the end-to-end test lives there. Done when: `scripts/test.sh`
+  passes with the new tests.
+- [x] F8: F7 check findings 2-4. (2) In `CGRS`, decide whether a condition needs the
+  `(|| Some(..))()` wrapper from the tests' `Len`s (or a flag returned by `test`), not by
+  searching the generated text for `.checked_add(`. (3) Rewrap the `//!` headers of
+  `tp/validate_tp.rs` (line over 100 chars) and `cg/codegen_ffi.rs` (stray short line).
+  (4) Add a test where an unchecked sum of two values would wrap to a matching rank:
+  `fn q(usize n, usize k, i32[n:s, k:t] a)` with `n = usize::MAX`, `k = 2` and `a` of
+  rank 1 must not match (JIT test, and an end-to-end call in `examples/basics`). Files:
+  `cg/codegen_ffi.rs`, `cg/llvm/dispatch.rs`, `tp/validate_tp.rs`, `examples/basics/src/*`,
+  `examples/basics/expected_debug.stdout`. Done when: `scripts/test.sh` passes with the new
+  tests.
+- [x] F9: F8 check findings 2-3. (2) Add a TODO.md item: `SO` panics with "No clear
+  ordering" on a value-occurrence instance next to an `_:_` fallback, e.g.
+  `fn q(usize n, usize k, i32[n:s, k:t] a)` with `fn q(usize n, usize k, i32[_:_] a)`;
+  new since S8, belongs with precision of value occurrences. (3) In `cg/codegen_ffi.rs`,
+  drop the duplicate `test_reads` pass: decide the closure per UDF with an `is_sum` scan
+  only (or drop the unused family-wide `sums`). Files: `TODO.md`, `cg/codegen_ffi.rs`.
+  Done when: `scripts/test.sh` passes and generated `basics.rs` is unchanged.
+- [x] S9: Static values (D8, `Arg`) and Q17 for parameters in return types. Files:
   `tc/rules.rs`, `tc/type_infer.rs`. Done when: the S9 tests pass.
-- [ ] S10: Docs. Add the Q15 terms to `doc/glossary.md` (no longer "proposed") and the
+- [x] F10: S9 check findings 1 and 3. (1) In `Match::len` (`tc/rules.rs`), and anywhere
+  else a `Value` constant is summed, use checked addition; on overflow the test is False (no
+  real rank equals the sum). Add a `TI` test: `fn q(usize n, usize k, i32[n:s, k:t] a)` called
+  as `q(18446744073709551615, 2, a)` with `a: i32[1]` is "no matching instance", not a panic.
+  (3) Extend `value_occurrence_of_a_constant_resolves_statically` (`tc/type_infer.rs`) for Q43:
+  `r(m, z)` with `z: i32[m]` resolves to `r@0`, and `r(m, y)` with `y: i32[_:_]` stays on the
+  wrapper. Files: `tc/rules.rs`, `tc/type_infer.rs`. Done when: `scripts/test.sh` passes with
+  the new tests.
+- [x] S10: Docs. Add the Q15 terms to `doc/glossary.md` (no longer "proposed") and the
   matching rules to `doc/overloading.md`. Files: `doc/glossary.md`, `doc/overloading.md`.
-  Done when: both describe the Design's matching semantics.
+  Done when: both describe the Design's matching semantics. Don't run the checker after.
 
 ## Reviews
 
@@ -961,6 +1062,150 @@ stays proven, as the old binding did. (3) `lib.rs`: the `#[allow(dead_code)]` on
 is above 250 lines, but the message was not split off: the `bind` rewrite alone is above it,
 and the message is confined to `Test::display`, `Match::failure` and `TypeInfer::call`.
 
+### F5
+Files: `imp_lang/src/tc/rules.rs` (test `rank_bound_is_proven_by_a_lower_bound`:
+`p(i32[_>0:_])` called with `i32[_>1:_]` resolves to the UDF, with `i32[_:_]` to the wrapper,
+and with a scalar to no UDF).
+Tests: 516 unit tests passed, basics ok, cells ok.
+Deviations: none.
+
+### S7
+Files: `imp_lang/src/common/derivation.rs` (`Measure::Value`/`Elems`; rule 1 in `State::value`;
+`uses` replaces `clashes` and also gives each parameter's use; `Test::display` of values;
+`eval::Args`/`eval_args` for argument data; header examples `r`, `t`, rule 1; tests
+`r_value_occurrence`, `t_value_occurrence`, `value_occurrence_after_the_definition`,
+`bound_on_a_value_occurrence`, each checking that values are read after their rank test),
+`imp_lang/src/lower.rs` (parameters named in signature types go into `pattern_vars`, D7;
+header; test `parameter_in_return_type_is_a_pattern_variable`, and
+`signature_types_name_only_pattern_variables` now keeps `usize[n]`),
+`imp_lang/src/tp/analyse_tp.rs` (no prelude for parameters; `Value`/`Elems` read as numbers;
+header), `imp_lang/src/tp.rs` (test `atp_parameter_defines_nothing` for `t`, `r` and a
+vector length, run on the parsed program because `CTP` still rejects them).
+Tests: 524 unit tests passed, basics ok, cells ok.
+Deviations: (1) Rule 1 applies in the pass that emits the parameter's rank test, not "from
+the start" (D7). So a value is read only after its rank test by construction, with no new
+guard kind. When an earlier argument defines the name first (`foo(i32[n:s] a, usize n)`), the
+value occurrence is checked against it (`EqualNum(Rank(a), Value(n))`); derivability is the
+same, because a parameter of a valid `usize`/`usize[k]` type is ranked in the first pass.
+(2) `Value` or `Elems` is chosen by how the name is used (number or shape, as in Q30), not by
+the parameter's declared rank; S8's `CTP` rules make the two agree. (3) Outside the file list,
+so that the new `Measure` variants compile: `tc/rules.rs` (a value is `Unknown`, D8 "before
+S9"), `cg/llvm/dispatch.rs` and `cg/codegen_ffi.rs` (`unreachable!` until S8, since `CTP`
+rejects value occurrences). (4) `tp.rs`: F4's `ctp_param_as_rank_in_param_pattern` now
+expects only the Q79 error, because `d`'s value derives the split. (5) A parameter named in a
+pattern now counts as a pattern variable in `LOWER`'s body-annotation message ("pattern
+variable `n` in a body annotation") instead of the "local" one.
+
+### F6
+Files: `doc/design/atp-segments.md` (Q35-Q38 record S7's deviations), `imp_lang/src/tp/analyse_tp.rs`
+(`as_number`: `Elems(p)` read as a number looks up the same variable as `Extent(p, Front(0))`;
+header edge case), `imp_lang/src/tp.rs` (test `u` expects `let m = @selVxA([k], @shapeA(a));`),
+`imp_lang/src/lower.rs` (stale Limitations section dropped).
+Tests: 524 unit tests passed, basics ok, cells ok.
+Deviations: S7 deviations 3 and 4 share one line as Q38, since F6 names only Q35-Q37 for
+deviations 1, 2 and 5.
+
+### S8
+Files: `imp_lang/src/common/derivation.rs` (`DeriveError::Value` and `misfits`: a parameter
+used in a pattern must be a `usize` scalar as a number, a `usize` vector as a shape, and not
+in its own pattern; header; test `misfit_value_parameters`), `imp_lang/src/tp/validate_tp.rs`
+(Q79 replaced: "occurs in its own pattern", and the Q81/Q82 misuse messages also for
+parameter types, at the parameter; header), `imp_lang/src/tp/analyse_tp.rs` (`minus` compares
+with `as_number`; header; test `minus_reads_measures_as_numbers`), `imp_lang/src/tp.rs` (Q79
+tests replaced by own-pattern, misuse-in-parameter and accepted value-occurrence tests;
+`atp_parameter_defines_nothing` runs through `CTP`), `imp_lang/src/cg/llvm/dispatch.rs`
+(`Value`/`Elems` read the scalar or the data, `EqualVec` on `Elems`; JIT tests at scalar and
+array positions), `imp_lang/src/cg/codegen_ffi.rs` (`data<i>` bindings, `Reads`; test
+`value_occurrences_read_data`), `examples/basics/src/*` and `expected_debug.stdout` (`r`, `t`).
+Tests: 538 unit tests passed, basics ok, cells ok.
+Deviations: (1) `derive` reports misfits as a new `DeriveError::Value(Vec<N>)`; `CTP` ignores
+it and reports its own per-misuse messages for the same signatures (D3 updated). (2) No
+signature derives boundaries that mix `Elems(v)` and `Extent(v, Front(0))` (a segment's two
+boundaries come from the same running sum), so the `minus` test is a unit test of `minus`,
+not a prelude text test. (3) `cg/llvm.rs` (outside the file list): the `CGL` header's dispatch
+edge case mentions value reads, per the Header changes. (4) A parameter name used both as a
+number and as a shape in parameter types gets the clash error and also a misuse error.
+
+### F7
+Files: `imp_lang/src/cg/llvm/dispatch.rs` (`len` adds with `llvm.uadd.with.overflow` and
+jumps to the next UDF on overflow, so `next` is passed through `compare`, `pos`, `num`,
+`vector` and `extent`; header; JIT test `value_sum_overflow_does_not_match`),
+`imp_lang/src/cg/codegen_ffi.rs` (`len` renders a sum as `checked_add(..)?`, and a condition
+with one runs as `(|| Some(..))() == Some(true)`; header; test `value_sum_is_checked`),
+`imp_lang/src/tp/validate_tp.rs` (no clash error for a misused parameter, Q39; fallback error
+for `DeriveError::Value` when no misuse was reported; header), `imp_lang/src/tp.rs` (test
+`ctp_misused_param_has_no_clash_error`), `examples/basics/src/*` and `expected_debug.stdout`
+(`w(usize n, i32[_:_, n:s, m] a)`: `n = 1` is `Ok(4)`, `usize::MAX` with `[]` and `[5]` is
+`Err`, a value in a `Back` boundary and a `Len` sum).
+Tests: 541 unit tests passed, basics ok, cells ok.
+Deviations: (1) Every `Len` sum is checked in both back ends, not only one with a `Value`,
+so the two back ends stay uniform; a sum of shape measures cannot overflow, so this changes
+no result. (2) `cg/llvm.rs` (outside the file list): the `CGL` header's dispatch edge case
+says an overflowing sum fails its test. (3) The `CTP` fallback has no test: today
+`misused_params` and the own-pattern check flag every signature `misfits` does, so no source
+reaches it. (4) The JIT test gives `w` a second UDF (`i32[_:_] a`, result 0) so that no match
+is observed as a value instead of an abort.
+
+### F8
+Files: `imp_lang/src/cg/codegen_ffi.rs` (`Reads::sums`, set by `len_reads` through `is_sum`,
+decides the closure per UDF instead of searching the text for `.checked_add(`; Implementation
+header rewrapped), `imp_lang/src/tp/validate_tp.rs` (Implementation header rewrapped),
+`imp_lang/src/cg/llvm/dispatch.rs` (JIT test `wrapping_value_sum_does_not_match`),
+`examples/basics/src/*` and `expected_debug.stdout` (`q(usize n, usize k, i32[n:s, k:t] a)`:
+`n = 1` is `Ok(2)`, `n = usize::MAX` with `[5]` is `Err`).
+Tests: 542 unit tests passed, basics ok, cells ok.
+Deviations: (1) `q` has a single UDF in the JIT test and in `examples/basics`: `SO` panics
+with "No clear ordering" between `i32[n:s, k:t]` and a fallback `i32[_:_]` (the Q16 /
+TODO.md `SO` limitation), so the JIT test observes the non-match as an abort
+(`assert_aborts`) instead of a fallback result.
+
+### F9
+Files: `TODO.md` (item under "Overloading and dispatch": `SO` panics with "No clear
+ordering" for `q(usize n, usize k, i32[n:s, k:t] a)` next to `q(usize n, usize k, i32[_:_] a)`),
+`imp_lang/src/cg/codegen_ffi.rs` (`test_reads` runs once per UDF while building the plan; the
+family-wide `read` is the union of the UDFs' shapes and data, and each UDF keeps its `sums`
+for the closure).
+Tests: 542 unit tests passed, basics ok, cells ok; generated `basics.rs` is unchanged.
+Deviations: (1) Took the "drop the duplicate pass" route without a separate `is_sum` scan:
+a scan would need a second traversal of `Test`/`Len`/`AxisRef`/`Measure` parallel to
+`test_reads`; one pass per UDF, unioned for the bindings, avoids both duplications.
+
+### S9
+Files: `imp_lang/src/tc/rules.rs` (`Arg`, `Arg::unknown`, `Defs::arg`; `bind`, `resolve`,
+`type_of_call` take `&[Arg]`; `Match` evaluates `Value`/`Elems` from the argument's known value
+and keeps the callee's `param_vars`, so `extent`/`shape` include a parameter's own value (Q17);
+header "Binding" section), `imp_lang/src/tc/type_infer.rs` (builds each `Arg` with `Defs::arg`,
+fold placeholders are `Arg::unknown`; header edge case; tests
+`return_type_parameter_takes_a_known_value`, `value_occurrence_of_a_constant_resolves_statically`).
+Tests: 544 unit tests passed, basics ok, cells ok.
+Deviations: (1) `Arg` holds `value: Extent<VarId>` and `elems: Option<Vec<Extent<VarId>>>`
+instead of `def: Def`: a `Def::Array` holds the elements' `VarId`s, whose values `bind`
+cannot look up, so `TI` resolves them with `Defs::arg`. (2) A value is read with
+`Defs::extent`, so besides a `usize` constant it may be the caller's own pattern variable:
+`iota(m)` in `h(usize m, i32[m] a)` is `usize[m]` (sound by D7, since that pattern variable is
+the parameter's `VarId`). (3) `Elems` read as a number is now the argument's length from its
+type (D2), where it was `_` before.
+
+### F10
+Files: `imp_lang/src/tc/rules.rs` (`Match::len` returns `Option<Num>`, `None` when the sum's
+lower bound overflows; `test` makes `RankEq`/`RankGe`/`LenGe` on it false ("the sum
+overflows"); `pos` gives an unknown boundary; header "Binding" sentence),
+`imp_lang/src/tc/type_infer.rs` (Q43 cases in `value_occurrence_of_a_constant_resolves_statically`;
+new `value_sum_that_overflows_does_not_match`). Tests: 545 unit tests passed, basics ok, cells ok.
+Deviations: none. `pos` is the only other sum of a value; an overflowing boundary is unknown,
+not false, since the argument's rank test sums at least as much and is already false.
+
+### S10
+Files: `doc/glossary.md` (match conditions, derivation rules, defining/checking occurrence,
+value occurrence and return-only variable lose *(proposed)* and gain their code names;
+ambiguous split's code note), `doc/overloading.md` (new "Matching" section; a closing note on
+the unspecified order of Q16). Tests: 545 unit tests passed, basics ok, cells ok.
+Deviations: three stale glossary entries outside the Q15 terms are corrected to the new
+semantics: the shape prelude (no longer "first occurrence"), the host interface (no longer
+"the only place" that checks at run time) and dispatch (match conditions, value knowledge,
+the Q13 compile error). Ambiguous split and anonymous segments keep *(proposed)*: they are
+not in Q15.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1169,3 +1414,190 @@ Findings (most severe first):
 5. [nit] imp_lang/src/tc/rules.rs:1017: the base-type check that `match_param` used to make is now only a `debug_assert`. That is fine because the family key includes the base signature, and the doc comment on `bind` says so. In a release build, though, a caller that broke this would match without any error.
 
 During testing I ran `touch` on imp_lang/src/lib.rs (mtime only; content unchanged). Scratch programs are in /tmp/claude-1000/s/232448957511/scratchpad/{a,b,c,d}.imp.
+
+### F5 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh ran 516 unit tests with 0 failures, and basics and cells both pass. No failures, so none are pre-existing. `tc::rules::tests::rank_bound_is_proven_by_a_lower_bound` runs and passes.
+
+F5 adds one test, `rank_bound_is_proven_by_a_lower_bound`, in /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs (about lines 2451-2470), and changes no production code. It meets "Done when". It does depend on `Num::min`:
+- `derive` gives `p(i32[_>0:_] a)` the test `RankGe(a, 1)`. `Rules::number(Measure::Rank)` gives an argument of unknown rank `min = arg.min_rank()`.
+- `at_least` proves the test only through `x.min >= q`.
+- If `min_rank` were dropped, `call(0)` would resolve to the wrapper instead of the UDF, so the test would fail.
+- The `i32[_:_]` call goes to the wrapper (Unknown) and the scalar call gets `None` (False), so the test covers all three truth values.
+
+The implementation log entry for F5 matches the diff and lists no deviations, so no matching question was needed.
+
+Findings:
+1. [test, nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:2458: the caller's bound `_>1` (minimum rank 2) is strictly above the needed 1. If `at_least` had an off-by-one (`x.min > q` instead of `>=`), this test would still pass. Add a fourth parameter `i32[_>0:_] w` (minimum rank exactly 1) and assert that it also resolves to the UDF. Then the boundary is pinned too.
+
+### S7 2026-12-16
+
+Verdict: pass (with doc fixes)
+Tests: scripts/test.sh gives 524 unit tests passed, basics ok, cells ok. No failures.
+
+The S7 "Done when" criteria are met:
+- `derive` has unit tests for `r` and `t`, which evaluate them on data. Every value test also checks that `Value`/`Elems` is read only after the argument's `RankEq`, including the case where the parameter comes last.
+- The `ATP` prelude text for `t`, `r` and a vector length is covered.
+- `iota(usize n) -> usize[n]` lowers with `n` in its return type.
+
+I also checked by hand with scratch programs (not in the repo):
+- `iota` goes through TI, CGL and CGRS. Its body is typed `usize[n]`, and a caller gets `usize[_]` (Q17 is deferred to S9 as planned).
+- A wrong `-> usize[n]` that cannot be proven wrong is accepted, as Q12 says.
+- Q81/Q82 misuse errors still fire.
+- The AST validator already lets a parameter be a `pattern_vars` entry.
+- The header derivations for `r` and `t` match what the fixpoint produces, by hand trace.
+
+Findings (most severe first):
+1. [docs] doc/design/atp-segments.md:984-996 (S7 log): none of the five deviations has a matching answered question; the last one is Q34. Two of them matter beyond bookkeeping:
+   - (1) Rule 1 applies "in the pass that emits the rank test", not "from the start" as D7 says. It is equivalent only while every parameter has a fixed rank.
+   - (5) A parameter in a body annotation now gets the "pattern variable in a body annotation" message instead of the "local" one. Users can see this change.
+   Suggested fix: record Q35 to Q37 (rule-1 timing, Value/Elems chosen by use and not by declared rank, the annotation message) and mark them answered. Deviations (3) and (4) can share one line.
+2. [design] imp_lang/src/common/derivation.rs:625-635 (`State::value`): `Value`/`Elems` follow the name's use, not the parameter's declared type. The "read after its rank test" guarantee also counts a `RankGe` as the rank test. So `foo(usize[n] n)`, `foo(usize[3] v, i32[v] a)` or `foo(usize[_:_] v, i32[_:v] a)` would read data that may be missing (for example `data[0]` of an empty vector, or data of the wrong rank).
+   - This is safe today only because `CTP` rejects these signatures (Q79), and the S8 rules must keep exactly that set out.
+   - Suggested fix: in S8, either have `derive` return an error when a value parameter is not a `usize` scalar or vector or is in its own pattern, or add a `CTP` test for each of the three shapes above. Also say in the derivation.rs header that `derive` relies on `CTP` for this.
+3. [nit] imp_lang/src/tp/analyse_tp.rs (test `u` in tp.rs): the prelude computes `k = @selVxA([0], @shapeA(v))`, then rebuilds the same expression inside `m`'s index instead of reading `k`. The cause: `Elems(v)` as a number and `Extent(v, Front(0))` are different measures, so the "read an earlier number variable" rule misses it. This is harmless (the result is correct), but the prelude is redundant. Suggested fix: when looking up `numbers`, treat `Elems(p)` read as a number the same as `Extent(p, Front(0))`.
+4. [nit] imp_lang/src/lower.rs:48-50: the Limitations line "Inherits ATP's prelude, including its known bugs (TODO.md)" is out of date. S4 removed those TODO items, and S7 edited this header. Drop the line.
+5. [nit] imp_lang/src/ast/node/fundef.rs:102: the `pattern_vars` doc says "the variable defining each". That can now be the parameter itself (D7). Add "(a parameter, for a parameter named in the signature)". This file is outside S7's list, so it can wait for S10.
+
+Pre-existing, not caused by S7: CGL panics on nested array literals ("non-scalar literal elements in CGL (S22)").
+
+### F6 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 524 unit tests passed, basics ok, cells ok. No failures, so nothing pre-existing to flag.
+
+F6 meets its plan:
+- **Design doc:** Q35, Q36 and Q37 are recorded as answered and match S7 deviations 1, 2 and 5. Deviations 3 and 4 share one line as Q38, which is what the plan asked for. The log's F6 "deviation" just says this, and it matches the plan rather than departing from it.
+- **`analyse_tp.rs`:** `as_number` maps `Elems(p)` to `Extent(p, Front(0))`, on both sides of the lookup in `Prelude::num`. So in test `u`, `m`'s index reads `k` and there is no second `@selVxA`. Elems definitions are never pushed into `numbers`, because a shape parameter is skipped, so the normalisation cannot produce a false match. Rewriting the length as the first extent is sound only when `p` really is a vector. That is guaranteed today because `CTP` rejects all value occurrences (Q79), and from S8 because `CTP` and `derive` require a vector parameter (Q36).
+- **Header:** the `//!` edge case about `u` matches the code.
+- **`tp.rs`:** the `u` case pins both `let`s in full, so it would fail if `as_number` were removed (the index would become `@selVxA([0], @shapeA(v))`).
+- **`lower.rs`:** the stale Limitations section is gone. The rest of the header still follows doc/conventions.md, since Limitations is an optional section there.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tp/analyse_tp.rs (`minus`, used by `Prelude::length`): it compares `Len.plus` structurally without `as_number`. So if one boundary holds `Elems(v)` and the other `Extent(v, Front(0))`, the lengths do not cancel, and the prelude computes a run-time subtraction instead of a constant. The result is still correct, only less tidy. I did not find a signature that produces this mix, and I could not try one because `CTP` rejects value occurrences until S8. Optional fix: normalise with `as_number` in `minus` too, or note it for S8.
+
+### S8 2026-12-16
+
+Verdict: changes needed
+Tests: scripts/test.sh: 538 unit tests passed, basics ok, cells ok. No failures.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/cg/llvm/dispatch.rs (`Shapes::compare`/`num` on a `Len`) and imp_lang/src/cg/codegen_ffi.rs (`len()`): a `Len` that sums a `Value` with axes or other measures wraps on overflow. Until now every term was a shape quantity, which memory bounds. A value occurrence puts arbitrary caller data into the sum. Reproducer:
+   `fn w(usize n, i32[_:_, n:s, m] a) -> usize { m }`, called through the wrapper from `fn g(usize j, i32[_:_] x)`.
+   - CGL emits `%7 = add i64 1, %0` followed by `icmp eq/uge dim, %7`. With `n = usize::MAX`, a scalar `x` passes the match.
+   - The prelude then runs `@selVxA([n], @shapeA(a))`, an out-of-bounds read. That is UB without `--checks`, and `OutOfBounds` instead of `NoMatchingUdf` with checks.
+   - CGRS emits `shp1.len() >= (1 + data0[0])`. A debug host panics on the overflow instead of returning `Err`; a release host wraps and calls the UDF.
+   This breaks Q9 ("a mismatch is never undefined behaviour") and the Design's host `Err` promise. Fix: make `Len` evaluation saturating or checked in both back ends (LLVM `uadd.with.overflow` or `umin`; Rust `checked_add`, `None` meaning no match). Add JIT and CGRS tests with `usize::MAX`.
+2. [docs] doc/design/atp-segments.md, S8 log, Deviations (1)-(4): none has an answered question (the Questions list ends at Q38).
+   - (1) is the new `DeriveError::Value` API variant (D3 was edited to match).
+   - (4) is a user-visible change: a parameter used as both number and shape now gets two errors, the misuse and the clash. Checked: `fn f(usize n, i32[n] a, i32[_:n] b)`.
+   Fix: record them as answered questions, or have the user confirm them.
+3. [design] imp_lang/src/tp/validate_tp.rs (`Err(DeriveError::Value(_)) => {}`): CTP stays silent on `derive`'s `Value` error and relies on `misused_params` plus the own-pattern walk flagging the same signatures. I checked the two rule sets by hand and they agree today (scalar `[]`, vector = one extent or one rank-1 segment, base `usize`, own pattern). Nothing enforces this, though. If they drift, CTP accepts the signature and ATP or `dispatch_plan` hits its `expect` panic. Fix: emit a fallback diagnostic in that arm when no misuse was reported for the function, or derive the CTP messages from `misfits`.
+4. [nit] derivation.rs `misfits` / validate_tp.rs `misused_params`: `usize[0:_] n` (provably rank 0) and `usize[1:_] n` are rejected as "not a scalar". This is conservative and consistent with Q81. Mention it in the CTP `//!` edge cases or leave it as is.
+5. [test] There is no end-to-end test of a value occurrence feeding a `Len` sum or a `Back` boundary, such as `i32[_:_, n:s, m]`. Such a test would have caught finding 1.
+
+Everything else is in place:
+- Every "Done when" item for S8 is met: the `basics` r/t rows, the CTP `foo(usize[n] n)` and f32-extent rejections, the three `derive` misfit tests, and `minus` with `as_number`, which is unit-tested and the log explains why it is not a prelude text test.
+- The checks that each value is read after its rank test hold in `derive` and in both back ends.
+- `Elems` is handled correctly at array positions, including empty vectors.
+- The headers match the code.
+
+Scratch files are in /tmp/claude-1000/s/829303330740/scratchpad/rv/: w.imp and k.imp (the overflow reproducers) and c.imp (CTP cases).
+
+### F7 2026-12-16
+
+Verdict: changes needed (one process/docs gap; the code itself looks correct)
+Tests: scripts/test.sh: 541 unit tests passed, basics ok, cells ok. No failures.
+
+The F7 code does what the plan asks:
+- `CGL` `len` adds with `llvm.uadd.with.overflow` and on overflow jumps to `next`. `next` is passed through `compare`, `pos`, `num`, `vector` and `extent`.
+- `CGRS` writes a sum as `checked_add(..)?` and wraps that condition in `(|| Some(..))() == Some(true)`. Operator precedence in `shp1.len() - 1usize.checked_add(data0[0])?` is right.
+- `CTP` drops the clash error for a misused parameter (Q39) and has a fallback for `DeriveError::Value`.
+- Treating overflow as "no match" is sound. Every `Len` holding a `Value` counts axes, so a sum above `usize::MAX` could never equal or be at most a real rank, and the plan puts the rank test before any read that depends on it.
+- I checked by hand in `CTP`: `fn f(usize n, i32[n] a, i32[_:n] b) -> i32[_:n]` gives only misuse errors, `usize[n] n` gives only the own-pattern error, and `usize[d:q] v` / `usize[_>0:_] v` used as a shape give the "not a vector" misuse.
+
+Findings (most severe first):
+1. [docs] doc/design/atp-segments.md, Implementation log "F7": the log lists 4 deviations, but Questions stops at Q40, so none has an answered question. Earlier steps recorded the same kinds of deviation as questions (Q28/Q38 for files outside the list, Q40 for an untested path). The four are:
+   - every `Len` sum is checked, not only those with a `Value`;
+   - `cg/llvm.rs` changed outside the file list;
+   - the `CTP` fallback is unreachable and untested;
+   - the JIT test adds a second UDF to `w`.
+   Fix: record them as Q41 or more (they can share one line) and get them answered.
+2. [nit] imp_lang/src/cg/codegen_ffi.rs:~293: whether a condition needs the closure is decided by `cond.contains(".checked_add(")`, a search in the generated text. It works today, but breaks silently if `len`'s output changes. Fix: decide it from the tests' `Len`s (any `plus.len() + (axes>0) >= 2`), or have `test` return a flag.
+3. [nit] imp_lang/src/tp/validate_tp.rs:65: a `//!` Implementation line is 113 characters after the edit; it was not rewrapped. imp_lang/src/cg/codegen_ffi.rs:66: the Implementation paragraph now has a stray short line ("variable. The tests become a short-circuit `&&`"). Fix: rewrap both.
+4. [test] The plan asks for "JIT and `CGRS` tests with `usize::MAX`". `CGRS` is only checked as a string in `value_sum_is_checked`; `examples/basics` (`w(usize::MAX, [])` / `[5]` → `Err`) is what actually runs it. That is acceptable. A sum of two values (`fn q(usize n, usize k, i32[n:s, k:t] a)` with `n = usize::MAX`, `k = 2`, `a` of rank 1) would also cover the case where an unchecked sum wraps to a rank that *does* match. That is the bug the fix targets, and `w` with `1 + n` cannot hit it. Fix: add one `basics` call or JIT assertion of this form.
+
+### F8 2026-12-16
+
+Verdict: pass (one process gap to close)
+Tests: scripts/test.sh: 542 unit tests passed, basics ok, cells ok. No failures.
+
+The three F8 items are done. (2) `CGRS` now picks the closure from `Reads::sums`, which `len_reads` sets through `is_sum`, instead of searching the generated text. Every call path of `len` (rank, `LenGe`, extent axis, both segment boundaries, `vector`) goes through `len_reads`/`axis_reads`, and `is_sum` gives the same answer as `len`'s `checked_add` rendering in every case, so no `?` can appear outside a closure. (3) The `//!` headers of `tp/validate_tp.rs` and `cg/codegen_ffi.rs` are rewrapped and stay within 100 columns. The only longer lines are test assertion strings, and the ones in dispatch.rs were already there before this work. (4) The `q` JIT test and the `examples/basics` call would both fail if the sum were unchecked. I checked the generated `basics.rs`: the only test before the call is `shp2.len() == data0[0].checked_add(data1[0])?`. Unchecked, `usize::MAX + 2` wraps to 1, which passes, and the UDF would run and return 2, so `assert_aborts` and the `Err` assertion would fail. A debug host would panic instead.
+
+Findings:
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/atp-segments.md (F8 log, deviation 1): the log has one deviation, that `q` has a single UDF because `SO` panics when it cannot order the two UDFs. No answered question covers it; the last one is Q41, for F7. Fix: add Q42 and get the user's answer.
+2. [design] /home/jordy/Documents/imp-lang/imp_lang/src/tc/sort_overloads.rs:75: the deviation shows that value occurrences (S8) make a new, ordinary program crash the compiler. I reproduced it with `scripts/run.sh <file> SO`:
+   `fn q(usize n, usize k, i32[n:s, k:t] a)` next to `fn q(usize n, usize k, i32[_:_] a)` panics with "No clear ordering ...". The fallback is plainly less precise; the two UDFs are not ambiguous. Before S8 the first signature was rejected as an ambiguous split, so this pair could not be written, and adding a fallback is how Q5 non-match semantics are meant to be used. The TODO.md items on `SO` (the panic on ambiguous instances, and value occurrences in precision) do not mention this case. Fix: add it to TODO.md as its own item (an `_:_` fallback against a value-occurrence instance panics), or have S9/S10 make `SO` treat `_:_` as less precise than any pattern.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:265-270, 294-298: `test_reads` now runs twice. The first pass over the whole family plan fills `read` and also sets `read.sums`, which is never used. The second pass per UDF recomputes all the reads but only uses `sums`. Simpler: keep only an `is_sum` scan per UDF, or note that the family-wide `sums` is unused.
+
+### F9 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh passes: 542 unit tests, basics ok, cells ok. No failures.
+
+Both F9 items are done. I found no bugs.
+- The new TODO.md item (Overloading and dispatch) is accurate. I reproduced the crash with the two `q` UDFs at phase SO: it panics at `tc/sort_overloads.rs:75` with "No clear ordering". The item points to Q42 and to the value-occurrence precision item above it.
+- In `/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs`, `test_reads` now runs once per UDF. The family-wide `read` is the union of the shapes and data of all UDFs, and each UDF keeps its own `sums`, which decides whether its condition gets the closure. The generated `basics.rs` is unchanged. I compared byte for byte the build from before the last `codegen_ffi.rs` edit (11:42:48) with the one after it (11:43:34), and they match. A UDF without a sum in a family that has sums still gets no closure, which is correct.
+
+Findings:
+1. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/codegen_ffi.rs:257-269, 385-393`: the family-wide `read` is a `Reads`, but its `sums` field is never set or read there; only the per-UDF `reads.sums` is used. This is the "unused family-wide sums" the Plan's second option said to drop. It's harmless, but the `Reads` doc ("and whether it has a `checked_add` sum") only holds for the per-UDF use. Suggested fix: say in the `read` comment that its `sums` is ignored, or keep only `shapes`/`data` for the family-wide union.
+2. [nit] `codegen_ffi.rs:395` (`test_reads` `///` doc) mentions only shapes and data. It doesn't say that it also sets `read.sums`. Add "and sets `sums` when a `Len` is a sum".
+3. [docs] Implementation log F9, deviation (1): the Plan offered two routes, an `is_sum` scan or dropping the family-wide `sums`. The implementer took a third, per-UDF `test_reads` unioned for the bindings, and there is no matching answered question. The change is within the step's intent and simpler than either option, so I'd accept it, but record it as a question or approve it explicitly so the log and Questions stay consistent.
+
+### S9 2026-12-16
+
+Verdict: changes needed
+Tests: scripts/test.sh: 544 unit tests passed, basics ok, cells ok. No failures, including none from before this step.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/tc/rules.rs:1204 (`Match::len`, the plain `l.axes + ...sum()`): S9 lets user constants reach `Len` sums. A large `usize` literal now overflows inside the compiler. Repro:
+   `fn q(usize n, usize k, i32[n:s, k:t] a) -> usize { 1 }`
+   `fn g(i32[1] a) -> usize { q(18446744073709551615, 2, a) }`
+   `scripts/run.sh <file> TI` panics with "attempt to add with overflow" (backtrace goes through `Match::len`). In a build without overflow checks the sum wraps to 1. Then `RankEq(a, 1)` counts as proven, the call is dispatched straight to the UDF, and the prelude slices `usize::MAX` axes. That is the static version of the wrap F7/F8 fixed in the back ends, and Q9 says a mismatch is never UB.
+   Fix: use checked addition in `len` (and anywhere else a `Value` constant is summed). On overflow, either treat the test as False, because no real rank can equal the sum, or give `Num { val: Any }`. Add a `TI` test for this `q` call that expects "no matching instance".
+2. [design] doc/design/atp-segments.md (Questions): none of the three S9 deviations in the log has an answered question. The question list ends at Q42.
+   - (1) `Arg` holds `value`/`elems` instead of D8's `def: Def`.
+   - (2) A value may be the caller's own pattern variable, not only a constant or a literal. This goes beyond D8 ("a `usize` constant, or an array literal of them"). It does make `iota(m)` give `usize[m]` and lets a call be proven through a symbolic value.
+   - (3) `Elems` read as a number now comes from the argument's type.
+   Deviation 2 is a semantic extension and needs the user's approval. Add Q43 to Q45 (or one combined question).
+3. [test] imp_lang/src/tc/type_infer.rs:942-955: deviation 2 is only tested for the result type (`iota(m)` gives `usize[m]`). Nothing tests that a call through a caller pattern variable resolves statically, e.g. `r(m, z)` with `z: i32[m]` going to `r@0`. Nothing tests that it stays on the wrapper when the extent is unrelated: I checked by hand that `r(m, y)` with `y: i32[_:_]` goes to the wrapper. Add both to `value_occurrence_of_a_constant_resolves_statically`.
+4. [nit] The D9 message for an `Elems` length shows `shape(shp)[0]` (`shp == shape(a)[0..shape(shp)[0]]`), which is correct but hard to read. `len(shp)` or `k` would be clearer. This is in `Test::display` in common/derivation.rs, which predates S9.
+
+Checked and fine:
+- Rank 0 and empty arguments: `t([], x)` with `x: i32` gives `i32`, and `iota(0)` gives `usize[0]`.
+- `t([m], z)` gives `i32[m]`. `t([m,2], y)` goes through the wrapper and is typed `i32[m,2]`, which is sound since the UDF runs only when it matches.
+- `TI` is the only user of `resolve`/`type_of_call`, so no later phase re-resolves with less knowledge.
+- `defs` is reset per fundef.
+- The `//!` headers in rules.rs and type_infer.rs match the code.
+- The plan's S9 tests are present and would fail if the feature broke.
+
+### F10 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh passes: 545 unit tests, basics ok, cells ok. No failures, pre-existing or new.
+
+What I checked for F10:
+- Finding 1 (overflow) is fixed. `Match::len` (/home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:1209) adds up the lower bounds with `checked_add` and returns `None` on overflow. `test` then makes `RankEq`, `RankGe` and `LenGe` False with the message "the sum overflows". This is sound: the real sum is at least its lower bound, so if the bound overflows, the sum does too. It also matches the F7 back-end rule that an overflowing sum never matches.
+- `pos` turns an overflowing boundary into an unknown one rather than a false test. The log's argument for this holds: the argument's own rank test sums the same terms or more, so it is already False. `can_match` and `failure` therefore still report the rank test.
+- No other value sums go unchecked. `Back` uses `checked_sub` and segment lengths are guarded with `i <= j`.
+- Example programs I ran to TI:
+  - `q(usize n, usize k, i32[n:s,k:t] a)` with an AUD `a: i32[_:_]` and `n = usize::MAX`: compile error with the "overflows" message. That fits Q13, since it is proven false.
+  - `q(usize n, i32[n:s,_>0:t] a)` with `a: i32[1]`: the `LenGe` test is False, so a compile error.
+  - `q(usize n, i32[_:_,n:s,m] a)` with an `_:_` fallback: dispatches statically to the fallback `q@1`. The overflowing Back boundary does not panic.
+- Finding 3 (Q43) is covered. The extended `value_occurrence_of_a_constant_resolves_statically` (/home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:978-991) checks that `r(m, z)` with `z: i32[m]` resolves to `r@0`, and that `r(m, y)` with `y: i32[_:_]` goes to `r@wrapper` (two `r` instances, so the wrapper case really is tested). Both asserts would fail if symbolic values stopped being read.
+- The new test `value_sum_that_overflows_does_not_match` covers the exact call the Plan names.
+- Only `tc/rules.rs` and `tc/type_infer.rs` changed for F10, as planned. The log says "Deviations: none", which is consistent with the diff, so no new question was needed.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:37: when the new sentence was added to the `//!` header, the paragraph was not rewrapped, so line 37 ("in the back ends. `can_match` is ...") is clearly shorter than the lines around it. This is the same kind of stray short line that F8 fixed elsewhere. Rewrap the paragraph to 100 columns.

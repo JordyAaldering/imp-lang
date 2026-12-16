@@ -9,7 +9,8 @@
 //! **Runs:** after `ATP`, before `VO`. **Input:** `ast::ParseProgram`.
 //! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
 //! **Establishes:** the AST validator's rules; `pattern_vars` holds every pattern variable of
-//! the signature; types name only `pattern_vars`; no `DebugPrint` without `--debug-print`.
+//! the signature, including the parameters named in it; types name only `pattern_vars`; no
+//! `DebugPrint` without `--debug-print`.
 //!
 //! ## Examples
 //!
@@ -23,9 +24,9 @@
 //!
 //! ## Edge cases
 //!
-//! - A name in a signature type that is not a pattern variable becomes `_` (or an unknown segment):
-//!   a flat-form type may name only `pattern_vars` (Q28). This includes a parameter name:
-//!   `zeros(usize n) -> usize[n]` returns `usize[_]`.
+//! - A parameter named in a signature type is a pattern variable bound to the parameter's own
+//!   `VarId` (Q21): `iota(usize n) -> usize[n]` keeps `n`. A return-only variable becomes `_`
+//!   (or an unknown segment): a flat-form type may name only `pattern_vars` (Q28).
 //! - A body annotation that names any variable is an error: pattern variables in annotations
 //!   are not supported yet (Q43); locals are never allowed (Q35). A name counts as a pattern
 //!   variable only while it still resolves to that pattern variable, so a shadowing local or
@@ -37,15 +38,14 @@
 //!
 //! ## Implementation
 //!
-//! Per fundef: parameters, then the prelude (filling `pattern_vars`), then the signature types,
-//! then the body. A stack of `Symbol → VarId` environments follows the nested blocks; the
-//! parameters, the prelude and the body's top level share the outermost one. `lower_expr`
+//! Per fundef: parameters, then the prelude (filling `pattern_vars`), then the parameters named
+//! in signature types (also into `pattern_vars`), then the signature types, then the body. A
+//! stack of `Symbol → VarId` environments follows the nested blocks; the parameters, the
+//! prelude and the body's top level share the outermost one. `lower_expr`
 //! returns the `VarId` holding the expression's value, appending `Let`s. Errors are collected
 //! as diagnostics; lowering continues with a fresh variable.
-//!
-//! ## Limitations
-//!
-//! - Inherits `ATP`'s prelude, including its known bugs (TODO.md).
+
+use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
@@ -131,6 +131,17 @@ impl Lower<'_> {
             let name = l.lhs;
             let v = self.let_(l, &mut stmts);
             self.pattern_vars.insert(name, v);
+        }
+        // D7: a parameter named in a signature type is the pattern variable of that name.
+        let mut named = HashSet::new();
+        f.ret.map_vars(|name| named.insert(*name));
+        for p in &f.params {
+            p.ty.map_vars(|name| named.insert(*name));
+        }
+        for (p, &var) in f.params.iter().zip(&param_vars) {
+            if named.contains(&p.name) {
+                self.pattern_vars.insert(p.name, var);
+            }
         }
 
         let params = (f.params.iter().zip(param_vars))
@@ -492,12 +503,13 @@ fn f@0(usize n) -> usize[_] {
     }
 
     /// The prelude defines `pattern_vars`, and the signature types name them. A parameter name
-    /// in the return type (`usize[n]`) and an unknown name (`m`, `q`) become `_` (Q28).
+    /// in the return type (`usize[n]`) is the parameter's `VarId` (D7), and an unknown name
+    /// (`m`, `q`) becomes `_` (Q28).
     #[test]
     fn signature_types_name_only_pattern_variables() {
         let src = "fn g(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[m], i32[d:q]) { (n, a, n, a) }";
         let expected = "\
-fn g@0(i32[d:shp] a, usize n) -> (usize[_], i32[d:shp], usize[_], i32[d:_]) {  // pattern vars: d=d, shp=shp
+fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  // pattern vars: d=d, shp=shp, n=n
     d = @dimA(a);
     shp = @shapeA(a);
     _4 = (n, a, n, a);
@@ -505,6 +517,16 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[_], i32[d:shp], usize[_], i32[d:_]) {  /
 }
 ";
         assert_eq!(lowered(src), expected);
+    }
+
+    /// D7: `n` in the return type is the parameter, also when no parameter type names it.
+    #[test]
+    fn parameter_in_return_type_is_a_pattern_variable() {
+        let out = lowered("fn iota(usize n) -> usize[n] { { 0 | i < [n] } }");
+        assert!(
+            out.starts_with("fn iota@0(usize n) -> usize[n] {  // pattern vars: n=n\n"),
+            "{out}"
+        );
     }
 
     /// An unknown rank name becomes an unnamed rank with the same minimum. `CTP` rejects it in

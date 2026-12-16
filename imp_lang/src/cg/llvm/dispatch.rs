@@ -14,6 +14,12 @@
 //! position has rank 0 and no extents. The wrapper unboxes an array position for a UDF that
 //! takes a scalar there (its rank test has proven rank 0) and boxes such a UDF's scalar result.
 //!
+//! A value occurrence (`r(usize n, i32[n] a)`) reads the argument's data, after its rank test:
+//! `Value` is the plain scalar at a scalar position and `data[0]` of the boxed scalar
+//! otherwise; `Elems` is the data of a vector, compared element by element like a segment, and
+//! its length is its first extent. A value can be any `usize`, so a `Len` is summed with
+//! `llvm.uadd.with.overflow`, and a sum that overflows fails the test (Q9).
+//!
 //! ```llvm
 //! ; foo(i32[5] a), foo(i32[n] a), and a call `foo(x)` with `x: i32[m]`
 //! define internal fastcc i64 @IMP_foo__i32(%ImpArrayRaw %0, ptr %1, i64 %2) {
@@ -27,13 +33,14 @@ use imp_core::rt::FailKind;
 use inkwell::{
     AddressSpace, IntPredicate,
     basic_block::BasicBlock,
+    intrinsics::Intrinsic,
     module::Linkage,
     types::{BasicMetadataTypeEnum, BasicType},
     values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue},
 };
 
 use super::{
-    fundef::{Callees, Cx, DIM, FASTCC, FunGen, SHP},
+    fundef::{Callees, Cx, DATA, DIM, FASTCC, FunGen, SHP},
     rt::{self, Slice},
 };
 use crate::{
@@ -119,6 +126,9 @@ pub(super) fn emit_wrapper<'ctx>(
             .collect(),
         shps: (raws.iter())
             .map(|r| r.map(|r| g.field(r, SHP).into_pointer_value()))
+            .collect(),
+        data: (args.iter().zip(&raws))
+            .map(|(&a, r)| r.map_or(a, |r| g.field(r, DATA)))
             .collect(),
     };
     for (udf, tests) in dispatch_plan(p, fam) {
@@ -239,47 +249,42 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 }
 
-/// The rank of each wrapper argument (0 for a scalar position) and its shape (`None` for a
-/// scalar position, which no test reads an extent of).
+/// The rank of each wrapper argument (0 for a scalar position), its shape (`None` for a
+/// scalar position, which no test reads an extent of), and its data for value occurrences (the
+/// scalar itself at a scalar position, else the data pointer).
 struct Shapes<'ctx> {
     dims: Vec<IntValue<'ctx>>,
     shps: Vec<Option<PointerValue<'ctx>>>,
+    data: Vec<BasicValueEnum<'ctx>>,
 }
 
 impl<'ctx> Shapes<'ctx> {
     /// Emits test `t`; it jumps to `next` if it fails, and emission continues where it passes.
-    /// Two segments are equal when their lengths are, and then each pair of extents.
+    /// Two vectors (segments or `Elems`) are equal when their lengths are, and then each pair
+    /// of elements.
     fn test(&self, g: &mut FunGen<'_, 'ctx>, t: &Test, next: BasicBlock<'ctx>) {
         let ok = match t {
-            Test::RankEq(arg, l) => self.compare(g, IntPredicate::EQ, self.dims[*arg], l),
-            Test::RankGe(arg, l) => self.compare(g, IntPredicate::UGE, self.dims[*arg], l),
+            Test::RankEq(arg, l) => self.compare(g, IntPredicate::EQ, self.dims[*arg], l, next),
+            Test::RankGe(arg, l) => self.compare(g, IntPredicate::UGE, self.dims[*arg], l, next),
             Test::LenGe(l, k) => {
-                let len = self.len(g, l);
+                let len = self.len(g, l, next);
                 (g.builder)
                     .build_int_compare(IntPredicate::UGE, len, g.cx.usize(*k as u64), "")
                     .unwrap()
             }
             Test::ExtentEq { arg, axis, value } => {
-                let extent = self.extent(g, *arg, axis);
+                let extent = self.extent(g, *arg, axis, next);
                 (g.builder)
                     .build_int_compare(IntPredicate::EQ, extent, g.cx.usize(*value as u64), "")
                     .unwrap()
             }
-            Test::EqualVec(
-                x @ Measure::Segment {
-                    arg: a, start: sa, ..
-                },
-                y @ Measure::Segment {
-                    arg: b, start: sb, ..
-                },
-            ) => {
-                let n = self.num(g, x);
+            Test::EqualVec(x, y) => {
+                let n = self.num(g, x, next);
                 let same_len = (g.builder)
-                    .build_int_compare(IntPredicate::EQ, n, self.num(g, y), "")
+                    .build_int_compare(IntPredicate::EQ, n, self.num(g, y, next), "")
                     .unwrap();
                 pass_or(g, same_len, next);
-                let (pa, pb) = (self.pos(g, *a, sa), self.pos(g, *b, sb));
-                let (sa, sb) = (self.shp(*a), self.shp(*b));
+                let ((sa, pa), (sb, pb)) = (self.vector(g, x, next), self.vector(g, y, next));
                 g.count_loop(n, |g, i| {
                     let ia = g.builder.build_int_add(pa, i, "").unwrap();
                     let ib = g.builder.build_int_add(pb, i, "").unwrap();
@@ -291,9 +296,8 @@ impl<'ctx> Shapes<'ctx> {
                 });
                 return;
             }
-            Test::EqualVec(..) => unreachable!("EqualVec compares two segments"),
             Test::EqualNum(x, y) => {
-                let (x, y) = (self.num(g, x), self.num(g, y));
+                let (x, y) = (self.num(g, x, next), self.num(g, y, next));
                 (g.builder)
                     .build_int_compare(IntPredicate::EQ, x, y, "")
                     .unwrap()
@@ -309,47 +313,98 @@ impl<'ctx> Shapes<'ctx> {
         pred: IntPredicate,
         value: IntValue<'ctx>,
         l: &Len,
+        next: BasicBlock<'ctx>,
     ) -> IntValue<'ctx> {
-        let l = self.len(g, l);
+        let l = self.len(g, l, next);
         g.builder.build_int_compare(pred, value, l, "").unwrap()
     }
 
-    /// A `Len`: its constant plus its measures.
-    fn len(&self, g: &FunGen<'_, 'ctx>, l: &Len) -> IntValue<'ctx> {
+    /// A `Len`: its constant plus its measures. A sum that overflows jumps to `next`: a value
+    /// occurrence can be any `usize`, and no argument has that many axes (Q9).
+    fn len(&self, g: &FunGen<'_, 'ctx>, l: &Len, next: BasicBlock<'ctx>) -> IntValue<'ctx> {
+        let add = Intrinsic::find("llvm.uadd.with.overflow")
+            .and_then(|i| i.get_declaration(g.cx.module, &[g.cx.usize_t.into()]))
+            .expect("LLVM has `llvm.uadd.with.overflow`");
         let mut sum = g.cx.usize(l.axes as u64);
         for m in &l.plus {
-            let m = self.num(g, m);
-            sum = g.builder.build_int_add(sum, m, "").unwrap();
+            let m = self.num(g, m, next);
+            let result = (g.builder)
+                .build_call(add, &[sum.into(), m.into()], "")
+                .unwrap()
+                .try_as_basic_value()
+                .unwrap_basic()
+                .into_struct_value();
+            sum = (g.builder.build_extract_value(result, 0, ""))
+                .unwrap()
+                .into_int_value();
+            let overflowed = g.builder.build_extract_value(result, 1, "").unwrap();
+            let fits = (g.builder)
+                .build_not(overflowed.into_int_value(), "")
+                .unwrap();
+            pass_or(g, fits, next);
         }
         sum
     }
 
     /// The axis index of a boundary of `arg`.
-    fn pos(&self, g: &FunGen<'_, 'ctx>, arg: usize, r: &AxisRef) -> IntValue<'ctx> {
+    fn pos(
+        &self,
+        g: &FunGen<'_, 'ctx>,
+        arg: usize,
+        r: &AxisRef,
+        next: BasicBlock<'ctx>,
+    ) -> IntValue<'ctx> {
         match r {
-            AxisRef::Front(l) => self.len(g, l),
+            AxisRef::Front(l) => self.len(g, l, next),
             AxisRef::Back(l) => {
-                let l = self.len(g, l);
+                let l = self.len(g, l, next);
                 g.builder.build_int_sub(self.dims[arg], l, "").unwrap()
             }
         }
     }
 
     /// A measure as a number; a segment's number is its length.
-    fn num(&self, g: &FunGen<'_, 'ctx>, m: &Measure) -> IntValue<'ctx> {
+    fn num(&self, g: &FunGen<'_, 'ctx>, m: &Measure, next: BasicBlock<'ctx>) -> IntValue<'ctx> {
         match m {
             Measure::Rank(arg) => self.dims[*arg],
-            Measure::Extent(arg, r) => self.extent(g, *arg, r),
+            Measure::Extent(arg, r) => self.extent(g, *arg, r, next),
             Measure::Segment { arg, start, end } => {
-                let (start, end) = (self.pos(g, *arg, start), self.pos(g, *arg, end));
+                let start = self.pos(g, *arg, start, next);
+                let end = self.pos(g, *arg, end, next);
                 g.builder.build_int_sub(end, start, "").unwrap()
             }
+            Measure::Value(arg) => match self.shps[*arg] {
+                None => self.data[*arg].into_int_value(),
+                Some(_) => g.usize_at(self.data[*arg].into_pointer_value(), g.cx.usize(0)),
+            },
+            Measure::Elems(arg) => g.usize_at(self.shp(*arg), g.cx.usize(0)),
+        }
+    }
+
+    /// Vector `m` as a buffer of `usize` and the index of its first element: a segment in its
+    /// argument's shape, or a parameter's elements in its data.
+    fn vector(
+        &self,
+        g: &FunGen<'_, 'ctx>,
+        m: &Measure,
+        next: BasicBlock<'ctx>,
+    ) -> (PointerValue<'ctx>, IntValue<'ctx>) {
+        match m {
+            Measure::Segment { arg, start, .. } => (self.shp(*arg), self.pos(g, *arg, start, next)),
+            Measure::Elems(arg) => (self.data[*arg].into_pointer_value(), g.cx.usize(0)),
+            _ => unreachable!("EqualVec compares two segments or parameters"),
         }
     }
 
     /// The extent of `arg` at the axis that starts at boundary `r`.
-    fn extent(&self, g: &FunGen<'_, 'ctx>, arg: usize, r: &AxisRef) -> IntValue<'ctx> {
-        let i = self.pos(g, arg, r);
+    fn extent(
+        &self,
+        g: &FunGen<'_, 'ctx>,
+        arg: usize,
+        r: &AxisRef,
+        next: BasicBlock<'ctx>,
+    ) -> IntValue<'ctx> {
+        let i = self.pos(g, arg, r, next);
         g.usize_at(self.shp(arg), i)
     }
 
@@ -519,6 +574,83 @@ mod tests {
         assert_eq!(
             out(|o| unsafe { g.call(o, &zeros(vec![2, 2]), &a) }),
             (vec![2, 2], vec![6, 8, 10, 12])
+        );
+    }
+
+    type UsizeArr = unsafe extern "C" fn(usize, *const ImpArrayRaw) -> usize;
+
+    fn usizes(shape: Vec<usize>, data: Vec<usize>) -> ImpArrayRaw {
+        ImpArray::new(shape, data).into_raw()
+    }
+
+    /// A value occurrence at a scalar position reads the scalar: `r(usize n, i32[n] a)`.
+    #[test]
+    fn value_at_a_scalar_position() {
+        let j = jit("
+            fn r(usize n, i32[n] a) -> usize { n }
+            fn r(usize n, i32[_:_] a) -> usize { 0 }
+            fn g(usize m, i32[k] x) -> usize { r(m, x) }
+        ");
+        let g = unsafe { j.get::<UsizeArr>("IMP_g__usize_0__i32_k") };
+        assert_eq!(unsafe { g.call(3, &zeros(vec![3])) }, 3);
+        assert_eq!(unsafe { g.call(2, &zeros(vec![3])) }, 0);
+    }
+
+    /// At an array position, a value is `data[0]` once the rank test has passed, and a vector's
+    /// elements are compared with a segment.
+    #[test]
+    fn values_at_an_array_position() {
+        let j = jit("
+            fn v(usize n, i32[n] a) -> usize { 1 }
+            fn v(usize[k] s, i32[k:s, _:_] a) -> usize { 2 }
+            fn v(usize[_:_] s, i32[_:_] a) -> usize { 3 }
+            fn g(usize[d:q] m, i32[e:t] x) -> usize { v(m, x) }
+        ");
+        let g = unsafe { j.get::<Usize2>("IMP_g__usize_d0_q__i32_e0_t") };
+        let call = |m, x| unsafe { g.call(&m, &zeros(x)) };
+        assert_eq!(call(usizes(vec![], vec![2]), vec![2]), 1);
+        assert_eq!(call(usizes(vec![], vec![3]), vec![2]), 3);
+        assert_eq!(call(usizes(vec![2], vec![2, 3]), vec![2, 3, 7]), 2);
+        assert_eq!(call(usizes(vec![2], vec![2, 3]), vec![3, 2]), 3);
+        assert_eq!(call(usizes(vec![0], vec![]), vec![4]), 2);
+        assert_eq!(call(usizes(vec![2], vec![2, 3]), vec![2]), 3);
+    }
+
+    /// A value in a sum (`1 + n` axes) that overflows matches no UDF, rather than wrapping
+    /// around to a small rank (Q9).
+    #[test]
+    fn value_sum_overflow_does_not_match() {
+        let j = jit("
+            fn w(usize n, i32[_:_, n:s, m] a) -> usize { m }
+            fn w(usize n, i32[_:_] a) -> usize { 0 }
+            fn g(usize j, i32[d:s] x) -> usize { w(j, x) }
+        ");
+        let g = unsafe { j.get::<UsizeArr>("IMP_g__usize_0__i32_d0_s") };
+        let call = |n, x| unsafe { g.call(n, &zeros(x)) };
+        let a = raw(vec![2, 3, 4], vec![0; 24]);
+        assert_eq!(unsafe { g.call(1, &a) }, 4);
+        assert_eq!(call(usize::MAX, vec![]), 0);
+        assert_eq!(call(usize::MAX, vec![5]), 0);
+    }
+
+    /// A sum of two values that would wrap to the argument's rank does not match: unchecked,
+    /// `usize::MAX + 2` is 1. A single UDF, since `SO` cannot order `i32[n:s, k:t]` against
+    /// a fallback `i32[_:_]`, so no match aborts.
+    #[test]
+    fn wrapping_value_sum_does_not_match() {
+        type UsizeUsizeArr = unsafe extern "C" fn(usize, usize, *const ImpArrayRaw) -> usize;
+        let j = jit("
+            fn q(usize n, usize k, i32[n:s, k:t] a) -> usize { k }
+            fn g(usize n, usize k, i32[d:s] x) -> usize { q(n, k, x) }
+        ");
+        let g = unsafe { j.get::<UsizeUsizeArr>("IMP_g__usize_0__usize_0__i32_d0_s") };
+        assert_eq!(unsafe { g.call(1, 2, &zeros(vec![2, 3, 4])) }, 2);
+        assert_aborts(
+            concat!(module_path!(), "::wrapping_value_sum_does_not_match"),
+            "<input>:3: no UDF of `q` accepts these arguments",
+            || unsafe {
+                g.call(usize::MAX, 2, &zeros(vec![5]));
+            },
         );
     }
 

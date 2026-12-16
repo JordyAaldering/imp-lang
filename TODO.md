@@ -18,6 +18,10 @@ Use `cucumber` for BDD-style (integration) tests?
       (fold-array Q13), now that `ATP` binds extents correctly (atp-segments S4).
 - [ ] Return patterns are trusted, never checked at run time (atp-segments Q6, Q12). Add
       post-checks of results (debug builds at least), as in the type-patterns paper.
+- [ ] `derive` reports only the clash when a signature has both an underived parameter and a
+      clash among its parameters (`f(i32[d1:s1, d2:s2] a, i32[n] b, i32[_:n] c)` gives only
+      the `n` error), while a clash completed by the return type is reported alongside the
+      ambiguous split (atp-segments F4 check). Return both errors from `derive`?
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
 
 ## Types
@@ -43,6 +47,10 @@ Use `cucumber` for BDD-style (integration) tests?
       "equal" (treated as disjoint), although the first is more precise and they overlap.
       Value occurrences (atp-segments Q7, `foo(usize n, i32[n] a)` vs `foo(usize n, i32[m] a)`)
       make this worse: precision must compare match conditions, including argument values.
+- [ ] `SO` panics with "No clear ordering" on a value-occurrence instance next to an `_:_`
+      fallback, such as `q(usize n, usize k, i32[n:s, k:t] a)` with
+      `q(usize n, usize k, i32[_:_] a)` (atp-segments Q42). New since atp-segments S8, which
+      accepts such signatures. Belongs with precision of value occurrences (item above).
 - [ ] With `same(i32[d:s] a, i32[d:s] b)` next to `same(i32[d:s] a, i32[n] b)`, dispatch
       always picks the second, so the first is unreachable (llvm-codegen S13 check). Probably
       the overload ordering in `SO`, like the item above.
@@ -74,6 +82,8 @@ Use `cucumber` for BDD-style (integration) tests?
       through), or that a scalar primitive's operands are surely scalars
       (`@addSxS(i32[d:s], i32)`). `CGL` panics on all four as an invariant violation; `TI`
       should reject them (llvm-codegen S7, F7 and S9 checks).
+- [ ] `CGL` panics on nested array literals ("non-scalar literal elements in CGL (S22)")
+      (found in atp-segments S7 check).
 - [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
       `Type` in `ast/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
       the cfg'd tests (ast-refactor F33 check, finding 2).

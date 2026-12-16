@@ -8,11 +8,7 @@ fn main() {
     let mut env = minijinja::Environment::new();
     env.add_template("stdlib", &source).unwrap();
 
-    let output = env
-        .get_template("stdlib")
-        .unwrap()
-        .render(())
-        .unwrap();
+    let output = env.get_template("stdlib").unwrap().render(()).unwrap();
 
     let path = std::env::var("OUT_DIR").unwrap() + "/stdlib.imp";
     fs::write(&path, output).unwrap();

@@ -41,6 +41,11 @@
 //!   differently.
 //! - A UDF whose plan has no tests (such as `g(i32[_:_] a)`, or no parameters) is tested with
 //!   `if true`.
+//! - A value occurrence (`r(usize n, i32[n] a)`) reads the argument's data as `data<i>`, after
+//!   its rank test: the scalar itself at a scalar position (`std::slice::from_ref(&arg0)`),
+//!   else `arg0.data()`. `Value` is `data<i>[0]`, `Elems` the slice, and its number its length.
+//!   A value can be any `usize`, so a sum is `checked_add(..)?`, and a condition with one runs
+//!   in a closure, `(|| Some(..))() == Some(true)`: an overflow is no match, not a panic (Q9).
 //! - A tuple result is a Rust tuple. The thunk fills the family's `#[repr(C)]` tuple struct
 //!   (fields `f0`, `f1`, ..., laid out as in `link_names`), and each `ImpArrayRaw` field is
 //!   converted with `ImpArray::from_raw`.
@@ -56,9 +61,11 @@
 //!
 //! Families in family order. The `extern "C"` block declares the UDFs in `FundefId` order; a
 //! family function tests them in `dispatch_plan` order. Each argument's shape that some test of
-//! the plan reads is bound once as `shp<i>` (`&[]` for a scalar position); an unread shape is not
-//! bound, so the generated Rust has no unused variable. The tests become a short-circuit `&&`
-//! chain on these slices; every branch ends in `return`, so moving an argument there is fine.
+//! the plan reads is bound once as `shp<i>` (`&[]` for a scalar position), and likewise its data
+//! as `data<i>`; an unread shape or data is not bound, so the generated Rust has no unused
+//! variable. The tests become a short-circuit `&&` chain on these slices, in a closure when
+//! some `Len` is a sum (`Reads::sums`); every branch ends in `return`, so moving an argument
+//! there is fine.
 //!
 //! ## Limitations
 //!
@@ -244,37 +251,55 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
         "pub fn {fn_name}({}) -> Result<{ret_ty}, ImpError> {{\n",
         params.join(", ")
     );
+    // Bind only the shapes and data some test reads, so the generated Rust has no unused
+    // variable: `read` is the union of the UDFs' reads.
+    let mut read = Reads::default();
     // `RankGe(_, 0)` always holds, and rustc warns about the useless comparison.
     let plan: Vec<_> = (dispatch_plan(p, fam).into_iter())
         .map(|(udf, tests)| {
             let tests: Vec<Test> = (tests.into_iter())
                 .filter(|t| !matches!(t, Test::RankGe(_, l) if l.axes == 0 && l.plus.is_empty()))
                 .collect();
-            (udf, tests)
+            let mut reads = Reads::default();
+            for t in &tests {
+                test_reads(t, &mut reads);
+            }
+            read.shapes.extend(&reads.shapes);
+            read.data.extend(&reads.data);
+            (udf, tests, reads.sums)
         })
         .collect();
-    // Bind only the shapes some test reads, so the generated Rust has no unused variable.
-    let mut read = HashSet::new();
-    for t in plan.iter().flat_map(|(_, tests)| tests) {
-        test_reads(t, &mut read);
-    }
     for (i, &s) in scalar_args.iter().enumerate() {
-        if !read.contains(&i) {
-            continue;
+        if read.shapes.contains(&i) {
+            let shp = if s {
+                "&[]".to_string()
+            } else {
+                format!("arg{i}.shape()")
+            };
+            out.push_str(&format!("    let shp{i}: &[usize] = {shp};\n"));
         }
-        let shp = if s {
-            "&[]".to_string()
-        } else {
-            format!("arg{i}.shape()")
-        };
-        out.push_str(&format!("    let shp{i}: &[usize] = {shp};\n"));
+        if read.data.contains(&i) {
+            let data = if s {
+                format!("std::slice::from_ref(&arg{i})")
+            } else {
+                format!("arg{i}.data()")
+            };
+            out.push_str(&format!("    let data{i}: &[usize] = {data};\n"));
+        }
     }
-    for (udf, tests) in plan {
+    for (udf, tests, sums) in plan {
         let cond: Vec<String> = tests.iter().map(test).collect();
         let cond = if cond.is_empty() {
             "true".to_string()
         } else {
             cond.join(" && ")
+        };
+        // A sum is checked with `?` (`len`), so its condition runs in a closure, where an
+        // overflow gives `None`: no match (Q9).
+        let cond = if sums {
+            format!("(|| Some({cond}))() == Some(true)")
+        } else {
+            cond
         };
         let f = &p.fundefs[udf];
         // An array argument is passed by pointer to a raw bound before the call.
@@ -334,7 +359,7 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
     out
 }
 
-/// A dispatch test as a Rust condition on the `shp<i>` slices.
+/// A dispatch test as a Rust condition on the `shp<i>` and `data<i>` slices.
 fn test(t: &Test) -> String {
     match t {
         Test::RankEq(arg, l) => format!("shp{arg}.len() == {}", len(l)),
@@ -342,39 +367,41 @@ fn test(t: &Test) -> String {
         Test::LenGe(l, k) => format!("{} >= {k}", len(l)),
         Test::ExtentEq { arg, axis, value } => format!("shp{arg}[{}] == {value}", pos(*arg, axis)),
         // Slices of different lengths are unequal, so this also compares the lengths.
-        Test::EqualVec(
-            Measure::Segment {
-                arg: a,
-                start: sa,
-                end: ea,
-            },
-            Measure::Segment {
-                arg: b,
-                start: sb,
-                end: eb,
-            },
-        ) => format!(
-            "shp{a}[{}..{}] == shp{b}[{}..{}]",
-            pos(*a, sa),
-            pos(*a, ea),
-            pos(*b, sb),
-            pos(*b, eb)
-        ),
-        Test::EqualVec(..) => unreachable!("EqualVec compares two segments"),
+        Test::EqualVec(x, y) => format!("{} == {}", vector(x), vector(y)),
         Test::EqualNum(x, y) => format!("{} == {}", num(x), num(y)),
     }
 }
 
-/// Adds every argument whose `shp<i>` the Rust condition of `t` reads to `read`.
-fn test_reads(t: &Test, read: &mut HashSet<usize>) {
+/// A vector measure as a Rust slice: a segment of `shp<i>`, or all of `data<i>`.
+fn vector(m: &Measure) -> String {
+    match m {
+        Measure::Segment { arg, start, end } => {
+            format!("shp{arg}[{}..{}]", pos(*arg, start), pos(*arg, end))
+        }
+        Measure::Elems(arg) => format!("data{arg}[..]"),
+        _ => unreachable!("EqualVec compares two segments or parameters"),
+    }
+}
+
+/// The arguments whose `shp<i>` and whose `data<i>` some Rust condition reads, and whether
+/// it has a `checked_add` sum (`is_sum`).
+#[derive(Default)]
+struct Reads {
+    shapes: HashSet<usize>,
+    data: HashSet<usize>,
+    sums: bool,
+}
+
+/// Adds every argument whose `shp<i>` or `data<i>` the Rust condition of `t` reads to `read`.
+fn test_reads(t: &Test, read: &mut Reads) {
     match t {
         Test::RankEq(arg, l) | Test::RankGe(arg, l) => {
-            read.insert(*arg);
+            read.shapes.insert(*arg);
             len_reads(l, read);
         }
         Test::LenGe(l, _) => len_reads(l, read),
         Test::ExtentEq { arg, axis, .. } => {
-            read.insert(*arg);
+            read.shapes.insert(*arg);
             axis_reads(axis, read);
         }
         Test::EqualNum(x, y) | Test::EqualVec(x, y) => {
@@ -384,47 +411,54 @@ fn test_reads(t: &Test, read: &mut HashSet<usize>) {
     }
 }
 
-fn len_reads(l: &Len, read: &mut HashSet<usize>) {
+fn len_reads(l: &Len, read: &mut Reads) {
+    read.sums |= is_sum(l);
     for m in &l.plus {
         measure_reads(m, read);
     }
 }
 
-fn axis_reads(r: &AxisRef, read: &mut HashSet<usize>) {
+fn axis_reads(r: &AxisRef, read: &mut Reads) {
     match r {
         AxisRef::Front(l) | AxisRef::Back(l) => len_reads(l, read),
     }
 }
 
-fn measure_reads(m: &Measure, read: &mut HashSet<usize>) {
+fn measure_reads(m: &Measure, read: &mut Reads) {
     match m {
         Measure::Rank(arg) => {
-            read.insert(*arg);
+            read.shapes.insert(*arg);
         }
         Measure::Extent(arg, r) => {
-            read.insert(*arg);
+            read.shapes.insert(*arg);
             axis_reads(r, read);
         }
         Measure::Segment { arg, start, end } => {
-            read.insert(*arg);
+            read.shapes.insert(*arg);
             axis_reads(start, read);
             axis_reads(end, read);
+        }
+        Measure::Value(arg) | Measure::Elems(arg) => {
+            read.data.insert(*arg);
         }
     }
 }
 
-/// A `Len` as a Rust expression: its constant plus its measures, parenthesised if a sum.
+/// A `Len` as a Rust expression: its constant plus its measures. A sum uses `checked_add` and
+/// `?`, since a value occurrence can be any `usize` (Q9).
 fn len(l: &Len) -> String {
-    let mut parts = Vec::new();
-    if l.axes > 0 || l.plus.is_empty() {
-        parts.push(l.axes.to_string());
-    }
-    parts.extend(l.plus.iter().map(num));
-    if parts.len() == 1 {
-        parts.remove(0)
-    } else {
-        format!("({})", parts.join(" + "))
-    }
+    let mut parts = l.plus.iter().map(num);
+    let first = match parts.next() {
+        Some(first) if l.axes == 0 => first,
+        Some(first) => format!("{}usize.checked_add({first})?", l.axes),
+        None => return l.axes.to_string(),
+    };
+    parts.fold(first, |sum, part| format!("{sum}.checked_add({part})?"))
+}
+
+/// Whether `len` renders `l` as a `checked_add` sum: two or more terms.
+fn is_sum(l: &Len) -> bool {
+    l.plus.len() + usize::from(l.axes != 0) > 1
 }
 
 /// The axis index of a boundary of `arg`.
@@ -443,6 +477,8 @@ fn num(m: &Measure) -> String {
         Measure::Segment { arg, start, end } => {
             format!("({} - {})", pos(*arg, end), pos(*arg, start))
         }
+        Measure::Value(arg) => format!("data{arg}[0]"),
+        Measure::Elems(arg) => format!("data{arg}.len()"),
     }
 }
 
@@ -547,6 +583,45 @@ fn bar(i32 a, i32 b) -> i32 { b }
         );
         assert!(
             out.contains("    fn IMP_bar__i32_0__i32_0(arg0: i32, arg1: i32) -> i32;\n"),
+            "{out}"
+        );
+    }
+
+    /// A value occurrence reads `data<i>`, bound from the scalar or the array's data, after
+    /// the rank test.
+    #[test]
+    fn value_occurrences_read_data() {
+        let out = rs("fn r(usize n, i32[n] a) -> usize { n }");
+        assert!(
+            out.contains("    let data0: &[usize] = std::slice::from_ref(&arg0);\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("if shp0.len() == 0 && shp1.len() == 1 && data0[0] == shp1[0] {"),
+            "{out}"
+        );
+        let out = rs("fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize { k }");
+        assert!(
+            out.contains("    let data0: &[usize] = arg0.data();\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "if shp0.len() == 1 && shp1.len() >= shp0[0] && data0[..] == shp1[0..shp0[0]] {"
+            ),
+            "{out}"
+        );
+    }
+
+    /// A sum that holds a value is checked; the condition runs in a closure, so an overflow is
+    /// no match (Q9). `examples/basics` calls it with `usize::MAX`.
+    #[test]
+    fn value_sum_is_checked() {
+        let out = rs("fn w(usize n, i32[_:_, n:s, m] a) -> usize { m }");
+        assert!(
+            out.contains(
+                "if (|| Some(shp0.len() == 0 && shp1.len() >= 1usize.checked_add(data0[0])?))() == Some(true) {"
+            ),
             "{out}"
         );
     }

@@ -46,7 +46,10 @@ fn main() {
     assert_eq!((planar.shape(), planar.data()), (&[2][..], &[3, 4][..]));
     println!("sel([1], m) = {:?}", planar.data());
     let whole = sel_usize_i32(ImpArray::vector(vec![]), m()).unwrap();
-    assert_eq!((whole.shape(), whole.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
+    assert_eq!(
+        (whole.shape(), whole.data()),
+        (&[2, 2][..], &[1, 2, 3, 4][..])
+    );
     println!("sel([], m) = {:?}", whole.data());
 
     // The rows of `f(i32[5, n, n:shp] v)` (atp-segments Design, Examples).
@@ -69,9 +72,60 @@ fn main() {
     let p7 = p(ImpArray::scalar(7i32));
     assert!(p7.is_err());
     println!("p(7) = {:?}", p7);
-    let same34 = same(ImpArray::vector(vec![1i32, 2, 3]), ImpArray::vector(vec![1i32, 2, 3, 4]));
+    let same34 = same(
+        ImpArray::vector(vec![1i32, 2, 3]),
+        ImpArray::vector(vec![1i32, 2, 3, 4]),
+    );
     assert!(same34.is_err());
     println!("same([3], [4]) = {:?}", same34);
+    // `h(i32[d1:s1, d2:s2] a, usize[d1] b)`: `s2` is the rest of `a`'s shape.
+    for (b, expected) in [
+        (vec![7], Some(vec![3, 4])),
+        (vec![1, 1], Some(vec![4])),
+        (vec![1, 1, 1, 1], None),
+    ] {
+        let a = ImpArray::new(vec![2, 3, 4], vec![0i32; 24]);
+        let res = h(a, ImpArray::vector(b.clone()));
+        assert_eq!(res.as_ref().ok().map(|r| r.data().to_vec()), expected);
+        println!("h([2,3,4], {:?}) = {:?}", b, res.map(|r| r.data().to_vec()));
+    }
+    // `r(usize n, i32[n] a)` and `t(usize[k] shp, i32[k:shp, _:_] a)`: value occurrences.
+    for (n, ok) in [(3, true), (2, false)] {
+        let res = r(n, ImpArray::vector(vec![1i32, 2, 3]));
+        assert_eq!(res.is_ok(), ok);
+        println!("r({}, [1,2,3]) = {:?}", n, res);
+    }
+    for (shp, ok) in [
+        (vec![2, 3], true),
+        (vec![2, 3, 7], true),
+        (vec![3, 2], false),
+    ] {
+        let len = shp.iter().product();
+        let res = t(
+            ImpArray::vector(vec![2, 3]),
+            ImpArray::new(shp.clone(), vec![0i32; len]),
+        );
+        assert_eq!(res.is_ok(), ok);
+        println!("t([2,3], {:?}) = {:?}", shp, res);
+    }
+    // `w(usize n, i32[_:_, n:s, m] a)`: `1 + n` axes overflows for `usize::MAX`, so no match.
+    for (n, shp) in [
+        (1, vec![2, 3, 4]),
+        (usize::MAX, vec![]),
+        (usize::MAX, vec![5]),
+    ] {
+        let len = shp.iter().product();
+        let res = w(n, ImpArray::new(shp.clone(), vec![0i32; len]));
+        assert_eq!(res.is_ok(), n == 1);
+        println!("w({}, {:?}) = {:?}", n, shp, res);
+    }
+    // `q(usize n, usize k, i32[n:s, k:t] a)`: `usize::MAX + 2` would wrap to rank 1.
+    for (n, shp) in [(1, vec![2, 3, 4]), (usize::MAX, vec![5])] {
+        let len = shp.iter().product();
+        let res = q(n, 2, ImpArray::new(shp.clone(), vec![0i32; len]));
+        assert_eq!(res.is_ok(), n == 1);
+        println!("q({}, 2, {:?}) = {:?}", n, shp, res);
+    }
 
     let ub: usize = 10;
     let arr: ImpArray<usize> = iota(ub).unwrap();

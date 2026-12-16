@@ -318,9 +318,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             Expr::Cond(c) => self.cond(lhs, c),
             Expr::Prf(
                 p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..)),
-            ) => {
-                self.array_prf(lhs, p, span)
-            }
+            ) => self.array_prf(lhs, p, span),
             Expr::Prf(p) => self.store(lhs, self.prf(lhs, p)),
             Expr::Array(a) => self.array(lhs, &a.elems),
             Expr::Tensor(t) => self.tensor(lhs, t, span),
@@ -1798,11 +1796,14 @@ mod tests {
     /// Calls `t` (`drop` false) or `d` of `TAKE_DROP` on `n` and `v`.
     fn take_drop<T: Copy>(ctx: Ctx, drop: bool, n: usize, v: Vec<T>) -> ImpArray<T> {
         let j = jit_with(TAKE_DROP, ctx);
-        let name = if drop { "IMP_d__usize_0__f64_X" } else { "IMP_t__usize_0__i32_X" };
+        let name = if drop {
+            "IMP_d__usize_0__f64_X"
+        } else {
+            "IMP_t__usize_0__i32_X"
+        };
         unsafe {
-            let f = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, usize, *const ImpArrayRaw)>(
-                name,
-            );
+            let f =
+                j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, usize, *const ImpArrayRaw)>(name);
             let v = ImpArray::vector(v).into_raw();
             out::<T>(|o| f.call(o, n, &v))
         }
@@ -1815,7 +1816,11 @@ mod tests {
             let r = take_drop(Ctx::new("IMPtest"), false, n, vec![1i32, 2, 3]);
             assert_eq!((r.shape(), r.data()), (&[expect.len()][..], expect));
         }
-        for (n, expect) in [(0, &[1.0, 2.0, 3.0][..]), (1, &[2.0, 3.0][..]), (3, &[][..])] {
+        for (n, expect) in [
+            (0, &[1.0, 2.0, 3.0][..]),
+            (1, &[2.0, 3.0][..]),
+            (3, &[][..]),
+        ] {
             let r = take_drop(Ctx::new("IMPtest"), true, n, vec![1.0f64, 2.0, 3.0]);
             assert_eq!((r.shape(), r.data()), (&[expect.len()][..], expect));
         }

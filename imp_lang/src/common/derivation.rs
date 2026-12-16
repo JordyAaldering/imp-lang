@@ -27,8 +27,15 @@
 //!                    d1 = Extent(b, Front(0)), s1 = Segment(a, Front(0), Front(d1)),
 //!                    d2 = s2 = Segment(a, Front(d1), Back(0))
 //!                    RankEq(b, 1), RankGe(a, d1)
+//! r(usize n, i32[n] a)
+//!                    n = Value(n)
+//!                    RankEq(n, 0), RankEq(a, 1), EqualNum(Value(n), Extent(a, Front(0)))
+//! t(usize[k] shp, i32[k:shp, _:_] a)
+//!                    k = Extent(shp, Front(0)), shp = Elems(shp)
+//!                    RankEq(shp, 1), RankGe(a, k), EqualVec(Elems(shp), Segment(a, Front(0), Front(k)))
 //! k(i32[d1:s1, d2:s2] a)   Underived { args: [(a, [d1, d2])] }
 //! c(i32[n] a, i32[_:n] b)  Clash([n])
+//! v(usize[n] n)            Value([n])
 //! ```
 //!
 //! ## Semantics
@@ -38,12 +45,19 @@
 //!   `Back(1)` is the last axis.
 //! - A `Len` is a constant plus the values of measures (Q95). As a number, a `Rank` or `Extent`
 //!   measure is its value and a `Segment` its length.
-//! - `EqualNum` compares two measures as numbers. `EqualVec` compares two segments as shapes:
-//!   their lengths first, and segments of unequal lengths are unequal.
+//! - A parameter used in a pattern is a value occurrence (Q21): `Value(p)` is the value of a
+//!   rank-0 `usize` parameter, `Elems(p)` the elements of a rank-1 one, and its length as a
+//!   number.
+//! - `EqualNum` compares two measures as numbers. `EqualVec` compares two segments or `Elems` as
+//!   shapes: their lengths first, and shapes of unequal lengths are unequal.
 //! - `LenGe(len, k)`: the value of `len` is at least `k` (Q96).
+//! - `Test::display` shows a test in source terms for `TI`'s "no matching instance" message
+//!   (D9): a rank is `dim(a)`, an extent `shape(a)[i]`, a segment `shape(a)[i..j]`, and a
+//!   `Back(l)` boundary `dim(a) - l`.
 //! - The tests are evaluated in order, as a short-circuit `&&` chain. A read of an argument's
 //!   extents or segments, also inside a `Len`, comes after its rank test or after a `RankGe`
-//!   guard on the axes it reads.
+//!   guard on the axes it reads. A `Value` or `Elems` read comes after its argument's rank
+//!   test, because reading data of the wrong rank is UB.
 //!
 //! ## Implementation
 //!
@@ -56,8 +70,17 @@
 //! item. The items right of it are placed at `Back` boundaries, and the argument gets
 //! `RankGe(a, other ranks + minimum)`.
 //!
+//! Rule 1: a parameter used in a pattern, as a number or as a shape, becomes an occurrence of
+//! its own name, measured by `Value` or `Elems`, in the pass that emits its rank test. So its
+//! data is read only after that test. When an earlier argument defined the name already
+//! (`foo(i32[n] a, usize n)`), the value occurrence is checked against it.
+//!
 //! Before the fixpoint, a name used both as a number (an extent or a rank) and as a shape is a
-//! `Clash` (D10), so a number is never compared as a shape or the other way around.
+//! `Clash` (D10), so a number is never compared as a shape or the other way around. Then a
+//! parameter used in a pattern whose type does not fit its use is a `Value` error (D10): a
+//! number must be a `usize` scalar, a shape a `usize` vector, and no parameter may be in its
+//! own pattern. So a value is read only from data of the type its read assumes, without
+//! relying on `CTP`.
 //!
 //! A pattern variable's first placed occurrence is its definition, and records its measure in
 //! `defs`. A later extent occurrence adds `EqualNum`, a later shape occurrence `EqualVec` (Q30).
@@ -79,12 +102,18 @@
 //!   `i32[d:s, n:t, n]` is `Underived`: `n` is the last axis, but its position from the front
 //!   needs `d` and `n`.
 //! - `c(i32[n] a, i32[_:n] b)` is a `Clash`: `n` is a number in `a` and a shape in `b`.
+//! - `foo(usize[3] v, i32[v] a)` and `foo(usize[_:_] v, i32[_:v] a)` are `Value` errors: `v` is
+//!   not a scalar, or not surely a vector. A vector is one extent axis or one segment of
+//!   constant rank 1, as in `CTP`'s return-type rules (Q81).
 
 use std::{collections::HashMap, hash::Hash};
 
 use indexmap::IndexMap;
 
-use super::ty::{AxisPattern, Extent, Rank, Type};
+use super::{
+    symbol::Symbol,
+    ty::{AxisPattern, BaseType, Extent, Rank, Type},
+};
 
 /// A test on the arguments; an argument is its parameter position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +154,10 @@ pub enum Measure {
         start: AxisRef,
         end: AxisRef,
     },
+    /// The value of a rank-0 `usize` parameter (a value occurrence).
+    Value(usize),
+    /// The elements of a rank-1 `usize` parameter (a value occurrence); as a number, its length.
+    Elems(usize),
 }
 
 /// The result of `derive`.
@@ -144,6 +177,9 @@ pub enum DeriveError<N> {
     Underived(Underived<N>),
     /// The names used both as a number (an extent or a rank) and as a shape, in source order.
     Clash(Vec<N>),
+    /// The parameters used in a pattern whose type does not fit the use, or that occur in their
+    /// own pattern, in parameter order.
+    Value(Vec<N>),
 }
 
 /// A signature whose derivation leaves item ranks unknown: an ambiguous split.
@@ -154,7 +190,77 @@ pub struct Underived<N> {
     pub args: Vec<(usize, Vec<N>)>,
 }
 
+impl Test {
+    /// The test in source terms, with `params` naming the arguments: `dim(arr) >= shape(idx)[0]`.
+    pub fn display(&self, params: &[Symbol]) -> String {
+        match self {
+            Test::RankEq(a, l) => format!("dim({}) == {}", params[*a], l.display(params)),
+            Test::RankGe(a, l) => format!("dim({}) >= {}", params[*a], l.display(params)),
+            Test::ExtentEq { arg, axis, value } => {
+                let extent = Measure::Extent(*arg, axis.clone());
+                format!("{} == {value}", extent.number(params))
+            }
+            Test::EqualNum(x, y) => format!("{} == {}", x.number(params), y.number(params)),
+            Test::EqualVec(x, y) => format!("{} == {}", x.shape(params), y.shape(params)),
+            Test::LenGe(l, k) => format!("{} >= {k}", l.display(params)),
+        }
+    }
+}
+
+impl Measure {
+    /// The measure read as a number, in source terms.
+    fn number(&self, params: &[Symbol]) -> String {
+        match self {
+            Measure::Rank(a) => format!("dim({})", params[*a]),
+            Measure::Extent(a, r) => format!("shape({})[{}]", params[*a], r.display(*a, params)),
+            Measure::Segment { arg, start, end } if start.is_front_zero() => {
+                end.display(*arg, params)
+            }
+            Measure::Segment { arg, start, end } => format!(
+                "{} - {}",
+                end.display(*arg, params),
+                parenthesised(start.display(*arg, params))
+            ),
+            Measure::Value(a) => params[*a].to_string(),
+            Measure::Elems(a) => format!("shape({})[0]", params[*a]),
+        }
+    }
+
+    /// A segment read as a shape, in source terms: `shape(a)[1..dim(a) - 1]`.
+    fn shape(&self, params: &[Symbol]) -> String {
+        match self {
+            Measure::Segment { arg, start, end }
+                if start.is_front_zero() && *end == AxisRef::Back(Len::default()) =>
+            {
+                format!("shape({})", params[*arg])
+            }
+            Measure::Segment { arg, start, end } => format!(
+                "shape({})[{}..{}]",
+                params[*arg],
+                start.display(*arg, params),
+                end.display(*arg, params)
+            ),
+            Measure::Elems(a) => params[*a].to_string(),
+            m => m.number(params),
+        }
+    }
+}
+
+/// `s` in parentheses when it is a sum or a difference.
+fn parenthesised(s: String) -> String {
+    if s.contains(' ') { format!("({s})") } else { s }
+}
+
 impl Len {
+    /// The sum in source terms: `1 + shape(idx)[0]`.
+    fn display(&self, params: &[Symbol]) -> String {
+        let mut terms: Vec<String> = self.plus.iter().map(|m| m.number(params)).collect();
+        if self.axes > 0 || terms.is_empty() {
+            terms.insert(0, self.axes.to_string());
+        }
+        terms.join(" + ")
+    }
+
     pub fn axes(axes: usize) -> Self {
         Len {
             axes,
@@ -186,6 +292,23 @@ impl AxisRef {
             AxisRef::Front(l) | AxisRef::Back(l) => l,
         }
     }
+
+    fn is_front_zero(&self) -> bool {
+        *self == AxisRef::Front(Len::default())
+    }
+
+    /// The boundary of argument `arg` as an index in source terms: `1`, `dim(a) - 1`.
+    fn display(&self, arg: usize, params: &[Symbol]) -> String {
+        match self {
+            AxisRef::Front(l) => l.display(params),
+            AxisRef::Back(l) if *l == Len::default() => format!("dim({})", params[arg]),
+            AxisRef::Back(l) => format!(
+                "dim({}) - {}",
+                params[arg],
+                parenthesised(l.display(params))
+            ),
+        }
+    }
 }
 
 /// How an occurrence uses its pattern variable.
@@ -204,11 +327,22 @@ pub fn derive<N: Clone + Eq + Hash>(
     params: &[(N, &Type<N>)],
 ) -> Result<Derivation<N>, DeriveError<N>> {
     let items: Vec<_> = params.iter().map(|(_, ty)| &ty.shape.0[..]).collect();
-    let clashes = clashes(&items);
+    let uses = uses(&items);
+    let clashes: Vec<N> = (uses.iter())
+        .filter(|(_, (num, shape))| *num && *shape)
+        .map(|(v, _)| v.clone())
+        .collect();
     if !clashes.is_empty() {
         return Err(DeriveError::Clash(clashes));
     }
-    let mut s = State::new(items);
+    let misfits = misfits(params, &uses);
+    if !misfits.is_empty() {
+        return Err(DeriveError::Value(misfits));
+    }
+    let values = (params.iter())
+        .map(|(name, _)| uses.get(name).map(|&(_, shape)| (name.clone(), shape)))
+        .collect();
+    let mut s = State::new(items, values);
     loop {
         let mut changed = false;
         for arg in 0..s.items.len() {
@@ -221,9 +355,8 @@ pub fn derive<N: Clone + Eq + Hash>(
     s.finish().map_err(DeriveError::Underived)
 }
 
-/// The names used both as a number and as a shape in `items`, in source order.
-fn clashes<N: Clone + Eq + Hash>(items: &[&[AxisPattern<N>]]) -> Vec<N> {
-    // Per name: whether it is used as a number, and as a shape.
+/// Per name in `items`, in source order: whether it is used as a number, and as a shape.
+fn uses<N: Clone + Eq + Hash>(items: &[&[AxisPattern<N>]]) -> IndexMap<N, (bool, bool)> {
     let mut uses: IndexMap<N, (bool, bool)> = IndexMap::new();
     for item in items.iter().flat_map(|items| items.iter()) {
         match item {
@@ -239,10 +372,38 @@ fn clashes<N: Clone + Eq + Hash>(items: &[&[AxisPattern<N>]]) -> Vec<N> {
             }
         }
     }
-    (uses.into_iter())
-        .filter(|(_, (num, shape))| *num && *shape)
-        .map(|(v, _)| v)
-        .collect()
+    uses
+}
+
+/// The parameters used in a pattern (`used`, from `uses`) whose type does not fit the use:
+/// a number must be a `usize` scalar, a shape a `usize` vector (one extent axis, or one segment
+/// of rank 1), and no parameter may occur in its own pattern. Assumes no clash.
+fn misfits<N: Clone + Eq + Hash>(
+    params: &[(N, &Type<N>)],
+    used: &IndexMap<N, (bool, bool)>,
+) -> Vec<N> {
+    let mut misfits = Vec::new();
+    for (name, ty) in params {
+        let Some(&(_, shape)) = used.get(name) else {
+            continue;
+        };
+        let fits = match &ty.shape.0[..] {
+            [] => !shape,
+            [AxisPattern::Extent(_)]
+            | [
+                AxisPattern::Segment {
+                    rank: Rank::Const(1),
+                    ..
+                },
+            ] => shape,
+            _ => false,
+        };
+        let own = uses(&[&ty.shape.0[..]]).contains_key(name);
+        if ty.base != BaseType::Usize || !fits || own {
+            misfits.push(name.clone());
+        }
+    }
+    misfits
 }
 
 /// The fixpoint's state (see the module doc).
@@ -255,10 +416,13 @@ struct State<'a, N> {
     ranked: Vec<bool>,
     /// Per argument: the number of items placed from the front, and their total rank.
     front: Vec<(usize, Len)>,
+    /// Per argument: if it is a parameter used in a pattern, its name and whether it is used as
+    /// a shape (rule 1).
+    values: Vec<Option<(N, bool)>>,
 }
 
 impl<'a, N: Clone + Eq + Hash> State<'a, N> {
-    fn new(items: Vec<&'a [AxisPattern<N>]>) -> Self {
+    fn new(items: Vec<&'a [AxisPattern<N>]>, values: Vec<Option<(N, bool)>>) -> Self {
         let mut mins = HashMap::new();
         for item in items.iter().flat_map(|items| items.iter()) {
             if let AxisPattern::Segment {
@@ -275,6 +439,7 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
             front: vec![(0, Len::default()); items.len()],
             items,
             mins,
+            values,
             d: Derivation {
                 defs: IndexMap::new(),
                 occurrences: IndexMap::new(),
@@ -358,6 +523,7 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
         if let Some(t) = rank_test {
             self.emit(t);
             self.ranked[arg] = true;
+            self.value(arg, &mut pending);
         }
         for t in pending {
             self.emit(t);
@@ -499,6 +665,21 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
         }
     }
 
+    /// Rule 1, once the rank test of `arg` is emitted: a parameter used in a pattern is an
+    /// occurrence of its own name, measured by its value, so its data is read only after the
+    /// rank test.
+    fn value(&mut self, arg: usize, pending: &mut Vec<Test>) {
+        let Some((name, shape)) = self.values[arg].clone() else {
+            return;
+        };
+        let (m, how) = if shape {
+            (Measure::Elems(arg), Use::Shape)
+        } else {
+            (Measure::Value(arg), Use::Extent)
+        };
+        self.occurrence(&name, m, how, pending);
+    }
+
     /// Emits `t` after the guards its reads need, unless an identical test is emitted already.
     fn emit(&mut self, t: Test) {
         if self.d.tests.contains(&t) {
@@ -519,7 +700,7 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
     /// their argument has no rank test yet.
     fn guard(&mut self, m: &Measure) {
         let bounds = match m {
-            Measure::Rank(_) => vec![],
+            Measure::Rank(_) | Measure::Value(_) | Measure::Elems(_) => vec![],
             Measure::Extent(_, axis) => vec![axis],
             Measure::Segment { start, end, .. } => vec![start, end],
         };
@@ -528,7 +709,8 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
                 self.guard(p);
             }
         }
-        // `Rank` is always readable, and a `Back` boundary exists only after the rank test.
+        // `Rank` is always readable, a `Back` boundary exists only after the rank test, and so
+        // does a value (`State::value`).
         let need = match m {
             Measure::Extent(arg, AxisRef::Front(l)) => Some((*arg, l.add(&Len::axes(1)))),
             Measure::Segment {
@@ -551,7 +733,14 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
 pub(crate) mod eval {
     use super::{AxisRef, Len, Measure, Test};
 
-    /// A measure's value on concrete argument shapes.
+    /// Concrete arguments: each one's shape, and the data of those a value occurrence reads.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Args<'a> {
+        pub shapes: &'a [&'a [usize]],
+        pub data: &'a [&'a [usize]],
+    }
+
+    /// A measure's value on concrete arguments.
     enum Val {
         N(usize),
         Shape(Vec<usize>),
@@ -567,39 +756,41 @@ pub(crate) mod eval {
         }
     }
 
-    fn num(l: &Len, shapes: &[&[usize]]) -> usize {
-        l.axes
-            + l.plus
-                .iter()
-                .map(|m| measure(m, shapes).num())
-                .sum::<usize>()
+    fn num(l: &Len, x: Args) -> usize {
+        l.axes + l.plus.iter().map(|m| measure(m, x).num()).sum::<usize>()
     }
 
-    fn pos(a: &AxisRef, arg: usize, shapes: &[&[usize]]) -> usize {
+    fn pos(a: &AxisRef, arg: usize, x: Args) -> usize {
         match a {
-            AxisRef::Front(l) => num(l, shapes),
-            AxisRef::Back(l) => shapes[arg].len() - num(l, shapes),
+            AxisRef::Front(l) => num(l, x),
+            AxisRef::Back(l) => x.shapes[arg].len() - num(l, x),
         }
     }
 
-    fn measure(m: &Measure, shapes: &[&[usize]]) -> Val {
+    fn measure(m: &Measure, x: Args) -> Val {
         match m {
-            Measure::Rank(a) => Val::N(shapes[*a].len()),
-            Measure::Extent(a, r) => Val::N(shapes[*a][pos(r, *a, shapes)]),
+            Measure::Rank(a) => Val::N(x.shapes[*a].len()),
+            Measure::Extent(a, r) => Val::N(x.shapes[*a][pos(r, *a, x)]),
             Measure::Segment { arg, start, end } => {
-                Val::Shape(shapes[*arg][pos(start, *arg, shapes)..pos(end, *arg, shapes)].to_vec())
+                Val::Shape(x.shapes[*arg][pos(start, *arg, x)..pos(end, *arg, x)].to_vec())
             }
+            Measure::Value(a) => Val::N(x.data[*a][0]),
+            Measure::Elems(a) => Val::Shape(x.data[*a].to_vec()),
         }
+    }
+
+    fn shapes_only<'a>(shapes: &'a [&'a [usize]]) -> Args<'a> {
+        Args { shapes, data: &[] }
     }
 
     /// The value of `m` read as a number.
     pub(crate) fn number(m: &Measure, shapes: &[&[usize]]) -> usize {
-        measure(m, shapes).num()
+        measure(m, shapes_only(shapes)).num()
     }
 
     /// The value of segment `m` as a shape.
     pub(crate) fn shape(m: &Measure, shapes: &[&[usize]]) -> Vec<usize> {
-        match measure(m, shapes) {
+        match measure(m, shapes_only(shapes)) {
             Val::Shape(s) => s,
             Val::N(_) => unreachable!("a shape variable is defined by a segment"),
         }
@@ -607,16 +798,21 @@ pub(crate) mod eval {
 
     /// Evaluates `tests` on argument shapes in order, as the generated code does.
     pub(crate) fn eval(tests: &[Test], shapes: &[&[usize]]) -> bool {
+        eval_args(tests, shapes_only(shapes))
+    }
+
+    /// `eval` on arguments with data, for value occurrences.
+    pub(crate) fn eval_args(tests: &[Test], x: Args) -> bool {
         tests.iter().all(|t| match t {
-            Test::RankEq(a, l) => shapes[*a].len() == num(l, shapes),
-            Test::RankGe(a, l) => shapes[*a].len() >= num(l, shapes),
-            Test::ExtentEq { arg, axis, value } => shapes[*arg][pos(axis, *arg, shapes)] == *value,
-            Test::EqualNum(x, y) => measure(x, shapes).num() == measure(y, shapes).num(),
-            Test::EqualVec(x, y) => match (measure(x, shapes), measure(y, shapes)) {
+            Test::RankEq(a, l) => x.shapes[*a].len() == num(l, x),
+            Test::RankGe(a, l) => x.shapes[*a].len() >= num(l, x),
+            Test::ExtentEq { arg, axis, value } => x.shapes[*arg][pos(axis, *arg, x)] == *value,
+            Test::EqualNum(p, q) => measure(p, x).num() == measure(q, x).num(),
+            Test::EqualVec(p, q) => match (measure(p, x), measure(q, x)) {
                 (Val::Shape(a), Val::Shape(b)) => a == b,
-                _ => unreachable!("EqualVec compares two segments"),
+                _ => unreachable!("EqualVec compares two segments or parameters"),
             },
-            Test::LenGe(l, k) => num(l, shapes) >= *k,
+            Test::LenGe(l, k) => num(l, x) >= *k,
         })
     }
 }
@@ -624,7 +820,7 @@ pub(crate) mod eval {
 #[cfg(test)]
 mod tests {
     use super::{
-        eval::{eval, number, shape},
+        eval::{Args, eval, eval_args, number, shape},
         *,
     };
     use crate::{common::symbol::Symbol, driver::Ctx, scp::scanparse};
@@ -683,6 +879,13 @@ mod tests {
                 .map(|(arg, vars)| (arg, vars.iter().map(|v| v.as_str()).collect()))
                 .collect(),
             other => panic!("`{sig}` is an ambiguous split, not {other:?}"),
+        }
+    }
+
+    fn misfit(sig: &str) -> Vec<&'static str> {
+        match derived(sig).1 {
+            Err(DeriveError::Value(vars)) => vars.iter().map(|v| v.as_str()).collect(),
+            other => panic!("`{sig}` misuses a parameter, not {other:?}"),
         }
     }
 
@@ -870,12 +1073,137 @@ mod tests {
     #[test]
     fn named_bound_is_tested_once() {
         let d = ok("bnd(i32[d>0:s] a, i32[d>0:t] b)");
-        let bounds = d.tests.iter().filter(|t| matches!(t, Test::LenGe(..))).count();
+        let bounds = d
+            .tests
+            .iter()
+            .filter(|t| matches!(t, Test::LenGe(..)))
+            .count();
         assert_eq!(bounds, 0, "the subtracted segment's RankGe holds the bound");
         let d = ok("bnd(usize[d] v, i32[d>0:s] a)");
-        let bounds = d.tests.iter().filter(|t| matches!(t, Test::LenGe(..))).count();
+        let bounds = d
+            .tests
+            .iter()
+            .filter(|t| matches!(t, Test::LenGe(..)))
+            .count();
         assert_eq!(bounds, 1);
         assert!(!eval(&d.tests, &[&[0], &[]]));
         assert!(eval(&d.tests, &[&[1], &[4]]));
+    }
+
+    /// Every `Value` or `Elems` read in `tests` comes after the rank test of its argument.
+    fn values_after_rank_tests(tests: &[Test]) {
+        fn values(m: &Measure, out: &mut Vec<usize>) {
+            let lens = match m {
+                Measure::Value(a) | Measure::Elems(a) => return out.push(*a),
+                Measure::Rank(_) => vec![],
+                Measure::Extent(_, r) => vec![r.len()],
+                Measure::Segment { start, end, .. } => vec![start.len(), end.len()],
+            };
+            for m in lens.into_iter().flat_map(|l| &l.plus) {
+                values(m, out);
+            }
+        }
+        for (i, t) in tests.iter().enumerate() {
+            let mut read = Vec::new();
+            match t {
+                Test::RankEq(_, l) | Test::RankGe(_, l) | Test::LenGe(l, _) => {
+                    l.plus.iter().for_each(|m| values(m, &mut read))
+                }
+                Test::ExtentEq { axis, .. } => {
+                    axis.len().plus.iter().for_each(|m| values(m, &mut read))
+                }
+                Test::EqualNum(x, y) | Test::EqualVec(x, y) => {
+                    values(x, &mut read);
+                    values(y, &mut read);
+                }
+            }
+            for a in read {
+                assert!(
+                    tests[..i]
+                        .iter()
+                        .any(|t| matches!(t, Test::RankEq(b, _) if *b == a)),
+                    "{t:?} reads argument {a} before its rank test in {tests:?}"
+                );
+            }
+        }
+    }
+
+    /// `eval` on arguments with shapes `shapes` and data `data`.
+    fn eval_data(tests: &[Test], shapes: &[&[usize]], data: &[&[usize]]) -> bool {
+        eval_args(tests, Args { shapes, data })
+    }
+
+    /// `ok` for a signature with value occurrences: `guarded` needs no data.
+    fn ok_values(sig: &str) -> Derivation<Symbol> {
+        let d = derived(sig).1.expect("the signature derives");
+        values_after_rank_tests(&d.tests);
+        d
+    }
+
+    /// Rule 1: `n` is the value of the parameter `n`.
+    #[test]
+    fn r_value_occurrence() {
+        let d = ok_values("r(usize n, i32[n] a)");
+        assert_eq!(*def(&d, "n"), Measure::Value(0));
+        let shapes: [&[usize]; 2] = [&[], &[3]];
+        let run = |n: usize| eval_data(&d.tests, &shapes, &[&[n], &[]]);
+        assert!(run(3));
+        assert!(!run(2));
+    }
+
+    /// Rule 1: `shp` is the elements of the parameter `shp`, and its length `k` is an extent.
+    #[test]
+    fn t_value_occurrence() {
+        let d = ok_values("t(usize[k] shp, i32[k:shp, _:_] a)");
+        assert_eq!(*def(&d, "shp"), Measure::Elems(0));
+        assert_eq!(
+            *def(&d, "k"),
+            Measure::Extent(0, AxisRef::Front(Len::default()))
+        );
+        let run = |a: &[usize]| eval_data(&d.tests, &[&[2], a], &[&[2, 3], &[]]);
+        assert!(run(&[2, 3]));
+        assert!(run(&[2, 3, 7]));
+        assert!(!run(&[3, 2]));
+        assert!(!run(&[2]));
+    }
+
+    /// A value occurrence after the name's definition is checked against it, and is read only
+    /// after its argument's rank test, also when that argument comes last.
+    #[test]
+    fn value_occurrence_after_the_definition() {
+        let d = ok_values("foo(i32[n:s] a, usize n)");
+        assert_eq!(*def(&d, "n"), Measure::Rank(0));
+        assert!(matches!(
+            d.tests.last(),
+            Some(Test::EqualNum(_, Measure::Value(1)))
+        ));
+        let shapes: [&[usize]; 2] = [&[4, 5], &[]];
+        assert!(eval_data(&d.tests, &shapes, &[&[], &[2]]));
+        assert!(!eval_data(&d.tests, &shapes, &[&[], &[1]]));
+        ok_values("foo(i32[d:s, n:t] a, usize n)");
+        ok_values("foo(i32[_:v] a, usize[k] v)");
+    }
+
+    /// D10: a parameter in its own pattern, or whose type does not fit its use, is a `Value`
+    /// error, so no value is read from data of another type.
+    #[test]
+    fn misfit_value_parameters() {
+        assert_eq!(misfit("foo(usize[n] n)"), ["n"]);
+        assert_eq!(misfit("foo(usize[3] v, i32[v] a)"), ["v"]);
+        assert_eq!(misfit("foo(usize[_:_] v, i32[_:v] a)"), ["v"]);
+        assert_eq!(misfit("foo(f32 n, i32[n] a)"), ["n"]);
+        assert_eq!(
+            misfit("foo(usize[n] a, i32[a, n] b, i32 c, i32[c] d)"),
+            ["a", "c"]
+        );
+        ok_values("foo(usize[1:s] v, i32[_:v] a)");
+    }
+
+    /// A bound on a parameter used as a rank is tested on its value.
+    #[test]
+    fn bound_on_a_value_occurrence() {
+        let d = ok_values("foo(usize n, i32[n>0:s] a)");
+        let shapes: [&[usize]; 2] = [&[], &[]];
+        assert!(!eval_data(&d.tests, &shapes, &[&[0], &[]]));
     }
 }

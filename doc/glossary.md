@@ -55,17 +55,17 @@ See [architecture.md](architecture.md) for how these fit together.
   generates at the start of a function body to compute the values of pattern variables from the
   arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`. It is not
   written by the user. `LOWER` turns it into ordinary `Let`s at the start of the flat-form
-  body, and `Fundef::pattern_vars` maps each pattern variable to its variable. See the note under type
-  patterns: today it computes each variable from its *first* occurrence, which is not the
-  intended semantics.
+  body, and `Fundef::pattern_vars` maps each pattern variable to its variable. Each variable is
+  computed from its defining occurrence, in derivation order (see derivation rules). Checking
+  occurrences are not in the prelude, because dispatch checks them.
 
 ## Arrays and shapes
 
 - **Host language**: the language that calls IMP and performs all effects (currently Rust).
 - **Host interface**: the generated wrapper (`cg/codegen_ffi.rs`) through which the host calls
-  IMP functions, built on `imp_core::ImpArray`. It is the only place where IMP checks types at
-  runtime: it checks the arguments against the UDFs' type patterns and returns `Err` if none
-  match. Otherwise it calls the matching UDF's UDF wrapper.
+  IMP functions, built on `imp_core::ImpArray`. It checks the match conditions of each UDF on
+  the arguments and returns `Err` if none match. Otherwise it calls the matching UDF's UDF
+  wrapper.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
   tuple result (below).
 - **Tuple** *(proposed)*: a flat tuple of arrays, built by `(x, y)`
@@ -109,32 +109,38 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Pattern variable**: a name introduced by a type pattern, such as `n`, `d`, or `shp`. It
   is in scope in the function body. By kind: **extent variable** (`n` in `[n]`),
   **rank variable** (`d` in `d:shp`), and **shape variable** (`shp` in `d:shp`).
-- **Match conditions** *(proposed)*: the conditions under which an argument tuple matches an
-  instance: each argument's rank equals the sum of its axis pattern ranks, fixed extents agree,
-  every occurrence of a pattern variable agrees with its derived value, and every bound holds.
-  A failed condition is a non-match, so dispatch tries the next instance. Checked statically
-  where shape (or value) knowledge proves it, otherwise at run time in every build. See
-  [design/atp-segments.md](design/atp-segments.md).
-- **Derivation rules** *(proposed)*: the rules that compute pattern variables from argument
-  ranks, shapes and values, by subtraction only: an argument's one segment of unknown rank
-  gets `dim(a)` minus the other ranks, extents and shapes are read at derived positions. A
-  signature is accepted only when the rules derive every variable in its argument patterns.
-- **Defining occurrence** / **checking occurrence** *(proposed)*: implementation terms, not
+- **Match conditions** *(code: `derivation::Test`)*: the conditions under which an argument
+  tuple matches an instance: each argument's rank equals the sum of its axis pattern ranks,
+  fixed extents agree, every occurrence of a pattern variable agrees with its derived value
+  (extents, ranks, shapes, argument values), and every bound holds. A failed condition is a
+  non-match, so dispatch tries the next instance. Checked statically where shape (or value)
+  knowledge proves it, otherwise at run time in every build. See
+  [overloading.md](overloading.md) and [design/atp-segments.md](design/atp-segments.md).
+- **Derivation rules** *(code: `derivation::derive`)*: the rules that compute pattern
+  variables from argument ranks, shapes and values, by subtraction only, repeated as a
+  fixpoint: a `usize` argument used in a pattern is derived from its value; an argument's one
+  segment of unknown rank gets `dim(a)` minus the other ranks; extents and shapes are read at
+  derived positions. A signature is accepted only when the rules derive every variable in its
+  argument patterns and the rank of every axis pattern. One implementation in
+  `common/derivation.rs` serves `CTP`, `ATP`, `TI` and dispatch, so they cannot disagree.
+- **Defining occurrence** / **checking occurrence**: implementation terms, not
   semantics. The occurrence from which the compiler computes a pattern variable's value is its
   defining occurrence; every other occurrence becomes a match condition. Which one defines a
   variable never changes which tuples match. In `foo(int[d1:shp1,d2:shp2] a, int[d1] b)`,
   `d1` is defined by the extent of `b`, which fixes how `a` splits.
-- **Value occurrence** *(proposed)*: an argument name used in a type pattern, such as `n` in
+- **Value occurrence**: an argument name used in a type pattern, such as `n` in
   `foo(usize n, i32[n] a)` or `shp` in `t(usize[k] shp, i32[k:shp,_:_] a)`. A `usize`
-  argument may stand for an extent or a rank, a `usize[k]` argument for a shape. Matching,
-  and so dispatch, then depends on argument values.
-- **Return-only variable** *(proposed)*: a pattern variable that occurs only in return types,
+  argument may stand for an extent or a rank, a `usize[k]` argument for a shape. An argument
+  may not occur in its own pattern. Only occurrences in argument patterns affect matching,
+  and so dispatch then depends on argument values. In return patterns an argument is static
+  information only (`iota(usize n) -> usize[n]`).
+- **Return-only variable**: a pattern variable that occurs only in return types,
   such as `o` in `cat(usize[n] a, usize[m] b) -> usize[o]`. It has no value and is not in
-  scope in the body.
+  scope in the body. A caller sees it as `_` (or `_:_`).
 - **Ambiguous split** *(proposed)*: a signature whose pattern variables the derivation rules
   cannot all derive, such as `foo(int[d1:shp1,d2:shp2] a)` alone, or `foo(int[d:s,d:t] a)`
-  (unique, but it needs division). Such a signature is rejected. *(code: counted as
-  "unconstrained rank captures" in `CTP`.)*
+  (unique, but it needs division). Such a signature is rejected by `CTP`, which names the
+  rank variables that could not be derived. *(code: `DeriveError::Underived`.)*
 
 ## Overloading and dispatch
 
@@ -164,9 +170,10 @@ See [architecture.md](architecture.md) for how these fit together.
   `foo(int[5] a, int[n] b)` and `foo(int[n] a, int[5] b)`. Rejected at compile time, unless a
   third instance covers exactly their overlap (here `foo(int[5] a, int[5] b)`).
 - **Dispatch**: choosing the instance a call refers to, trying more precise instances first.
-  Static when shape knowledge decides it. Otherwise a **dispatch wrapper** (generated by `CGL`) checks rank
-  and shape at runtime, calls the UDF wrapper of the most precise matching UDF, and aborts if
-  none match. At the host boundary, the host interface dispatches over the UDFs itself and
+  Static when shape (and, for value occurrences, value) knowledge proves the match. Otherwise
+  a **dispatch wrapper** (generated by `CGL`) checks the match conditions at runtime, calls the
+  UDF wrapper of the most precise matching UDF, and aborts if none match. When static
+  knowledge proves that no instance matches, the call is a compile error. At the host boundary, the host interface dispatches over the UDFs itself and
   returns `Err` if none match.
 
 ## Expressions

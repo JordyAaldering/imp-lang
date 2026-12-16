@@ -9,7 +9,6 @@ mod lower;
 mod opt;
 mod phase;
 mod scp;
-#[allow(dead_code)] // `Match::binding` and `Signature::param_vars` are not used outside tests yet
 mod tc;
 #[cfg(test)]
 mod test_util;

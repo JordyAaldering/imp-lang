@@ -27,7 +27,9 @@
 //! - A `Cond`'s type is the join of its branches; differing base types or tuple arity are an
 //!   error.
 //! - A call whose name and argument base types match no family is an error ("no function"),
-//!   and so is a call that no UDF of the family can match ("no matching instance").
+//!   and so is a call that no UDF of the family can match ("no matching instance", Q13). The
+//!   message lists each UDF's signature with its first test proven false and the values that
+//!   differ: `` `sel(usize[o] idx, ..)` needs `dim(arr) >= shape(idx)[0]` (2 < 3) `` (D9).
 //! - A fold splits its array by the neutral element's rank (`rules::fold_cells`): the cells
 //!   are the trailing `rank(neutral)` axes, typed as far as the array's type shows them
 //!   (`T[_:_]` when the neutral's rank is not known). A tuple
@@ -35,7 +37,12 @@
 //!   array's known rank, and a cell extent that provably differs from the neutral's. Anything
 //!   else is checked at run time by `CGL`.
 //! - A fold function takes exactly two placeholders: the first gets the accumulator, the
-//!   second the cell. Neither has a `VarId`, so `bind` proves nothing equal through them.
+//!   second the cell. Neither has a `VarId` or a known value (`Arg::unknown`), so `bind`
+//!   proves nothing equal through them.
+//! - A call argument carries what `defs` shows of its value (D8): a `usize` constant, the
+//!   caller's own pattern variable, or an array literal of them. So `r(3, a)` with
+//!   `r(usize n, i32[n] a)` and `a: i32[3]` resolves to the UDF, and `iota(5)` with
+//!   `iota(usize n) -> usize[n]` is `usize[5]` (Q17).
 //! - A tuple-valued comprehension body is not supported yet (Q75).
 //! - A comprehension's `lb` and `ub` whose lengths are two different constants are an
 //!   error (Q109). Lengths not known equal are checked at run time by `CGL`.
@@ -84,14 +91,14 @@ use indexmap::IndexMap;
 
 use super::{
     rules::{
-        Def, Defs, TypeError, array, erase_pattern_vars, fold_cells, iv_type, join_type,
+        Arg, Def, Defs, TypeError, array, bind, erase_pattern_vars, fold_cells, iv_type, join_type,
         normal_form, provably_differs, resolve, satisfies, type_of, type_of_call,
     },
     signatures::{Signatures, signatures},
 };
 use crate::{
     ast::{
-        BaseSignature, Call, CallTarget, Expr, Fold, Let, Node, Partition, Program, Stmt,
+        BaseSignature, Call, CallTarget, Expr, Fold, Fundef, Let, Node, Partition, Program, Stmt,
         TypeState, Untyped, Vars, VisitMut, each_fundef_mut,
     },
     common::{
@@ -106,6 +113,7 @@ use crate::{
 
 pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let sigs = signatures(p);
+    let udfs: Vec<UdfText> = p.fundefs.iter().map(UdfText::of).collect();
     let families: IndexMap<(Symbol, BaseSignature), FamilyId> = (p.families.keys().enumerate())
         .map(|(i, key)| (key.clone(), FamilyId::new(i)))
         .collect();
@@ -119,6 +127,7 @@ pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnosti
         TypeInfer {
             vars: &mut *f.vars,
             sigs: &sigs,
+            udfs: &udfs,
             families: &families,
             defs: Defs {
                 defs: VarMap::default(),
@@ -206,10 +215,33 @@ fn show_type(vars: &Vars<Untyped>, ty: &Type<VarId>) -> String {
     .to_string()
 }
 
+/// A UDF's parameter names and its signature as written, for "no matching instance" (D9).
+struct UdfText {
+    params: Vec<Symbol>,
+    sig: String,
+}
+
+impl UdfText {
+    fn of(f: &Fundef<Untyped>) -> Self {
+        let params: Vec<Symbol> = (f.params.iter())
+            .map(|p| f.vars[p.var].name.expect("a parameter has a name"))
+            .collect();
+        let shown: Vec<String> = (f.params.iter().zip(&params))
+            .map(|(p, name)| format!("{} {name}", show_type(&f.vars, &p.ty)))
+            .collect();
+        UdfText {
+            params,
+            sig: format!("{}({})", f.name, shown.join(", ")),
+        }
+    }
+}
+
 /// Types one fundef's body.
 struct TypeInfer<'a> {
     vars: &'a mut Vars<Untyped>,
     sigs: &'a Signatures,
+    /// Indexed by `FundefId`.
+    udfs: &'a [UdfText],
     /// Every family by name and base signature.
     families: &'a IndexMap<(Symbol, BaseSignature), FamilyId>,
     /// Filled as each `Let` is passed.
@@ -233,7 +265,7 @@ impl TypeInfer<'_> {
         match rhs {
             Expr::Call(Call { callee, args }) => {
                 let args = (args.iter())
-                    .map(|&v| Ok((Some(v), array(self.ty(v))?)))
+                    .map(|&v| Ok(self.defs.arg(v, array(self.ty(v))?)))
                     .collect::<Result<Vec<_>, TypeError>>()?;
                 self.call(callee, &args)
             }
@@ -260,13 +292,9 @@ impl TypeInfer<'_> {
 
     /// Looks up the family by name and argument base types, resolves the callee and types the
     /// call.
-    fn call(
-        &self,
-        target: &mut CallTarget,
-        args: &[(Option<VarId>, &Type<VarId>)],
-    ) -> Result<ValueType, TypeError> {
+    fn call(&self, target: &mut CallTarget, args: &[Arg]) -> Result<ValueType, TypeError> {
         let name = target.name;
-        let bases: BaseSignature = args.iter().map(|(_, ty)| ty.base.clone()).collect();
+        let bases: BaseSignature = args.iter().map(|a| a.ty.base.clone()).collect();
         let Some(&family) = self.families.get(&(name, bases.clone())) else {
             let bases: Vec<String> = bases.iter().map(|b| b.to_string()).collect();
             return Err(TypeError::Invalid(format!(
@@ -275,13 +303,24 @@ impl TypeInfer<'_> {
             )));
         };
         let Some(callee) = resolve(family, self.sigs, args) else {
-            let types: Vec<String> = args
-                .iter()
-                .map(|(_, ty)| show_type(self.vars, ty))
+            let types: Vec<String> = args.iter().map(|a| show_type(self.vars, a.ty)).collect();
+            // Q13, D9: each UDF with its first test that the argument types prove false.
+            let reasons: Vec<String> = (self.sigs.families[family].iter())
+                .map(|&udf| {
+                    let m = bind(&self.sigs.fundefs[udf], args);
+                    let (test, values) = m.failure().expect("no UDF can match");
+                    let text = &self.udfs[udf.index()];
+                    format!(
+                        "`{}` needs `{}` ({values})",
+                        text.sig,
+                        test.display(&text.params)
+                    )
+                })
                 .collect();
             return Err(TypeError::Invalid(format!(
-                "no matching instance of `{name}` for ({})",
-                types.join(", ")
+                "no matching instance of `{name}` for ({}): {}",
+                types.join(", "),
+                reasons.join("; ")
             )));
         };
         phase_log!("`{name}` resolved to {callee:?}");
@@ -290,11 +329,11 @@ impl TypeInfer<'_> {
     }
 
     /// A fold is a call of its function, with the accumulator and the cell in the two
-    /// placeholders. Neither has a `VarId`, so `bind` proves nothing equal through them. The
-    /// cell's type comes from `fold_cells`, which also rejects a split that provably fails. The
-    /// accumulator starts as the neutral element's type and is widened to its join with the
-    /// call's result until stable (Q91); a result that provably differs from it is an error
-    /// (Q93). The cell never widens the accumulator (Q94).
+    /// placeholders. Neither has a `VarId` or a known value, so `bind` proves nothing equal
+    /// through them. The cell's type comes from `fold_cells`, which also rejects a split that
+    /// provably fails. The accumulator starts as the neutral element's type and is widened to
+    /// its join with the call's result until stable (Q91); a result that provably differs from
+    /// it is an error (Q93). The cell never widens the accumulator (Q94).
     fn fold(&self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
         let neutral = array(self.ty(fold.neutral))?;
         let arr = match self.ty(fold.arr) {
@@ -326,10 +365,10 @@ impl TypeInfer<'_> {
         let mut acc = neutral.clone();
         loop {
             let result = {
-                let mut fill = [(None, &acc), (None, &cell)].into_iter();
+                let mut fill = [Arg::unknown(&acc), Arg::unknown(&cell)].into_iter();
                 let args = (fold.fun.args.iter())
                     .map(|a| match a {
-                        Some(v) => Ok((Some(*v), array(self.ty(*v))?)),
+                        Some(v) => Ok(self.defs.arg(*v, array(self.ty(*v))?)),
                         None => Ok(fill.next().expect("two placeholders")),
                     })
                     .collect::<Result<Vec<_>, TypeError>>()?;
@@ -448,7 +487,9 @@ fn foo(i32[n] a) -> i32[n] { a }
 fn g(i32[_,_] y) -> i32[_] { foo(y) }";
         assert_eq!(
             errors(src, Phase::TI),
-            ["no matching instance of `foo` for (i32[_,_])"]
+            [
+                "no matching instance of `foo` for (i32[_,_]): `foo(i32[n] a)` needs `dim(a) == 1` (2 != 1)"
+            ]
         );
     }
 
@@ -468,9 +509,70 @@ fn g() -> usize[5] {
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(
             diags[0].message,
-            "no matching instance of `add` for (usize[4], usize[5])"
+            "no matching instance of `add` for (usize[4], usize[5]): \
+             `add(usize a, usize b)` needs `dim(a) == 0` (1 != 0); \
+             `add(usize[d>0:shp] a, usize[d>0:shp] b)` needs `shape(a) == shape(b)[0..dim(a)]` (axis 0: 4 != 5)"
         );
         assert_eq!(&src[diags[0].span.range()], "four + five");
+    }
+
+    /// Q13: `o = 3` but `dim(arr) = 2`, so no `sel` matches; the error names the failing test.
+    #[test]
+    fn proven_non_match_names_the_failing_test() {
+        let src = "\
+fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] { arr }
+fn g(i32[2,2] m) -> i32[_:_] { sel([0, 1, 0], m) }";
+        assert_eq!(
+            errors(src, Phase::TI),
+            ["no matching instance of `sel` for (usize[3], i32[2,2]): \
+                 `sel(usize[o] idx, i32[o:oshp,i:ishp] arr)` needs `dim(arr) >= shape(idx)[0]` (2 < 3)"]
+        );
+    }
+
+    /// The bound on `a`'s occurrence of `d` applies to `d`, so scalars match no `bnd`.
+    #[test]
+    fn bound_rejects_scalars() {
+        let src = "\
+fn bnd(i32[d>0:s] a, i32[d:t] b) -> usize { 1 }
+fn g(i32 x) -> usize { bnd(x, x) }";
+        assert_eq!(
+            errors(src, Phase::TI),
+            ["no matching instance of `bnd` for (i32, i32): \
+                 `bnd(i32[d>0:s] a, i32[d:t] b)` needs `dim(a) >= 1` (0 < 1)"]
+        );
+    }
+
+    /// `same`'s lengths are not proven equal for AKD arguments, so the call goes through the
+    /// wrapper, which aborts on lengths 3 and 4.
+    #[test]
+    fn unproven_shared_variable_is_checked_by_the_wrapper() {
+        use imp_core::ImpArray;
+
+        use crate::cg::llvm::test_jit::{assert_aborts, jit};
+
+        let src = "
+            fn same(i32[n] a, i32[n] b) -> usize { n }
+            fn g(i32[m] x, i32[k] y) -> usize { same(x, y) }
+        ";
+        assert!(typed(src).contains("same@wrapper(x, y)"), "{}", typed(src));
+        assert_aborts(
+            concat!(
+                module_path!(),
+                "::unproven_shared_variable_is_checked_by_the_wrapper"
+            ),
+            "<input>:3: no UDF of `same` accepts these arguments",
+            || {
+                type Usize2 = unsafe extern "C" fn(
+                    *const imp_core::ImpArrayRaw,
+                    *const imp_core::ImpArrayRaw,
+                ) -> usize;
+                let j = jit(src);
+                let g = unsafe { j.get::<Usize2>("IMP_g__i32_m__i32_k") };
+                let a = ImpArray::vector(vec![1i32, 2, 3]).into_raw();
+                let b = ImpArray::vector(vec![1i32, 2, 3, 4]).into_raw();
+                unsafe { g.call(&a, &b) };
+            },
+        );
     }
 
     #[test]
@@ -826,5 +928,102 @@ fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
     fn return_type_pattern_variables_are_not_compared() {
         // A known gap (Q92): `n` is erased to `_`, so an `i32[m]` body passes.
         typed("fn f(i32[n] a, i32[m] b) -> i32[n] { b }");
+    }
+
+    /// Q17, D8: a parameter in the return type takes the argument's value when the caller
+    /// knows it as a constant or as its own pattern variable, else `_`.
+    #[test]
+    fn return_type_parameter_takes_a_known_value() {
+        let src = "
+            fn iota(usize n) -> usize[n] { { 0 | iv < [n] } }
+            fn first(usize[k] shp) -> i32[k:shp] { { 0i32 | iv < shp } }
+            fn g(usize n) -> usize {
+                let a = iota(5);
+                let b = iota(n);
+                let c = first([2, 3]);
+                0
+            }
+        ";
+        let text = typed(src);
+        assert!(text.contains("a: usize[5] = iota@0(_1);"), "{text}");
+        assert!(text.contains("b: usize[_] = iota@0(n);"), "{text}");
+        assert!(text.contains("c: i32[2,3] = first@1(_6);"), "{text}");
+        // A parameter that is the caller's pattern variable is known as that variable.
+        let text = typed(
+            "fn iota(usize n) -> usize[n] { { 0 | iv < [n] } }
+fn h(usize m, i32[m] a) -> usize { let b = iota(m); 0 }",
+        );
+        assert!(text.contains("b: usize[m] = iota@0(m);"), "{text}");
+    }
+
+    /// D8: a value occurrence evaluates on a constant argument, so the call resolves to the
+    /// UDF, and a constant that provably differs matches no instance (Q13).
+    #[test]
+    fn value_occurrence_of_a_constant_resolves_statically() {
+        let src = "
+            fn r(usize n, i32[n] a) -> usize { n }
+            fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize { k }
+            fn g(i32[3] a, i32[2,3,7] b) -> usize {
+                let x = r(3, a);
+                let y = t([2, 3], b);
+                0
+            }
+        ";
+        let text = typed(src);
+        assert!(text.contains("x: usize = r@0(_2, a);"), "{text}");
+        assert!(text.contains("y: usize = t@1(_6, b);"), "{text}");
+        // A value may be the caller's own pattern variable (Q43): proven through `m`, but not
+        // for an argument of unrelated shape.
+        let src = "
+            fn r(usize n, i32[n] a) -> usize { n }
+            fn r(usize n, i32[_:_] a) -> usize { 0 }
+            fn h(usize m, i32[m] z, i32[_:_] y) -> usize {
+                let x = r(m, z);
+                let w = r(m, y);
+                0
+            }
+        ";
+        let text = typed(src);
+        assert!(text.contains("x: usize = r@0(m, z);"), "{text}");
+        assert!(text.contains("w: usize = r@wrapper(m, y);"), "{text}");
+        assert_eq!(
+            errors(
+                "fn r(usize n, i32[n] a) -> usize { n }
+fn g(i32[3] a) -> usize { r(2, a) }",
+                Phase::TI
+            ),
+            [
+                "no matching instance of `r` for (usize, i32[3]): `r(usize n, i32[n] a)` needs \
+                 `n == shape(a)[0]` (2 != 3)"
+            ]
+        );
+        assert_eq!(
+            errors(
+                "fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize { k }
+fn g(i32[3,2] a) -> usize { t([2, 3], a) }",
+                Phase::TI
+            ),
+            [
+                "no matching instance of `t` for (usize[2], i32[3,2]): `t(usize[k] shp, \
+                 i32[k:shp,_:_] a)` needs `shp == shape(a)[0..shape(shp)[0]]` (axis 0: 2 != 3)"
+            ]
+        );
+    }
+
+    #[test]
+    fn value_sum_that_overflows_does_not_match() {
+        // `usize::MAX + 2` wraps to 1 = dim(a); like CGL and CGRS (F7), an overflowing sum
+        // matches no rank.
+        assert_eq!(
+            errors(
+                "fn q(usize n, usize k, i32[n:s, k:t] a) -> usize { 1 }
+fn g(i32[1] a) -> usize { q(18446744073709551615, 2, a) }",
+                Phase::TI
+            ),
+            [
+                "no matching instance of `q` for (usize, usize, i32[1]): `q(usize n, usize k, \
+                 i32[n:s,k:t] a)` needs `dim(a) == n + k` (the sum overflows)"
+            ]
+        );
     }
 }

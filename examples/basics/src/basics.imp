@@ -171,3 +171,28 @@ fn p(i32[_>0:_] a) -> usize {
 fn same(i32[n] a, i32[n] b) -> usize {
     n
 }
+
+// atp-segments: `d1` comes from `b`, then `a` splits into `s1` and `s2`.
+fn h(i32[d1:s1, d2:s2] a, usize[d1] b) -> usize[d2] {
+    s2
+}
+
+// atp-segments: a value occurrence, `a` has length `n`.
+fn r(usize n, i32[n] a) -> usize {
+    n
+}
+
+// atp-segments: `a`'s leading extents are the elements of `shp`.
+fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize {
+    k
+}
+
+// atp-segments: a value in a `Back` boundary, `s` is the `n` axes before the last.
+fn w(usize n, i32[_:_, n:s, m] a) -> usize {
+    m
+}
+
+// atp-segments: `a` has rank `n + k`, which must not wrap around.
+fn q(usize n, usize k, i32[n:s, k:t] a) -> usize {
+    k
+}
