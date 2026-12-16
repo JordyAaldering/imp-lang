@@ -133,6 +133,9 @@ which patterns are rejected as ambiguous, and which checks are static and which 
 - Q33 [answered] (S5 check) S5 checks number/shape clashes only across parameter types
   (`derive`'s input), so `fn f(i32[d:s] a) -> i32[d:d]` passes. → Also reject clashes in
   return types, so D10's rule holds without limits and S6 never sees such a type (F4).
+- Q34 [answered] (F4 check) The return-type clash check skips parameter names, so
+  `fn f(usize n) -> i32[n:n]` gets only the Q81 misuse error and no clash error. → Keep: a
+  parameter is a value, not a pattern variable, and Q81 already rejects using it both ways.
 
 ## Design
 
@@ -700,11 +703,14 @@ Each step updates the `//!` header of every phase or module it changes (see Head
   the errors for `fn f(usize d, i32[d:s, e:t] a)` (Q79 plus the ambiguous split). Files:
   `tp/validate_tp.rs`, `tp.rs`, `tp/analyse_tp.rs`, `cg/dispatch_plan.rs`. Done when:
   `scripts/test.sh` passes.
-- [ ] S6: `rules::bind` as abstract evaluation of `derive` (D8), `satisfies` on its own
+- [x] S6: `rules::bind` as abstract evaluation of `derive` (D8), `satisfies` on its own
   check (D12), and the Q13 message (D9). Add `h` to `basics`. Files: `tc/rules.rs`,
   `common/derivation.rs` (`Test::display`), `tc/type_infer.rs`, `examples/basics/src/*`.
   Done when: the S6 tests pass. If the diff grows past about 250 lines, split the message
   into its own step.
+- [ ] F5: `resolve` unit test in `tc/rules.rs` that depends on `Num::min` (lower bound of an
+  unknown rank): `p(i32[_>0:_])` called with `i32[_>1:_]` resolves to the UDF (S6 check,
+  finding 3). Files: `tc/rules.rs`. Done when: `scripts/test.sh` passes.
 - [ ] S7: Value occurrences in the front end. Rule 1 in `derive` (`Value`/`Elems`, read
   after the rank test), `pattern_vars` in `LOWER` (D7), and no prelude for parameters in
   `ATP`. `CTP` still rejects parameters in argument patterns (Q79), so only return types
@@ -930,7 +936,30 @@ and `imp_lang/src/cg/dispatch_plan.rs` (`expect` messages).
 Tests: 508 unit tests passed, basics ok, cells ok.
 Deviations: (1) Parameter names in the return type are skipped by the clash check, because
 they are values, not pattern variables, and `misused_params` already reports a misuse
-(`fn f(usize n) -> i32[n:n]` gets only "is used as a shape but is not a vector").
+(`fn f(usize n) -> i32[n:n]` gets only "is used as a shape but is not a vector"), Q34.
+
+### S6
+Files: `imp_lang/src/tc/rules.rs` (`bind` evaluates `derive`'s tests on the argument types as
+true/false/unknown, D8; `Binding`, `Occurrence` and the left/right/middle matching removed;
+`Match::failure`; `satisfies` on its own check, D12; header "Binding" rewritten, the
+ambiguous-split limitation dropped; tests: `bind_derives_from_a_later_argument`,
+`same_argument_proves_shared_segments`, `satisfies_two_segments_and_back_extents`),
+`imp_lang/src/common/derivation.rs` (`Test::display`, header line), `imp_lang/src/tc/type_infer.rs`
+(Q13 message listing each UDF with its first false test, D9; tests for `sel([0,1,0], m)`,
+`bnd` on scalars, and `same` through the wrapper aborting in the CGL JIT on lengths 3 and 4),
+`examples/basics/src/{basics.imp,main.rs}` and `expected_debug.stdout` (`h`).
+Tests: 515 unit tests passed, basics ok, cells ok.
+Changed existing tests: `bind_splits_segments_once_the_rank_is_bound` and
+`rank_variable_used_as_an_extent` read `extent`/`rank`/`shape` instead of the removed
+`binding`, with the same values; the two "no matching instance" messages in `type_infer.rs`
+gain the D9 reasons. No resolution changed.
+Deviations: (1) `bind` keeps `(Option<VarId>, &Type)` arguments; `Arg` comes with S9 (D8
+says "before S9 it is `Unknown`"). (2) A front boundary at the argument's own `dim` counts as
+its end (`Back(0)`), so `foo(i32[d:s] a, i32[d:s] b)` on `(x, x)` with `x` of unknown rank
+stays proven, as the old binding did. (3) `lib.rs`: the `#[allow(dead_code)]` on `tc` named
+`Match::binding`, which is gone, and nothing is dead without it, so it is removed. (4) The diff
+is above 250 lines, but the message was not split off: the `bind` rewrite alone is above it,
+and the message is confined to `Test::display`, `Match::failure` and `TypeInfer::call`.
 
 ## Check report
 
@@ -1115,3 +1144,28 @@ Findings (most severe first):
 4. [nit] Not new in F4, it comes from `derive` (F2): when one signature has both an underived parameter and a clash among the parameters, only the clash is reported. For example, `fn f(i32[d1:s1, d2:s2] a, i32[n] b, i32[_:n] c)` gives just the `n` error. A clash that only the return type completes is reported together with the ambiguous split, so the diagnostics are inconsistent. The signature is still rejected either way, so this is low priority. Either document it in the CTP edge cases or have `derive` return both errors.
 
 The test programs are under /tmp/claude-1000/s/280899345032/scratchpad/ (a.imp to g.imp).
+
+### S6 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 515 unit tests passed, 0 failed; basics ok; cells ok. `cargo build -p imp_lang` gives no warnings. No pre-existing failures.
+
+I checked the Design examples by hand with `scripts/run.sh ... TI`. Each call below was resolved as it should be:
+- `g(i32[n:shp,n])`: `i32[2,1]` goes to the UDF and `i32[_:_,2]` to the wrapper.
+- `last(i32[_:_,n])` with `i32[_:_,4]`: a back extent on an argument of unknown rank is proven and goes to the UDF.
+- `f(i32[5,n,n:shp])`: `[5,1,42]` goes to the UDF, `[5,_,42]` to the wrapper, and `[5,2,42]` and `i32[4,_:_]` give the compile error with the right failing test.
+- `q(usize[k] v, i32[_:_,k:s,9] a)` with an AKS argument, and with a leading `_:_`: goes to the UDF, typed `usize[2]`.
+- `sh(i32[d:s] a, i32[d:s] b)`: `(x,x)` with `x` AUD goes to the UDF, `(i32[m,_], i32[m,_])` to the wrapper, and `(i32[m,3], i32[m,3])` to the UDF.
+- Rank 0: `e(scalar)` goes to the UDF, `p(i32[_:_])` to the wrapper, `p(i32[_>1:_])` to the UDF, and `p(scalar)` gives the compile error `dim(a) >= 1 (0 < 1)`.
+- An anonymous bound with `k = 0` gives a correct false `RankGe`.
+
+I found no semantic bugs. Each kind of false result is sound (constant mismatch, lower bounds, `EqualVec` lengths checked before axes). Equality through the origin of a read is only used for reads of the same caller `VarId`. `zip` in `equal_vec` cannot truncate, because known axes imply known lengths. The `failure().expect(..)` in `TypeInfer::call` holds, because `resolve` returns `None` only when every UDF has a test that is false.
+
+Findings (most severe first):
+1. [nit] doc/design/atp-segments.md (S6 log, deviation 4): the Plan says to split the D9 message into its own step if the diff grows past about 250 lines. The rules.rs diff alone is 814 lines and it was not split. The log gives a reason, but there is no answered question for this deviation. Deviation 2 (a front boundary at the argument's own `dim` is `Back(0)`) also has no question; it is an implementation detail and is documented in the rules.rs header. Deviation 1 (`Arg` deferred) agrees with Plan S9, so it needs no question. Suggested fix: record the decision not to split as a question, or accept it at the check stage.
+2. [nit] The working tree also changes files outside S6 that are not in the S6 log: imp_lang/src/tp.rs (a test split in two), imp_lang/src/tp/validate_tp.rs (header reflowed), TODO.md (new item about clash plus ambiguous split). They look like follow-ups to the F4 check (Q34), but no log entry covers them. Suggested fix: add a one-line log note under F4 or a fix step.
+3. [test] imp_lang/src/tc/rules.rs: no unit test pins a result that depends on `Num::min` (the lower bound of an unknown rank). One example: `p(i32[_>0:_])` called with `i32[_>1:_]` should go to the UDF, and that is proven only through the bound. I checked this by hand and it works, but a regression would only show up as a call going to the wrapper. Suggested fix: add a `resolve` test for it.
+4. [nit] imp_lang/src/tc/rules.rs:1016-1023: `bind` calls `derive` on every call. Each call site does this once per UDF in `selectable`, again in `type_of_call`, and a third time on the error path. The Plan (D1) already defers caching. Listing it only so it gets a TODO.md entry if one is wanted.
+5. [nit] imp_lang/src/tc/rules.rs:1017: the base-type check that `match_param` used to make is now only a `debug_assert`. That is fine because the family key includes the base signature, and the doc comment on `bind` says so. In a release build, though, a caller that broke this would match without any error.
+
+During testing I ran `touch` on imp_lang/src/lib.rs (mtime only; content unchanged). Scratch programs are in /tmp/claude-1000/s/232448957511/scratchpad/{a,b,c,d}.imp.
