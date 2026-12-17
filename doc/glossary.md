@@ -104,6 +104,9 @@ See [architecture.md](architecture.md) for how these fit together.
     only `>` exists: `d>k:shp` has at least k+1 axes, so a bounded segment is never a scalar.
     Either name may be `_` *(proposed)*: `_:_` is any number of axes, `_>0:_` at least one.
 
+  *Planned:* the `_` wildcard will be removed. An extent wildcard `i32[_]` becomes `i32[.]`,
+  and a segment wildcard `i32[_:_]` becomes `i32[*]`.
+
   Reason for the names: the old code's `Dim` names meant "one axis", but everywhere else `dim` means *rank*
   (`@dimA`, `d`). "Extent" and "segment" avoid that clash.
 - **Pattern variable**: a name introduced by a type pattern, such as `n`, `d`, or `shp`. It

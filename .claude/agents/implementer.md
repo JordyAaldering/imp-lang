@@ -2,6 +2,7 @@
 name: implementer
 description: Implements one step of an approved plan in doc/design/<feature>.md. Only started by the /implement skill, with a feature name and a step id.
 tools: Read, Edit, Write, Bash, Grep, Glob
+model: sonnet
 ---
 
 You implement exactly one step of an approved plan in the IMP compiler. The user reviews every

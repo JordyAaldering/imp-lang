@@ -1,6 +1,6 @@
 # closures
 
-**Stage:** design
+**Stage:** refine
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -62,14 +62,14 @@ notation. Background notes: doc/closure.md.
 - Q11 [answered] (design review, finding 4) Wait for tensor-brackets, or use an interim parse
   rule for `{ ...; e | iv < n }` vs `{ ...; e }`? (asked in: design) → The tensor-brackets
   rewrite is done (`[a[iv] : iv < shp]`), so no interim rule is needed.
-- Q12 [open] (design review, finding 5) How often does a fold run its function, and is a
+- Q12 [answered] (design review, finding 5) How often does a fold run its function, and is a
   run-time abort in a closure body (division by zero, out-of-bounds selection on a captured
   array) part of the semantics? Today's codegen runs a sequential loop `acc = f(acc, cell)`,
   once per cell (so never for an empty `arr`), but doc/fold.md leaves the order, and a future
   parallel fold would also call `f` on two partial results or on the neutral. Options:
   (a) the number of calls is unspecified, so whether such an abort happens is unspecified;
   (b) fix "exactly once per cell" now, which rules out some parallel schemes. (asked in:
-  design)
+  design) → (a).
 
 ## Design
 
@@ -173,6 +173,9 @@ either a closure with exactly two parameters or a bare function name (Q4):
   call `g(a, b)`. This includes `||` and `&&`: `fold(false, ||, a)`. `||` is one token, and
   there is no `|` operator, so a bare `|` cannot occur and `|` always starts a closure.
 - If `arr` has no cells (an empty frame), the result is the neutral.
+- How often, and on which values, the fold calls `f` is unspecified (Q12). So whether a
+  run-time abort in a closure body (division by zero, out-of-bounds selection on a captured
+  array) happens is unspecified too, also for an empty frame.
 - The hole syntax `g(x, _, y, _)` is removed. It is written `|a, b| g(x, a, y, b)`.
 
 `f` must still be associative and commutative, with `neutral` as its identity, and the order of
@@ -275,10 +278,8 @@ in a block; (8) `farthest` expected result, "Wrong" example wording; (9) nested-
 example.
 
 Resolution: (1) already done by tensor-brackets. (2), (3) Q9. (4) Q11. (5) empty frame and
-less precise cells added to Fold; number of calls and aborts open as Q12. (6) Q10, plus an
-Errors entry. (7) added to Syntax and Captures. (8) done. (9) not done: no small example found
-that keeps fold's laws (associative, commutative, neutral is identity) while an inner closure
-uses an outer closure's parameter.
+less precise cells added to Fold; number of calls and aborts decided in Q12 (unspecified). (6) Q10, plus an
+Errors entry. (7) added to Syntax and Captures. (8) done. (9) skipped by the user.
 
 ## Implementation log
 
