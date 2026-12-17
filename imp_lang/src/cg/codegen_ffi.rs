@@ -69,8 +69,6 @@
 //!
 //! ## Limitations
 //!
-//! - `CGL` does not generate tuples yet (S21), so a program with a tuple result does not
-//!   compile.
 //! - A generated name may clash with another family's (`foo_i32` for `foo(i32)` next to
 //!   `foo(u32)`, and a UDF named `foo_i32`, or `mod_` next to `mod`); this is not checked.
 //!   Only the Rust keywords in `RUST_KEYWORDS` are escaped.
@@ -659,7 +657,7 @@ fn bar(i32 a, i32 b) -> i32 { b }
         assert!(!out.contains("shp"), "{out}");
     }
 
-    /// `CGRS` run on the flat form directly: `CGL` does not emit tuple results yet (S21).
+    /// `CGRS` run on the flat form directly.
     fn llvm_rs(src: &str) -> String {
         codegen_ffi(&typed(src), &Ctx::new("IMPtest")).unwrap()
     }

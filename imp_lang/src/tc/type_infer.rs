@@ -664,6 +664,18 @@ fn g(i32 a) -> i32 { a }
         }
     }
 
+    /// `debug_print` is a statement, not a call, so its variable may be a tuple.
+    #[test]
+    fn debug_print_of_a_tuple_is_accepted() {
+        let mut ctx = crate::driver::Ctx::new("IMPtest");
+        ctx.debug_print = true;
+        let src = "fn f(i32 x, i32[n] y) -> i32 { let t = (x, y); debug_print(t); x }";
+        let text = crate::test_util::run_to_with(src, Phase::TI, ctx)
+            .unwrap_or_else(|d| panic!("unexpected errors: {d:?}"));
+        assert!(text.contains("t: (i32, i32[n]) = "), "{text}");
+        assert!(text.contains("debug_print(t);"), "{text}");
+    }
+
     #[test]
     fn fold_fills_the_placeholders() {
         let src = "\

@@ -7,12 +7,17 @@
 //! trailing arguments (a string and its length).
 //!
 //! A parameter or the result of a wrapper is a plain scalar where every UDF of the family has
-//! one there (`scalar_positions`), and an `%ImpArrayRaw` otherwise. A caller converts its
-//! arguments and the result as for a UDF. The rank of a scalar position is checked at the call
-//! site (`call_wrapper`): an argument there that is not surely a scalar must have rank 0, or
-//! the call fails with `NoMatchingUdf` before unboxing it. In the wrapper's tests, a scalar
-//! position has rank 0 and no extents. The wrapper unboxes an array position for a UDF that
-//! takes a scalar there (its rank test has proven rank 0) and boxes such a UDF's scalar result.
+//! one there (`scalar_positions`), and an `%ImpArrayRaw` otherwise. A tuple result is a struct
+//! whose elements follow the same rule per position, like the fields of the family's tuple
+//! struct (`Wrapper::ret`). A caller converts its arguments and the result as for a UDF. The
+//! rank of a scalar position is checked at the call site (`call_wrapper`): an argument there
+//! that is not surely a scalar must have rank 0, or the call fails with `NoMatchingUdf` before
+//! unboxing it. In the wrapper's tests, a scalar position has rank 0 and no extents. The
+//! wrapper unboxes an array position for a UDF that takes a scalar there (its rank test has
+//! proven rank 0) and boxes such a UDF's scalar result, per element for a tuple result.
+//!
+//! A wrapper's `.dry` and `.shape` clones (D11, `clone.rs`) run the same tests and call the
+//! same clone of the UDF they pick; a `.shape` clone returns that UDF's `{ dim, shp }` as is.
 //!
 //! A value occurrence (`r(usize n, i32[n] a)`) reads the argument's data, after its rank test:
 //! `Value` is the plain scalar at a scalar position and `data[0]` of the boxed scalar
@@ -40,6 +45,7 @@ use inkwell::{
 };
 
 use super::{
+    clone::{CloneKind, Original},
     fundef::{Callees, Cx, DATA, DIM, FASTCC, FunGen, SHP},
     rt::{self, Slice},
 };
@@ -50,7 +56,7 @@ use crate::{
         derivation::{AxisRef, Len, Measure, Test},
         index_vec::{FamilyId, Idx, VarId},
         span::Span,
-        ty::{BaseType, ValueType},
+        ty::{BaseType, Type, ValueType},
     },
 };
 
@@ -63,6 +69,9 @@ pub(super) struct Wrapper<'ctx> {
     pub bases: Vec<BaseType>,
     /// Which parameters and whether the result are plain scalars.
     pub scalar: ScalarPositions,
+    /// The type whose representation the result has: a scalar or AUD per `scalar.ret`, and
+    /// for a tuple one such type per field of the family's tuple struct.
+    pub ret: ValueType,
 }
 
 /// Adds the wrapper of `fam` without a body: its parameters in their representation, then the
@@ -75,11 +84,19 @@ pub(super) fn declare_wrapper<'ctx>(
 ) -> Wrapper<'ctx> {
     let ((name, sig), udfs) =
         (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
-    let ret_base = match &p.fundefs[udfs[0]].ret {
-        ValueType::Array(ty) => ty.base.clone(),
-        ValueType::Tuple(_) => todo!("tuples in CGL (S21)"),
-    };
     let scalar = scalar_positions(p, fam);
+    let as_type = |base: &BaseType, scalar: bool| match scalar {
+        true => Type::scalar(base.clone()),
+        false => Type::new_aud(base.clone()),
+    };
+    let ret = match &p.fundefs[udfs[0]].ret {
+        ValueType::Array(ty) => ValueType::Array(as_type(&ty.base, scalar.ret)),
+        ValueType::Tuple(_) => {
+            let t = (names.tuples[fam].as_ref()).expect("a tuple family has a tuple struct");
+            let fields = t.fields.iter().map(|f| as_type(&f.base, !f.array));
+            ValueType::Tuple(fields.collect())
+        }
+    };
     let repr = |base: &BaseType, scalar: bool| match scalar {
         true => cx.scalar_type(base),
         false => cx.raw_t.into(),
@@ -89,7 +106,7 @@ pub(super) fn declare_wrapper<'ctx>(
         .collect();
     params.push(cx.context.ptr_type(AddressSpace::default()).into());
     params.push(cx.usize_t.into());
-    let fn_t = repr(&ret_base, scalar.ret).fn_type(&params, false);
+    let fn_t = cx.value_type(&ret).fn_type(&params, false);
     let function = (cx.module).add_function(&names.wrappers[fam], fn_t, Some(Linkage::Internal));
     function.set_call_conventions(FASTCC);
     Wrapper {
@@ -97,24 +114,31 @@ pub(super) fn declare_wrapper<'ctx>(
         name: name.as_str().to_string(),
         bases: sig.clone(),
         scalar,
+        ret,
     }
 }
 
-/// Emits the body of `fam`'s wrapper: per UDF of the plan, its tests, each jumping to the next
-/// UDF when it fails, then the call; after the last UDF, `NoMatchingUdf`.
+/// Emits the body of `fam`'s wrapper into `function`: per UDF of the plan, its tests, each
+/// jumping to the next UDF when it fails, then the call; after the last UDF, `NoMatchingUdf`.
+/// With `clone`, `function` is that clone of the wrapper (D11): it calls the same clone of
+/// each UDF, and a `.shape` clone returns the shape as it gets it.
 pub(super) fn emit_wrapper<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
     p: &Program<Typed>,
     fam: FamilyId,
+    function: FunctionValue<'ctx>,
+    clone: Option<CloneKind>,
 ) {
     let ((name, _), udfs) =
         (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
     let w = (callees.wrappers[fam].as_ref()).expect("a reached family has a wrapper");
     // A wrapper has no variables.
     let vars = Vars::new(udfs[0]);
-    let mut g = FunGen::new(cx, callees, &vars, w.function);
-    let params = w.function.get_params();
+    let mut g = FunGen::new(cx, callees, &vars, function);
+    g.dry = clone.is_some();
+    let shape = clone == Some(CloneKind::Shape);
+    let params = function.get_params();
     let n = w.bases.len();
     let (args, loc) = (&params[..n], &params[n..]);
     let raws: Vec<_> = (args.iter().zip(&w.scalar.params))
@@ -132,7 +156,7 @@ pub(super) fn emit_wrapper<'ctx>(
             .collect(),
     };
     for (udf, tests) in dispatch_plan(p, fam) {
-        let next = cx.context.append_basic_block(w.function, "next");
+        let next = cx.context.append_basic_block(function, "next");
         for t in &tests {
             shapes.test(&mut g, t, next);
         }
@@ -143,17 +167,13 @@ pub(super) fn emit_wrapper<'ctx>(
                 (g.represent(arg, &param.ty.base, w.scalar.params[i], to_scalar)).into()
             })
             .collect();
-        let call = (g.builder)
-            .build_call(callees.udfs[udf].body, &call_args, "")
-            .unwrap();
+        let udf_fn = g.callee_fn(Original::Udf(udf), shape);
+        let call = g.builder.build_call(udf_fn, &call_args, "").unwrap();
         call.set_call_convention(FASTCC);
-        let result = call.try_as_basic_value().unwrap_basic();
-        let ret = match &f.ret {
-            ValueType::Array(ty) => ty,
-            ValueType::Tuple(_) => todo!("tuples in CGL (S21)"),
-        };
-        let from_scalar = ret.is_definitely_scalar();
-        let result = g.represent(result, &ret.base, from_scalar, w.scalar.ret);
+        let mut result = call.try_as_basic_value().unwrap_basic();
+        if !shape {
+            result = g.represent_as(result, &f.ret, &w.ret);
+        }
         g.builder.build_return(Some(&result)).unwrap();
         g.builder.position_at_end(next);
     }
@@ -189,6 +209,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         fam: FamilyId,
         args: &[(BasicValueEnum<'ctx>, bool)],
         span: Span,
+        shape: bool,
     ) {
         let callees = self.callees;
         let w = (callees.wrappers[fam].as_ref())
@@ -214,10 +235,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .collect();
         values.push(loc.into());
         values.push(loc_len.into());
-        let call = (self.builder).build_call(w.function, &values, "").unwrap();
+        let function = self.callee_fn(Original::Wrapper(fam), shape);
+        let call = (self.builder).build_call(function, &values, "").unwrap();
         call.set_call_convention(FASTCC);
         let result = call.try_as_basic_value().unwrap_basic();
-        self.assign(lhs, result, w.scalar.ret);
+        if self.dry && shape {
+            return self.store_shape(lhs, result.into_struct_value());
+        }
+        self.store(lhs, self.represent_as(result, &w.ret, &self.vars[lhs].ty));
     }
 
     /// Calls `imp_rt_fail` with `NoMatchingUdf`, `w`'s family and `loc` unless `ok` holds;
@@ -700,4 +725,90 @@ mod tests {
         fn bar(i32 a) -> i32 { a }
         fn g(i32[d:s] x) -> i32 { bar(x) }
     ";
+
+    /// A tuple result through a wrapper: each overload boxes its scalar element into the
+    /// wrapper's struct of two arrays, and `g` projects both elements.
+    #[test]
+    fn tuple_result_through_a_wrapper() {
+        #[repr(C)]
+        struct ArrArr {
+            f0: ImpArrayRaw,
+            f1: ImpArrayRaw,
+        }
+        let src = "
+            fn f(i32[5] a) -> (i32, i32[5]) { (1i32, a) }
+            fn f(i32[n] a) -> (i32[n], i32) { (a, 2i32) }
+            fn g(i32[n] a) -> (i32[d:s], i32[e:t]) { let x, y = f(a); (x, y) }";
+        assert_g_calls_the_wrapper_of_f(src);
+        let j = jit(src);
+        let g = unsafe {
+            j.get::<unsafe extern "C" fn(*mut ArrArr, *const ImpArrayRaw)>("IMP_g__i32_n")
+        };
+        let call = |a: ImpArrayRaw| {
+            let mut out = MaybeUninit::uninit();
+            let r: ArrArr = unsafe {
+                g.call(out.as_mut_ptr(), &a);
+                out.assume_init()
+            };
+            let (x, y) = unsafe {
+                (
+                    ImpArray::<i32>::from_raw(r.f0),
+                    ImpArray::<i32>::from_raw(r.f1),
+                )
+            };
+            let x = (x.shape().to_vec(), x.data().to_vec());
+            (x, (y.shape().to_vec(), y.data().to_vec()))
+        };
+        assert_eq!(
+            call(raw(vec![5], vec![1, 2, 3, 4, 5])),
+            ((vec![], vec![1]), (vec![5], vec![1, 2, 3, 4, 5]))
+        );
+        assert_eq!(
+            call(raw(vec![3], vec![7, 8, 9])),
+            ((vec![3], vec![7, 8, 9]), (vec![], vec![2]))
+        );
+    }
+
+    /// Fields that every overload returns as scalars stay scalar in the wrapper, and a
+    /// `bool` field (`i1` in registers) is one byte in the caller's thunk struct, read as
+    /// `u8` so that a byte other than 0 or 1 fails the test instead of being UB.
+    #[test]
+    fn scalar_tuple_result_through_a_wrapper() {
+        #[repr(C)]
+        struct IntBool {
+            f0: i32,
+            f1: u8,
+        }
+        let src = "
+            fn f(i32[5] a) -> (i32, bool) { (1i32, true) }
+            fn f(i32[n] a) -> (i32, bool) { (2i32, false) }
+            fn g(i32[n] a) -> (i32, bool) { let x, y = f(a); (x, y) }";
+        assert_g_calls_the_wrapper_of_f(src);
+        let j = jit(src);
+        let g = unsafe {
+            j.get::<unsafe extern "C" fn(*mut IntBool, *const ImpArrayRaw)>("IMP_g__i32_n")
+        };
+        let call = |a: ImpArrayRaw| {
+            let mut out = MaybeUninit::uninit();
+            let r: IntBool = unsafe {
+                g.call(out.as_mut_ptr(), &a);
+                out.assume_init()
+            };
+            (r.f0, r.f1)
+        };
+        assert_eq!(call(raw(vec![5], vec![1, 2, 3, 4, 5])), (1, 1));
+        assert_eq!(call(raw(vec![3], vec![7, 8, 9])), (2, 0));
+    }
+
+    /// `g` reaches `f` through its wrapper, so the tests above fail if dispatch ever
+    /// resolves the call statically.
+    fn assert_g_calls_the_wrapper_of_f(src: &str) {
+        let ir =
+            run_to_with(src, Phase::CGL, Ctx::new("IMPtest")).unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(
+            ir.lines()
+                .any(|l| l.contains("call fastcc") && l.contains("@IMP_f__i32(")),
+            "{ir}"
+        );
+    }
 }

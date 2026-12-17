@@ -51,6 +51,11 @@ They must be passed by reference.
 Actually, will that be a huge problem?
 With reference counting, we should automatically send everything by reference I think, only cloning the data when needed.
 For closures we could in the very least give a warning when the user tries this, if not an error.
+I don't yet have a good idea for what this should look like.
+Perhaps for an initial implementation we should pick whatever is easiest, probably just passing a reference to the passed arrays from the outer scope, and copying known scalars.
+This might break, but it gives us a starting point.
+I really want some more nice examples, like Mandelbrot, before I start improving the compilation process.
+I first need a bunch of examples to play around with the syntax, now that it is still relatively cheap to adjust.
 
 The above is a main point of concern for the design of closures that we should carefully consider, but I'm sure there are more issues.
 

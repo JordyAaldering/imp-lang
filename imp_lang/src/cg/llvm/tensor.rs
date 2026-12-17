@@ -1,13 +1,30 @@
-//! Comprehensions in `CGL` with scalar cells (D9).
+//! Comprehensions in `CGL` (D9, D10).
 //!
 //! The bounds of every partition are checked first: a bound must be a vector (`BoundRank`),
 //! `lb` and `ub` must have one length (`BoundLength`), and every partition's `ub` the first's
-//! (`PartitionLength`); each check is skipped when the types show it. The result's shape is
-//! the element-wise max of the `ub`s, its element count a product that fails with
-//! `ShapeOverflow` when it overflows. It is allocated up front, zero-filled unless it has a
-//! single partition without `lb`. The partitions then fill it in reverse source order, so
-//! earlier ones overwrite later ones. Each cell is written at the row-major position of `iv`
-//! in the result's shape.
+//! (`PartitionLength`); each check is skipped when the types show it. The frame shape is
+//! the element-wise max of the `ub`s. The result's shape is the frame shape followed by the
+//! cell shape, its element count a product that fails with `ShapeOverflow` when it
+//! overflows. It is zero-filled unless it has a single partition without `lb`. The
+//! partitions fill it in reverse source order, so earlier ones overwrite later ones. Each
+//! cell is written at the row-major position of `iv` in the frame shape, times the cell's
+//! element count.
+//!
+//! Where every cell is surely a scalar, the result is allocated up front. Otherwise each
+//! cell's data is copied in (a scalar is boxed first), and the cell shape comes from the
+//! meet of the bodies' types (`rules::meet_type`, as in `TI`):
+//!
+//! - A **closed** cell type, whose normal form has only constant extents, pattern-variable
+//!   extents and segments with a shape variable, gives the cell shape from the fundef's
+//!   pattern variables, and the result is allocated up front, also when no body runs.
+//! - Any other is allocated **lazily**: the first body that runs allocates the result from
+//!   its cell's shape. If no body runs, the first partition's body is dry-run (D11,
+//!   `clone.rs`) with `iv` all zeros, and the zero-filled result is allocated from the shape
+//!   of its value.
+//!
+//! With `ctx.checks`, every cell whose body type is not AKS is compared with the result's
+//! cell shape, else `CellShape`; a closed cell too, since `TI` does not prove the pattern
+//! variables of return types (Q92). Without, a different shape is undefined behaviour.
 //!
 //! A partition whose `iv` has a static length gets one loop per axis; any other one flat loop
 //! over its number of indices, unravelled into `iv` in row-major order. Either loop counts
@@ -15,18 +32,20 @@
 //! other zero extent. A flat loop whose bounds are empty at run time (`iv < []`) runs once,
 //! with an empty `iv`, and gives a rank-0 array. A static `iv` lives in entry-block allocas
 //! (one element even for length 0); a run-time length gets its buffer from `imp.alloc`, once,
-//! before the loop. Every iteration overwrites it, which is safe because only the body's
-//! scalar value outlives the iteration. A static length 0 (`iv < []`) emits only the first
-//! partition's body, once: its value is the result.
+//! before the loop. Every iteration overwrites it, which is safe because only a copy of the
+//! body's value outlives the iteration. A static length 0 (`iv < []`) emits only the first
+//! partition's body, once: its value is the result. Where that value is a `usize` array, it
+//! may be `iv` itself, so there `iv` gets its buffers from `imp.alloc` instead.
 
 use imp_core::rt::FailKind;
 use inkwell::{
     AddressSpace, IntPredicate,
-    values::{IntValue, PointerValue},
+    basic_block::BasicBlock,
+    values::{IntValue, PointerValue, StructValue},
 };
 
 use super::{
-    fundef::{DATA, DIM, FunGen, LEN},
+    fundef::{DATA, DIM, FunGen, LEN, SHP},
     rt::Slice,
 };
 use crate::{
@@ -36,6 +55,7 @@ use crate::{
         span::Span,
         ty::{AxisPattern, BaseType, Extent, Type, ValueType},
     },
+    tc::rules::{meet_type, normal_form},
 };
 
 /// The bounds of one partition, read before its loops.
@@ -59,15 +79,22 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let k = bounds.iter().find_map(|b| b.len);
         if k == Some(0) {
             // One index, `[]`: the result is the body's value itself, as `TI` types it.
-            let iv_data = self.entry_alloca(self.cx.usize_t.array_type(1), "iv");
-            self.set_iv(first.iv, self.cx.usize(0), iv_data);
-            self.block(&first.body);
             let ret = first.body.ret;
+            if *self.base(ret) == BaseType::Usize && !self.is_scalar(ret) {
+                // That value may be `iv` itself (also through a call or a `Cond`), so `iv`
+                // lives on the heap: the result may outlive this frame.
+                let one = self.cx.usize(1);
+                let shp = self.alloc(one, &BaseType::Usize, true);
+                let iv_data = self.alloc(one, &BaseType::Usize, false);
+                let iv = self.raw(self.cx.usize(0), one, shp, iv_data);
+                self.store(first.iv, iv.into());
+            } else {
+                let iv_data = self.entry_alloca(self.cx.usize_t.array_type(1), "iv");
+                self.set_iv(first.iv, self.cx.usize(0), iv_data);
+            }
+            self.block(&first.body);
             self.assign(lhs, self.load(ret), self.is_scalar(ret));
             return;
-        }
-        if t.parts.iter().any(|p| !self.is_scalar(p.body.ret)) {
-            todo!("non-scalar comprehension cells in CGL (S23)");
         }
         let dim = match k {
             Some(k) => self.cx.usize(k as u64),
@@ -89,8 +116,11 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 .expect("a comprehension has a partition");
             g.store_elem(shp, d, &BaseType::Usize, max.into());
         });
-        let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
         let single = t.parts.len() == 1 && first.lb.is_none();
+        if t.parts.iter().any(|p| !self.is_scalar(p.body.ret)) {
+            return self.tensor_of_cells(lhs, t, &bounds, (shp, dim), single, span);
+        }
+        let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
         let base = self.base(lhs).clone();
         let data = self.alloc(len, &base, !single);
         for (p, b) in t.parts.iter().zip(&bounds).rev() {
@@ -104,6 +134,198 @@ impl<'ctx> FunGen<'_, 'ctx> {
             });
         }
         self.assign(lhs, self.raw(len, dim, shp, data).into(), false);
+    }
+
+    /// A comprehension whose cells are not all surely scalars (D10), stored in `lhs`'s slot.
+    /// `frame` is the frame shape and its rank, `single` whether its one partition has no `lb`.
+    /// The result is built in an entry-block `%ImpArrayRaw` slot: allocated up front when the
+    /// cell is closed, otherwise by the first body that runs, from that cell's shape. Each
+    /// cell is copied in at `position * cell length`; with `ctx.checks`, one whose body is not
+    /// AKS is first compared with the result's cell shape (`CellShape` at `span`).
+    fn tensor_of_cells(
+        &mut self,
+        lhs: VarId,
+        t: &Tensor<Typed>,
+        bounds: &[Bounds<'ctx>],
+        frame: Slice<'ctx>,
+        single: bool,
+        span: Span,
+    ) {
+        let base = self.base(lhs).clone();
+        let (fshp, fdim) = frame;
+        let result = self.entry_alloca(self.cx.raw_t, "result");
+        let cell_len = self.entry_alloca(self.cx.usize_t, "cell_len");
+        let cell_ty = (t.parts.iter())
+            .map(|p| self.ty(p.body.ret).clone())
+            .reduce(|a, b| meet_type(&a, &b).expect("TI checked that no two cells differ"))
+            .expect("a comprehension has a partition");
+        let closed = self.closed_cell_shape(&cell_ty);
+        match closed {
+            Some(cell) => self.alloc_cells(result, cell_len, frame, cell, !single, &base, span),
+            None => {
+                let null = self.null();
+                let raw = self.raw(self.cx.usize(0), fdim, null, null);
+                self.builder.build_store(result, raw).unwrap();
+            }
+        }
+        for (p, b) in t.parts.iter().zip(bounds).rev() {
+            self.index_loops(p, b, &mut |g, flat, iv_data| {
+                let pos = match flat {
+                    Some(flat) if single => flat,
+                    _ => g.position(fshp, iv_data, b.n),
+                };
+                g.block(&p.body);
+                let cell = g.raw_of(p.body.ret);
+                if closed.is_none() {
+                    let (alloc_bb, cont_bb) = g.branch_if_null(g.result_data(result), "alloc");
+                    g.builder.position_at_end(alloc_bb);
+                    let shape = (
+                        g.field(cell, SHP).into_pointer_value(),
+                        g.field(cell, DIM).into_int_value(),
+                    );
+                    g.alloc_cells(result, cell_len, frame, shape, !single, &base, span);
+                    g.builder.build_unconditional_branch(cont_bb).unwrap();
+                    g.builder.position_at_end(cont_bb);
+                }
+                let raw = g.load_raw(result);
+                if g.cx.ctx.checks && !g.is_aks(p.body.ret) {
+                    let shp = g.field(raw, SHP).into_pointer_value();
+                    let dim = g.field(raw, DIM).into_int_value();
+                    let cell_shp = g.elem_ptr(shp, fdim, &BaseType::Usize);
+                    let cell_dim = g.builder.build_int_sub(dim, fdim, "").unwrap();
+                    g.cell_shape_check((cell_shp, cell_dim), cell, span);
+                }
+                let clen = g.load_usize(cell_len);
+                let start = g.builder.build_int_mul(pos, clen, "").unwrap();
+                let data = g.field(raw, DATA).into_pointer_value();
+                let to = g.elem_ptr(data, start, &base);
+                let from = g.field(cell, DATA).into_pointer_value();
+                g.copy_elems(to, from, clen, &base);
+            });
+        }
+        if closed.is_none() {
+            // No body ran: the cell shape comes from a dry run of the first partition (D11).
+            let (dry_bb, cont_bb) = self.branch_if_null(self.result_data(result), "dry");
+            self.builder.position_at_end(dry_bb);
+            let cell = self.dry_run(&t.parts[0], bounds[0].n);
+            self.alloc_cells(result, cell_len, frame, cell, true, &base, span);
+            self.builder.build_unconditional_branch(cont_bb).unwrap();
+            self.builder.position_at_end(cont_bb);
+        }
+        self.assign(lhs, self.load_raw(result).into(), false);
+    }
+
+    /// Branches on whether `ptr` is null, and returns the block taken then, named `name`, and
+    /// the block after it. The caller positions the builder in each.
+    fn branch_if_null(
+        &self,
+        ptr: PointerValue<'ctx>,
+        name: &str,
+    ) -> (BasicBlock<'ctx>, BasicBlock<'ctx>) {
+        let context = self.cx.context;
+        let then_bb = context.append_basic_block(self.function, name);
+        let cont_bb = context.append_basic_block(self.function, "cont");
+        let is_null = self.builder.build_is_null(ptr, "").unwrap();
+        (self.builder)
+            .build_conditional_branch(is_null, then_bb, cont_bb)
+            .unwrap();
+        (then_bb, cont_bb)
+    }
+
+    /// The `data` of the `%ImpArrayRaw` in the slot `result`.
+    fn result_data(&self, result: PointerValue<'ctx>) -> PointerValue<'ctx> {
+        self.field(self.load_raw(result), DATA).into_pointer_value()
+    }
+
+    /// The `%ImpArrayRaw` in the slot `slot`.
+    fn load_raw(&self, slot: PointerValue<'ctx>) -> StructValue<'ctx> {
+        (self.builder)
+            .build_load(self.cx.raw_t, slot, "")
+            .unwrap()
+            .into_struct_value()
+    }
+
+    /// Allocates a comprehension's result of shape `frame ++ cell` (each a shape and its rank),
+    /// zero-filled if `zeroed`, into the slot `result`, and stores the cell's element count in
+    /// `cell_len`. Both counts fail with `ShapeOverflow` at `span`, reporting the whole shape.
+    #[allow(clippy::too_many_arguments)]
+    fn alloc_cells(
+        &mut self,
+        result: PointerValue<'ctx>,
+        cell_len: PointerValue<'ctx>,
+        frame: Slice<'ctx>,
+        cell: Slice<'ctx>,
+        zeroed: bool,
+        base: &BaseType,
+        span: Span,
+    ) {
+        let ((fshp, fdim), (cshp, cdim)) = (frame, cell);
+        let dim = self.builder.build_int_add(fdim, cdim, "").unwrap();
+        let shp = self.alloc(dim, &BaseType::Usize, false);
+        self.copy_usizes(shp, fshp, fdim);
+        self.copy_usizes(self.elem_ptr(shp, fdim, &BaseType::Usize), cshp, cdim);
+        let clen = self.extent_product(shp, fdim, dim, dim, span);
+        let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
+        let data = self.alloc(len, base, zeroed);
+        self.builder.build_store(cell_len, clen).unwrap();
+        let raw = self.raw(len, dim, shp, data);
+        self.builder.build_store(result, raw).unwrap();
+    }
+
+    /// The shape and rank of a closed cell type (D10), computed from the fundef's pattern
+    /// variables, which are always in scope; `None` if `cell`'s normal form has an extent `_`
+    /// or a segment without a shape variable.
+    fn closed_cell_shape(&mut self, cell: &Type<VarId>) -> Option<Slice<'ctx>> {
+        let axes = normal_form(cell).shape.0;
+        let closed = axes.iter().all(|axis| {
+            matches!(
+                axis,
+                AxisPattern::Extent(Extent::Const(_) | Extent::Var(_))
+                    | AxisPattern::Segment { shp: Some(_), .. }
+            )
+        });
+        if !closed {
+            return None;
+        }
+        // Each axis as its extent, or a segment as its shape vector.
+        let parts: Vec<Result<IntValue<'ctx>, StructValue<'ctx>>> = (axes.iter())
+            .map(|axis| match axis {
+                &AxisPattern::Extent(Extent::Const(n)) => Ok(self.cx.usize(n as u64)),
+                AxisPattern::Extent(Extent::Var(v)) => {
+                    let value = self.load(*v);
+                    let extent = self.represent(value, &BaseType::Usize, self.is_scalar(*v), true);
+                    Ok(extent.into_int_value())
+                }
+                AxisPattern::Segment { shp: Some(s), .. } => Err(self.raw_of(*s)),
+                _ => unreachable!("the cell is closed"),
+            })
+            .collect();
+        let rank = |g: &Self, part: &Result<_, StructValue<'ctx>>| match part {
+            Ok(_) => g.cx.usize(1),
+            Err(shp) => g.field(*shp, LEN).into_int_value(),
+        };
+        let mut dim = self.cx.usize(0);
+        for part in &parts {
+            dim = (self.builder)
+                .build_int_add(dim, rank(self, part), "")
+                .unwrap();
+        }
+        let shp = self.alloc(dim, &BaseType::Usize, false);
+        let mut at = self.cx.usize(0);
+        for part in &parts {
+            match part {
+                Ok(extent) => self.store_elem(shp, at, &BaseType::Usize, (*extent).into()),
+                Err(seg) => {
+                    let to = self.elem_ptr(shp, at, &BaseType::Usize);
+                    let from = self.field(*seg, DATA).into_pointer_value();
+                    self.copy_usizes(to, from, rank(self, part));
+                }
+            }
+            at = (self.builder)
+                .build_int_add(at, rank(self, part), "")
+                .unwrap();
+        }
+        Some((shp, dim))
     }
 
     /// Reads `p`'s bounds. Unless the types show it, each bound is checked to be a vector
@@ -229,7 +451,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// Stores in `iv`'s slot the vector of length `n` whose data is `iv_data`; its shape
     /// `[n]` is an entry-block alloca.
-    fn set_iv(&self, iv: VarId, n: IntValue<'ctx>, iv_data: PointerValue<'ctx>) {
+    pub(super) fn set_iv(&self, iv: VarId, n: IntValue<'ctx>, iv_data: PointerValue<'ctx>) {
         let shp = self.entry_alloca(self.cx.usize_t, "iv_shp");
         self.builder.build_store(shp, n).unwrap();
         self.store(iv, self.raw(n, self.cx.usize(1), shp, iv_data).into());
@@ -340,7 +562,12 @@ mod tests {
 
     use imp_core::{ImpArray, ImpArrayRaw};
 
-    use crate::cg::llvm::test_jit::{Jit, assert_aborts, jit};
+    use crate::{
+        Phase,
+        cg::llvm::test_jit::{Jit, assert_aborts, jit, jit_with},
+        driver::Ctx,
+        test_util::run_to_with,
+    };
 
     type Out0 = unsafe extern "C" fn(*mut ImpArrayRaw);
     type Out1<A> = unsafe extern "C" fn(*mut ImpArrayRaw, A);
@@ -622,6 +849,286 @@ mod tests {
         assert_eq!(
             out::<i32>(|o| unsafe { sel.call(o, 0, &a) }),
             (vec![2], vec![1, 2])
+        );
+    }
+
+    /// A `Ctx` with the debug checks on.
+    fn checked() -> Ctx {
+        let mut ctx = Ctx::new("IMPtest");
+        ctx.checks = true;
+        ctx
+    }
+
+    /// The Design's cell examples, over the `SEL` instances, with a rank-2 `colsum`. `rows` and
+    /// `colsum` have the closed cell `i32[n]`; `whole` is one cell.
+    fn cells() -> String {
+        format!(
+            "{SEL}
+            fn add(i32 a, i32 b) -> i32 {{ @addSxS(a, b) }}
+            fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {{
+                {{ @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }}
+            }}
+            fn rows(i32[m,n] a) -> i32[m,n] {{ {{ sel(iv, a) | iv < [m] }} }}
+            fn whole(i32[d:shp] a) -> i32[d:shp] {{ {{ a | iv < [] }} }}
+            fn colsum(i32[m,n] a) -> i32[n] {{
+                fold({{ 0i32 | _ < [n] }}, +, {{ sel(iv, a) | iv < [m] }})
+            }}"
+        )
+    }
+
+    /// A closed cell is allocated up front, also when no body runs (`rows(i32[0,3])`), and
+    /// each cell is copied at its row; with `ctx.checks` too.
+    #[test]
+    fn closed_cells() {
+        for ctx in [Ctx::new("IMPtest"), checked()] {
+            let j = jit_with(&cells(), ctx);
+            let rows = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_rows__i32_m_n") };
+            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { rows.call(o, &a) });
+            assert_eq!(
+                call(raw(vec![2, 2], vec![1, 2, 3, 4])),
+                (vec![2, 2], vec![1, 2, 3, 4])
+            );
+            assert_eq!(
+                call(raw(vec![0, 3], Vec::<i32>::new())),
+                (vec![0, 3], vec![])
+            );
+            let colsum = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_colsum__i32_m_n") };
+            let a = raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
+            assert_eq!(
+                out::<i32>(|o| unsafe { colsum.call(o, &a) }),
+                (vec![3], vec![5, 7, 9])
+            );
+            let whole = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_whole__i32_d0_shp") };
+            let a = raw(vec![3], vec![1, 2, 3]);
+            assert_eq!(
+                out::<i32>(|o| unsafe { whole.call(o, &a) }),
+                (vec![3], vec![1, 2, 3])
+            );
+        }
+    }
+
+    /// An empty space whose cell type is AUD gets its cell shape from a dry run through the
+    /// rank-polymorphic `sel`, which reads the empty array: `sums(i32[0,3]) = [0, 0, 0]`. With
+    /// `ctx.checks` too, since a dry run's selections are not checked.
+    #[test]
+    fn dry_run_through_partial_sel() {
+        let src = format!(
+            "{}
+            fn sums(i32[m,d:shp] a) -> i32[d:shp] {{
+                fold({{ 0i32 | _ < shp }}, +, {{ sel(iv, a) | iv < [m] }})
+            }}",
+            cells()
+        );
+        for ctx in [Ctx::new("IMPtest"), checked()] {
+            let j = jit_with(&src, ctx);
+            let sums = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_sums__i32_m_d0_shp") };
+            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { sums.call(o, &a) });
+            assert_eq!(
+                call(raw(vec![0, 3], Vec::<i32>::new())),
+                (vec![3], vec![0, 0, 0])
+            );
+            assert_eq!(
+                call(raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6])),
+                (vec![3], vec![5, 7, 9])
+            );
+        }
+        assert!(has_dry_run(&src));
+    }
+
+    /// Cells of type `i32[_:_]` are not closed: the first body that runs allocates the
+    /// result from its cell's shape, zero-filled where no partition covers it.
+    const LAZY: &str = "
+        fn id(i32[d:s] a) -> i32[_:_] { a }
+        fn twice(i32[d:s] a) -> i32[_:_] { { id(a) | iv < [2] } }
+        fn tail(i32[d:s] a) -> i32[_:_] { { id(a) | [1] <= iv < [3] } }
+    ";
+
+    #[test]
+    fn lazily_allocated_cells() {
+        let j = jit(LAZY);
+        let twice = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_twice__i32_d0_s") };
+        let a = raw(vec![2, 2], vec![1, 2, 3, 4]);
+        assert_eq!(
+            out::<i32>(|o| unsafe { twice.call(o, &a) }),
+            (vec![2, 2, 2], vec![1, 2, 3, 4, 1, 2, 3, 4])
+        );
+        let a = raw(vec![], vec![7]);
+        assert_eq!(
+            out::<i32>(|o| unsafe { twice.call(o, &a) }),
+            (vec![2], vec![7, 7])
+        );
+        let tail = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_tail__i32_d0_s") };
+        let a = raw(vec![2], vec![1, 2]);
+        assert_eq!(
+            out::<i32>(|o| unsafe { tail.call(o, &a) }),
+            (vec![3, 2], vec![0, 0, 1, 2, 1, 2])
+        );
+    }
+
+    /// Whether the CGL IR of `src` has a dry run (its `dry` block).
+    fn has_dry_run(src: &str) -> bool {
+        let ir = run_to_with(src, Phase::CGL, Ctx::new("IMPtest")).unwrap();
+        ir.contains("\ndry")
+    }
+
+    /// Only a cell that is not closed gets the lazy allocation, and the dry run for a space
+    /// where no body runs.
+    #[test]
+    fn lazy_allocation_only_when_not_closed() {
+        assert!(has_dry_run(LAZY));
+        assert!(!has_dry_run(&cells()));
+    }
+
+    /// A space where no body runs and whose cell is not closed gets its cell shape from a dry
+    /// run: `id(a)` over the empty frame `iv < [0]`, and over a frame that no partition covers.
+    #[test]
+    fn empty_space_without_closed_cell() {
+        let j = jit("fn id(i32[d:s] a) -> i32[_:_] { a }
+            fn none(i32[d:s] a) -> i32[_:_] { { id(a) | iv < [0] } }
+            fn gap(i32[d:s] a) -> i32[_:_] { { id(a) | [2] <= iv < [1]; id(a) | [3] <= iv < [2] } }");
+        let none = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_none__i32_d0_s") };
+        let a = raw(vec![2], vec![1i32, 2]);
+        assert_eq!(
+            out::<i32>(|o| unsafe { none.call(o, &a) }),
+            (vec![0, 2], vec![])
+        );
+        let gap = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_gap__i32_d0_s") };
+        let a = raw(vec![2], vec![1i32, 2]);
+        assert_eq!(
+            out::<i32>(|o| unsafe { gap.call(o, &a) }),
+            (vec![2, 2], vec![0; 4])
+        );
+    }
+
+    /// `{ iv | iv < [] }` returned from a function, directly (`ivs`) and through the `.shape`
+    /// clone of a dry run (`none`), has its buffers on the heap: `out` frees them, which
+    /// aborts on a stack pointer, and no `iv` alloca is left in the IR.
+    #[test]
+    fn empty_iv_returned_from_a_function() {
+        let src = "fn ivs() -> usize[_:_] { { iv | iv < [] } }
+            fn none(usize n) -> usize[_:_] { { ivs() | iv < [n] } }";
+        let j = jit(src);
+        let ivs = unsafe { j.get::<Out0>("IMP_ivs__void") };
+        assert_eq!(out::<usize>(|o| unsafe { ivs.call(o) }), (vec![0], vec![]));
+        let none = unsafe { j.get::<Out1<usize>>("IMP_none__usize_0") };
+        assert_eq!(
+            out::<usize>(|o| unsafe { none.call(o, 0) }),
+            (vec![0, 0], vec![])
+        );
+        assert_eq!(
+            out::<usize>(|o| unsafe { none.call(o, 2) }),
+            (vec![2, 0], vec![])
+        );
+        assert!(has_dry_run(src));
+        let ir = run_to_with(src, Phase::CGL, Ctx::new("IMPtest")).unwrap();
+        let ivs_fns = ir.split("\ndefine ").filter(|f| {
+            f.lines()
+                .next()
+                .is_some_and(|l| l.contains("@IMP_ivs__void."))
+        });
+        assert_eq!(ivs_fns.clone().count(), 2, "`.body` and `.shape`: {ir}");
+        for f in ivs_fns {
+            assert!(!f.contains("%iv_shp") && !f.contains("[1 x i64]"), "{f}");
+        }
+    }
+
+    /// `rep` has a closed cell with a segment (`i32[d:shp]`); `rep0` the same over an empty
+    /// frame, whose result shape `[0] ++ shp` is known only because the cell is closed.
+    const REP: &str = "
+        fn rep(i32[d:shp] a) -> i32[_:_] { { a | iv < [2] } }
+        fn rep0(i32[d:shp] a) -> i32[_:_] { { a | iv < [0] } }
+    ";
+
+    /// A closed cell with a segment: its shape comes from the pattern variables, for a
+    /// rank-2 and a rank-0 argument, also over an empty frame; with `ctx.checks` too. It
+    /// needs no dry run.
+    #[test]
+    fn closed_cell_with_a_segment() {
+        for ctx in [Ctx::new("IMPtest"), checked()] {
+            let j = jit_with(REP, ctx);
+            let rep = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_rep__i32_d0_shp") };
+            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { rep.call(o, &a) });
+            assert_eq!(
+                call(raw(vec![2, 2], vec![1, 2, 3, 4])),
+                (vec![2, 2, 2], vec![1, 2, 3, 4, 1, 2, 3, 4])
+            );
+            assert_eq!(call(raw(vec![], vec![7])), (vec![2], vec![7, 7]));
+            let rep0 = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_rep0__i32_d0_shp") };
+            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { rep0.call(o, &a) });
+            assert_eq!(
+                call(raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6])),
+                (vec![0, 2, 3], vec![])
+            );
+            assert_eq!(call(raw(vec![], vec![7])), (vec![0], vec![]));
+        }
+        assert!(!has_dry_run(REP));
+    }
+
+    /// An empty frame whose closed cell has an overflowing element count still aborts with
+    /// `ShapeOverflow` (Q43): `mk`'s result type `i32[usize::MAX, 2]` is closed, and its body
+    /// never runs.
+    #[test]
+    fn closed_cell_overflow_in_empty_frame_aborts() {
+        assert_aborts(
+            concat!(
+                module_path!(),
+                "::closed_cell_overflow_in_empty_frame_aborts"
+            ),
+            &format!(
+                "<input>:2: the size of shape [0, {}, 2] overflows usize",
+                usize::MAX
+            ),
+            || {
+                let j = jit(&format!(
+                    "fn mk() -> i32[{m},2] {{ {{ 0i32 | iv < [{m}, 2] }} }}
+                    fn o() -> i32[_:_] {{ {{ mk() | iv < [0] }} }}",
+                    m = usize::MAX
+                ));
+                let o_ = unsafe { j.get::<Out0>("IMP_o__void") };
+                out::<i32>(|o| unsafe { o_.call(o) });
+            },
+        );
+    }
+
+    /// With `ctx.checks`, a closed cell is checked too (Q92): `bad` claims `i32[k]` but
+    /// returns an `i32[3]`, so `g([1, 2])` builds a cell of shape `[3]` where `[2]` was
+    /// expected.
+    #[test]
+    fn closed_cell_shape_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::closed_cell_shape_aborts"),
+            "<input>:2: cell of shape [3] where shape [2] was expected",
+            || {
+                let j = jit_with(
+                    "fn bad(i32[k] x) -> i32[k] { [1i32, 2i32, 3i32] }
+                    fn g(i32[n] a) -> i32[_,_] { { bad(a) | iv < [2] } }",
+                    checked(),
+                );
+                let g = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_g__i32_n") };
+                let a = raw(vec![2], vec![1i32, 2]);
+                out::<i32>(|o| unsafe { g.call(o, &a) });
+            },
+        );
+    }
+
+    /// With `ctx.checks`, cells of different shapes abort with `CellShape` (Q12): `g(0)` is
+    /// an `i32[2]`, `g(1)` an `i32[3]`.
+    #[test]
+    fn cell_shape_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::cell_shape_aborts"),
+            "<input>:3: cell of shape [3] where shape [2] was expected",
+            || {
+                let j = jit_with(
+                    "fn g(usize i) -> i32[_] { if @eqSxS(i, 0) { [1i32, 2i32] } else { [1i32, 2i32, 3i32] } }
+                    fn f() -> i32[_,_] {
+                        { g(i) | [i] < [2] }
+                    }",
+                    checked(),
+                );
+                let f = unsafe { j.get::<Out0>("IMP_f__void") };
+                out::<i32>(|o| unsafe { f.call(o) });
+            },
         );
     }
 }

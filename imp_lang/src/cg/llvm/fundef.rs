@@ -1,18 +1,24 @@
 //! UDFs in `CGL`: every UDF's internal `.body` and its exported thunk (D4), and the
 //! statements and expressions of a body (D5), including the scalar primitives (D8), the array
-//! primitives and array literals.
+//! primitives, array literals, tuples and projections.
 //!
-//! `FunGen` emits one `.body`. Every variable gets an entry-block `alloca` (its slot); a `Let`
-//! stores into its lhs's slot and a use loads from it, so a `Cond` needs no phi: each branch
-//! stores its result into the lhs's slot. O2's `mem2reg` turns the slots into registers.
+//! `FunGen` emits one `.body`, or one dry-run clone of it in dry mode (`clone.rs`). Every
+//! variable gets an entry-block `alloca` (its slot); a `Let` stores into its lhs's slot and a
+//! use loads from it, so a `Cond` needs no phi: each branch stores its result into the lhs's
+//! slot. O2's `mem2reg` turns the slots into registers.
 //!
-//! A variable that is surely a scalar holds its LLVM scalar, any other an `%ImpArrayRaw` by
-//! value. Where a value moves between the two (a call's argument or result, a branch of a
-//! `Cond`, the fundef's result, an array primitive's operand or result), `FunGen::represent`
-//! boxes it into a fresh rank-0 array or unboxes its one element, which typing has proven to
-//! exist. A scalar primitive's operands are surely scalars (`check_operands`).
+//! A variable that is surely a scalar holds its LLVM scalar, any other array an `%ImpArrayRaw`
+//! by value, and a tuple an LLVM struct of its elements so held. Where a value moves between
+//! the two (a call's argument or result, a branch of a `Cond`, the fundef's result, an array
+//! primitive's operand or result, a tuple element), `FunGen::represent` boxes it into a fresh
+//! rank-0 array or unboxes its one element, which typing has proven to exist;
+//! `FunGen::represent_as` does so per element of a tuple. A scalar primitive's operands are
+//! surely scalars (`check_operands`).
+//!
+//! Limitation: a tuple result whose array elements share a buffer (`(a, a)`) is freed twice by
+//! the host, once per element (TODO.md, Q32, Q41).
 
-use imp_core::rt::FailKind;
+use imp_core::rt::{BaseCode, FailKind};
 use inkwell::{
     AddressSpace, FloatPredicate, IntPredicate,
     attributes::{Attribute, AttributeLoc},
@@ -28,11 +34,13 @@ use inkwell::{
 };
 
 use super::{
+    clone::{CloneKind, Clones, Original},
     dispatch::Wrapper,
     rt::{self, Slice},
 };
 use crate::{
-    ast::{Block, Call, Callee, Cond, Const, Expr, Fundef, Prf, Stmt, Typed, Vars},
+    ast::{Block, Call, Callee, Cond, Const, Expr, Fundef, Prf, Proj, Stmt, Typed, Vars},
+    cg::TupleStruct,
     common::{
         index_vec::{FamilyId, FundefId, IndexVec, VarId},
         span::Span,
@@ -67,20 +75,38 @@ pub(super) struct Udf<'ctx> {
 }
 
 impl<'ctx> Cx<'_, 'ctx> {
-    /// The LLVM type of a value of type `ty` in a register.
-    fn value_type(&self, ty: &ValueType) -> BasicTypeEnum<'ctx> {
+    /// The LLVM type of a value of type `ty` in a register; a tuple is a struct of its
+    /// elements' types (D5).
+    pub(super) fn value_type(&self, ty: &ValueType) -> BasicTypeEnum<'ctx> {
         match ty {
             ValueType::Array(ty) => self.array_type(ty),
-            ValueType::Tuple(_) => todo!("tuples in CGL (S21)"),
+            ValueType::Tuple(tys) => {
+                let elems: Vec<BasicTypeEnum> = tys.iter().map(|ty| self.array_type(ty)).collect();
+                self.context.struct_type(&elems, false).into()
+            }
         }
     }
 
-    /// Whether a value of type `ty` is surely a scalar, so held as an LLVM scalar.
+    /// Whether a value of type `ty` is surely a scalar, so held as an LLVM scalar. A tuple is
+    /// not.
     fn is_scalar(&self, ty: &ValueType) -> bool {
         match ty {
             ValueType::Array(ty) => ty.is_definitely_scalar(),
-            ValueType::Tuple(_) => todo!("tuples in CGL (S21)"),
+            ValueType::Tuple(_) => false,
         }
+    }
+
+    /// The LLVM type of a family's `#[repr(C)]` tuple struct `t` (D4): per field an
+    /// `%ImpArrayRaw` or the scalar as in memory (`bool` as `i8`), so it has `repr(C)`'s
+    /// layout under the target's data layout.
+    fn tuple_struct_type(&self, t: &TupleStruct) -> StructType<'ctx> {
+        let fields: Vec<BasicTypeEnum> = (t.fields.iter())
+            .map(|field| match field.array {
+                true => self.raw_t.into(),
+                false => self.elem_type(&field.base),
+            })
+            .collect();
+        self.context.struct_type(&fields, false)
     }
 
     /// The LLVM type of an array type: its base type if it is surely a scalar, otherwise
@@ -130,6 +156,12 @@ impl<'ctx> Cx<'_, 'ctx> {
         self.usize_t.const_int(n, false)
     }
 
+    /// What a `.shape` clone returns (D11): `{ iN dim, ptr shp }`.
+    pub(super) fn shape_t(&self) -> StructType<'ctx> {
+        let ptr_t = self.context.ptr_type(AddressSpace::default());
+        (self.context).struct_type(&[self.usize_t.into(), ptr_t.into()], false)
+    }
+
     fn zeroext(&self) -> Attribute {
         let kind = Attribute::get_named_enum_kind_id("zeroext");
         self.context.create_enum_attribute(kind, 0)
@@ -139,7 +171,7 @@ impl<'ctx> Cx<'_, 'ctx> {
 /// Adds the `.body` and the thunk of `f`, named after its link name `name`, without bodies.
 /// The thunk follows the host ABI (D4): a scalar parameter or result by value (`bool` as
 /// `i1 zeroext`, like Rust's `bool` in C), an array parameter as a pointer to an
-/// `%ImpArrayRaw`, and an array result through an out-pointer, the first parameter.
+/// `%ImpArrayRaw`, and an array or tuple result through an out-pointer, the first parameter.
 pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str) -> Udf<'ctx> {
     let params: Vec<BasicMetadataTypeEnum> = f
         .params
@@ -186,16 +218,21 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str
 }
 
 /// Emits the `.body` of `f` and its thunk, which loads its array arguments, passes its
-/// arguments on, and returns the result or stores it through the out-pointer.
+/// arguments on, and returns the result or stores it through the out-pointer. A tuple result
+/// is stored into `tuple`, the struct of `f`'s family (D4), each element boxed where the
+/// family's field is an array but `f`'s element is surely a scalar.
 pub(super) fn emit_udf<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
     f: &Fundef<Typed>,
     udf: Udf<'ctx>,
+    tuple: Option<&TupleStruct>,
 ) {
-    emit_body(cx, callees, f, udf.body);
-    let builder = cx.context.create_builder();
-    builder.position_at_end(cx.context.append_basic_block(udf.thunk, "entry"));
+    emit_body(cx, callees, f, udf.body, None);
+    // The thunk has no variables.
+    let vars = Vars::new(f.vars.owner());
+    let g = FunGen::new(cx, callees, &vars, udf.thunk);
+    let builder = &g.builder;
     let params = udf.thunk.get_params();
     let (out, params) = match cx.is_scalar(&f.ret) {
         true => (None, &params[..]),
@@ -213,37 +250,55 @@ pub(super) fn emit_udf<'ctx>(
     let call = builder.build_call(udf.body, &args, "result").unwrap();
     call.set_call_convention(FASTCC);
     let result = call.try_as_basic_value().unwrap_basic();
-    match out {
-        Some(out) => {
+    match (out, &f.ret) {
+        (Some(out), ValueType::Tuple(elems)) => {
+            let t = tuple.expect("a family whose UDFs return tuples has a tuple struct");
+            g.store_tuple(out, result.into_struct_value(), elems, t);
+            builder.build_return(None).unwrap();
+        }
+        (Some(out), ValueType::Array(_)) => {
             builder.build_store(out, result).unwrap();
             builder.build_return(None).unwrap();
         }
-        None => {
+        (None, _) => {
             builder.build_return(Some(&result)).unwrap();
         }
     }
 }
 
-fn emit_body<'ctx>(
+/// Emits `f` into `function`: its `.body`, or with `clone` that clone of it, in dry mode
+/// (D11). A `.shape` clone returns only its result's shape.
+pub(super) fn emit_body<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
     f: &Fundef<Typed>,
     function: FunctionValue<'ctx>,
+    clone: Option<CloneKind>,
 ) {
     let mut g = FunGen::new(cx, callees, &f.vars, function);
+    g.dry = clone.is_some();
     for (param, value) in f.params.iter().zip(function.get_params()) {
         g.store(param.var, value);
     }
+    if clone == Some(CloneKind::Shape) {
+        g.shape_var = g.shape_position(&f.body);
+    }
     g.block(&f.body);
-    let result = g.load_as(f.body.ret, cx.is_scalar(&f.ret));
+    let ret = f.body.ret;
+    let result = match clone {
+        Some(CloneKind::Shape) => g.shape_of(ret).into(),
+        _ => g.represent_as(g.load(ret), &f.vars[ret].ty, &f.ret),
+    };
     g.builder.build_return(Some(&result)).unwrap();
 }
 
-/// The functions a body can call: every UDF, and the dispatch wrapper of every family that
-/// some call reaches through `Callee::Wrapper` (`None` for the others).
+/// The functions a body can call: every UDF, the dispatch wrapper of every family that
+/// some call reaches through `Callee::Wrapper` (`None` for the others), and the dry-run
+/// clones of both, declared on demand.
 pub(super) struct Callees<'ctx> {
     pub udfs: IndexVec<FundefId, Udf<'ctx>>,
     pub wrappers: IndexVec<FamilyId, Option<Wrapper<'ctx>>>,
+    pub clones: Clones<'ctx>,
 }
 
 /// Emits one function's statements.
@@ -255,6 +310,11 @@ pub(super) struct FunGen<'a, 'ctx> {
     pub(super) builder: Builder<'ctx>,
     /// The type and the entry-block alloca of every variable, by `VarId::index`.
     slots: Vec<(BasicTypeEnum<'ctx>, PointerValue<'ctx>)>,
+    /// Dry mode (D11): guarded selections, no `debug_print`, calls to clones.
+    pub(super) dry: bool,
+    /// In dry mode, the variable whose value is used only for its shape, if any: a call that
+    /// defines it goes to a `.shape` clone.
+    pub(super) shape_var: Option<VarId>,
 }
 
 impl<'a, 'ctx> FunGen<'a, 'ctx> {
@@ -282,6 +342,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             function,
             builder,
             slots,
+            dry: false,
+            shape_var: None,
         }
     }
 
@@ -296,16 +358,73 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             .unwrap();
     }
 
-    /// The block's statements; its `ret` is left for the caller to load. `debug_print` emits
-    /// nothing yet; S20 adds codegen (D13).
+    /// The block's statements; its `ret` is left for the caller to load.
     pub(super) fn block(&mut self, b: &Block<Typed>) {
         for s in &b.stmts {
             match s {
                 Stmt::Let(l) => self.let_(l.lhs, &l.rhs, l.span),
-                // Emits nothing until S20, even with `ctx.debug_print` (Q36).
-                Stmt::DebugPrint(_) => {}
+                Stmt::DebugPrint(p) => self.debug_print(p.var, p.span),
             }
         }
+    }
+
+    /// `debug_print(var)` (D13): calls `imp_rt_debug_print` with `span`'s `<file>:<line>` as
+    /// the header and one `ImpRtVal` per value, one per element if `var` is a tuple. A scalar
+    /// is passed as a rank-0 array whose data is a stack slot. `LOWER` keeps the statement
+    /// only with `ctx.debug_print`. Nothing in dry mode.
+    fn debug_print(&mut self, var: VarId, span: Span) {
+        if self.dry {
+            return;
+        }
+        let value = self.load(var);
+        let (tuple, parts) = match &self.vars[var].ty {
+            ValueType::Array(ty) => (false, vec![(value, ty)]),
+            ValueType::Tuple(tys) => {
+                let value = value.into_struct_value();
+                let parts = (tys.iter().enumerate())
+                    .map(|(i, ty)| {
+                        let elem = self.builder.build_extract_value(value, i as u32, "");
+                        (elem.unwrap(), ty)
+                    })
+                    .collect();
+                (true, parts)
+            }
+        };
+        let context = self.cx.context;
+        let (i32_t, n) = (context.i32_type(), parts.len());
+        let val_t = context.struct_type(&[i32_t.into(), self.cx.raw_t.into()], false);
+        let vals = self.entry_alloca(val_t.array_type(n as u32), "vals");
+        for (i, (value, ty)) in parts.into_iter().enumerate() {
+            let raw = if ty.is_definitely_scalar() {
+                let slot = self.entry_alloca(self.cx.elem_type(&ty.base), "scalar");
+                self.store_elem(slot, self.cx.usize(0), &ty.base, value);
+                let null = context.ptr_type(AddressSpace::default()).const_null();
+                self.raw(self.cx.usize(1), self.cx.usize(0), null, slot)
+            } else {
+                value.into_struct_value()
+            };
+            let code = i32_t.const_int(base_code(&ty.base) as u64, false);
+            let val = (self.builder)
+                .build_insert_value(val_t.get_undef(), code, 0, "")
+                .unwrap();
+            let val = self.builder.build_insert_value(val, raw, 1, "").unwrap();
+            let ptr = unsafe {
+                (self.builder).build_in_bounds_gep(val_t, vals, &[self.cx.usize(i as u64)], "")
+            };
+            self.builder.build_store(ptr.unwrap(), val).unwrap();
+        }
+        let (header, header_len) = self.loc(span);
+        let tuple = context.bool_type().const_int(tuple as u64, false);
+        let n = self.cx.usize(n as u64);
+        let print = self.cx.module.get_function("imp_rt_debug_print").unwrap();
+        let args = [
+            header.into(),
+            header_len.into(),
+            tuple.into(),
+            n.into(),
+            vals.into(),
+        ];
+        self.builder.build_call(print, &args, "").unwrap();
     }
 
     /// Evaluates `rhs` and stores its value in `lhs`'s slot. `span` is the `Let`'s, the
@@ -320,10 +439,11 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
                 p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..)),
             ) => self.array_prf(lhs, p, span),
             Expr::Prf(p) => self.store(lhs, self.prf(lhs, p)),
-            Expr::Array(a) => self.array(lhs, &a.elems),
+            Expr::Array(a) => self.array(lhs, &a.elems, span),
             Expr::Tensor(t) => self.tensor(lhs, t, span),
             Expr::Fold(f) => self.fold(lhs, f, span),
-            Expr::Tuple(_) | Expr::Proj(_) => todo!("tuples in CGL (S21)"),
+            Expr::Tuple(t) => self.tuple(lhs, &t.elems),
+            Expr::Proj(p) => self.proj(lhs, p),
         }
     }
 
@@ -342,34 +462,44 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         }
     }
 
-    /// A call of the callee's `.body` or its family's dispatch wrapper; `span` is the call
-    /// site that a failed dispatch reports.
+    /// A call of the callee's `.body` or its family's dispatch wrapper, or in dry mode of a
+    /// clone, the `.shape` clone if `lhs` is `shape_var` (D11); `span` is the call site that a
+    /// failed dispatch reports.
     fn call(&mut self, lhs: VarId, c: &Call<Typed>, span: Span) {
         let args: Vec<_> = (c.args.iter())
             .map(|&a| (self.load(a), self.is_scalar(a)))
             .collect();
-        self.call_callee(lhs, c.callee, &args, span);
+        let shape = self.shape_var == Some(lhs);
+        self.call_callee(lhs, c.callee, &args, span, shape);
     }
 
     /// Calls `callee` with `args`, each a value and whether it is a scalar, and stores the
     /// result in `lhs`'s slot: a UDF's `.body` directly, a wrapper with `span` as the call site.
+    /// In dry mode, the callee's `.shape` clone if `shape`, else its `.dry` clone.
     pub(super) fn call_callee(
         &mut self,
         lhs: VarId,
         callee: Callee,
         args: &[(BasicValueEnum<'ctx>, bool)],
         span: Span,
+        shape: bool,
     ) {
         match callee {
-            Callee::Udf { udf, .. } => self.call_udf(lhs, udf, args),
-            Callee::Wrapper(fam) => self.call_wrapper(lhs, fam, args, span),
+            Callee::Udf { udf, .. } => self.call_udf(lhs, udf, args, shape),
+            Callee::Wrapper(fam) => self.call_wrapper(lhs, fam, args, span, shape),
         }
     }
 
-    /// Calls `udf`'s `.body` with `args`, each a value and whether it is a scalar, and stores
-    /// the result in `lhs`'s slot. Each argument and the result are converted to the callee's
-    /// or `lhs`'s representation.
-    fn call_udf(&mut self, lhs: VarId, udf: FundefId, args: &[(BasicValueEnum<'ctx>, bool)]) {
+    /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args`, each a value and
+    /// whether it is a scalar, and stores the result in `lhs`'s slot. Each argument and the
+    /// result are converted to the callee's or `lhs`'s representation.
+    fn call_udf(
+        &mut self,
+        lhs: VarId,
+        udf: FundefId,
+        args: &[(BasicValueEnum<'ctx>, bool)],
+        shape: bool,
+    ) {
         let callee = &self.cx.fundefs[udf];
         let args: Vec<BasicMetadataValueEnum> = (args.iter().zip(&callee.params))
             .map(|(&(value, from_scalar), p)| {
@@ -377,18 +507,24 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
                 (self.represent(value, &p.ty.base, from_scalar, to_scalar)).into()
             })
             .collect();
-        let call = self
-            .builder
-            .build_call(self.callees.udfs[udf].body, &args, "")
-            .unwrap();
+        let function = self.callee_fn(Original::Udf(udf), shape);
+        let call = self.builder.build_call(function, &args, "").unwrap();
         call.set_call_convention(FASTCC);
         let result = call.try_as_basic_value().unwrap_basic();
-        self.assign(lhs, result, self.cx.is_scalar(&callee.ret));
+        if self.dry && shape {
+            return self.store_shape(lhs, result.into_struct_value());
+        }
+        self.store(
+            lhs,
+            self.represent_as(result, &callee.ret, &self.vars[lhs].ty),
+        );
     }
 
     /// Branches on `c.cond`; each branch stores its result in `lhs`'s slot (boxed or unboxed
-    /// as `lhs` needs) and jumps to the join block, where emission continues.
+    /// as `lhs` needs) and jumps to the join block, where emission continues. If `lhs` is
+    /// `shape_var`, so is each branch's result where possible (D11).
     fn cond(&mut self, lhs: VarId, c: &Cond<Typed>) {
+        let shape = self.shape_var == Some(lhs);
         let context = self.cx.context;
         let then_bb = context.append_basic_block(self.function, "then");
         let else_bb = context.append_basic_block(self.function, "else");
@@ -399,18 +535,53 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             .unwrap();
         for (bb, block) in [(then_bb, &c.then), (else_bb, &c.els)] {
             self.builder.position_at_end(bb);
+            let saved = self.shape_var;
+            if shape {
+                self.shape_var = self.shape_position(block);
+            }
             self.block(block);
-            self.assign(lhs, self.load(block.ret), self.is_scalar(block.ret));
+            self.shape_var = saved;
+            let value = self.load(block.ret);
+            self.store(
+                lhs,
+                self.represent_as(value, &self.vars[block.ret].ty, &self.vars[lhs].ty),
+            );
             self.builder.build_unconditional_branch(join_bb).unwrap();
         }
         self.builder.position_at_end(join_bb);
     }
 
-    /// `v`'s base type.
+    /// `(a, b)`: a struct of the elements, each in the representation of `lhs`'s element.
+    fn tuple(&mut self, lhs: VarId, elems: &[VarId]) {
+        let ValueType::Tuple(tys) = &self.vars[lhs].ty else {
+            panic!("invariant violated: a tuple's lhs is a tuple");
+        };
+        let mut tuple = self.slots[lhs.index()].0.into_struct_type().get_undef();
+        for (i, (&e, ty)) in elems.iter().zip(tys).enumerate() {
+            let value = self.load_as(e, ty.is_definitely_scalar());
+            tuple = (self.builder)
+                .build_insert_value(tuple, value, i as u32, "")
+                .unwrap()
+                .into_struct_value();
+        }
+        self.store(lhs, tuple.into());
+    }
+
+    /// `t.i`: element `i` of the tuple, in `lhs`'s representation.
+    fn proj(&mut self, lhs: VarId, p: &Proj) {
+        let ValueType::Tuple(tys) = &self.vars[p.tuple].ty else {
+            panic!("invariant violated: a projection's operand is a tuple");
+        };
+        let tuple = self.load(p.tuple).into_struct_value();
+        let value = self.field(tuple, p.index as u32);
+        self.assign(lhs, value, tys[p.index].is_definitely_scalar());
+    }
+
+    /// `v`'s base type. Panics if `v` is a tuple.
     pub(super) fn base(&self, v: VarId) -> &BaseType {
         match &self.vars[v].ty {
             ValueType::Array(ty) => &ty.base,
-            ValueType::Tuple(_) => todo!("tuples in CGL (S21)"),
+            ValueType::Tuple(_) => panic!("invariant violated: a tuple has no base type"),
         }
     }
 
@@ -718,6 +889,64 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
     }
 
+    /// `value` of type `from`, converted to the representation of type `to` with `represent`;
+    /// a tuple element by element. Panics if one is a tuple and the other is not.
+    pub(super) fn represent_as(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        from: &ValueType,
+        to: &ValueType,
+    ) -> BasicValueEnum<'ctx> {
+        match (from, to) {
+            (ValueType::Array(f), ValueType::Array(t)) => self.represent(
+                value,
+                &t.base,
+                f.is_definitely_scalar(),
+                t.is_definitely_scalar(),
+            ),
+            (ValueType::Tuple(fs), ValueType::Tuple(ts)) => {
+                let tuple = value.into_struct_value();
+                let mut out = self.cx.value_type(to).into_struct_type().get_undef();
+                for (i, (f, t)) in fs.iter().zip(ts).enumerate() {
+                    let elem = self.field(tuple, i as u32);
+                    let from_scalar = f.is_definitely_scalar();
+                    let elem = self.represent(elem, &t.base, from_scalar, t.is_definitely_scalar());
+                    out = (self.builder)
+                        .build_insert_value(out, elem, i as u32, "")
+                        .unwrap()
+                        .into_struct_value();
+                }
+                out.into()
+            }
+            _ => panic!("invariant violated: a tuple meets an array"),
+        }
+    }
+
+    /// Stores `tuple`, of element types `elems`, through `out`, a pointer to the family's
+    /// tuple struct `t` (D4): each element boxed or unboxed to its field, a `bool` as `i8`.
+    fn store_tuple(
+        &self,
+        out: PointerValue<'ctx>,
+        tuple: StructValue<'ctx>,
+        elems: &[Type<VarId>],
+        t: &TupleStruct,
+    ) {
+        let struct_t = self.cx.tuple_struct_type(t);
+        for (i, (ty, field)) in elems.iter().zip(&t.fields).enumerate() {
+            let elem = self.field(tuple, i as u32);
+            let elem = self.represent(elem, &field.base, ty.is_definitely_scalar(), !field.array);
+            let ptr = (self.builder)
+                .build_struct_gep(struct_t, out, i as u32, "")
+                .unwrap();
+            match field.array {
+                true => {
+                    self.builder.build_store(ptr, elem).unwrap();
+                }
+                false => self.store_elem(ptr, self.cx.usize(0), &field.base, elem),
+            }
+        }
+    }
+
     /// An `%ImpArrayRaw` of its four fields.
     pub(super) fn raw(
         &self,
@@ -885,7 +1114,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.position_at_end(exit);
     }
 
-    /// `span`'s `<file>:<line>`, a global string, for `imp_rt_fail`.
+    /// `span`'s `<file>:<line>`, a global string, for `imp_rt_fail` and `imp_rt_debug_print`.
     pub(super) fn loc(&self, span: Span) -> Slice<'ctx> {
         let loc = format!("{}:{}", self.cx.ctx.file, self.cx.ctx.line_of(span));
         let ptr = (self.builder)
@@ -970,7 +1199,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// `@selVxA(idx, arr)`: the element of `arr` at the row-major flat index of `idx`. With
     /// `ctx.checks`, `idx`'s length must be `arr`'s rank and every index below its extent,
-    /// else `OutOfBounds` (Q11); without, such an index is undefined behaviour.
+    /// else `OutOfBounds` (Q11); without, such an index is undefined behaviour. In dry mode,
+    /// such an index instead yields a zero without a load, and nothing is checked (D11).
     fn sel(&mut self, idx: VarId, arr: VarId, span: Span) -> BasicValueEnum<'ctx> {
         let base = self.base(arr).clone();
         let (idx, arr) = (self.raw_of(idx), self.raw_of(arr));
@@ -979,24 +1209,43 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let dim = self.field(arr, DIM).into_int_value();
         let shp = self.field(arr, SHP).into_pointer_value();
         let data = self.field(arr, DATA).into_pointer_value();
-        let checks = self.cx.ctx.checks;
+        let checks = self.cx.ctx.checks && !self.dry;
+        let bool_t = self.cx.context.bool_type();
         let (a, b) = ((ivs, k), (shp, dim));
+        let same = (self.builder)
+            .build_int_compare(IntPredicate::EQ, k, dim, "")
+            .unwrap();
         if checks {
-            let same = (self.builder)
-                .build_int_compare(IntPredicate::EQ, k, dim, "")
-                .unwrap();
             self.fail_unless(same, FailKind::OutOfBounds, span, a, b);
+        }
+        // Dry mode: whether the index is inside so far. The loop then runs only for the right
+        // length, so it reads no extent past the rank.
+        let inside = self.dry.then(|| self.entry_alloca(bool_t, "inside"));
+        let mut n = k;
+        if let Some(inside) = inside {
+            self.builder.build_store(inside, same).unwrap();
+            let zero = self.cx.usize(0);
+            n = (self.builder.build_select(same, k, zero, ""))
+                .unwrap()
+                .into_int_value();
         }
         let flat = self.entry_alloca(self.cx.usize_t, "flat");
         self.builder.build_store(flat, self.cx.usize(0)).unwrap();
-        self.count_loop(k, |g, d| {
+        self.count_loop(n, |g, d| {
             let i = g.load_elem(ivs, d, &BaseType::Usize).into_int_value();
             let extent = g.load_elem(shp, d, &BaseType::Usize).into_int_value();
+            let below = (g.builder)
+                .build_int_compare(IntPredicate::ULT, i, extent, "")
+                .unwrap();
             if checks {
-                let inside = (g.builder)
-                    .build_int_compare(IntPredicate::ULT, i, extent, "")
-                    .unwrap();
-                g.fail_unless(inside, FailKind::OutOfBounds, span, a, b);
+                g.fail_unless(below, FailKind::OutOfBounds, span, a, b);
+            }
+            if let Some(inside) = inside {
+                let so_far = (g.builder.build_load(bool_t, inside, ""))
+                    .unwrap()
+                    .into_int_value();
+                let both = g.builder.build_and(so_far, below, "").unwrap();
+                g.builder.build_store(inside, both).unwrap();
             }
             let b = &g.builder;
             let acc = b.build_load(g.cx.usize_t, flat, "").unwrap();
@@ -1008,6 +1257,13 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .build_load(self.cx.usize_t, flat, "")
             .unwrap()
             .into_int_value();
+        if let Some(inside) = inside {
+            let inside = (self.builder)
+                .build_load(bool_t, inside, "")
+                .unwrap()
+                .into_int_value();
+            return self.load_elem_if(inside, data, flat, &base);
+        }
         self.load_elem(data, flat, &base)
     }
 
@@ -1027,25 +1283,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
             let usize_t = self.cx.usize_t;
             let count = self.entry_alloca(usize_t, "count");
             self.builder.build_store(count, self.cx.usize(1)).unwrap();
-            let mul = Intrinsic::find("llvm.umul.with.overflow")
-                .and_then(|i| i.get_declaration(self.cx.module, &[usize_t.into()]))
-                .expect("LLVM has `llvm.umul.with.overflow`");
             self.count_loop(n, |g, d| {
                 let extent = g.load_elem(extents, d, &BaseType::Usize);
                 let b = &g.builder;
-                let acc = b.build_load(usize_t, count, "").unwrap();
-                let product = b
-                    .build_call(mul, &[acc.into(), extent.into()], "")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .unwrap_basic()
-                    .into_struct_value();
-                let value = b.build_extract_value(product, 0, "").unwrap();
-                let overflowed = b.build_extract_value(product, 1, "").unwrap();
+                let acc = b.build_load(usize_t, count, "").unwrap().into_int_value();
+                let extent = extent.into_int_value();
+                let (value, overflowed) =
+                    rt::umul_with_overflow(b, g.cx.module, usize_t, acc, extent);
                 let max = usize_t.const_all_ones();
-                let saturated = b
-                    .build_select(overflowed.into_int_value(), max.into(), value, "")
-                    .unwrap();
+                let saturated = b.build_select(overflowed, max, value, "").unwrap();
                 b.build_store(count, saturated).unwrap();
             });
             let count = (self.builder)
@@ -1104,22 +1350,96 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.raw(k, one, shp, data)
     }
 
-    /// An array literal of scalar elements, stored in `lhs`'s slot: a vector of `elems`'
-    /// values. `[]` is an empty vector. An element that is not surely a scalar is S22.
-    fn array(&mut self, lhs: VarId, elems: &[VarId]) {
+    /// An array literal, stored in `lhs`'s slot. If every element is surely a scalar, a vector
+    /// of `elems`' values; `[]` is an empty vector. Otherwise `array_of_cells`, with `span`
+    /// locating its checks.
+    fn array(&mut self, lhs: VarId, elems: &[VarId], span: Span) {
+        if !elems.iter().all(|&e| self.is_scalar(e)) {
+            return self.array_of_cells(lhs, elems, span);
+        }
         let base = self.base(lhs).clone();
         let k = self.cx.usize(elems.len() as u64);
         let data = self.alloc(k, &base, false);
         for (i, &e) in elems.iter().enumerate() {
-            if !self.is_scalar(e) {
-                todo!("non-scalar literal elements in CGL (S22)");
-            }
             self.store_elem(data, self.cx.usize(i as u64), &base, self.load(e));
         }
         let one = self.cx.usize(1);
         let shp = self.alloc(one, &BaseType::Usize, false);
         self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, k.into());
         self.assign(lhs, self.raw(k, one, shp, data).into(), false);
+    }
+
+    /// An array literal of `k` elements that are not all surely scalars (D10), stored in
+    /// `lhs`'s slot: shape `[k] ++ shape(elems[0])`, each element's data copied in order (a
+    /// scalar is boxed first). A shape whose element count overflows fails with
+    /// `ShapeOverflow`. With `ctx.checks`, every later element whose shape `TI` has not
+    /// proven equal to the first's (both AKS) is compared with it, else `CellShape` at
+    /// `span`; without, a different shape is undefined behaviour (Q12).
+    fn array_of_cells(&mut self, lhs: VarId, elems: &[VarId], span: Span) {
+        let base = self.base(lhs).clone();
+        let first = self.raw_of(elems[0]);
+        let cell_len = self.field(first, LEN).into_int_value();
+        let cell_dim = self.field(first, DIM).into_int_value();
+        let cell_shp = self.field(first, SHP).into_pointer_value();
+        let dim = (self.builder)
+            .build_int_add(cell_dim, self.cx.usize(1), "")
+            .unwrap();
+        let shp = self.alloc(dim, &BaseType::Usize, false);
+        let k = self.cx.usize(elems.len() as u64);
+        self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, k.into());
+        let cell_axes = self.elem_ptr(shp, self.cx.usize(1), &BaseType::Usize);
+        self.copy_usizes(cell_axes, cell_shp, cell_dim);
+        let usize_t = self.cx.usize_t;
+        let (len, overflowed) =
+            rt::umul_with_overflow(&self.builder, self.cx.module, usize_t, k, cell_len);
+        let fits = self.builder.build_not(overflowed, "").unwrap();
+        let none = self.no_numbers();
+        self.fail_unless(fits, FailKind::ShapeOverflow, span, (shp, dim), none);
+        let data = self.alloc(len, &base, false);
+        for (i, &e) in elems.iter().enumerate() {
+            let cell = if i == 0 { first } else { self.raw_of(e) };
+            if i > 0 && self.cx.ctx.checks && !(self.is_aks(elems[0]) && self.is_aks(e)) {
+                self.cell_shape_check((cell_shp, cell_dim), cell, span);
+            }
+            let start = (self.builder)
+                .build_int_mul(self.cx.usize(i as u64), cell_len, "")
+                .unwrap();
+            let to = self.elem_ptr(data, start, &base);
+            let from = self.field(cell, DATA).into_pointer_value();
+            self.copy_elems(to, from, cell_len, &base);
+        }
+        self.assign(lhs, self.raw(len, dim, shp, data).into(), false);
+    }
+
+    /// Whether `TI` knows `v`'s shape (AKS).
+    pub(super) fn is_aks(&self, v: VarId) -> bool {
+        matches!(&self.vars[v].ty, ValueType::Array(ty) if ty.shape.shape().is_some())
+    }
+
+    /// Fails with `CellShape` at `span` unless `cell` has the shape `expected`. The rank is
+    /// tested first, so no extent is read out of range.
+    pub(super) fn cell_shape_check(
+        &mut self,
+        expected: Slice<'ctx>,
+        cell: StructValue<'ctx>,
+        span: Span,
+    ) {
+        let (shp, dim) = expected;
+        let got = (
+            self.field(cell, SHP).into_pointer_value(),
+            self.field(cell, DIM).into_int_value(),
+        );
+        let same_rank = (self.builder)
+            .build_int_compare(IntPredicate::EQ, dim, got.1, "")
+            .unwrap();
+        self.fail_unless(same_rank, FailKind::CellShape, span, expected, got);
+        self.count_loop(dim, |g, d| {
+            let (x, y) = (g.usize_at(shp, d), g.usize_at(got.0, d));
+            let same = (g.builder)
+                .build_int_compare(IntPredicate::EQ, x, y, "")
+                .unwrap();
+            g.fail_unless(same, FailKind::CellShape, span, expected, got);
+        });
     }
 }
 
@@ -1128,6 +1448,20 @@ pub(super) const LEN: u32 = 0;
 pub(super) const DIM: u32 = 1;
 pub(super) const SHP: u32 = 2;
 pub(super) const DATA: u32 = 3;
+
+/// `base`'s code in `ImpRtVal::base`.
+fn base_code(base: &BaseType) -> BaseCode {
+    match base {
+        BaseType::Bool => BaseCode::Bool,
+        BaseType::Usize => BaseCode::Usize,
+        BaseType::U32 => BaseCode::U32,
+        BaseType::U64 => BaseCode::U64,
+        BaseType::I32 => BaseCode::I32,
+        BaseType::I64 => BaseCode::I64,
+        BaseType::F32 => BaseCode::F32,
+        BaseType::F64 => BaseCode::F64,
+    }
+}
 
 /// How LLVM treats a scalar base type in arithmetic, comparisons and conversions.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1158,7 +1492,7 @@ mod tests {
 
     use crate::{
         Phase,
-        cg::llvm::test_jit::{assert_aborts, jit, jit_with},
+        cg::llvm::test_jit::{assert_aborts, child_stderr, jit, jit_with},
         driver::Ctx,
         test_util::run_to_with,
     };
@@ -1195,13 +1529,169 @@ mod tests {
         data: *const u8,
     }
 
-    /// Until S20, `debug_print` emits nothing, even with `ctx.debug_print` (Q36).
-    #[test]
-    fn debug_print_emits_nothing_yet() {
+    /// A `Ctx` that keeps `debug_print`.
+    fn printing() -> Ctx {
         let mut ctx = Ctx::new("IMPtest");
         ctx.debug_print = true;
-        let ir = ir_with("fn f(i32 x) -> i32 { debug_print(x); x }", ctx);
-        assert!(!ir.contains("call void @imp_rt_debug_print"), "{ir}");
+        ctx
+    }
+
+    /// Without `ctx.debug_print`, `LOWER` drops the statement, so no call is emitted.
+    #[test]
+    fn debug_print_only_with_the_flag() {
+        let src = "fn f(i32 x) -> i32 { debug_print(x); x }";
+        let call = "call void @imp_rt_debug_print(";
+        assert!(!ir(src).contains(call), "{}", ir(src));
+        assert!(ir_with(src, printing()).contains(call));
+    }
+
+    /// One entry per `debug_print` on stderr: a scalar (also a `bool`, stored as one byte) and
+    /// a matrix, laid out by `imp_core::rt`. The calls run in a child process.
+    #[test]
+    fn debug_print_writes_entries_to_stderr() {
+        let src = "
+fn f(i32 x) -> i32 { debug_print(x); x }
+fn b(bool x) -> bool { debug_print(x); x }
+fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
+        let test = concat!(module_path!(), "::debug_print_writes_entries_to_stderr");
+        let stderr = child_stderr(test, || unsafe {
+            let j = jit_with(src, printing());
+            assert_eq!(
+                j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_f__i32_0")
+                    .call(-7),
+                -7
+            );
+            assert!(
+                j.get::<unsafe extern "C" fn(bool) -> bool>("IMP_b__bool_0")
+                    .call(true)
+            );
+            let show = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>(
+                "IMP_show__i32_d0_shp",
+            );
+            let a = ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]).into_raw();
+            let shown = out::<i32>(|o| show.call(o, &a));
+            assert_eq!(shown.data(), &[1, 2, 3, 4]);
+        });
+        if let Some(stderr) = stderr {
+            let expected = "\
+<input>:2 i32 = -7
+<input>:3 bool = true
+<input>:4 i32[2,2] = [[1, 2],
+ [3, 4]]
+";
+            assert_eq!(stderr, expected);
+        }
+    }
+
+    /// A tuple of a scalar and an array is one entry, its elements passed as two values.
+    #[test]
+    fn debug_print_of_a_tuple_is_one_entry() {
+        let src = "fn p(i32 x, i32[d:s] y) -> i32 { let t = (x, y); debug_print(t); x }";
+        let test = concat!(module_path!(), "::debug_print_of_a_tuple_is_one_entry");
+        let stderr = child_stderr(test, || unsafe {
+            let j = jit_with(src, printing());
+            let p = j.get::<unsafe extern "C" fn(i32, *const ImpArrayRaw) -> i32>(
+                "IMP_p__i32_0__i32_d0_s",
+            );
+            let y = ImpArray::vector(vec![4i32, 5]).into_raw();
+            assert_eq!(p.call(3, &y), 3);
+        });
+        if let Some(stderr) = stderr {
+            assert_eq!(stderr, "<input>:1 (i32, i32[2]) = (3, [4, 5])\n");
+        }
+    }
+
+    /// The tuple struct of a `(i32[_], i32)` family (D4).
+    #[repr(C)]
+    struct ArrI32 {
+        f0: ImpArrayRaw,
+        f1: i32,
+    }
+
+    /// Each branch builds a tuple; in the `else` branch the scalar `x` is boxed where the
+    /// conditional's tuple has an array.
+    #[test]
+    fn tuple_from_a_conditional() {
+        let j = jit("
+            fn pick(bool c, i32 x, i32[d:s] a) -> (i32[d:s], i32) {
+                if c { (a, x) } else { (x, @negS(x)) }
+            }");
+        let pick = unsafe {
+            j.get::<unsafe extern "C" fn(*mut ArrI32, bool, i32, *const ImpArrayRaw)>(
+                "IMP_pick__bool_0__i32_0__i32_d0_s",
+            )
+        };
+        for (c, data, second) in [(true, vec![1, 2], 7), (false, vec![7], -7)] {
+            let a = ImpArray::vector(vec![1i32, 2]).into_raw();
+            let mut out = MaybeUninit::uninit();
+            let r = unsafe {
+                pick.call(out.as_mut_ptr(), c, 7, &a);
+                out.assume_init()
+            };
+            let first = unsafe { ImpArray::<i32>::from_raw(r.f0) };
+            assert_eq!((first.data(), r.f1), (&data[..], second));
+        }
+    }
+
+    const DIVMOD: &str = "
+        fn divmod(u32 a, u32 b) -> (u32, u32) {
+            let q = @divSxS(a, b);
+            (q, @subSxS(a, @mulSxS(q, b)))
+        }
+        fn digits(u32 x) -> u32 { let q, r = divmod(x, 10u32); @addSxS(@mulSxS(r, 10u32), q) }";
+
+    /// `let q, r = divmod(..)` projects the call's tuple; the thunk of a tuple of scalars
+    /// fills a struct of scalars.
+    #[test]
+    fn tuple_result_and_projections() {
+        #[repr(C)]
+        struct U32U32 {
+            f0: u32,
+            f1: u32,
+        }
+        let j = jit(DIVMOD);
+        unsafe {
+            let digits = j.get::<unsafe extern "C" fn(u32) -> u32>("IMP_digits__u32_0");
+            assert_eq!(digits.call(37), 73);
+            let divmod =
+                j.get::<unsafe extern "C" fn(*mut U32U32, u32, u32)>("IMP_divmod__u32_0__u32_0");
+            let mut out = MaybeUninit::uninit();
+            divmod.call(out.as_mut_ptr(), 7, 2);
+            let r = out.assume_init();
+            assert_eq!((r.f0, r.f1), (3, 1));
+        }
+    }
+
+    /// A `bool` field is one byte, and a field is an array when some UDF of the family
+    /// returns an array there, so the scalar UDF's thunk boxes its element.
+    #[test]
+    fn tuple_struct_fields_follow_the_family() {
+        #[repr(C)]
+        struct ArrBool {
+            f0: ImpArrayRaw,
+            f1: bool,
+        }
+        let j = jit("
+            fn f(i32 x) -> (i32, bool) { (x, true) }
+            fn f(i32[n] x) -> (i32[n], bool) { (x, false) }");
+        unsafe {
+            let f = j.get::<unsafe extern "C" fn(*mut ArrBool, i32)>("IMP_f__i32_0");
+            let mut out = MaybeUninit::uninit();
+            f.call(out.as_mut_ptr(), 5);
+            let r = out.assume_init();
+            let first = ImpArray::<i32>::from_raw(r.f0);
+            assert_eq!(
+                (first.shape(), first.data(), r.f1),
+                (&[][..], &[5][..], true)
+            );
+            let f = j.get::<unsafe extern "C" fn(*mut ArrBool, *const ImpArrayRaw)>("IMP_f__i32_n");
+            let x = ImpArray::vector(vec![1i32, 2]).into_raw();
+            let mut out = MaybeUninit::uninit();
+            f.call(out.as_mut_ptr(), &x);
+            let r = out.assume_init();
+            let first = ImpArray::<i32>::from_raw(r.f0);
+            assert_eq!((first.data(), r.f1), (&[1, 2][..], false));
+        }
     }
 
     #[test]
@@ -1718,6 +2208,111 @@ mod tests {
             let b = out::<bool>(|o| b.call(o));
             assert_eq!(b.data(), &[true, false, true]);
         }
+    }
+
+    /// Literals of non-scalar elements (D10): `pairs` from the Design, cells whose shape is
+    /// known only at run time, empty cells, and a scalar boxed next to an any-rank element.
+    #[test]
+    fn literals_of_cells() {
+        let j = jit("
+            fn pairs(i32 x) -> i32[2,2] { let r = [x, x]; [r, r] }
+            fn st(i32[n] a, i32[n] b) -> i32[2,n] { [a, b] }
+            fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }
+        ");
+        type Two = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
+        unsafe {
+            let pairs = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32)>("IMP_pairs__i32_0");
+            let p = out::<i32>(|o| pairs.call(o, 5));
+            assert_eq!((p.shape(), p.data()), (&[2, 2][..], &[5, 5, 5, 5][..]));
+            let st = j.get::<Two>("IMP_st__i32_n__i32_n");
+            let a = ImpArray::vector(vec![1i32, 2]).into_raw();
+            let b = ImpArray::vector(vec![3i32, 4]).into_raw();
+            let r = out::<i32>(|o| st.call(o, &a, &b));
+            assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
+            let e = || ImpArray::vector(Vec::<i32>::new()).into_raw();
+            let r = out::<i32>(|o| st.call(o, &e(), &e()));
+            assert_eq!((r.shape(), r.data()), (&[2, 0][..], &[][..]));
+            let m = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
+                "IMP_m__i32_0__i32_d0_s",
+            );
+            let r = out::<i32>(|o| m.call(o, 1, &ImpArray::scalar(7i32).into_raw()));
+            assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 7][..]));
+        }
+    }
+
+    /// The cell-shape check of a literal is emitted only with `ctx.checks`, and not between
+    /// two AKS elements, whose shapes `TI` has proven equal.
+    #[test]
+    fn literal_cell_check_only_where_needed() {
+        let src = "fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }";
+        let kind = imp_core::rt::FailKind::CellShape as u32;
+        let fail = format!("@imp_rt_fail(i32 {kind}");
+        assert!(ir_with(src, checked()).contains(&fail));
+        assert!(!ir(src).contains(&fail));
+        let aks = "fn t(i32[2] a, i32[2] b) -> i32[2,2] { [a, b] }";
+        assert!(!ir_with(aks, checked()).contains(&fail));
+    }
+
+    /// A literal with a dynamic-rank cell computes its length as one overflow-checked
+    /// multiply, failing with `ShapeOverflow` also without `ctx.checks`, and with no loop.
+    #[test]
+    fn literal_length_overflow_checked_without_loop() {
+        let ir = ir("fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }");
+        let start = ir.find("@IMP_m__i32_0__i32_d0_s.body(").unwrap();
+        let body = &ir[start..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let kind = imp_core::rt::FailKind::ShapeOverflow as u32;
+        assert!(body.contains("@llvm.umul.with.overflow"), "{body}");
+        assert!(body.contains(&format!("@imp_rt_fail(i32 {kind}")), "{body}");
+        assert!(!body.contains("\nloop:"), "{body}");
+    }
+
+    /// `[a, b]` of two vectors whose lengths `TI` does not relate, compiled with `ctx`.
+    fn stack(ctx: Ctx, a: Vec<i32>, b: Vec<i32>) -> ImpArray<i32> {
+        let j = jit_with("fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }", ctx);
+        type Two = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
+        let a = ImpArray::vector(a).into_raw();
+        let b = ImpArray::vector(b).into_raw();
+        unsafe {
+            let st = j.get::<Two>("IMP_st__i32_n__i32_m");
+            out::<i32>(|o| st.call(o, &a, &b))
+        }
+    }
+
+    /// With `ctx.checks`, literal elements of different shapes abort with `CellShape` (Q12).
+    #[test]
+    fn literal_cell_shape_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::literal_cell_shape_aborts"),
+            "<input>:1: cell of shape [3] where shape [2] was expected",
+            || {
+                stack(checked(), vec![1, 2], vec![3, 4, 5]);
+            },
+        );
+    }
+
+    /// Without `ctx.checks` there is no check: here the first element's length is copied.
+    #[test]
+    fn literal_cell_shape_unchecked() {
+        let r = stack(Ctx::new("IMPtest"), vec![1, 2], vec![3, 4, 5]);
+        assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
+    }
+
+    /// With `ctx.checks`, a rank difference aborts before any extent is read: a scalar first
+    /// element next to a vector.
+    #[test]
+    fn literal_cell_rank_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::literal_cell_rank_aborts"),
+            "<input>:1: cell of shape [1] where shape [] was expected",
+            || unsafe {
+                let j = jit_with("fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }", checked());
+                let m = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
+                    "IMP_m__i32_0__i32_d0_s",
+                );
+                out::<i32>(|o| m.call(o, 1, &ImpArray::vector(vec![7i32]).into_raw()));
+            },
+        );
     }
 
     #[test]

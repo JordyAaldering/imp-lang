@@ -1,6 +1,7 @@
 //! The runtime that `CGL`'s code calls: the declarations of `imp_rt_fail`,
 //! `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc` (D6), the
-//! `%ImpArrayRaw` type (D5), and the module's one IR helper, `imp.alloc` (D7).
+//! `%ImpArrayRaw` type (D5), the module's one IR helper, `imp.alloc` (D7), and the emission of
+//! a `usize` multiplication through the `llvm.umul.with.overflow` intrinsic.
 
 use imp_core::rt::FailKind;
 use inkwell::{
@@ -11,7 +12,7 @@ use inkwell::{
     intrinsics::Intrinsic,
     module::{Linkage, Module},
     types::{IntType, StructType},
-    values::{IntValue, PointerValue},
+    values::{FunctionValue, IntValue, PointerValue},
 };
 
 /// The name of the allocation helper.
@@ -27,6 +28,29 @@ pub(super) fn raw_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> 
         false,
     );
     raw_t
+}
+
+/// Emits `x * y` on `usize` through `llvm.umul.with.overflow` (declared in `module` on first
+/// use) and returns `(product, overflowed)`, the product wrapped and `overflowed` an `i1`.
+pub(super) fn umul_with_overflow<'ctx>(
+    b: &Builder<'ctx>,
+    module: &Module<'ctx>,
+    usize_t: IntType<'ctx>,
+    x: IntValue<'ctx>,
+    y: IntValue<'ctx>,
+) -> (IntValue<'ctx>, IntValue<'ctx>) {
+    let mul = Intrinsic::find("llvm.umul.with.overflow")
+        .and_then(|i| i.get_declaration(module, &[usize_t.into()]))
+        .expect("LLVM has `llvm.umul.with.overflow`");
+    let result = b
+        .build_call(mul, &[x.into(), y.into()], "")
+        .unwrap()
+        .try_as_basic_value()
+        .unwrap_basic()
+        .into_struct_value();
+    let product = b.build_extract_value(result, 0, "").unwrap();
+    let overflowed = b.build_extract_value(result, 1, "").unwrap();
+    (product.into_int_value(), overflowed.into_int_value())
 }
 
 /// Declares the runtime functions that generated code calls (D6, D7) and defines `imp.alloc`.
@@ -116,19 +140,8 @@ fn define_alloc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: In
     b.position_at_end(entry);
     // Two slots for the numbers that a failure reports.
     let numbers = b.build_alloca(usize_t.array_type(2), "numbers").unwrap();
-    let mul = Intrinsic::find("llvm.umul.with.overflow")
-        .and_then(|i| i.get_declaration(module, &[usize_t.into()]))
-        .expect("LLVM has `llvm.umul.with.overflow`");
-    let product = b
-        .build_call(mul, &[count.into(), size.into()], "")
-        .unwrap()
-        .try_as_basic_value()
-        .unwrap_basic()
-        .into_struct_value();
-    let bytes = b.build_extract_value(product, 0, "bytes").unwrap();
-    let bytes = bytes.into_int_value();
-    let overflowed = b.build_extract_value(product, 1, "").unwrap();
-    b.build_conditional_branch(overflowed.into_int_value(), overflow, sized)
+    let (bytes, overflowed) = umul_with_overflow(&b, module, usize_t, count, size);
+    b.build_conditional_branch(overflowed, overflow, sized)
         .unwrap();
 
     b.position_at_end(overflow);

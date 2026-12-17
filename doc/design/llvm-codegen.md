@@ -1,6 +1,6 @@
 # llvm-codegen
 
-**Stage:** implement
+**Stage:** check
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -53,6 +53,18 @@ values. Freeing memory stays out of scope (TODO.md).
 - Q35 [answered] (F15 check, finding 1) The basics debug reference holds C's placeholder `debug_print` lines on stdout, which LLVM sends to stderr (Q5). Keep them and compare with an exception in S20, or drop them? (asked in: implement) → Drop them: the file holds only the expected LLVM stdout, and S20 is an exact match (F16).
 - Q36 [answered] (S15, implementer) After S15, `basics` always builds with LLVM, and in the debug profile (which `scripts/test.sh` uses via `cargo run -p basics`) it hits `todo!("debug_print in CGL (S20)")` at `basics.imp:65`, so S15's "Done when" (all examples pass) cannot hold. Options: (a) move S15 after S20; (b) until S20, CGL skips `Stmt::DebugPrint` (as if `--debug-print` were off) instead of `todo!`; (c) until S20, `test.sh` runs `basics` with `--release`; (d) comment out the `debug_print` in `basics.imp` until S20. Implementer's preference: (b), the smallest change, and it keeps `test.sh` and the debug checks of `basics` running. (asked in: implement) → (b), decided by fixer: until S20, CGL treats `Stmt::DebugPrint` as a no-op even with `ctx.debug_print` (replaces both arms in `block`, doc comments reworded). S20 replaces this placeholder; its stderr child test cannot pass while the no-op remains. (c) would drop debug checks on `basics`, (d) hides the gap in a test program, (a) restructures the plan.
 - Q37 [answered] (S18, implementer) The stdlib already holds partial `sel` and `cat` for every base type (user's minijinja commits), and it builds. The same `i32` instances in `examples/cells` also build. But S18's JIT test `sel([1], [[1, 2], [3, 4]]) = [3, 4]` cannot pass: the known `ATP` segment-binding bug (TODO.md, also the cause of the `matmul` abort, Q34) binds `oshp = @shapeA(arr)`, `i = @dimA(arr)` and `ishp = @shapeA(arr)` in `sel(usize[o] idx, i32[o:oshp,i:ishp] arr)` (`-b DCR`). So `cat(idx, iv)` is one index too long, and the cells host run aborts with "src/cells.imp:18: index [1, 0, 0] out of bounds for shape [2, 2]". The `usize idx` instance has the same problem. This is a front-end (`ATP`) bug, not a `CGL` bug, and the fix is outside this feature's files. It also blocks S23 (`rows`, `colsum`) and S24 (rank-polymorphic `sel`). Options: (a) fix the `ATP` segment binding first, as its own feature or `/quick`, then finish S18 unchanged; (b) finish S18 with the build only, add the JIT test as `#[ignore]` (like the old `sumlast_on_2x2x3`) pointing at TODO.md, and keep the cells host asserts out until `ATP` is fixed; (c) for now, give `examples/cells` rank-2 instances without segments (`sel(usize[1] idx, i32[m,n] arr) -> i32[n]`), which are enough for `rows` but not for S24's rank-polymorphic `colsum`. Implementer's preference: (a), since S23 and S24 depend on it too.  → (a): pause llvm-codegen at S18 and fix `ATP` segment binding as a separate full-track feature (design, then refine). The fixer found that a correct fix needs rank arithmetic (`i = dim(arr) - o`), a take/drop of the shape, and the defining-occurrence rule (glossary, *proposed*), with `CTP` rejecting ambiguous patterns, so it is language-level and too big for `/quick`. Then finish S18, S23 and S24 unchanged. The cells `cat`/`sel` instances the implementer added stay. S19–S22 need no segments and may run before S18 if the user agrees to reorder. (decided by user, options from fixer) (asked in: implement)
+- Q38 [answered] (S19 check, finding 2) S19 deviations: (1) the fields of `ImpArrayRaw` in `imp_core/src/array.rs` (not in the Plan's files) are `pub(crate)` so `rt` can read a raw value; (2) a multi-line array inside a tuple is indented from its own start column, so its rows sit under its own brackets; (3) an array with no elements prints every level on one line, e.g. `i32[2,1,0]` prints `[[[]], [[]]]`. OK? (asked in: implement) → Yes, all three accepted (user, 2026-12-16). Long empty axes are truncated in F20.
+- Q39 [answered] (S20, implementer) S20's "Done when" asks for a stderr child test of a tuple, but CGL cannot hold a tuple until S21: `FunGen::new` makes a slot for every variable and `value_type` of a tuple is `todo!(S21)`, so any function with a tuple variable panics before reaching `debug_print`. S20 implements the tuple path as D5 describes it (one `ImpRtVal` per element extracted from the LLVM struct, `tuple = true`), but it is unreachable and untested. Proposal: move the tuple child test (`debug_print` of `(x, y)` with a scalar and an array) to S21's "Done when", and tick S20 with the scalar, bool and matrix tests. Alternatively, S20 leaves tuples as `todo!(S21)` and S21 writes that path. (asked in: implement) → (a), decided by fixer: the tuple path stays in S20's `debug_print` (D13 covers it); its stderr child test moves to S21, the first step where a tuple value can exist in CGL. Option (b) would split one D13 function across two steps for no gain.
+- Q40 [answered] (S21, implementer) A family with tuple results called through a dispatch wrapper (`Callee::Wrapper`, e.g. two overloads of a tuple-returning function and a call that dispatch cannot resolve statically) still hits `todo!("tuples in CGL (S21)")` in `cg/llvm/dispatch.rs` (`declare_wrapper`, `emit_wrapper`), which S21's files do not include. Add a fix step that gives a wrapper a tuple result (the struct of its family's fields, `scalar_positions` per element) and replaces the stale `S21` label, or record it as a known limitation for a later step? (asked in: implement) → Fix step F22 (fixer): the Summary names tuples as a limitation this port lifts, so a limitation note falls short. `Wrapper` gets `ret: ValueType` (tuple: the family's `TupleStruct` fields in register form); `emit_wrapper` and `call_wrapper` use `represent_as`; D12 gains one line for tuple results.
+- Q41 [answered] (S21, implementer) Q32 foresaw it: `(a, a)` as a result now stores one `%ImpArrayRaw` in two fields of the tuple struct, so the host's two `ImpArray::from_raw` free one buffer twice (UB, which Q32 keeps a bug). Fix it now (copy an array element of a returned tuple that repeats an earlier one, or copy every array element in the thunk), or defer to reference counting with a TODO.md entry? (asked in: implement) → Defer, settled by Q32 (fixer). TODO.md (Memory) already lists it. Add a limitation line to the `//!` header of `cg/llvm/fundef.rs`. A copy-on-alias fix is possible if Q32 is reopened: compare the `data` pointers at run time in `store_tuple`, since aliasing cannot be seen from `VarId`s.
+- Q42 [answered] (S23 check, finding 1) S23 deviation (1): whether a body runs is known only at run time, so a space where no body runs and whose cell is not closed cannot be a compile-time `todo!`. Make it a run-time abort until S24? (asked in: implement) → Yes, a run-time abort until the dry run (S24), but through `imp_rt_fail` (one `<file>:<line>` line, Design "Runtime errors") rather than `llvm.trap`. F28 adds the kind `NoCellShape` for it (D6).
+- Q43 [answered] (S23 check, finding 1) S23 deviation (3): a closed cell's element count is overflow-checked even when the frame is empty, so an empty frame with a closed cell whose count overflows aborts with `ShapeOverflow` although no cell is built. Keep? (asked in: implement) → Yes: the result's shape is frame ++ cell, and its element count is overflow-checked like any shape (F28).
+- Q44 [answered] (S24 check, finding 1) S24 deviation (1): S24 also changed files outside its list: `dispatch.rs` (wrapper clones), `fold.rs` (the new `shape` argument of `call_callee`), `cg/llvm.rs` (draining the clone worklist) and `imp_core/src/rt.rs` (dropping `NoCellShape`, which D6 and Q42 limit to before S24). OK? (asked in: implement) → Yes, all four follow from D11 and Q42 (user, 2026-12-17, approving F30).
+- Q45 [answered] (S24 check, finding 1) S24 deviation (2): a variable is in shape position (its call goes to a `.shape` clone) only if the block's last statement defines it and it is not surely a scalar, so no other statement reads the placeholder raw with a null `data` that a `.shape` call leaves. OK? (asked in: implement) → Yes (user, 2026-12-17, approving F30).
+- Q46 [answered] (S24 check, finding 1) S24 deviation (3): a dry run's result is allocated zero-filled, since its frame may be non-empty with no partition covering it. OK? (asked in: implement) → Yes (user, 2026-12-17, approving F30).
+- Q47 [answered] (S24 check, finding 1) S24 deviation (4): `examples/cells`'s `colsum(i32[m,n])` has the closed cell `i32[n]`, so `colsum(i32[0,3])` needs no dry run there; S24 tested the dry run through the rank-polymorphic `sel` with the JIT test `sums` instead. Accept the substitution? (asked in: implement) → No: F30 makes `colsum` rank-polymorphic (`i32[m,d:shp]`, cell not closed) in `examples/cells` and in the Design's examples, so its host assert `colsum(i32[0,3]) = [0, 0, 0]` runs a dry run through the FFI wrapper (user, 2026-12-17, approving F30).
+- Q48 [answered] (F30 check, finding 1) F30 deviation (1): the Plan said to copy the cell when it would alias `iv` in the `iv < []` path; F30 instead allocates `iv`'s `shp`/`data` with `imp.alloc` whenever the body's value is a non-scalar `usize` array. A copy keyed on the result being `iv` misses aliasing through a call (`id(iv)`) or a `Cond`; keying on the type covers both. Cost: two small leaked allocations for `usize` bodies that never alias `iv`, acceptable under Q32. OK? (asked in: implement) → Yes (user, 2026-12-17).
+- Q49 [answered] (F30 check, finding 1) F30 deviation (2): the Plan said to add a rank-polymorphic `colsum`; F30 replaced the rank-2 `colsum` in `examples/cells` instead, since with both overloads dispatch may pick the rank-2 one for `i32[0,3]`, which needs no dry run. The rank-2 `colsum` stays in the JIT tests. OK? (asked in: implement) → Yes (user, 2026-12-17).
 
 ## Design
 
@@ -144,7 +156,9 @@ them reaches the host as `Err`; that is a later feature.
     [7, 8]]]
   ```
   The indent is the bracket depth, counted from the column where the value starts. An empty
-  array prints `[]` at the first zero axis (`i32[2,0]` prints `[[], []]`).
+  array prints `[]` at the first zero axis (`i32[2,0]` prints `[[], []]`), with every level on
+  one line, and each of its axes longer than 6 shows its first and last 3 entries around `...`
+  whatever the element count (`i32[7,0]` prints `[[], [], [], ..., [], [], []]`).
 - An array with more than 1000 elements is truncated numpy-style: each axis longer than 6
   shows its first and last 3 entries around `...`; shorter axes show every entry.
   ```text
@@ -254,17 +268,17 @@ fn whole(i32[d:shp] a) -> i32[d:shp] {
 }
 // whole([1, 2, 3]) = [1, 2, 3]
 
-fn colsum(i32[m,n] a) -> i32[n] {
-    fold({ 0i32 | _ < [n] }, +, { a[iv] | iv < [m] })   // non-scalar body, TODO.md entry lifted
+fn colsum(i32[m,d:shp] a) -> i32[d:shp] {
+    fold({ 0i32 | _ < shp }, +, { a[iv] | iv < [m] })   // non-scalar body, TODO.md entry lifted
 }
 // colsum([[1, 2, 3], [4, 5, 6]]) = [5, 7, 9]
-// colsum(i32[0,3]) = [0, 0, 0]
+// colsum(i32[0,3]) = [0, 0, 0]       (no body runs: the cell shape comes from a dry run)
 
 fn divmod(u32 a, u32 b) -> (u32, u32) {
     let q = @divSxS(a, b);
     (q, @subSxS(a, @mulSxS(q, b)))
 }
-// host: divmod(7, 2) == Ok((ImpArray::scalar(3), ImpArray::scalar(1)))
+// host: divmod(7, 2) == Ok((3u32, 1u32))
 
 fn wrap(u32 a) -> u32 { @subSxS(a, 1u32) }
 // wrap(0) = 4294967295
@@ -397,7 +411,8 @@ that the IR declares and calls:
   the call site), `BoundLength` (lb length, ub length), `BoundRank` (rank), `PartitionLength` (two
   lengths), `FoldSplit` (array shape, neutral shape), `AllocFailed` (bytes), `ShapeOverflow`
   (the shape), `OutOfBounds` (index, shape), `CellShape` (expected shape, cell shape),
-  `ReshapeCount` (new shape, old shape), `AllocOverflow` (`[count, element size]`).
+  `ReshapeCount` (new shape, old shape), `AllocOverflow` (`[count, element size]`),
+  and, from F28 until S24 replaced it with the dry run, `NoCellShape` (Q42).
 - `imp_rt_debug_print(header: *const u8, header_len: usize, tuple: bool, n: usize, vals:
   *const ImpRtVal)` with `#[repr(C)] struct ImpRtVal { base: u32, raw: ImpArrayRaw }`. `base`
   is `rt::BaseCode` (`Bool`, `Usize`, ..., `F64`). A scalar is passed as a rank-0 raw whose
@@ -447,9 +462,10 @@ length 0 gets a 1-element alloca, which removes the C99 `iv__data[0]` problem.
   extents, pattern-variable extents and segments with a pattern-variable shape. A closed cell's
   shape is computed from those variables, which are always in scope: types name only the
   fundef's `pattern_vars`, whose prelude `Let`s `DCR` keeps (Q28).
-- *Literal* `[a, b]`: the shape is `[k] ++ shape(a)`; each element's data is `memcpy`'d. With
-  `ctx.checks`, each element whose type is not AKS is compared with element 0's shape
-  (`CellShape`).
+- *Literal* `[a, b]`: the shape is `[k] ++ shape(a)`; each element's data is `memcpy`'d. The
+  element count `k * len(a)` is overflow-checked (`ShapeOverflow`). With `ctx.checks`, each
+  later element is compared with element 0's shape (`CellShape`), unless both element 0 and
+  that element are AKS.
 - *Comprehension*: with a closed cell, the result is allocated up front (frame ++ cell shape).
   Otherwise it is allocated **lazily**: the result's `data` starts `null`, and the first body
   that runs allocates frame ++ its cell's shape (zero-filled by the usual rule). After all
@@ -499,9 +515,11 @@ those positions need no boxing. An argument at such a position that is not surel
 checked at the call site: if its rank is not 0, the call fails with `NoMatchingUdf` (family
 name and call site, as in the wrapper) before unboxing it. The wrapper does not know its call
 site, so every caller passes its `<file>:<line>` as two trailing parameters (a `ptr` and its
-`usize` length).
+`usize` length). A tuple result is a struct whose elements follow the same per-position scalar
+rule, like the fields of the family's tuple struct.
 
-**D13 debug_print (Design, Q5).** Emitted only when `ctx.debug_print`. The header
+**D13 debug_print (Design, Q5).** `LOWER` drops the statement when `ctx.debug_print` is off,
+so `CGL` never sees it then and does not check the flag itself. The header
 `<file>:<line>` is a private global string constant (`ctx.file`, `ctx.line_of(span)`); no
 name (Q25). The value is passed as `ImpRtVal`s (one per tuple element). The
 runtime prints the type and value.
@@ -874,30 +892,139 @@ the `RD` line in `lib.rs` (records line starts).
 - [x] S19: The `debug_print` formatter in `imp_core::rt` (the Design's format, numpy layout,
   truncation, `{:?}` floats, tuples). Files: `imp_core/src/rt.rs` (perhaps `rt/print.rs`).
   Done when: the format tests in the test plan pass.
-- [ ] S20: `debug_print` codegen (D13), and a `TI` test that `debug_print` of a tuple is
+- [x] F20: fixes from the S19 check. (a) Empty values with large extents: build strides with
+  `wrapping_mul` (or skip them when there are no elements), and truncate empty axes longer than
+  6 like any other axis (`[], [], [], ..., [], [], []`); add this rule as a Design line. (b)
+  `imp_rt_debug_print` checks `len == product(shp)` and prints `<header> ? = ?` on a mismatch,
+  like an unknown base code; the `//!` header of `rt.rs` lists it as an edge case and its long
+  line is wrapped at 100 columns. (c) An exact-string test of a truncated rank-3 value
+  (`i32[7,2,72]`). (d) The doc comment at `rt/print.rs:21-22` says columns are counted from
+  where the value starts. Files: `imp_core/src/rt.rs`, `imp_core/src/rt/print.rs`, this doc.
+  Done when: tests for `[usize::MAX, 0]`, `[0, 2^33, 2^33]` and a mismatched `len` print without
+  hanging or panicking, the new rank-3 test passes, and `scripts/test.sh` passes as after S19.
+- [x] S20: `debug_print` codegen (D13), and a `TI` test that `debug_print` of a tuple is
   accepted. Files: `cg/llvm/fundef.rs`, `tc/type_infer.rs` (test only). Done when: a child test
-  captures stderr for a scalar, a matrix and a tuple, and nothing is printed without
+  captures stderr for a scalar and a matrix (the tuple child test is in S21, Q39), and nothing is printed without
   `ctx.debug_print`; the LLVM debug-profile stdout of `basics` matches
   `examples/basics/expected_debug.stdout` exactly (the C reference without C's placeholder
   `debug_print` lines, since LLVM prints those entries on stderr; see Q34, Q35). Replaces
   S15's placeholder no-op for `Stmt::DebugPrint` (Q36).
-- [ ] S21: Tuples: `Tuple`, `Proj`, tuple results in `.body` and in thunks (D4); `divmod` in
-  `examples/cells`. Files: `cg/llvm/fundef.rs`, `examples/cells/*`. Done when: JIT tests for a
-  tuple from a `Cond` and `let a, b = f(x)` pass, and `divmod(7, 2)` passes on the host.
-- [ ] S22: Non-scalar literal elements (D10); `pairs` in `examples/cells`. Files:
+- [x] F21: fixes from the S20 check. (a) Reword D13's "Emitted only when `ctx.debug_print`":
+  `LOWER` drops the statement when `ctx.debug_print` is off, so CGL never sees it and does not
+  check the flag. (b) The doc of `loc` (`cg/llvm/fundef.rs`, near line 943) says it is used for
+  `imp_rt_fail` and `imp_rt_debug_print`. Files: this doc, `cg/llvm/fundef.rs` (comment only).
+  Done when: both texts match the code; `scripts/test.sh` passes as after S20.
+- [x] S21: Tuples: `Tuple`, `Proj`, tuple results in `.body` and in thunks (D4); `divmod` in
+  `examples/cells`. Files: `cg/llvm/fundef.rs`, `cg/llvm/test_jit.rs`, `examples/cells/*`.
+  Done when: JIT tests for a tuple from a `Cond` and `let a, b = f(x)` pass, `divmod(7, 2)`
+  passes on the host, and a child test captures stderr for `debug_print` of a tuple `(x, y)`
+  with a scalar `x` and an array `y`, printed as one tuple entry (D13).
+- [x] F22: fixes from the S21 check. (a) Tuple results through dispatch wrappers (Q40):
+  `Wrapper` gets `ret: ValueType`, built in `declare_wrapper` (array family: scalar or AUD
+  per `scalar.ret`; tuple family: one type per field of the family's `TupleStruct`, AUD if
+  the field is an array, scalar otherwise); the wrapper's LLVM return type is
+  `value_type(&w.ret)` (make `value_type` `pub(super)`); `emit_wrapper` uses
+  `represent_as(result, &f.ret, &w.ret)` and `call_wrapper` ends like `call_udf`
+  (`store(lhs, represent_as(result, &w.ret, &vars[lhs].ty))`). Remove both `todo!("tuples in
+  CGL (S21)")` and the stale S21 text in the `cg/llvm.rs` header. Add one line to D12: a
+  tuple result is a struct whose elements follow the same per-position scalar rule, and
+  update the `dispatch.rs` `//!` header to match. (b) A limitation line in the
+  `cg/llvm/fundef.rs` header: a tuple result whose array elements share a buffer is freed
+  twice by the host (TODO.md, Q32, Q41). (c) Fix the Design's `divmod` host line to
+  `(3u32, 1u32)`, matching what `CGRS` returns for scalar fields. (d) Wrap the 127-column
+  `//!` line in `cg/llvm/fundef.rs` at 100. (e) `debug_print` in `cg/llvm/fundef.rs`: drop
+  the repeated `into_struct_value()` inside the map and the closure variable that shadows
+  `tuple`. (f) `tuple_struct_fields_follow_the_family`: drop the weak `store i8` IR assert.
+  Files: `cg/llvm/dispatch.rs`, `cg/llvm/fundef.rs`, `cg/llvm.rs` (header),
+  `cg/llvm/test_jit.rs`, this doc. Done when: a JIT test with two overloads
+  `f(i32[5] a) -> (i32, i32[5])` and `f(i32[n] a) -> (i32[n], i32)`, called through
+  `g(i32[n] a)` doing `let x, y = f(a)` with an `i32[5]` and an `i32[3]`, takes each
+  overload once and checks both elements; `scripts/test.sh` passes.
+- [x] F23: fixes from the F22 check. (a) A JIT test in `cg/llvm/dispatch.rs` next to
+  `tuple_result_through_a_wrapper`, for a wrapper whose tuple result has fields that stay
+  scalar in the wrapper, one of them a `bool` (`i1` in registers, one byte in the host
+  struct): two overloads such as `f(i32[5] a) -> (i32, bool)` and `f(i32[n] a) -> (i32,
+  bool)` returning different constants, called through `g(i32[n] a)` doing `let x, y =
+  f(a)`, checked through the caller's thunk. (b) Note in the F22 Implementation log that
+  the test's placement in `dispatch.rs` is a placement choice: the wrapper tests live there
+  and `test_jit.rs` holds only helpers. Files: `cg/llvm/dispatch.rs` (tests), this doc.
+  Done when: the new test calls `g` with an `i32[5]` and an `i32[3]`, takes each overload
+  once and checks both fields, including the `bool`; `scripts/test.sh` passes.
+- [x] F24: fixes from the F23 check. (a) In `scalar_tuple_result_through_a_wrapper`, read the
+  `bool` field of the thunk struct as `u8` rather than Rust `bool` (a byte other than 0/1
+  would be UB, not a failure) and assert `(1, 1)` and `(2, 0)`. (b) In both
+  `scalar_tuple_result_through_a_wrapper` and `tuple_result_through_a_wrapper`, assert on
+  the IR (as the other wrapper tests do with `run_to_with`) that `g` calls the wrapper
+  `@IMP_f__i32(`, so the tests fail if dispatch ever resolves the call statically. Files:
+  `cg/llvm/dispatch.rs` (tests), this doc. Done when: both tests check the wrapper call in
+  the IR, the new test checks the raw `bool` byte, and `scripts/test.sh` passes.
+- [x] S22: Non-scalar literal elements (D10); `pairs` in `examples/cells`. Files:
   `cg/llvm/fundef.rs`, `examples/cells/*`. Done when: `pairs(5)` passes, and the cell-shape
   abort for a literal fires under `ctx.checks` and not without it.
-- [ ] S23: Non-scalar comprehension cells with a closed cell or lazy allocation (D10). A space
+- [x] F25: fixes from the S22 check. (a) Amend D10's "Literal" bullet to match the code: the
+  cell-shape check against element 0 is skipped only when both element 0 and the element are
+  AKS, and the literal's element count is overflow-checked (`ShapeOverflow`). (b) In
+  `array_of_cells`, replace the `extent_product` loop over the first cell's shape with a
+  single overflow-checked multiply of `k` by the already-loaded `cell_len`, still failing
+  with `ShapeOverflow`. Files: `cg/llvm/fundef.rs`, this doc. Done when: D10 describes both
+  rules, `array_of_cells` emits no loop for the length, the S22 literal tests still pass, and
+  `scripts/test.sh` passes.
+- [x] F26: fixes from the F25 check. (a) Add an IR test next to
+  `literal_cell_check_only_where_needed`: the `[x, a]` literal (dynamic-rank cell) contains
+  `umul.with.overflow` and a `@imp_rt_fail` call with `ShapeOverflow`, and computes the length
+  without a loop. (b) Pull the repeated `llvm.umul.with.overflow` intrinsic lookup into one
+  helper and use it at all four sites (`fundef.rs` twice, `fold.rs`, `rt.rs`). Files:
+  `cg/llvm/fundef.rs`, `cg/llvm/fold.rs`, `cg/llvm/rt.rs`, and the file that holds the helper.
+  Done when: the new test fails if the overflow check in `array_of_cells` is removed, no
+  `Intrinsic::find("llvm.umul.with.overflow")` remains outside the helper, and
+  `scripts/test.sh` passes.
+- [x] F27: fix from the F26 check. Make `rt::umul_with_overflow` emit the call and return
+  `(product, overflowed)`, so the four sites (`fundef.rs` twice, `fold.rs`, `rt.rs` in
+  `imp.alloc`) no longer repeat the call and the two `extract_value`s. No change in behaviour.
+  Files: `cg/llvm/rt.rs`, `cg/llvm/fundef.rs`, `cg/llvm/fold.rs`. Done when: no call site
+  outside the helper extracts fields from the `umul.with.overflow` result, and
+  `scripts/test.sh` passes (including `literal_length_overflow_checked_without_loop`).
+- [x] S23: Non-scalar comprehension cells with a closed cell or lazy allocation (D10). A space
   where no body runs and whose cell is not closed is `todo!` until S24. Files:
   `cg/llvm/tensor.rs`, `examples/cells/*`. Done when: `rows`, `whole` and `colsum` on non-empty
   inputs, the closed empty case `rows(i32[0,3])`, and the cell-shape abort pass.
-- [ ] S24: Dry run (D11): dry mode, `.dry`/`.shape` clones, the guarded selection, nested dry
+- [x] F28: S23 check fixes. (1) Questions: record the two S23 deviations as answered Qs. (a) A
+  space where no body runs and whose cell is not closed is known only at run time, so it is a
+  run-time abort until S24, not a compile-time `todo!`. (b) An empty frame with a closed cell
+  whose element count overflows aborts with `ShapeOverflow`. (2) `tensor.rs`: replace that
+  `llvm.trap` with `imp_rt_fail` and a placeholder message, so the abort prints one
+  `<file>:<line>` line (Design, Runtime errors). (3) Tests: a closed cell with a segment
+  (`fn rep(i32[d:shp] a) -> i32[_:_] { { a | iv < [2] } }`) on a rank-2 and a rank-0 input; a
+  `CellShape` abort for a closed cell (`bad`/`g` from the S23 check, finding 3); an abort test
+  that calls `twice` with an empty frame. Files: `cg/llvm/tensor.rs`, this doc's Questions.
+  Done when: the new tests pass and `scripts/test.sh` passes.
+- [x] F29: F28 check fixes (tests only). (1) `closed_cell_with_a_segment` must exercise the
+  closed path: also run `rep` over an empty frame (`{ a | iv < [0] }`, result shape
+  `[0] ++ shp`, which only works when the cell is closed), and assert that the CGL IR for `rep`
+  has no `@imp_rt_fail(i32 11` call, as `lazy_allocation_only_when_not_closed` does. (2) Q43:
+  a test that an empty frame whose closed cell has an overflowing element count aborts with
+  `ShapeOverflow`. Files: `cg/llvm/tensor.rs`. Done when: the new tests pass and
+  `scripts/test.sh` passes.
+- [x] S24: Dry run (D11): dry mode, `.dry`/`.shape` clones, the guarded selection, nested dry
   runs; `show` in `examples/cells`. Files: `cg/llvm/{fundef,tensor}.rs`, `cg/llvm/clone.rs` if
   useful, `examples/cells/*`. Done when: an empty space with an AUD cell gets its shape from a
   dry run (`colsum(i32[0,3]) = [0, 0, 0]` through a rank-polymorphic `sel`), a dry run reading
   an empty array does not crash, a dry run through a dispatch wrapper uses its clones, a dry
   run that aborts (Q18) aborts, a dry-run `debug_print` prints nothing, and `-b CGL` shows clones
   only where needed.
+- [x] F30: S24 check fixes. (1) Questions: record the four S24 deviations (Implementation log
+  S24) as answered Qs: extra files touched (`dispatch.rs`, `fold.rs`, `cg/llvm.rs`,
+  `imp_core/src/rt.rs` dropping `NoCellShape`), the shape position rule (last statement, not
+  surely scalar), the zero-filled dry-run result, and the `colsum` substitution. (2) Add a
+  rank-polymorphic `colsum` (`i32[m,d:shp]`, AUD cell) to `examples/cells` with a host assert
+  `colsum(i32[0,3]) = [0, 0, 0]`, so the dry run is exercised end to end through the FFI
+  wrapper; keep the Design's `colsum` remark accurate. (3) Pre-existing bug, check finding 2:
+  `{ iv | iv < [] }` returns `iv`, whose `shp`/`data` are entry-block allocas, so a returned
+  result (and a `.shape` clone) points into a dead frame. Copy the cell in the `iv < []` path
+  (`tensor.rs`, `k == Some(0)`) when it would alias `iv`. Files: `doc/design/llvm-codegen.md`,
+  `examples/cells/*`, `cg/llvm/tensor.rs`. Done when: the Qs are recorded, the cells host assert
+  passes with a dry run visible in `-b CGL`, a test returning `{ iv | iv < [] }` from a function
+  (directly and via a dry run) reads valid heap memory, and `scripts/test.sh` passes.
 
 ## Reviews
 
@@ -1520,6 +1647,237 @@ so `rt` can read a raw value. (2) Two layout cases the Design leaves open, decid
 own start column (`([[1, 2],⏎  [3, 4]], [[1, 2],⏎            [3, 4]])`); an array with no
 elements prints every level on one line (`i32[2,1,0]` is `[[[]], [[]]]`), generalising the
 Design's `[[], []]`.
+
+### F20
+Files: `imp_core/src/rt/print.rs` (strides wrap, the element count saturates; an empty value
+truncates every axis longer than 6 through the shared `shown`; header and tuple doc reworded;
+tests `empty_with_huge_extents` for `[usize::MAX, 0]`, `[0, 2^33, 2^33]`, `[7, 1, 0]`, and the
+exact-string `truncated_rank_3` for `i32[7,2,72]`), `imp_core/src/rt.rs` (`value` returns
+`None` when `len` is not the checked product of the extents, so the entry is `<header> ? = ?`;
+header edge case added and its long line wrapped; test `debug_print_len_mismatch`), this doc
+(the Design's empty-array line). Tests: `scripts/test.sh`: 568 unit tests passed, basics ok,
+cells ok.
+Deviations: none.
+
+### S20
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`FunGen::debug_print` replaces the Q36 no-op: the
+header from `loc`, an entry-block array of `{ i32 base, %ImpArrayRaw }` values, a scalar boxed
+into an entry-block slot as a rank-0 raw, one value per tuple element; `base_code`; tests
+`debug_print_only_with_the_flag` and `debug_print_writes_entries_to_stderr`, the exact stderr
+of an `i32`, a `bool` and an `i32[2,2]`, replacing `debug_print_emits_nothing_yet`),
+`imp_lang/src/cg/llvm/test_jit.rs` (`child_stderr`: re-runs one test in a child and returns its
+stderr), `imp_lang/src/cg/llvm.rs` (header edge case), `imp_lang/src/tc/type_infer.rs` (test
+`debug_print_of_a_tuple_is_accepted`). Tests: `scripts/test.sh`: 570 unit tests passed, basics
+ok, cells ok; `cargo run -p basics` stdout matches `examples/basics/expected_debug.stdout`
+exactly, and its stderr holds the four `basics.imp:65` entries.
+Deviations: (1) `test_jit.rs` and `cg/llvm.rs` are not in the step's files (test helper,
+header). (2) CGL does not test `ctx.debug_print` itself: `LOWER` already drops the statement
+without it. (3) No tuple stderr test: a tuple cannot reach CGL before S21. Resolved by Q39
+(a): the tuple path stays in `debug_print` (D13), marked as reachable from S21, and the tuple
+child test moved to S21's "Done when"; S20's "Done when" now names a scalar and a matrix.
+
+### F21
+Files: this doc (D13 says `LOWER` drops `debug_print` without `ctx.debug_print`, so `CGL`
+does not check the flag), `imp_lang/src/cg/llvm/fundef.rs` (the doc of `loc` names
+`imp_rt_fail` and `imp_rt_debug_print`; comment only). Tests: `scripts/test.sh`: 570 unit tests passed, basics ok,
+cells ok.
+Deviations: none.
+
+### S21
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`Cx::value_type` gives a tuple an LLVM struct of its
+elements, `Cx::is_scalar` is `false` for a tuple, `Cx::tuple_struct_type`; `FunGen::tuple`,
+`FunGen::proj`, `FunGen::represent_as` (boxing per tuple element) used by calls, `Cond`
+branches and the body's result; `FunGen::store_tuple` fills the family's tuple struct in the
+thunk; `base` panics on a tuple instead of `todo!`; header; tests
+`debug_print_of_a_tuple_is_one_entry`, `tuple_from_a_conditional`,
+`tuple_result_and_projections`, `tuple_struct_fields_follow_the_family`),
+`imp_lang/src/cg/llvm.rs` (passes each UDF's family tuple struct to `emit_udf`; header),
+`imp_lang/src/cg/codegen_ffi.rs` (two stale comments about S21 removed),
+`examples/cells/src/{cells.imp,main.rs}` (`divmod(7, 2) = (3, 1)`). Tests: `scripts/test.sh`:
+574 unit tests passed, basics ok, cells ok.
+Deviations: (1) `cg/llvm.rs` and `cg/codegen_ffi.rs` are not in the step's files: `emit_udf`
+needs the family's `TupleStruct`, which only `codegen_llvm` has (via `link_names`), and both
+headers named S21 as missing. (2) `test_jit.rs` is unchanged: the existing `jit` and
+`child_stderr` sufficed. (3) The thunk now emits through a `FunGen` with no variables (as
+dispatch wrappers do), so it can box a tuple element. (4) Tuple results through a dispatch
+wrapper are still `todo!` (Q40). (5) The Design's host result `(ImpArray::scalar(3),
+ImpArray::scalar(1))` is `(3u32, 1u32)` on the host, since `CGRS` returns a scalar field as a
+plain scalar (D4).
+
+### F22
+Files: `imp_lang/src/cg/llvm/dispatch.rs` (`Wrapper::ret`, built in `declare_wrapper` from
+`scalar_positions` or the family's `TupleStruct`; `emit_wrapper` and `call_wrapper` convert
+with `represent_as`; both `todo!`s gone; header; test `tuple_result_through_a_wrapper`),
+`imp_lang/src/cg/llvm/fundef.rs` (`Cx::value_type` is `pub(super)`; header wrapped and the
+shared-buffer limitation added; `debug_print` converts the tuple once; the `store i8` IR assert
+dropped), `imp_lang/src/cg/llvm.rs` (header: stale S21 limitation removed, tuple results of
+wrappers), this doc (D12, the `divmod` host line). Tests: `scripts/test.sh`: 575 unit tests
+passed, basics ok, cells ok.
+Deviations: the new JIT test sits with the other wrapper tests in `dispatch.rs`, so
+`test_jit.rs` is unchanged (its helpers sufficed). This is a placement choice, not a change of
+scope: the wrapper tests live in `dispatch.rs`, and `test_jit.rs` holds only helpers (F23).
+
+### F23
+Files: `imp_lang/src/cg/llvm/dispatch.rs` (test `scalar_tuple_result_through_a_wrapper`: two
+overloads of `f -> (i32, bool)` through a wrapper, the `bool` read as one byte from `g`'s thunk
+struct), this doc (F22 log note). Tests: `scripts/test.sh`: 576 unit tests passed, basics ok,
+cells ok.
+Deviations: none.
+
+### F24
+Files: `imp_lang/src/cg/llvm/dispatch.rs` (tests: `scalar_tuple_result_through_a_wrapper`
+reads the `bool` field as `u8` and asserts `(1, 1)` and `(2, 0)`; both tuple wrapper tests
+check through a new helper `assert_g_calls_the_wrapper_of_f` that the CGL IR of `g` holds a
+`call fastcc ... @IMP_f__i32(` line). Tests: `scripts/test.sh`: 576 unit tests passed, basics
+ok, cells ok.
+Deviations: none.
+
+### S22
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`array` takes the `Let`'s span and hands a literal
+whose elements are not all surely scalars to the new `array_of_cells`: shape `[k] ++` the
+first element's shape, element count by `extent_product`, each element's data `memcpy`'d,
+scalars boxed; new helpers `is_aks` and `cell_shape_check`, which tests the rank before the
+extents; tests `literals_of_cells` (`pairs(5)`, run-time-shaped and empty cells, a scalar boxed
+next to an any-rank element), `literal_cell_check_only_where_needed` (IR),
+`literal_cell_shape_aborts`, `literal_cell_rank_aborts`, `literal_cell_shape_unchecked`),
+`imp_lang/src/cg/llvm.rs` (header: literal edge case, the `CellShape` check, S22 removed
+from Limitations), `examples/cells/src/{cells.imp,main.rs}` (`pairs`). Tests:
+`scripts/test.sh`: 581 unit tests passed, basics ok, cells ok.
+Deviations: (1) D10 says each element whose type is not AKS is compared with element 0. The
+check is skipped only when both element 0 and the element are AKS, because a non-AKS element
+0 next to an AKS element is not proven equal by `TI` either (the meet keeps the constant).
+(2) The element count of the literal's shape uses `extent_product` (`ShapeOverflow`), which
+D10 does not mention; `k * cell_len` could otherwise wrap, e.g. `[r, r]` of a huge `bool`
+array.
+
+### F25
+Files: `imp_lang/src/cg/llvm/fundef.rs` (`array_of_cells`: the element count is one
+`umul.with.overflow(k, cell_len)`, failing with `ShapeOverflow` and reporting the result's
+shape, instead of the `extent_product` loop), this doc (D10's "Literal" bullet: the
+overflow-checked element count and the both-AKS rule for skipping the cell-shape check).
+Tests: `scripts/test.sh`: 581 unit tests passed, basics ok, cells ok.
+Deviations: none.
+
+### F26
+Files: `imp_lang/src/cg/llvm/rt.rs` (new `umul_with_overflow(module, usize_t)`, the one lookup
+of the intrinsic; used by `imp.alloc`; header mentions it), `imp_lang/src/cg/llvm/fundef.rs`
+(`reshape` and `array_of_cells` use it; new IR test
+`literal_length_overflow_checked_without_loop`: the `[x, a]` literal's `.body` holds
+`umul.with.overflow` and the `ShapeOverflow` fail call and no `loop:` block, checked without
+`ctx.checks`), `imp_lang/src/cg/llvm/fold.rs` (`extent_product` uses it). Tests:
+`scripts/test.sh`: 582 unit tests passed, basics ok, cells ok. The new test fails when the
+`fail_unless` in `array_of_cells` is removed (tried, then restored).
+Deviations: none.
+
+### F27
+Files: `imp_lang/src/cg/llvm/rt.rs` (`umul_with_overflow(b, module, usize_t, x, y)` now emits
+the call and returns `(product, overflowed)` as `IntValue`s; header and `///` doc updated; used
+by `imp.alloc`), `imp_lang/src/cg/llvm/fundef.rs` (`reshape`, `array_of_cells`),
+`imp_lang/src/cg/llvm/fold.rs` (`extent_product`). No call site outside the helper extracts
+fields from the `umul.with.overflow` result. Tests: `scripts/test.sh`: 582 unit tests passed
+(including `literal_length_overflow_checked_without_loop`), basics ok, cells ok.
+Deviations: the product in `imp.alloc` loses its IR value name `%bytes` (the helper names
+nothing); no test or code reads it.
+
+### S23 2026-12-16
+Files: `imp_lang/src/cg/llvm/tensor.rs` (`tensor` hands a comprehension whose cells are not
+all surely scalars to the new `tensor_of_cells`: the cell type is the `meet_type` of the bodies'
+types; `closed_cell_shape` builds a closed cell's shape from the pattern variables and the
+result (frame ++ cell) is allocated up front by `alloc_cells`, otherwise the first body that
+runs allocates it from its cell's shape; each cell is `memcpy`'d at `position * cell length`;
+with `ctx.checks`, a cell whose body type is not AKS is compared with the result's cell shape;
+header; tests `closed_cells` (`rows`, `rows(i32[0,3])`, `whole`, `colsum`, with and without
+checks), `lazily_allocated_cells` (with zero fill), `lazy_allocation_only_when_not_closed`,
+`cell_shape_aborts` (the Design's `g(0)`/`g(1)` example)), `imp_lang/src/cg/llvm/fundef.rs`
+(`is_aks` and `cell_shape_check` become `pub(super)`), `imp_lang/src/cg/llvm.rs` (header:
+edge case and limitation), `examples/cells/src/{cells.imp,main.rs}` (`add` for `i32`, `rows`,
+`whole`, `colsum`; host asserts for `rows` on `[[1, 2], [3, 4]]` and `i32[0,3]`, `whole([1, 2,
+3])`, `colsum([[1, 2, 3], [4, 5, 6]])`). Tests: `scripts/test.sh`: 586 unit tests passed,
+basics ok, cells ok.
+Deviations: (1) A space where no body runs and whose cell is not closed cannot be a
+compile-time `todo!`, since whether a body runs is only known at run time; it emits
+`llvm.trap` instead (SIGILL), to be replaced by the dry run in S24. (2) `fundef.rs` and
+`cg/llvm.rs` are not in the step's files (two visibility changes; the header named S23 as
+missing). (3) A closed cell's element count is overflow-checked by `extent_product` even when
+the frame is empty, so a cell shape whose count overflows fails with `ShapeOverflow` although
+no cell is built.
+
+### F28 2026-12-16
+Files: `imp_core/src/rt.rs` (new `FailKind::NoCellShape = 11`, its message and a case in the
+message table test), `imp_lang/src/cg/llvm/tensor.rs` (the `llvm.trap` for a space where no
+body runs and whose cell is not closed is now `fail_unless(..., NoCellShape, ...)`; header;
+`lazy_allocation_only_when_not_closed` greps for the `imp_rt_fail` call; new tests
+`empty_space_without_closed_cell_aborts`, `closed_cell_with_a_segment` (`rep` on rank 2 and
+rank 0, with and without checks), `closed_cell_shape_aborts` (`bad`/`g`)),
+`imp_lang/src/cg/llvm.rs` (header: "traps" becomes "fails with `NoCellShape`"), this doc
+(Q42, Q43, D6). Tests: `scripts/test.sh`: 589 unit tests passed, basics ok, cells ok.
+Deviations: (1) The placeholder message needs a `FailKind` of its own, since no existing kind
+fits, so `imp_core/src/rt.rs` and D6 change although not in the step's files; S24 may drop
+the kind again. (2) `cg/llvm.rs`'s header also said "traps" and is updated. (3) The abort
+test does not call `twice`, whose frame is always `[2]`; it uses `none`, the same comprehension
+over `iv < [0]`.
+
+### F29 2026-12-17
+Files: `imp_lang/src/cg/llvm/tensor.rs` (tests only: `closed_cell_with_a_segment` now uses a
+`REP` source with `rep` and `rep0` (`{ a | iv < [0] }`, results `[0, 2, 3]` and `[0]`), and
+asserts that its CGL IR has no `NoCellShape` `imp_rt_fail` call; new test
+`closed_cell_overflow_in_empty_frame_aborts`). Tests: `scripts/test.sh`: 590 unit tests
+passed, basics ok, cells ok.
+Deviations: (1) The overflow test gets its closed cell from a constant extent
+(`fn mk() -> i32[usize::MAX, 2]`, whose body never runs), not from pattern variables: a
+pattern-variable extent can only come from a real argument array, and the host cannot build
+one whose shape overflows. A cell type `i32[k:s]` with `s` a vector argument is not closed
+(it took the `NoCellShape` path).
+
+### S24 2026-12-17
+Files: `imp_lang/src/cg/llvm/clone.rs` (new: `CloneKind`, `Original`, `Clones` (declared map
+and worklist), `emit_pending`; `FunGen::{callee_fn, shape_position, store_shape, shape_of,
+dry_run, load_elem_if, null}`; tests `dry_selection_of_an_empty_array` (with and without
+checks), `clones_only_where_needed`, `dry_run_through_a_wrapper` (`.shape` and `.dry` wrapper
+clones calling the UDFs' clones), `nested_dry_run_and_conditional`, `dry_run_that_aborts`
+(Q18, `AllocOverflow`), `dry_run_prints_nothing`), `imp_lang/src/cg/llvm/fundef.rs`
+(`FunGen::{dry, shape_var}`, `Cx::shape_t`, `Callees::clones`, `emit_body` takes the clone
+kind, `call`/`call_callee`/`call_udf` take `shape` and call through `callee_fn`, `cond`
+passes the shape position to its branches, `debug_print` emits nothing in dry mode, `sel`
+guards its load in dry mode and skips its check; header), `imp_lang/src/cg/llvm/tensor.rs`
+(the `NoCellShape` failure becomes the dry run, into a block named `dry`; `branch_if_null`
+names its block; `set_iv` is `pub(super)`; `null` moved to `clone.rs`; header; tests
+`empty_space_without_closed_cell` (replaces the abort test; an empty frame and a frame no
+partition covers), `dry_run_through_partial_sel` (`sums(i32[0,3]) = [0, 0, 0]` through the
+rank-polymorphic `sel`, with and without checks), `lazy_allocation_only_when_not_closed` and
+`closed_cell_with_a_segment` look for the `dry` block), `imp_lang/src/cg/llvm/dispatch.rs`
+(`emit_wrapper` takes the function and the clone kind; `call_wrapper` takes `shape`;
+header), `imp_lang/src/cg/llvm/fold.rs` (passes `shape = false`), `imp_lang/src/cg/llvm.rs`
+(`mod clone`, drains the clone worklist; header), `imp_core/src/rt.rs` (`NoCellShape`
+removed), `examples/cells/src/{cells.imp,main.rs}` (`show`; host asserts for
+`colsum(i32[0,3])` and `show`), this doc (D6). Tests: `scripts/test.sh`: 597 unit tests
+passed, basics ok, cells ok.
+Deviations: (1) `dispatch.rs`, `fold.rs`, `cg/llvm.rs` and `imp_core/src/rt.rs` are not in
+the step's files: wrapper clones, the new `shape` argument of `call_callee`, draining the
+worklist, and dropping `NoCellShape`, which D6 and Q42 limit to before S24. (2) A variable is
+in shape position only if the block's last statement defines it and it is not surely a
+scalar, so no other statement can read the placeholder raw (null `data`) that a `.shape`
+call leaves. (3) The dry run's result is allocated zero-filled, since its frame may be
+non-empty with no partition covering it. (4) `examples/cells`'s `colsum(i32[m,n])` has the
+closed cell `i32[n]`, so `colsum(i32[0,3])` needs no dry run there; the dry run through the
+rank-polymorphic `sel` is tested by the JIT test `dry_run_through_partial_sel` with
+`sums(i32[m,d:shp])`, whose cell is `i32[_:_]`.
+
+### F30 2026-12-17
+Files: this doc (Q44-Q47; the Design's `colsum` example is rank-polymorphic,
+`i32[m,d:shp]`), `examples/cells/src/cells.imp` (`colsum` is rank-polymorphic, so the
+existing host assert `colsum(i32[0,3]) = [0, 0, 0]` runs a dry run through `sel.shape`,
+visible in `-b CGL`), `imp_lang/src/cg/llvm/tensor.rs` (the `iv < []` path takes `iv`'s
+buffers from `imp.alloc` where the body's value is a `usize` array; header; test
+`empty_iv_returned_from_a_function`, directly and through a `.shape` clone; it segfaults
+without the fix; the `cells()` doc notes its rank-2 `colsum`). Tests: `scripts/test.sh`:
+598 unit tests passed, basics ok, cells ok.
+Deviations: (1) The `iv < []` path puts `iv` on the heap instead of copying the cell: a
+copy keyed on `ret == iv` misses a value that aliases `iv` through a call (`id(iv)`) or a
+`Cond`, and copying `iv` costs the same two allocations. Only a `usize` array body can be
+`iv`, so other bodies keep the allocas. (2) `examples/cells`'s rank-2 `colsum` is replaced,
+not joined by an overload: with both, dispatch could pick the rank-2 instance for
+`i32[0,3]`, which needs no dry run. The rank-2 `colsum` stays in the JIT tests' `cells()`.
 
 ## Check report
 
@@ -2276,3 +2634,318 @@ Findings (most severe first):
 6. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/tensor.rs:559-576: the `SEL` copy of `cells.imp` is fine per F18/F19. Note that `cells.imp`'s header still says "smoke test… grows into the examples", which stays accurate only once S21–S24 land.
 
 The S18/F19 working-tree changes themselves (partial `sel` JIT tests, host asserts, the `derivation.rs` doc citations, the TODO.md line) are correct and do not need changes.
+
+### S19 2026-12-16
+
+Verdict: changes needed
+Tests: `cargo test -p imp_core` passes 24 of 24. `scripts/test.sh` gives 565 unit tests passed, basics ok, cells ok. No failures.
+
+Findings (most severe first):
+1. [bug/design] imp_core/src/rt/print.rs:131-141 and 164-171: an empty array with large extents is not safe to print.
+   - `{ x | iv < [n - 1, 0] }` with `n = 0` gives shape `[usize::MAX, 0]`. Its element count is 0, so D7 does not fail with `ShapeOverflow`. The empty branch then loops `usize::MAX` times writing `[]`, so the process hangs or runs out of memory. The Design's rule "`[]` at the first zero axis" never caps the number of entries, and empty values are never truncated (`product` is 0). Wrapped bounds are exactly the case the Design calls out.
+   - The strides loop in `write_value` uses checked `*`. For `[0, 2^33, 2^33]` (also a legal count of 0) it overflows. In a debug-built `imp_core` that is a panic inside an `extern "C"` function, so the process aborts with a panic message instead of printing. Debug builds are exactly the profile in which `debug_print` runs.
+   - Fix: build strides with `wrapping_mul` (or skip them when the value has no elements). In the empty branch, truncate axes longer than 6 to `[], [], [], ..., [], [], []`. That second part is a layout decision, so record a question and add a Design line.
+2. [docs/process] Implementation log, S19, deviation (2): the indent of a multi-line array inside a tuple, and `[[[]], [[]]]` for `i32[2,1,0]`, are layout choices the Design leaves open. Neither has an answered entry in Questions. Deviation (1) (`ImpArrayRaw` fields made `pub(crate)` in imp_core/src/array.rs, a file the Plan does not list) has no question either. It is harmless, but by the workflow it still needs one. Add the questions (or Design lines) so the user confirms them.
+3. [docs] imp_core/src/rt.rs:3-5 and 15: two gaps in the `//!` header.
+   - Line 4 runs well past 100 columns.
+   - The edge cases cover an unknown `base` but not a `len` that disagrees with the shape. That case is only a `# Safety` precondition, and `s[i]` would panic across the FFI boundary. Say in the header that a mismatched `len` is a codegen bug and aborts (through the panic). Alternatively, check `len == product(shp)` and print `?`, as the code already does for an unknown base code.
+4. [test] imp_core/src/rt/print.rs:305-313: `short_axes_are_whole_in_a_truncated_value` checks only a prefix and counts `...` and blank lines. No test checks the exact layout of a truncated rank-3 value, where `...` stands between blocks with a blank line on each side. Numpy has that case and the code produces it through `sep`. Add one exact-string test, for example `i32[7,2,72]`.
+5. [nit] imp_core/src/rt/print.rs:21-22: "its rows still sit under its brackets" holds only in the Design's coordinates, where columns count from where the value starts. On the entry's first line the header shifts everything to the right. Say "counted from where the value starts" so the doc does not promise visual alignment on the first line.
+
+Apart from these, the step meets the Plan. Every format example the Test plan lists has an exact-string test: scalar, vector, rank 2/3/4, `i32[2,0]`, the truncated `i32[1000,1000]`, an axis of 7, floats `1.0 0.1 NaN inf -inf`, bool and tuples. The numpy rules are implemented as designed: the threshold of 1000, 3 entries kept at each end, and blank lines per axis beyond the last two. The entry is written with a single `write_all`.
+
+### F20 2026-12-16
+
+Verdict: pass
+Tests: `scripts/test.sh` reports 568 unit tests passed, basics ok, cells ok. `cargo test -p imp_core` passes 27 of 27. No failures, pre-existing or new.
+
+F20 meets all four parts of the Plan and its "Done when" criteria:
+- (a) Strides now use `wrapping_mul`, and the element count saturates. Long empty axes are truncated through the shared `shown(true, n)`. The Design line is added at doc/design/llvm-codegen.md:148-150. I traced `[usize::MAX, 0]`: it prints 7 entries. For `[0, 2^33, 2^33]` the stride wraps to 0 and is never used. Both have exact-string tests.
+- (b) `value()` in /home/jordy/Documents/imp-lang/imp_core/src/rt.rs uses a checked product, so a mismatched or overflowing `len` gives `None`, and `imp_rt_debug_print` then prints `<header> ? = ?`. A rank-0 value needs `len == 1`, which matches the `# Safety` text. The `//!` header now covers this case, and its long line is wrapped.
+- (c) `truncated_rank_3` (`i32[7,2,72]`) checks the numpy layout exactly: a blank line on each side of `...` between blocks.
+- (d) The doc in /home/jordy/Documents/imp-lang/imp_core/src/rt/print.rs now says columns are counted from where the whole value starts.
+
+No file outside the Plan was changed. The Implementation log lists no deviations, and Q38 records the user accepting the S19 layout choices and the F20 empty-axis truncation.
+
+Findings (most severe first):
+1. [test] imp_core/src/rt.rs:421-430: `debug_print_len_mismatch` only checks that `value()` returns `None`. It never checks the `? = ?` line built in `imp_rt_debug_print`. The risk is low because that line is a one-line `format!`. Optional fix: move the line into a small pure function and test the exact string.
+2. [nit] imp_core/src/rt.rs:16-18: the header says a bad value "prints as type and value `?`". For a tuple, one bad element turns the whole entry into `? = ?`, including the good elements. This is not new: the unknown-base case already worked this way. Saying "the whole entry prints `<header> ? = ?`" would be clearer.
+3. [nit/design] An empty value is still not bounded in size. Axes of length 6 or less are never truncated, so a shape like `[6,6,...,6,0]` of high rank prints 6^(rank-1) copies of `[]`. Non-empty values below the truncation rule's reach (all axes 6 or less) behave the same way, as numpy's rule does. Realistic ranks cannot reach this, so it does not need a fix now. If you want a hard bound, a TODO.md line would do.
+
+### S20 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 570 unit tests passed, basics ok, cells ok. No failures. I also checked by hand: the debug `cargo run -p basics` stdout matches /home/jordy/Documents/imp-lang/examples/basics/expected_debug.stdout exactly. Its stderr holds the four `src/basics.imp:65` entries in the Design's numpy layout. A `--release` run prints no entries; its stderr has only an unrelated compiler warning (unused `FundefId` import in ast/show.rs, which predates S20).
+
+Every "Done when" criterion of S20 is met. Codegen follows D13: the header comes from `loc`, there is one `{i32 base, %ImpArrayRaw}` per value in an entry-block array, a scalar is boxed as a rank-0 raw over an entry-block slot (`bool` goes through `store_elem`, so it is stored as i8 and matches Rust's `bool`), and `tuple` is passed as `i1 zeroext` as declared. Null data with len 0 is handled in the runtime (rt.rs:200). A dry-run `debug_print` being dropped is planned for S24 (Plan line ~607), so it is correctly absent here.
+
+Findings (most severe first):
+1. [docs] doc/design/llvm-codegen.md, Implementation log S20, deviations (1) and (2): no answered question covers either one. (1) Unplanned files: test_jit.rs (`child_stderr`) and the cg/llvm.rs header. (2) CGL does not test `ctx.debug_print` itself and relies on LOWER dropping the statement, while D13 says "Emitted only when `ctx.debug_print`". Both are harmless and the header documents (2), but by process each deviation needs a Q entry, or D13 should be reworded to say "LOWER drops it without `ctx.debug_print`".
+2. [docs] imp_lang/src/cg/llvm/fundef.rs:943: the doc of `loc` still says "for `imp_rt_fail`", but `debug_print` now uses it for its header too. Reword it to "for `imp_rt_fail` and `imp_rt_debug_print`".
+3. [nit] imp_lang/src/cg/llvm/test_jit.rs:103-124: `child_stderr` copies most of `assert_aborts` (name stripping, re-exec, args). A shared `rerun_in_child(test, env_var) -> Output` helper would keep the two in step.
+4. [nit] fundef.rs:316-319: the tuple branch calls `value.into_struct_value()` on every iteration of the map, and the loop variable shadows the outer name `tuple` (the bool). This code is unreachable until S21 (Q39), so it only needs tidying when S21 tests it.
+
+### F21 2026-12-16
+Verdict: pass
+Tests: scripts/test.sh: 570 unit tests passed, 0 failed; basics ok; cells ok. No failures.
+Findings: none. Both parts of F21 are done, and no code changed.
+- (a) D13 in /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md:508 now says that `LOWER` drops the statement when `ctx.debug_print` is off, and that `CGL` does not check the flag. The code agrees: imp_lang/src/lower.rs:222 is the only place the flag is tested. The old wording "Emitted only when `ctx.debug_print`" no longer appears anywhere in the doc. The wording at fundef.rs:312, fundef.rs:1274 and cg/llvm.rs:54 matches it.
+- (b) The doc of `loc` at /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:943 now names `imp_rt_fail` and `imp_rt_debug_print`. That is correct: its callers are dispatch.rs:196 (dispatch failure), fundef.rs:352 (debug_print) and fundef.rs:970 (fail).
+- The F21 Implementation log says "Deviations: none". That is accurate, since only the planned files changed.
+
+### S21 2026-12-16
+
+Verdict: changes needed
+Tests: scripts/test.sh: 574 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures.
+
+S21's code matches D4 and D5 where it reaches:
+- `value_type`/`is_scalar` for tuples are correct.
+- `tuple_struct_type` mirrors `names.rs::tuple_struct`. A field is scalar only if every UDF's element is surely scalar, and `bool` is stored as i8.
+- `represent_as` is used for call results, both `Cond` branches and the body result.
+- The thunk boxes per field. I checked it in the IR of `fn e() -> (i32, i32[_:_]) { (1i32, 2i32) }`.
+
+All three "Done when" items have passing tests that would fail if tuples broke: the Cond tuple, `let q, r = divmod(..)`, and the tuple stderr child test. Host `divmod(7, 2)` passes. Two questions are still open, though, and one of them is UB.
+
+Findings (most severe first):
+1. [bug] Q41 is open and the bug is live. In /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs, `store_tuple` copies the same `%ImpArrayRaw` into two fields.
+   - The IR of `fn h(i32[n] a) -> (i32[n], i32[n]) { (a, a) }` stores `%ImpArrayRaw` twice into the out struct.
+   - The host's two `ImpArray::from_raw` then free one buffer twice. That is UB, and the memory-leaks policy still counts UB as a bug.
+   - Q41's first option ("copy an element that repeats an earlier one") cannot work, because aliasing is not visible from `VarId`s. `(a, id(a))`, where `id` returns its parameter, aliases too, and so does any parameter passed through.
+   - A fix has to compare `data`/`shp` pointers at run time in the thunk, or copy every array field. Otherwise, record it in TODO.md as a known UB and have the user answer Q41.
+2. [bug/process] Q40 is open. A tuple family reached through a dispatch wrapper makes the compiler panic.
+   - Repro: `fn f(i32 x) -> (i32, i32) {(x, x)}`, `fn f(i32[n] x) -> (i32[n], i32) {(x, 1i32)}`, `fn g(i32[d:s] a) -> i32 { let p, q = f(a); q }`. `CGL` panics with "not yet implemented: tuples in CGL (S21)" at /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:80 (the same `todo!` is also at :153).
+   - S21 is ticked, but its `todo!` labels still name S21, and the llvm.rs header (line 95) says "still a `todo!` naming S21".
+   - The user needs to answer Q40, by adding a fix step or a later step. The label and header should then name that step, or list this as a real limitation.
+3. [docs/process] Implementation log S21: deviations (1), (3) and (5) have no answered question.
+   - (1): unplanned files cg/llvm.rs and codegen_ffi.rs.
+   - (3): the thunk now goes through `FunGen`.
+   - (5): the host gets `(3u32, 1u32)`. The Design's example, /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md (`divmod` block, "host: divmod(7, 2) == Ok((ImpArray::scalar(3), ImpArray::scalar(1)))"), no longer matches what the host gets. Fix the Design line, or add a Q entry and have the user answer it.
+4. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:14: the `//!` header line added in S21 is 127 columns. Wrap it at 100.
+5. [test] `tuple_struct_fields_follow_the_family` asserts `ir.contains("store i8")`. Other code can emit that store, so the IR check proves little; the JIT check of `r.f1 == true/false` already covers it. Optional: drop the IR assert or make it specific to the thunk.
+6. [test] Nothing tests a tuple whose element must be unboxed (an array-typed element proven rank 0 that is projected into a scalar). Nothing tests a tuple holding a `bool` passed through `debug_print` either. Both are low risk, since they go through the same `represent` path.
+7. [nit] `debug_print` (fundef.rs, near line 346) still calls `value.into_struct_value()` inside the map, and the closure variable shadows the `tuple` bool. The S20 check already raised this for S21 to tidy.
+
+The Implementation log appeared in the doc diff before I had formed my findings, so my reading was not fully independent of it. The findings above are based on the code, the IR and the repro runs.
+
+### F22 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 575 unit tests passed, 0 failed; basics ok, cells ok. `cargo test --lib cg::llvm`: 92 passed. No failures, so nothing pre-existing to mark.
+
+All six F22 items are done:
+- (a) `Wrapper::ret` is built in `declare_wrapper`. For an array family it is a scalar or AUD per `scalar.ret`. For a tuple family it follows the `TupleStruct` fields: a scalar unless `array`. `value_type` is `pub(super)` and handles tuples. `emit_wrapper` and `call_wrapper` both convert with `represent_as`. Both `todo!("tuples in CGL (S21)")` are gone, and grepping for `S21` in imp_lang/src finds nothing.
+- D12 has the tuple-result line. The `dispatch.rs` and `cg/llvm.rs` headers match it.
+- Consistency: `TupleField::array` (`!all(is_definitely_scalar)`, cg/names.rs:129) uses the same rule as `scalar_positions`, so the wrapper struct agrees with the host struct.
+- (b) The limitation line about a shared buffer being freed twice is in the `//!` header of fundef.rs. (c) The `divmod` host line now reads `Ok((3u32, 1u32))`. (d) The fundef.rs header fits in 100 columns. The only longer lines left are panic strings at fundef.rs:596 and :1932, and in dispatch.rs:567-568, which rustfmt does not wrap. They are outside this step. (e) `debug_print` calls `into_struct_value()` once, and no closure shadows `tuple`. (f) The `store i8` IR assert is gone.
+- Done-when: `tuple_result_through_a_wrapper` (dispatch.rs) calls `f` with `i32[5]` and `i32[3]`. Each overload returns a different constant (1 or 2), so the test fails if dispatch picks the wrong overload. It checks the shape and data of both elements. I confirmed with `-b CGL` that `g` really calls the wrapper `@IMP_f__i32` with the return type `{ %ImpArrayRaw, %ImpArrayRaw }`.
+- Extra probe at `CGL`: a wrapper whose tuple has one array field and one scalar field (`h(i32 c) -> (bool[d:s], i32)`, called from `i32[d:s]`). It produced `{ %ImpArrayRaw, i32 } @IMP_h__i32(i32, ptr, i64)` and the module verified. I did not run it in the JIT.
+
+Findings:
+1. [nit] doc/design/llvm-codegen.md (F22 Implementation log): the log lists one deviation: the new JIT test is in `dispatch.rs`, not in the planned `test_jit.rs`. No answered question covers it. It does not matter in practice, because `test_jit.rs` holds only helpers and the wrapper tests live in `dispatch.rs`. To follow the rule, the log could name it as a placement choice, or the Plan could list `dispatch.rs` (tests) as the file.
+2. [test] imp_lang/src/cg/llvm/dispatch.rs (`tuple_result_through_a_wrapper`): no test covers a wrapper's tuple result with a field that stays scalar in the wrapper, or a `bool` field (an `i1` in registers, one byte in the host struct). In this test both fields are boxed. Suggested fix: a second family such as `f(i32[5]) -> (i32, i32)` / `f(i32[n]) -> (i32, bool)` (or one with a `bool` field), checked through the thunk of a caller.
+
+### F23 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 576 unit tests passed, 0 failed; basics ok; cells ok. No failures, pre-existing or new.
+
+Both parts of F23 are done, and the step's "Done when" holds:
+- (a) There is a new test, `scalar_tuple_result_through_a_wrapper`, at /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:756. It has two overloads `f -> (i32, bool)` that return different constants. They are called through `g(i32[n])` via `let x, y = f(a)`, with an `i32[5]` and an `i32[3]`. The test checks both fields through `g`'s thunk, so each overload is taken once.
+- I confirmed with `scripts/run.sh ... CGL` that the call really goes through the wrapper. `g.body` calls `@IMP_f__i32(..., ptr @loc, i64 50)`, which returns `{ i32, i1 }` and dispatches to `IMP_f__i32_5.body` or `IMP_f__i32_n.body`. The thunk stores the `bool` as `zext i1 -> i8`.
+- (b) The F22 Implementation log now says the test's placement is a placement choice. The F23 log entry lists only the planned files and says "Deviations: none", which matches the diff. Nothing outside the plan was changed for this step.
+
+Findings:
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:760-763: the thunk struct reads `f1` as Rust `bool`. If the thunk ever wrote a byte other than 0 or 1 (for example `sext i1`, giving 0xFF), reading it as `bool` is undefined behaviour in the test. The test would then not reliably fail, so it guards the "one byte in the host struct" encoding weakly. Suggested fix: declare `f1: u8` and assert `(1, 1)` and `(2, 0)`.
+2. [nit] Same test: nothing in it asserts that `f` is reached through a wrapper. If a later dispatch improvement resolved the call statically, the test would still pass without exercising the wrapper. The sibling test `tuple_result_through_a_wrapper` has the same gap. Suggested fix: add one IR assert, as the file's other wrapper tests do with `run_to_with`, that `@IMP_f__i32(` is called from `g`.
+
+### F24 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 576 unit tests passed, 0 failed; basics ok; cells ok. No failures, so none are pre-existing.
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:789: `assert_g_calls_the_wrapper_of_f` looks for a `call fastcc ... @IMP_f__i32(` line anywhere in the module, not only inside `g`'s body. This is correct today because only `g` calls `f`. The check still separates the wrapper from a static call, because a static call ends in `@IMP_f__i32_5.body(`/`_n.body(` and so never contains `@IMP_f__i32(`. I confirmed in the CGL output that line 280 is `call fastcc { i32, i1 } @IMP_f__i32(%ImpArrayRaw %43, ptr @loc, i64 50)` inside `@IMP_g__i32_n.body`. To make the helper match its name, you could limit the search to the lines between `define ... @IMP_g__i32_n.body(` and the closing `}`. This is optional.
+
+Every "Done when" criterion for F24 is met:
+- `scalar_tuple_result_through_a_wrapper` reads the bool field as `u8` (`#[repr(C)] struct IntBool { f0: i32, f1: u8 }`) and asserts `(1, 1)` and `(2, 0)`.
+- `scalar_tuple_result_through_a_wrapper` and `tuple_result_through_a_wrapper` both call the IR helper.
+- The changes are limited to tests in dispatch.rs and to the design doc.
+- The Implementation log records "Deviations: none", which matches the diff.
+
+### S22 2026-12-16
+
+Verdict: pass
+
+S22 meets both "Done when" criteria. `pairs(5)` passes in the JIT test `literals_of_cells` and in the `examples/cells` host run. The literal cell-shape abort fires when `ctx.checks` is on and is absent when it is off: `literal_cell_check_only_where_needed` checks the IR, and `literal_cell_shape_aborts`, `literal_cell_rank_aborts` and `literal_cell_shape_unchecked` check the run.
+
+Tests: `scripts/test.sh` gave 581 unit tests passed, 0 failed; basics ok; cells ok. No failures, so nothing pre-existing to mark.
+
+What I checked in `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs` (`array`, `array_of_cells`, `is_aks`, `cell_shape_check`):
+- **Shape:** the result is `[k] ++ shape(elems[0])`, and each element's data is `memcpy`'d at `i * cell_len`.
+- **Edge cases:** `[]` still takes the scalar path, so `elems[0]` never panics on an empty literal. Scalar elements are boxed through `raw_of`. Rank-0 and AUD elements work.
+- **Order of checks:** the rank is compared before any extent is read.
+- **Overflow:** the element count goes through `extent_product`, which fails with `ShapeOverflow`. `alloc` separately guards the byte count.
+- **Skipping the check:** it is skipped only when both element 0 and the element are AKS. That is sound, because `meet_type` rejects two different constants.
+- **Front end:** I ran `-b TI` on a nested literal of cells (`[[a,b],[a,b]]` of `i32[m,n]`), on AUD and AUD, and on `[b, a]` with `i32[n]`/`i32[2]`. All three typed as expected.
+- **Docs:** the `cg/llvm.rs` `//!` header and the `///` docs match the code.
+
+Findings:
+1. [docs] `/home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md`, S22 Implementation log: the log lists two deviations from D10, but the Questions section has no answered question for either.
+   - (1) The check is skipped only when both elements are AKS, where D10 says to check any element that is not AKS.
+   - (2) The literal's element count goes through `extent_product` / `ShapeOverflow`, which D10 does not mention.
+   Both are corrections that make the code safer, and I agree with them. Still, the workflow expects a matching question for each deviation. Suggested fix: record both as answered questions, or amend D10's "Literal" bullet to say the same thing.
+2. [nit] Same doc, S22 plan step: the Files list names `cg/llvm/fundef.rs` and `examples/cells/*`. The step also edited the `//!` header of `imp_lang/src/cg/llvm.rs` (the literal edge case, the `CellShape` check, and removing S22 from Limitations). That edit is correct and the conventions require it, but the plan does not list it.
+3. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:1323`: `extent_product` recomputes the product of the first cell's extents in a run-time loop, though that cell's `len` (`cell_len`) is already loaded. A single `umul.with.overflow(k, cell_len)` would give the same `ShapeOverflow` check without the loop. O2 may not simplify the loop when the rank is dynamic. This is about speed only.
+
+The diff also contains `divmod` in `examples/cells`, which belongs to earlier, already-reviewed steps; I did not review it.
+
+### F25 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 581 unit tests passed, 0 failed; basics ok; cells ok. No failures, so none are pre-existing.
+
+F25 meets every "Done when" criterion:
+- D10's "Literal" bullet (/home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md:456-459) now covers both rules. The element count `k * len(a)` is overflow-checked (`ShapeOverflow`), and the `CellShape` check is skipped only when element 0 and the element are both AKS. This matches the code in `array_of_cells` (/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:1312-1362) and its `///` doc.
+- `array_of_cells` now does one `llvm.umul.with.overflow(k, cell_len)` and fails with `ShapeOverflow`, reporting the result's shape, which is fully written before the check. I ran `scripts/run.sh` to CGL on `fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }`, which has a dynamic-rank cell and a boxed scalar first element. The IR has one `umul.with.overflow(2, len)` and no loop for the length.
+- The S22 literal tests (`literals_of_cells`, `literal_cell_check_only_where_needed`, `literal_cell_shape_aborts`/`_unchecked`, `literal_cell_rank_aborts`) all pass.
+- No files outside the plan changed for this step. The Implementation log lists "Deviations: none", and that is accurate.
+
+Semantics: one multiply is enough, because `cell_len` is the length of a cell that already exists. The later offsets (`i * cell_len`) and the per-cell byte counts (`cell_len * size`) are bounded by `len`. `imp.alloc` already overflow-checks the byte size of `len`. Without checks, a later cell of another shape is undefined behaviour, as Q12 says. With checks, equal shapes mean equal lengths, so copying `cell_len` elements is safe.
+
+Findings:
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:2190: no test covers the two things F25 changed. Nothing checks that a literal's IR calls `@imp_rt_fail(i32 <ShapeOverflow>`, and nothing checks that the length needs no loop. If the overflow check were lost, every test would still pass. Testing it at run time is not practical, because it needs a cell longer than usize::MAX/k. Suggested fix: an IR assert next to `literal_cell_check_only_where_needed` that the `[x, a]` literal contains `umul.with.overflow` and the `ShapeOverflow` fail call.
+2. [nit] fundef.rs:1327, fundef.rs:1210, fold.rs:143, rt.rs:119: the `Intrinsic::find("llvm.umul.with.overflow")...get_declaration` lookup is now repeated in four places. A small helper (for example `self.cx.umul_overflow()`) would remove the duplication. This is not a correctness issue.
+
+### F26 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 582 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures.
+Findings (most severe first):
+1. [nit] imp_lang/src/cg/llvm/fundef.rs:1210, :1325, imp_lang/src/cg/llvm/fold.rs:145, imp_lang/src/cg/llvm/rt.rs:131: the new `rt::umul_with_overflow` helper only looks up the intrinsic. The four call sites still each repeat the same call followed by `extract_value` 0 and 1, about 10 lines each. F26 asked only for the lookup to be shared, so this meets the plan. A helper that returns `(product, overflowed)` would remove the rest of the duplication. Optional.
+
+What I checked:
+- (a) I ran the Design's `[x, a]` literal to CGL with checks off. `@IMP_m__i32_0__i32_d0_s.body` has exactly one `umul.with.overflow` and one `imp_rt_fail(i32 6, ...)` (`ShapeOverflow`), and it has no `loop:` block.
+- The new test `literal_length_overflow_checked_without_loop` reads only that `.body` function, so it does not match the copies of the intrinsic and of `imp_rt_fail` inside `imp.alloc`.
+- If the overflow check in `array_of_cells` were removed, both the intrinsic assert and the fail-call assert would fail. If the old `extent_product` loop came back, the `loop:` assert would fail, because `count_loop` names its block `loop`.
+- (b) `Intrinsic::find("llvm.umul.with.overflow")` now appears only in `rt::umul_with_overflow`, and all four sites use the helper. The unused `Intrinsic` import was removed from fold.rs.
+- The `//!` header and the `///` doc of rt.rs match the code.
+- No files outside the plan were changed. The implementation log lists no deviations, so no answered question is needed.
+
+### F27 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh gives 582 unit tests passed and 0 failed (this includes `literal_length_overflow_checked_without_loop`). basics ok, cells ok. There are no pre-existing failures.
+
+Both "Done when" criteria are met. `rt::umul_with_overflow` (/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/rt.rs:33-54) now emits the call and returns `(product, overflowed)`. Its four callers no longer extract fields themselves: `imp.alloc` (rt.rs:143), `extent_product` (fold.rs:151), `reshape` (fundef.rs:1216) and `array_of_cells` (fundef.rs:1318). Every caller uses the overflow bit as before (fail, saturate via select, or fail), so behaviour is unchanged. The `//!` header and the `///` doc match the code. No file outside the plan was changed for this step.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/dispatch.rs:333-353: `len` still builds `llvm.uadd.with.overflow` by hand with the same call-plus-two-`extract_value` pattern that F27 removed for umul. This is outside F27's scope, which was umul only. A sibling `rt::uadd_with_overflow` would remove the duplication, either in a later fix step or as a TODO.md entry.
+2. [nit] The log's only deviation is that the product in `imp.alloc` loses its IR name `%bytes`. That only makes `-b CGL` output slightly harder to read, and no test reads the name. The log has no answered question for it, but it is cosmetic and does not need one. If readable IR matters, the helper could take a name argument.
+
+### S23 2026-12-16
+
+Verdict: changes needed (doc and test only; the code itself looks right)
+Tests: scripts/test.sh: 586 unit tests passed, basics ok, cells ok. No failures, so none are pre-existing.
+
+Findings (most severe first):
+1. [docs] doc/design/llvm-codegen.md:1758-1763 (S23 Implementation log): none of the three deviations has an answered question.
+   - Deviation (1) changes the plan's semantics. Plan S23 says a no-body, non-closed space is a `todo!`; the code emits a run-time `llvm.trap`.
+   - The plan as written could not have worked. A compile-time `todo!` would have rejected every lazily allocated comprehension, which contradicts the step's own title. So the change is justified, but it needs a recorded Q.
+   - That Q should also decide the failure mode. Right now the host gets a SIGILL with no stderr line. That breaks the Design's "Runtime errors" promise of an abort with one `<file>:<line>` message, even if only until S24.
+   - Fix: add the Q. Consider `imp_rt_fail` with a placeholder message instead of `llvm.trap`.
+   - Deviation (3) changes ShapeOverflow semantics: an empty frame with a closed cell whose count overflows now fails. That also wants a one-line Q, or a Design line.
+2. [test] imp_lang/src/cg/llvm/tensor.rs:897-918 (`closed_cells`): the `Segment { shp: Some(_) }` branch of `closed_cell_shape` (tensor.rs:~265-300) is never run.
+   - `whole` uses `iv < []`, which takes the static-0 path in `tensor` and never reaches `tensor_of_cells`.
+   - `rows` and `colsum` only produce `Extent::Var` cells.
+   - I checked by hand that `fn rep(i32[d:shp] a) -> i32[_:_] { { a | iv < [2] } }` gives sensible IR (closed, no trap). But a break in segment handling would not fail any test.
+   - Fix: add a JIT case like `rep` on a rank-2 input and on a rank-0 input (cell rank 0).
+3. [test] tensor.rs `cell_shape_aborts`: it only covers the lazy path, because `g` returns `i32[_]`. The Design's reason for checking closed cells too (Q92) is untested.
+   - `fn bad(i32[k] x) -> i32[k] { [1i32, 2i32, 3i32] }` and `fn g(i32[n] a) -> i32[_,_] { { bad(a) | iv < [2] } }` pass TI as a closed `i32[2,n]` (I checked with `-b TI`).
+   - Fix: add an assert_aborts test that `g([1, 2])` with checks fails with `CellShape`.
+4. [test] No test runs the empty-space trap itself. `lazy_allocation_only_when_not_closed` greps the IR for `@llvm.trap`; nothing calls `twice` with a frame of 0. If finding 1 switches to `imp_rt_fail`, an assert_aborts test becomes easy.
+5. [nit] tensor.rs `closed_cell_shape` allocates a heap buffer for the cell shape that `alloc_cells` immediately copies into the full shape. That is one extra leaked allocation per comprehension. Building frame ++ cell directly would avoid it. It also takes `&mut self` without needing it.
+6. [nit] tensor.rs `tensor_of_cells`: in a mixed comprehension, a surely-scalar body is boxed with an `imp.alloc` on every iteration. Because `is_aks` is false for `ValueType::Scalar`, it also gets a rank check under `ctx.checks`. Both are harmless but cost something per cell. Either skip the check for scalar bodies, or store the scalar directly at `pos * clen`.
+7. [nit] tensor.rs `alloc_cells` carries `#[allow(clippy::too_many_arguments)]`. Grouping `(result, cell_len)` as one "result slot" pair would remove it.
+
+Checked and fine:
+- Plan files and the "Done when" items: `rows`, `whole` and `colsum` (host and JIT), `rows(i32[0,3])`, and the `CellShape` abort.
+- Lazy allocation resets the slot per evaluation, so nested comprehensions are fine. `cell_len` is only read after it is stored.
+- Zero-fill follows `single`. Partitions run in reverse order.
+- The `meet_type` choice prefers constants, so AKS bodies are not checked needlessly. A body whose callee return type has a value-dependent extent (`mk(n) -> usize[n]`) becomes `usize[_]` in TI and is correctly lazy.
+- The `//!` headers of tensor.rs and cg/llvm.rs match the code.
+
+### F28 2026-12-16
+
+Verdict: pass
+Tests: scripts/test.sh: 589 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures.
+
+What I checked:
+- The `llvm.trap` in `tensor.rs` is gone. A space where no body runs and whose cell is not closed now calls `fail_unless(ran, FailKind::NoCellShape, span, ...)`, which prints one `<file>:<line>` line. `empty_space_without_closed_cell_aborts` confirms the message `<input>:2: no cell was computed, ...`.
+- Q42 and Q43 are recorded, and D6 lists `NoCellShape`.
+- The `imp_core/src/rt.rs` change is outside the step's files. It is logged as deviation (1), and Q42's answer covers it ("F28 adds the kind NoCellShape").
+- The message table test covers the new kind. `FailKind::ALL` grew to 12.
+- The `tensor.rs` and `cg/llvm.rs` headers match the code.
+- I compiled `rep` with `-b CGL`: it takes the closed path, with no kind-11 fail, and so does `rep0` over `iv < [0]`.
+
+Findings:
+1. [test] imp_lang/src/cg/llvm/tensor.rs:953 (`closed_cell_with_a_segment`): the test would still pass if a segment cell were wrongly treated as not closed. The frame is `[2]`, so a body always runs, and the lazy path gives the same result. The step meant to test the closed path for segments. Suggested fix: also call `rep` over an empty frame (`{ a | iv < [0] }` returns shape `[0] ++ shp`, which only works if the cell is closed). Alternatively, assert that the CGL IR for `rep` has no `@imp_rt_fail(i32 11` call, as `lazy_allocation_only_when_not_closed` does for `cells()`.
+2. [nit] doc/design/llvm-codegen.md, Implementation log F28: deviations (2) and (3) have no matching question. Both are trivial: a header word changed in `cg/llvm.rs`, and `none` over `iv < [0]` stands in for `twice`, because `twice`'s frame is always `[2]`. I accept both as written. No question is needed unless the process requires one for every deviation.
+3. [test, minor] Q43 (an empty frame whose closed cell has an overflowing element count aborts with `ShapeOverflow`) has no test. The Plan did not ask for one. It would be cheap to add next to `closed_cell_with_a_segment`.
+
+### F29 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 590 unit tests passed, basics ok, cells ok. No failures.
+Findings (most severe first):
+1. [nit] doc/design/llvm-codegen.md, Implementation log F29, Deviation (1): no answered question in Questions matches it. The deviation is that the overflow test builds its closed cell from a constant extent (`fn mk() -> i32[usize::MAX, 2]`) and not from pattern variables. The Plan never said where the closed cell should come from, so the test still meets the plan. Either drop the "Deviation" label or record a one-line answered Q. The reasoning given holds: a real host array whose element count overflows cannot be built, and any zero extent makes the product 0.
+
+Checked, no problems found:
+- Part (1) of the plan is met. In imp_lang/src/cg/llvm/tensor.rs, the `REP` constant and `closed_cell_with_a_segment` (around lines 955-988) now include `rep0` with `{ a | iv < [0] }`. It runs on a rank-2 input, giving `[0,2,3]`, and on a rank-0 input, giving `[0]`, under both the plain and the `checked()` contexts. The test also asserts that the CGL IR has no `@imp_rt_fail(i32 <NoCellShape>` call.
+- The new `rep0` cases would fail if the cell were not treated as closed. That path aborts with NoCellShape when no body runs, as `empty_space_without_closed_cell_aborts` shows, so the test exercises the closed path as asked.
+- Part (2) of the plan (Q43) is met by `closed_cell_overflow_in_empty_frame_aborts` (around lines 990-1013). It expects the exact message `<input>:2: the size of shape [0, MAX, 2] overflows usize`. `mk`'s body never runs, so this abort can only come from the `extent_product` check on the cell count in `alloc_cells`. If that check were skipped for an empty frame, the total length would be 0 and nothing would abort, so the test would catch a regression.
+- Only test code in tensor.rs changed for this step. The doc comments on the new tests match what the tests do.
+
+### S24 2026-12-17
+
+Verdict: pass. Only the doc fix in finding 1 is needed; the S24 code matches D11.
+Tests: scripts/test.sh: 597 unit tests passed, basics ok, cells ok. No failures.
+
+What I checked:
+- **Clone selection:** clones are declared on demand, deduplicated by (original, kind), and drained by `emit_pending`. Each wrapper clone calls the same clone of its UDFs. `.shape` of a scalar result returns `{0, null}`.
+- **Shape position:** a call's result counts as shape-only only when the block's last statement defines it and it is not surely a scalar. So nothing can read the placeholder raw whose `data` is null. Cond branches get their own shape position, and `dry`/`shape_var` are saved and restored around dry runs and branches.
+- **Guarded selection:** the loop length is selected down to 0 when the index length is wrong, so no extent past the rank is read. The JIT tests pass empty arrays whose data pointer is dangling, so they would crash if the guard were removed. The `OutOfBounds` check is off only in dry mode.
+- **Dry run:** its result is zero-filled, which also covers a frame that no partition reaches. Nested dry runs stay in dry mode. The `NoCellShape` kind is gone and the closed path is unchanged.
+- **Done-when criteria:** all are covered by tests. The colsum one is met through `sums` instead; see finding 1.
+
+Findings (most severe first):
+1. [docs] doc/design/llvm-codegen.md, S24 Implementation log: none of the four deviations it lists has a matching answered question. Q42 and Q43 are the last ones; there is no Q44 or later. Two of them matter:
+   - Deviation (4) departs from the Done-when criterion. `examples/cells`' `colsum(i32[m,n])` has the closed cell `i32[n]`, so `colsum(i32[0,3])` there never does a dry run. The rank-polymorphic dry run is only exercised by the JIT test `dry_run_through_partial_sel` (`sums`). The Design's Alternatives also cite `colsum` as the reason for dry runs, which is now misleading.
+   - Deviation (1) touches files outside the step's list: `imp_core/src/rt.rs` (drops `NoCellShape`), `dispatch.rs`, `fold.rs` and `cg/llvm.rs`.
+   Fix: record answered Qs for deviations (1)–(4). For (4), either add a rank-polymorphic `colsum` (`i32[m,d:shp]`) to `examples/cells`, or have the user accept the substitution and reword the Design's colsum remark.
+2. [bug, pre-existing, not S24] imp_lang/src/cg/llvm/tensor.rs:79-86 (the `k == Some(0)` path): `{ iv | iv < [] }` returns `iv` itself, whose `shp` and `data` are entry-block allocas of the current function. If a function returns it, the caller gets pointers into a dead stack frame, and the host's `ImpArray::from_raw` would free stack memory. S24 passes the same dangling `shp` on: `fn f(usize x) -> usize[_:_] { { iv | iv < [] } }` called in a dry run gives `IMP_f__usize_0.shape` returning `ptr %iv_shp` (checked with `-b CGL`). Fix: copy the cell in the `iv < []` path when the body result is `iv`, or put `iv` on the heap there. Otherwise add it to TODO.md.
+
+No other problems found. The `//!` headers of `clone.rs`, `tensor.rs`, `dispatch.rs` and `cg/llvm.rs` match the code. State is per `FunGen`, so it resets per function.
+
+### F30 2026-12-17
+
+Verdict: pass. The code is fine. The only gap is a docs/process one: two F30 deviations have no recorded Questions (finding 1).
+
+Tests: `scripts/test.sh` gives 598 unit tests passed, 0 failed, and basics and cells both ok. I also ran `cargo run -p cells --release`: every assert passes, including `colsum(i32[0,3]) = [0, 0, 0]`. I found no pre-existing failures.
+
+Done-when criteria:
+- (1) Q44–Q47 are recorded as answered.
+- (2) `colsum(i32[m,d:shp])` is in `examples/cells` with its host assert. `-b CGL` on `examples/cells/src/cells.imp` shows the dry run: `@IMP_sel__usize_o__i32_o0_oshp_i0_ishp.shape` and `@IMP_cat__usize_n__usize_m.dry`. The Design's `colsum` example (doc line 269) and its "dry run" remark are accurate.
+- (3) The new test `empty_iv_returned_from_a_function` in `imp_lang/src/cg/llvm/tensor.rs` covers the case directly and through a `.shape` clone. It checks the IR of both `ivs` clones for `iv` allocas.
+
+On the fix itself (`tensor.rs:80-99`): moving `iv` to the heap whenever the body's value is a non-scalar `usize` is sound. It is keyed on the type, so it also covers aliasing through a call (`id(iv)`) or a `Cond`, which a copy keyed on `ret == iv` would miss. I checked the nearby paths and found no new escape:
+- Nested `iv < []` inside `iv < []`: the outer `iv` also goes to the heap.
+- `iv < [k]` around an `iv < []` body: the outer comprehension copies the cell with `copy_elems`.
+- A run-time empty `ub`: it goes through `tensor_of_cells`, which copies.
+
+Findings (most severe first):
+1. [docs] `doc/design/llvm-codegen.md`, Implementation log F30 (Deviations 1 and 2): neither deviation has a matching answered Question. The Questions list ends at Q47.
+   - (1) The Plan says "copy the cell when it would alias `iv`". The code instead puts `iv`'s buffers on the heap.
+   - (2) The rank-2 `colsum` in `examples/cells` is replaced rather than kept as an overload.
+
+   Both are reasonable, but the workflow needs every deviation recorded and answered. Fix: add Q48 and Q49 with their answers.
+2. [nit] `doc/design/llvm-codegen.md`, Q44–Q47: the answers ("Yes (F30)", "No: F30 makes ...") do not say who decided, while the other Qs say "(user, date)" or "(fixer)". Add the decider so it is clear these were not self-approved.
+3. [nit] `tensor.rs:84-92`: the heap path also runs for `usize` array bodies that never alias `iv` (e.g. `{ [1usize, 2] | iv < [] }`). That costs two small extra allocations that are never freed. This is acceptable under Q32 (leaks deferred) and needs no fix now; reference counting should remove it later.

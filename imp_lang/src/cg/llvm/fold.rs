@@ -22,11 +22,13 @@
 use imp_core::rt::FailKind;
 use inkwell::{
     IntPredicate,
-    intrinsics::Intrinsic,
     values::{IntValue, PointerValue, StructValue},
 };
 
-use super::fundef::{DATA, DIM, FunGen, SHP};
+use super::{
+    fundef::{DATA, DIM, FunGen, SHP},
+    rt,
+};
 use crate::{
     ast::{Fold, Typed},
     common::{index_vec::VarId, span::Span, ty::BaseType},
@@ -93,7 +95,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                     }
                 })
                 .collect();
-            g.call_callee(lhs, f.fun.callee, &args, span);
+            g.call_callee(lhs, f.fun.callee, &args, span, false);
         });
     }
 
@@ -140,24 +142,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let usize_t = self.cx.usize_t;
         let product = self.entry_alloca(usize_t, "product");
         self.builder.build_store(product, self.cx.usize(1)).unwrap();
-        let mul = Intrinsic::find("llvm.umul.with.overflow")
-            .and_then(|i| i.get_declaration(self.cx.module, &[usize_t.into()]))
-            .expect("LLVM has `llvm.umul.with.overflow`");
         let n = self.builder.build_int_sub(to, from, "").unwrap();
         self.count_loop(n, |g, d| {
             let i = g.builder.build_int_add(from, d, "").unwrap();
             let acc = g.load_usize(product);
-            let result = (g.builder)
-                .build_call(mul, &[acc.into(), g.usize_at(shp, i).into()], "")
-                .unwrap()
-                .try_as_basic_value()
-                .unwrap_basic()
-                .into_struct_value();
-            let value = g.builder.build_extract_value(result, 0, "").unwrap();
-            let overflowed = g.builder.build_extract_value(result, 1, "").unwrap();
-            let fits = (g.builder)
-                .build_not(overflowed.into_int_value(), "")
-                .unwrap();
+            let extent = g.usize_at(shp, i);
+            let (value, overflowed) =
+                rt::umul_with_overflow(&g.builder, g.cx.module, usize_t, acc, extent);
+            let fits = g.builder.build_not(overflowed, "").unwrap();
             let none = g.no_numbers();
             g.fail_unless(fits, FailKind::ShapeOverflow, span, (shp, dim), none);
             g.builder.build_store(product, value).unwrap();

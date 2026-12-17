@@ -2,8 +2,8 @@
 //!
 //! The functions that the IR emitted by `CGL` declares and calls: `imp_rt_fail` reports a
 //! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry (formatted by
-//! `rt::print`). Both write to stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the matching codes, so the numbering
-//! is shared by construction.
+//! `rt::print`). Both write to stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the
+//! matching codes, so the numbering is shared by construction.
 //!
 //! ## Edge cases
 //!
@@ -14,6 +14,8 @@
 //! - An unknown `kind` (a compiler bug) still prints a line and aborts.
 //! - A pointer whose length is 0 may be null; it is never read.
 //! - A `debug_print` value with an unknown `base` (a compiler bug) prints as type and value `?`.
+//! - So does a value whose `len` is not the product of its extents (also a compiler bug); an
+//!   overflowing product counts as a mismatch. No element is read then.
 
 mod print;
 
@@ -252,13 +254,19 @@ pub unsafe extern "C" fn imp_rt_debug_print(
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
-/// The safe view of `v`, or `None` when its base code is unknown.
+/// The safe view of `v`, or `None` when its base code is unknown or its `len` is not the
+/// product of its extents.
 ///
 /// # Safety
 /// As for `imp_rt_debug_print`.
 unsafe fn value(v: &ImpRtVal) -> Option<Value<'_>> {
     let raw = &v.raw;
     let shp = unsafe { slice_or_empty(raw.shp_ptr as *const usize, raw.dim) };
+    let count = shp.iter().try_fold(1usize, |n, &x| n.checked_mul(x));
+    if count != Some(raw.len) {
+        return None;
+    }
+
     let data = raw.data_ptr as *const ();
     let elems = unsafe {
         match BaseCode::from_u32(v.base)? {
@@ -406,6 +414,17 @@ mod tests {
         let v = ImpRtVal {
             base: 99,
             raw: crate::ImpArray::scalar(1i32).into_raw(),
+        };
+        assert!(unsafe { value(&v) }.is_none());
+    }
+
+    #[test]
+    fn debug_print_len_mismatch() {
+        let mut raw = crate::ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]).into_raw();
+        raw.len = 3;
+        let v = ImpRtVal {
+            base: BaseCode::I32 as u32,
+            raw,
         };
         assert!(unsafe { value(&v) }.is_none());
     }

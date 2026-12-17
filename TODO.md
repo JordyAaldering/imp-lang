@@ -10,6 +10,8 @@ Use `internment` instead of implementing interning manually?
 
 Use `cucumber` for BDD-style (integration) tests?
 
+Use `quote` (and `prettyplease`) for generating the Rust code, rather than using raw strings?
+
 ## Type patterns
 
 - [ ] `CTP` is order-dependent and counts unconstrained rank captures per function instead of

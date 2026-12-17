@@ -16,10 +16,13 @@
 //! - A value of more than 1000 elements is truncated: each axis longer than 6 shows its first
 //!   and last 3 entries around `...`. Only the shown elements are read.
 //! - An array with no elements prints `[]` at its first zero axis, with every enclosing level
-//!   on one line: `i32[2,0]` prints `[[], []]`.
+//!   on one line: `i32[2,0]` prints `[[], []]`. Each of its axes longer than 6 is truncated
+//!   whatever the element count, so `i32[18446744073709551615,0]` prints
+//!   `[[], [], [], ..., [], [], []]`. Its strides wrap; they are never used to read.
 //! - Elements print with `{:?}`: floats as `1.0`, `0.1`, `NaN`, `inf`, `-inf`.
-//! - A tuple prints `(<value>, <value>)` with type `(T1, T2)`. A multi-line element is indented
-//!   from its own start column, so its rows still sit under its brackets.
+//! - A tuple prints `(<value>, <value>)` with type `(T1, T2)`. Columns are counted from where
+//!   the whole value starts; a multi-line element is indented to the column where that element
+//!   starts, so its rows still sit under its brackets.
 
 use std::fmt::{Debug, Write as _};
 
@@ -128,15 +131,17 @@ fn write_type(v: &Value, out: &mut String) {
 
 /// The value starting at column `col` (relative to where the whole value starts).
 fn write_value(v: &Value, col: usize, out: &mut String) {
-    let mut strides = vec![1; v.shp.len()];
+    let mut strides = vec![1usize; v.shp.len()];
     for a in (0..v.shp.len().saturating_sub(1)).rev() {
-        strides[a] = strides[a + 1] * v.shp[a + 1];
+        strides[a] = strides[a + 1].wrapping_mul(v.shp[a + 1]);
     }
 
+    // Saturates, and is 0 as soon as any extent is 0.
+    let count = v.shp.iter().fold(1usize, |n, &x| n.saturating_mul(x));
     let printer = Printer {
         v,
         strides,
-        truncate: v.shp.iter().product::<usize>() > THRESHOLD,
+        truncate: count > THRESHOLD,
     };
     printer.level(0, 0, col, out);
 }
@@ -162,13 +167,22 @@ impl Printer<'_> {
         let stride = self.strides[axis];
         out.push('[');
         if shp[axis..].contains(&0) {
-            // No elements: every level on one line, `[]` at the first zero axis.
-            for i in 0..n {
-                if i > 0 {
+            // No elements: every level on one line, `[]` at the first zero axis, and every
+            // axis longer than 6 truncated. No element is read, so `start` may wrap.
+            for (k, i) in shown(true, n).into_iter().enumerate() {
+                if k > 0 {
                     out.push_str(", ");
                 }
 
-                self.level(axis + 1, start + i * stride, indent + 1, out);
+                match i {
+                    Some(i) => self.level(
+                        axis + 1,
+                        start.wrapping_add(i.wrapping_mul(stride)),
+                        indent + 1,
+                        out,
+                    ),
+                    None => out.push_str("..."),
+                }
             }
         } else {
             let left = shp.len() - axis;
@@ -178,17 +192,7 @@ impl Printer<'_> {
                 format!(",{}{}", "\n".repeat(left - 1), " ".repeat(indent + 1))
             };
 
-            let shown: Vec<Option<usize>> = if self.truncate && n > 2 * EDGE {
-                (0..EDGE)
-                    .map(Some)
-                    .chain([None])
-                    .chain((n - EDGE..n).map(Some))
-                    .collect()
-            } else {
-                (0..n).map(Some).collect()
-            };
-
-            for (k, i) in shown.into_iter().enumerate() {
+            for (k, i) in shown(self.truncate, n).into_iter().enumerate() {
                 if k > 0 {
                     out.push_str(&sep);
                 }
@@ -201,6 +205,19 @@ impl Printer<'_> {
         }
 
         out.push(']');
+    }
+}
+
+/// The entries of an axis of length `n` to show; `None` stands for `...`.
+fn shown(truncate: bool, n: usize) -> Vec<Option<usize>> {
+    if truncate && n > 2 * EDGE {
+        (0..EDGE)
+            .map(Some)
+            .chain([None])
+            .chain((n - EDGE..n).map(Some))
+            .collect()
+    } else {
+        (0..n).map(Some).collect()
     }
 }
 
@@ -262,6 +279,49 @@ mod tests {
             one(&[2, 1, 0], Elems::I32(&[])),
             "a.imp:3 i32[2,1,0] = [[[]], [[]]]\n"
         );
+    }
+
+    #[test]
+    fn empty_with_huge_extents() {
+        assert_eq!(
+            one(&[usize::MAX, 0], Elems::I32(&[])),
+            "a.imp:3 i32[18446744073709551615,0] = [[], [], [], ..., [], [], []]\n"
+        );
+        assert_eq!(
+            one(&[0, 1 << 33, 1 << 33], Elems::I32(&[])),
+            "a.imp:3 i32[0,8589934592,8589934592] = []\n"
+        );
+        // An empty axis of 7 is truncated although the value has no elements.
+        assert_eq!(
+            one(&[7, 1, 0], Elems::I32(&[])),
+            "a.imp:3 i32[7,1,0] = [[[]], [[]], [[]], ..., [[]], [[]], [[]]]\n"
+        );
+    }
+
+    #[test]
+    fn truncated_rank_3() {
+        let data: Vec<i32> = (0..1008).collect();
+        let want = "a.imp:3 i32[7,2,72] = [[[0, 1, 2, ..., 69, 70, 71],
+  [72, 73, 74, ..., 141, 142, 143]],
+
+ [[144, 145, 146, ..., 213, 214, 215],
+  [216, 217, 218, ..., 285, 286, 287]],
+
+ [[288, 289, 290, ..., 357, 358, 359],
+  [360, 361, 362, ..., 429, 430, 431]],
+
+ ...,
+
+ [[576, 577, 578, ..., 645, 646, 647],
+  [648, 649, 650, ..., 717, 718, 719]],
+
+ [[720, 721, 722, ..., 789, 790, 791],
+  [792, 793, 794, ..., 861, 862, 863]],
+
+ [[864, 865, 866, ..., 933, 934, 935],
+  [936, 937, 938, ..., 1005, 1006, 1007]]]
+";
+        assert_eq!(one(&[7, 2, 72], Elems::I32(&data)), want);
     }
 
     #[test]
