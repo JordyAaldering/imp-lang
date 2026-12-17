@@ -2,9 +2,9 @@
 //! for read-only phases. It borrows the body, so it cannot be held across a mutation (third
 //! review, finding 6).
 //!
-//! `clone_block_fresh` copies a block for inlining and unrolling. Every def in it (a `Let` lhs
-//! or a comprehension's `iv`, also nested) gets a fresh `VarId` in the destination `Vars`, with
-//! a copy of its `VarInfo`. Uses of those defs and the `VarId`s inside the copied types are
+//! `clone_block_fresh` copies a block for inlining and unrolling. Every def in it (a `Let` lhs,
+//! a comprehension's `iv` or a closure's parameter, also nested) gets a fresh `VarId` in the
+//! destination `Vars`, with a copy of its `VarInfo`. Uses of those defs and the `VarId`s inside the copied types are
 //! renamed to match. Variables defined outside the block are renamed by the starting map
 //! `outer`: when inlining, the caller maps the callee's parameters (including parameters that
 //! are pattern variables, `fn f(usize n)`) to its own values for them (Q25); when unrolling,
@@ -24,8 +24,8 @@ use super::{
 };
 use crate::common::index_vec::{VarId, VarMap};
 
-/// Each `Let` lhs in `b`, including nested blocks, mapped to its rhs. Parameters and index
-/// variables map to `None`.
+/// Each `Let` lhs in `b`, including nested blocks, mapped to its rhs. Parameters, index
+/// variables and closure parameters map to `None`.
 pub fn defs<I: Inv>(b: &Block<I>) -> VarMap<Option<&Expr<I>>> {
     let mut map = VarMap::default();
     defs_in_block(b, &mut map);
@@ -74,6 +74,24 @@ pub fn clone_block_fresh<I: Inv>(
         dst[v].ty = I::map_var_type(&dst[v].ty, |u| map[u].unwrap_or(u));
     }
     (block, map)
+}
+
+/// Runs `f` on a fresh `CloneFresh` with an empty `outer`, for tests of one node's
+/// `clone_fresh`. Returns the result and the map from each def to its copy.
+#[cfg(test)]
+pub(crate) fn with_clone_fresh<I: Inv, R>(
+    src_vars: &Vars<I>,
+    dst: &mut Vars<I>,
+    f: impl FnOnce(&mut CloneFresh<'_, I>) -> R,
+) -> (R, VarMap<Option<VarId>>) {
+    let mut c = CloneFresh {
+        src_vars,
+        dst,
+        map: VarMap::default(),
+        fresh: Vec::new(),
+    };
+    let r = f(&mut c);
+    (r, c.map)
 }
 
 /// The renaming state of `clone_block_fresh`, used by each node's `Node::clone_fresh`.
@@ -144,7 +162,9 @@ mod tests {
         let mut lets = 0;
         for (v, info) in f.vars.iter_enumerated() {
             match info.kind {
-                VarKind::Param(_) | VarKind::IndexVar => assert!(map[v].is_none()),
+                VarKind::Param(_) | VarKind::IndexVar | VarKind::ClosureParam => {
+                    assert!(map[v].is_none())
+                }
                 VarKind::Local => {
                     assert!(map[v].is_some(), "{v:?} has a definition");
                     lets += 1;

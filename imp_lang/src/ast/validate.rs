@@ -10,7 +10,7 @@
 //!   `VarId`s inside types) indexes the fundef's `Vars`.
 //! - **VarId owned by its fundef**: `Vars::owner` is the fundef's id, and in debug builds every
 //!   `VarId`'s owner is too.
-//! - **defined at most once**: by a parameter, a `Let` or a comprehension's `iv`. A variable
+//! - **defined at most once**: by a parameter, a `Let`, a comprehension's `iv` or a closure parameter. A variable
 //!   without a definition is fine (`DCR` deletes `Let`s but keeps their `VarInfo`), unless it is
 //!   used.
 //! - **use in scope**: a use is defined earlier in the same block or an enclosing one; an `iv`
@@ -34,8 +34,9 @@
 //! (the callee rules in `Call` and `Fold`), which `visit_block`, `visit_stmt` and `visit_expr`
 //! call before walking the node, so each node is checked exactly once. The fundef rules, which
 //! read the validator's scope state, stay here. The scope check uses a stack of variables in
-//! scope: `visit_block` and `visit_partition` open a scope and close it after the walk, so an
-//! `iv` is in scope only in its own partition's body and a block's `Let`s go out of scope at
+//! scope: `visit_block`, `visit_partition` and `visit_closure` open a scope and close it after the
+//! walk, so an `iv` is in scope only in its own partition's body, a closure parameter only in
+//! its closure, and a block's `Let`s go out of scope at
 //! the end of their region. The walk order (Q85: a
 //! `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
 //!
@@ -46,7 +47,7 @@
 
 use super::{
     inv::{CallTarget, Callee, Inv, Typed, Untyped},
-    node::{Block, Expr, Fundef, Node, ParseProgram, Partition, Program, Stmt},
+    node::{Block, Closure, Expr, Fundef, Node, ParseProgram, Partition, Program, Stmt},
     show::{ShowInv, show, show_parse},
     visit::Visit,
 };
@@ -312,6 +313,14 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
     fn visit_partition(&mut self, p: &Partition<I>) {
         self.open();
         p.walk(self);
+        self.close();
+    }
+
+    /// The parameters are in scope only inside their closure. No `validate`: a `Closure` has no
+    /// checks of its own.
+    fn visit_closure(&mut self, c: &Closure<I>) {
+        self.open();
+        c.walk(self);
         self.close();
     }
 

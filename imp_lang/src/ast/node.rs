@@ -7,6 +7,7 @@
 mod array;
 mod block;
 mod call;
+mod closure;
 mod cond;
 mod constant;
 mod debug_print;
@@ -24,6 +25,7 @@ mod tuple;
 pub use array::{Array, ParseArray};
 pub use block::{Block, ParseBlock};
 pub use call::{Call, ParseCall};
+pub use closure::Closure;
 pub use cond::{Cond, ParseCond};
 pub use constant::Const;
 pub use debug_print::{DebugPrint, ParseDebugPrint};

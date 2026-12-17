@@ -461,7 +461,7 @@ No new phase.
 
 ### Steps
 
-- [ ] S1: `Closure<I>` node. `ast/node/closure.rs` (flat form only: `Node<I>` with walk and
+- [x] S1: `Closure<I>` node. `ast/node/closure.rs` (flat form only: `Node<I>` with walk and
   walk_mut per D2, `clone_fresh`, `show` per D12, empty `validate`, `blocks`;
   `RebuildNode<F, T>`), `VarKind::ClosureParam`, hooks `visit_closure`/`visit_closure_mut`,
   the validator's `visit_closure` scope (D11). In `ast/clone.rs`: a `ClosureParam` arm in the
@@ -564,6 +564,16 @@ second review.
 Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
+
+### S1
+Files: `ast/node/closure.rs`, `ast/node.rs`, `ast/vars.rs`, `ast/visit.rs`, `ast/visit_mut.rs`,
+`ast/validate.rs`, `ast/clone.rs`, `ast/show.rs`. Tests: 623 unit tests pass (4 new in
+`closure.rs`), basics ok, cells ok. Four dead-code warnings (`Closure`, `ClosureParam`,
+`visit_closure`, `visit_closure_mut`) stay until S2 uses them.
+Deviations: two `#[cfg(test)]` helpers, `show_with` in `ast/show.rs` and `with_clone_fresh` in
+`ast/clone.rs`, because `Printer` and `CloneFresh` have private fields and a node file cannot
+build them; `show.rs` is not in S1's file list. I also updated the `//!` headers of
+`validate.rs` and `visit.rs` and the `visit_def` doc for closure parameters (S2 lists them).
 
 ## Check report
 

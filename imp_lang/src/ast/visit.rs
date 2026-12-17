@@ -7,7 +7,7 @@
 //! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
 //! `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
 //! `Fold::neutral`, bound `FoldFun` args, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
-//! `Let::lhs` and `Partition::iv`. Parameters are not in the `Block`.
+//! `Let::lhs`, `Partition::iv` and `Closure::params`. Parameters are not in the `Block`.
 //!
 //! Order (a contract later phases rely on, Q85): a `Let`'s rhs before its `lhs`; a
 //! comprehension's partitions in source order, each its `lb`, `ub`, then `iv`, then its body;
@@ -17,8 +17,8 @@
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Partition, Prf, Proj,
-        Stmt, Tensor, Tuple,
+        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Partition,
+        Prf, Proj, Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -70,6 +70,10 @@ pub trait Visit<I: Inv> {
         Node::<I>::walk(n, self)
     }
 
+    fn visit_closure(&mut self, n: &Closure<I>) {
+        Node::<I>::walk(n, self)
+    }
+
     fn visit_array(&mut self, n: &Array) {
         Node::<I>::walk(n, self)
     }
@@ -89,7 +93,7 @@ pub trait Visit<I: Inv> {
     /// An operand.
     fn visit_use(&mut self, _v: VarId) {}
 
-    /// A `Let` lhs or a comprehension's `iv`.
+    /// A `Let` lhs, a comprehension's `iv` or a closure parameter.
     fn visit_def(&mut self, _v: VarId) {}
 }
 

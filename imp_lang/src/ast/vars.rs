@@ -18,6 +18,8 @@ pub enum VarKind {
     Local,
     /// The index vector of a comprehension.
     IndexVar,
+    /// A parameter of a closure.
+    ClosureParam,
 }
 
 #[derive(Clone, Debug)]

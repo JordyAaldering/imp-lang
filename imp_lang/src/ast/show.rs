@@ -179,6 +179,25 @@ pub fn show<I: ShowInv>(p: &Program<I>) -> String {
     out
 }
 
+/// Runs `f` on a printer for the fundef `id` of `p`, and returns what it printed.
+#[cfg(test)]
+pub(crate) fn show_with<I: ShowInv>(
+    p: &Program<I>,
+    id: FundefId,
+    f: impl FnOnce(&mut Printer<'_, I>),
+) -> String {
+    let fundef = &p.fundefs[id];
+    let mut printer = Printer {
+        p,
+        vars: &fundef.vars,
+        names: Names::new(fundef),
+        out: String::new(),
+        depth: 0,
+    };
+    f(&mut printer);
+    printer.out
+}
+
 /// The state of `show` for one fundef. Node files print through its methods (Q4).
 pub(crate) struct Printer<'a, I: ShowInv> {
     p: &'a Program<I>,
