@@ -13,6 +13,12 @@ The index variable `iv` is bound by the comprehension and can be used in the exp
 Bounds are specified using half-open intervals: the lower bound is inclusive, and the upper bound is exclusive.
 If no lower bound is specified, it defaults to zero.
 
+An array literal also starts with `[`. `[]` is the empty array literal, and `[` followed by a
+statement (`let` or `debug_print`) starts a comprehension. Otherwise, after the first
+expression, `:` makes a comprehension and `,` or `]` an array literal: `[x]` is a one-element
+array, `[x : i < n]` a comprehension. The choice is made once, after the first element, so
+`[a, b : i < n]` is an error.
+
 ## Tensor body
 
 Each partition ends with an expression, but may be preceded by multiple let-bindings.

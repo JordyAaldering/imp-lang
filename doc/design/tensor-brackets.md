@@ -1,6 +1,6 @@
 # tensor-brackets
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -313,6 +313,11 @@ otherwise with `[` and `]` on their own lines and one partition (statements, the
   gone, and that `|` needs a token again; plus its comprehension examples). Not the finished
   design docs (Q5). Files: those listed. Done when: `grep` finds the old syntax only in finished
   design docs.
+- [x] F2: Fix from the S3 check report. Docs only, no code changes. In `doc/tensor.md`, add a
+  short paragraph, taken from the Design's "Array literal or comprehension" section, saying
+  that `[x]` is a one-element array, `[x : i < n]` is a comprehension, and `[a, b : i < n]` is
+  an error. Files: `doc/tensor.md`. Done when: the paragraph is there and matches the Design.
+  No build needed.
 
 ## Reviews
 
@@ -439,6 +444,11 @@ Deviations:
   lands" and the bullet on `|` inside a comprehension body now say that a comprehension no
   longer uses `|`.
 
+### F2
+Files: `doc/tensor.md`. Tests: none (docs only, no build needed).
+Deviations: the paragraph (after the intro, before "Tensor body") also gives the Design's
+`[]` and leading-statement rules, so the `[x]`/`[x : i < n]` distinction reads complete.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -493,3 +503,30 @@ Findings (most severe first):
 1. [docs] /home/jordy/Documents/imp-lang/doc/design/tensor-brackets.md, S3 step text: it lists tensor.rs "lines 1, 15, 30" but leaves out lines 21 and 36. Those are the `///` docs on `ParsePartition` and `Partition`, and they still read `body | lb <= iv < ub`. S3's "Done when" check is a loose grep, and the S2 grep pattern needs a `{`, so it would not match these two lines. They could survive S3. Fix: name lines 1, 15, 21, 30, 36, or say "every doc comment in tensor.rs".
 2. [docs] Same file, S2 log: the three S2 deviations still have no matching answered question. These are the `(iv: ..)` edit in the show.rs header, the re-aligned `cat` line, and the rustfmt reflow. The S2 check (finding 1) asked for them to be recorded as questions and answered by the user. F1's plan did not cover this, so F1 is not at fault, but it is still open before the whole-feature check. Fix: add them as Q11–Q13 and get the user's answers.
 3. [nit] Same file: the user should still confirm that the extra mandelbrot edits are theirs. The S2 check asked for this, and the log only states it.
+
+### S3 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 619 unit tests passed, 0 failed; basics ok; cells ok. No failures.
+
+S3's "Done when" holds. Searches across all .rs, .imp and .md files, excluding target/ and doc/design/, find the old `{ e | iv < n }` syntax in only one place: the deliberate Q1 error test at /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:549. In the design docs it appears only in finished docs, in closures Q6's own question text (which must be kept and now has an appended update), and in tensor-brackets.md itself. Every file the step lists was updated, including tensor.rs lines 1, 15, 21, 30 and 36, clone.rs:186, rules.rs:57 and cg/llvm/tensor.rs:1002. No unplanned files were touched. The new `Block::show` doc in block.rs:88-90 is accurate: only `cond.rs` calls `close_block`, and `Tensor` no longer calls `Block::show`. The `|` pointer comments in fold.md still line up with the shorter neutral (columns 9 and 27). The closures.md Q6 update and the Design note correctly say that the `|` token has to be added back.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/doc/tensor.md: this is the living language doc, but it never says how `[x]` (a one-element array) differs from `[x : i < n]` (a comprehension), and never says that `[a, b : i < n]` is an error. Today that rule is only in the design doc and the SCP `//!` header. Suggested fix: add a short paragraph taken from the Design's "Array literal or comprehension" section.
+2. [nit] Implementation log, S3 deviations: two of them have no matching question. doc/tensor.md switches its examples to the printer's block layout, and the closures.md Design text is edited beyond Q6. Q6 ("keep each source's layout") covers sources only, not docs, so neither change is in conflict with it. Both are harmless, but the template says the user must approve deviations. Have the user confirm them, or record a one-line question.
+
+### F2 2026-12-17
+
+Verdict: pass
+Tests: I did not run scripts/test.sh because F2 changes docs only and the Plan says no build is needed. I spot-checked the paragraph's claims with scripts/run.sh at SCP, using scratch files under /tmp/claude-1000/s/585434361934/scratchpad/:
+- `[debug_print(n); n : i < [n]]` parses as a comprehension.
+- `[n]` stays a one-element array literal.
+- `[n, n : i < [n]]` is rejected at the `:` with the generic parse error.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/doc/tensor.md:16-20: the new paragraph sits in the intro, before the "Tensor body" section that first explains that a partition may start with `let` statements. So "a statement (`let` or `debug_print`) starts a comprehension" refers ahead to something not yet introduced. It reads fine as it is; moving the paragraph after "Tensor body", or adding "(see Tensor body)", would make it read more smoothly. This is optional.
+
+Otherwise the step meets its plan:
+- **Done when:** the paragraph is there and matches the Design's "Array literal or comprehension" section, covering `[x]`, `[x : i < n]` and `[a, b : i < n]`.
+- **Extra content:** it also gives the Design's rules for `[]` and a leading statement. The F2 log lists this as a deviation. It only repeats the Design and needs no user decision, so no answered question is required.
+- **Scope:** the diff of doc/tensor.md adds only these 6 lines, and no other file was changed for F2. The other modified files (doc/design/closures.md, examples/mandelbrot/src/mandelbrot.imp) belong to S3 or to the user's own concurrent edits.

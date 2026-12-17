@@ -48,6 +48,28 @@ notation. Background notes: doc/closure.md.
   semantics break. Is documenting it enough, or do we want a sequential left fold as a
   separate construct later? (asked in: design) → Document the pitfall now. A sequential left
   fold may come later as a separate construct.
+- Q9 [answered] (design review, findings 2–3) May a parameter annotation use extent names
+  (`|i32[n] a, i32[n] b|`), and is an annotation that cannot be proved (the accumulator type is
+  generic, e.g. `|i32[_] a, ...|` with an `i32[d:shp]` neutral) an error or accepted?
+  (asked in: design) → "Let's only allow wildcards for the type patterns for now." So no
+  extent names (and no new pattern variables). An annotation follows the body annotation
+  rule: what the compiler cannot prove is a compile error. Note from the user: the `_`
+  wildcard will be removed later: an extent wildcard `i32[_]` becomes `i32[.]`, and a segment
+  wildcard `i32[_:_]` becomes `i32[*]`.
+- Q10 [answered] (design review, finding 6) Which operators may be used bare as a fold
+  function, and can `||` be one? (asked in: design) → Any operator or function name is
+  allowed bare. "`|` does not exist as a function, so we can distinguish `||` from `|`."
+- Q11 [answered] (design review, finding 4) Wait for tensor-brackets, or use an interim parse
+  rule for `{ ...; e | iv < n }` vs `{ ...; e }`? (asked in: design) → The tensor-brackets
+  rewrite is done (`[a[iv] : iv < shp]`), so no interim rule is needed.
+- Q12 [open] (design review, finding 5) How often does a fold run its function, and is a
+  run-time abort in a closure body (division by zero, out-of-bounds selection on a captured
+  array) part of the semantics? Today's codegen runs a sequential loop `acc = f(acc, cell)`,
+  once per cell (so never for an empty `arr`), but doc/fold.md leaves the order, and a future
+  parallel fold would also call `f` on two partial results or on the neutral. Options:
+  (a) the number of calls is unspecified, so whether such an abort happens is unspecified;
+  (b) fix "exactly once per cell" now, which rules out some parallel schemes. (asked in:
+  design)
 
 ## Design
 
@@ -81,6 +103,10 @@ body    ::= expr | block
 block   ::= '{' stmt* expr '}'
 ```
 
+An expression body extends as far as an expression can; it ends at the `,` or `)` that ends
+the construct's argument, because `,` is not an operator. `|a, b| a + b, x` is the closure
+`|a, b| a + b` followed by the next argument `x`.
+
 A block body works like an `if` branch: statements, then the result expression. The tensor
 comprehension notation is now `[e : iv < n]` (Q6), so `{` after `|...|` always opens a
 block. The lexer has no `|` token since that change, so closures add one back (`||` stays
@@ -89,8 +115,14 @@ block. The lexer has no `|` token since that change, so closures add one back (`
 - Parameter types are optional (Q3). Without one, the parameter's type comes from the
   construct. With one, as in `|i32 a, i32 b| a + b`, the annotation is a static assertion with
   the same rules as a body annotation (`let y: T = e;`): the compiler proves it or reports a
-  compile error, and it never adds a run-time check. The parameter keeps the type that the
-  construct gives it. The order is type then name, as in function signatures.
+  compile error, and it never adds a run-time check. An annotation the compiler cannot prove
+  (for example `|i32[_] a, i32[_] b|` when the accumulator is `i32[d:shp]`) is an error too.
+  The parameter keeps the type that the construct gives it. The order is type then name, as in
+  function signatures.
+- For now an annotation's type pattern may only contain constants and wildcards (`i32`,
+  `i32[_]`, `i32[_:_]`), with no extent names and no new pattern variables (Q9), as for body
+  annotations. *Planned (user):* the `_` wildcard will be removed: an extent wildcard `i32[_]`
+  becomes `i32[.]`, and a segment wildcard `i32[_:_]` becomes `i32[*]`.
 - `||` stays the logical-or operator. A closure has at least one parameter, so `||` never
   starts a closure.
 - `|` inside a closure that sits in a tensor comprehension body is not ambiguous: a
@@ -106,7 +138,8 @@ capturing a reference to it cannot be told apart. The language does not say whic
 happens, and the performance model (below) says that nothing is copied.
 
 Shadowing is allowed (Q7). A parameter may have the name of an outer variable, and a `let` in
-a closure block may rebind a parameter or an outer name. The new binding is visible only in
+a closure block may rebind a parameter, an outer name, or a name bound earlier in the same
+block (`let x = ..; let x = ..;`), as in function bodies. The new binding is visible only in
 the rest of the closure body, and the outer variable is unchanged after the construct:
 
 ```imp
@@ -131,11 +164,15 @@ Tuple parameters `|(t, v)|` are reserved syntax, designed together with `fixpoin
 either a closure with exactly two parameters or a bare function name (Q4):
 
 - `fold(n, |a, b| e, arr)`: `e` combines two values `a` and `b`, each of the accumulator type
-  `T[d:shp]` (the neutral's type). The body must have that type as well.
-- `fold(n, g, arr)`, where `g` is a function name or an operator (`+`, `*`), is shorthand for
+  `T[d:shp]` (the neutral's type). The body must have that type as well. A cell whose static
+  type is less precise than the accumulator's is accepted (ast-refactor Q94); the shape check
+  before the loop (fold-array Q4) guarantees at run time that it has the accumulator's shape.
+- `fold(n, g, arr)`, where `g` is any function name or operator (Q10), is shorthand for
   `fold(n, |a, b| g(a, b), arr)`. An operator stands for its overload function
   (doc/overloading_expressions.md), so `+` means `add`. Overloads are resolved as for any
-  call `g(a, b)`.
+  call `g(a, b)`. This includes `||` and `&&`: `fold(false, ||, a)`. `||` is one token, and
+  there is no `|` operator, so a bare `|` cannot occur and `|` always starts a closure.
+- If `arr` has no cells (an empty frame), the result is the neutral.
 - The hole syntax `g(x, _, y, _)` is removed. It is written `|a, b| g(x, a, y, b)`.
 
 `f` must still be associative and commutative, with `neutral` as its identity, and the order of
@@ -144,7 +181,8 @@ documentation must show this pitfall (Q8). A sequential left fold may be added l
 separate construct.
 
 ```imp
-// Wrong: this is a left fold. fold may combine two partial sums with it.
+// Wrong: this is a left fold. fold may combine two partial sums with it. The compiler
+// cannot detect this; the result is unspecified.
 fold(0i32, |acc, x| acc + x * x, a)
 // Right: square first, then sum.
 fold(0i32, +, [a[iv] * a[iv] : iv < [n]])
@@ -163,6 +201,11 @@ fn sum_mod(i32[n] a, i32 m) -> i32 {
 fn farthest(f64[2] p, f64[2] q, f64[n,2] ps) -> f64[2] {
     fold(p, |u, v| frt(p, q, u, v), ps)
 }
+// With dist(p, q, u) the distance from u to the line through p and q:
+// farthest([0., 0.], [1., 0.], [[0., 1.], [2., 3.], [5., -1.]]) == [2., 3.]
+
+// Empty frame: the closure is never needed, the result is the neutral.
+// sum_mod([], 10) == 0
 
 // Equivalent spellings.
 fn sum(i32[n] a) -> i32 { fold(0i32, +, a) }
@@ -175,7 +218,10 @@ fn sum3(i32[n] a) -> i32 { fold(0i32, |i32 x, i32 y| x + y, a) }
 
 - A closure anywhere other than the function argument of a built-in construct.
 - A fold closure with a parameter count other than two.
-- A parameter annotation that is provably different from the type the construct gives.
+- A parameter annotation that the compiler cannot prove (provably different, or not known
+  to hold), or that contains an extent name (Q9).
+- A bare name that is not a function or operator, such as a local variable
+  (`fold(0, x, a)`).
 - A body whose type is provably different from the accumulator type (as for named
   functions today).
 
@@ -218,6 +264,21 @@ captured array. A captured array is one more use of a variable that already exis
 <!-- Written by the reviewer subagent at the end of design and refine, verbatim, each under
      "### Design review <date>" or "### Plan review <date>". Below each, note how the
      findings were resolved. -->
+
+### Design review 2026-12-17
+
+Verdict: revise. Findings: (1) comprehension syntax `|` vs `:`; (2) annotation rule differs
+between Syntax and Errors; (3) extent names in annotations; (4) interim parse rule; (5) edge
+cases: empty `arr`, number of calls and run-time aborts, less precise cells; (6) bare names:
+which operators, `||`, a bare local variable; (7) end of an expression body, rebinding twice
+in a block; (8) `farthest` expected result, "Wrong" example wording; (9) nested-closure capture
+example.
+
+Resolution: (1) already done by tensor-brackets. (2), (3) Q9. (4) Q11. (5) empty frame and
+less precise cells added to Fold; number of calls and aborts open as Q12. (6) Q10, plus an
+Errors entry. (7) added to Syntax and Captures. (8) done. (9) not done: no small example found
+that keeps fold's laws (associative, commutative, neutral is identity) while an inner closure
+uses an outer closure's parameter.
 
 ## Implementation log
 

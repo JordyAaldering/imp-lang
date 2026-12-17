@@ -133,8 +133,7 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
     [
         cmin + [(@tof64(x) / @tof64(xres)) * dr,
                 (@tof64(y) / @tof64(yres)) * di]
-        : [y,x] < [yres,xres]
-    ]
+    : [y,x] < [yres,xres]]
 }
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
@@ -173,6 +172,5 @@ fn normalize_values(
         } else {
             @tof64(t + 1) - log2(log2(norm(v)))
         }
-        : iv < shp
-    ]
+    : iv < shp]
 }
