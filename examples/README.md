@@ -15,6 +15,7 @@ Others to add:
 - `N-body` simulation of gravitational forces.
 - `Blocked matmul` a blocked matrix multiplication, based on the SaC implementation by Thomas Koopman.
 - `Game of Life`; obviously!
+- Swarm computation
 
 The following have implementations in SaC in the IntegrationTests project (`sac-inttest-copy`):
 - fft.sac
