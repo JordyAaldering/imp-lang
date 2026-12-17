@@ -435,8 +435,8 @@ fn f@0(i32 a) -> i32 {
         let src = "\
 fn f(i32[n] v, i32 x, bool c) -> i32 {
     let y = if c { let x = 1i32; x } else { x };
-    let w = { let x = sel(iv, v); x | iv < [n] };
-    let s = fold(0i32, add(x, _), { sel(iv, w) | [0] <= iv < [n] });
+    let w = [let x = sel(iv, v); x : iv < [n]];
+    let s = fold(0i32, add(x, _), [sel(iv, w) : [0] <= iv < [n]]);
     add(y, x)
 }";
         let expected = "\
@@ -450,18 +450,18 @@ fn f@0(i32[n] v, i32 x, bool c) -> i32 {  // pattern vars: n=n
         x#2
     } else { x };
     _9 = [n];
-    w = {
+    w = [
         x#3 = sel?(iv, v);
-        x#3
-    | iv < _9 };
+        x#3 : iv < _9
+    ];
     _13 = 0i32;
     _14 = 0;
     _15 = [_14];
     _16 = [n];
-    _19 = {
+    _19 = [
         _18 = sel?(iv#2, w);
-        _18
-    | _15 <= iv#2 < _16 };
+        _18 : _15 <= iv#2 < _16
+    ];
     s = fold(_13, add?(x, _), _19);
     _21 = add?(y, x);
     _21
@@ -474,21 +474,20 @@ fn f@0(i32[n] v, i32 x, bool c) -> i32 {  // pattern vars: n=n
     /// body is its own scope: the second `i` is a new variable.
     #[test]
     fn partitions_are_separate_scopes() {
-        let src = "fn f(usize n) -> usize[_] { { 0 | [1] <= i < [n]; i[0] | i < [n] } }";
+        let src = "fn f(usize n) -> usize[_] { [0 : [1] <= i < [n]; i[0] : i < [n]] }";
         let expected = "\
 fn f@0(usize n) -> usize[_] {
     _1 = 1;
     _2 = [_1];
     _3 = [n];
     _6 = [n];
-    _10 = {
+    _10 = [
         _5 = 0;
-        _5
-    | _2 <= i < _3;
-            _8 = 0;
-            _9 = sel?(_8, i#2);
-            _9
-        | i#2 < _6 };
+        _5 : _2 <= i < _3;
+        _8 = 0;
+        _9 = sel?(_8, i#2);
+        _9 : i#2 < _6
+    ];
     _10
 }
 ";
@@ -498,7 +497,7 @@ fn f@0(usize n) -> usize[_] {
     /// A later partition's bounds are outside every earlier partition's body.
     #[test]
     fn earlier_index_variable_is_not_in_a_later_bound() {
-        let src = "fn f(usize n) -> usize[_] { { 0 | i < [n]; 1 | i <= j < [n] } }";
+        let src = "fn f(usize n) -> usize[_] { [0 : i < [n]; 1 : i <= j < [n]] }";
         assert_eq!(errors(src, Phase::LOWER), ["`i` is not defined"]);
     }
 
@@ -522,7 +521,7 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  /
     /// D7: `n` in the return type is the parameter, also when no parameter type names it.
     #[test]
     fn parameter_in_return_type_is_a_pattern_variable() {
-        let out = lowered("fn iota(usize n) -> usize[n] { { 0 | i < [n] } }");
+        let out = lowered("fn iota(usize n) -> usize[n] { [0 : i < [n]] }");
         assert!(
             out.starts_with("fn iota@0(usize n) -> usize[n] {  // pattern vars: n=n\n"),
             "{out}"

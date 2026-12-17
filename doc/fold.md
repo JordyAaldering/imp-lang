@@ -35,9 +35,9 @@ fn sum(i32[d:shp] arr) -> i32 {
 }
 
 fn sumlast(i32[d:shp,n] arr) -> i32[n] {
-    fold({ 0i32 | _ < [n] }, +, arr)
-    //   |                   |
-    //   |                   Vector-vector addition
+    fold([0i32 : _ < [n]], +, arr)
+    //   |                 |
+    //   |                 Vector-vector addition
     //   Neutral of rank 1: the cells are the rows arr[iv], of type i32[n]
 }
 ```

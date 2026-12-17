@@ -23,30 +23,30 @@ fn mul(f64 a, f64 b) -> f64 {
 }
 
 fn mul(f64[n] a, f64[n] b) -> f64[n] {
-    { @mulSxS(a[iv], b[iv]) | iv < [n] }
+    [@mulSxS(a[iv], b[iv]) : iv < [n]]
 }
 
 /// Concatenate two vectors
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
     let o = n + m;
-    { @selVxA([i], a)   | [0] <= [i] < [n];
-      @selVxA([i-n], b) | [n] <= [i] < [o] }
+    [@selVxA([i], a)   : [0] <= [i] < [n];
+     @selVxA([i-n], b) : [n] <= [i] < [o]]
 }
 
 fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {
-    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
 fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
 fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
-    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
 fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
 fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
@@ -65,19 +65,19 @@ fn sum(f64[d:shp] arr) -> f64 {
 }
 
 fn iota(usize n) -> f64[n] {
-    { @tof64(i) | [i] < [n] }
+    [@tof64(i) : [i] < [n]]
 }
 
 fn reverse(usize[n] shp) -> usize[n] {
-    { shp[n - i - 1] | [i] < [n] }
+    [shp[n - i - 1] : [i] < [n]]
 }
 
 fn transpose(f64[d:shp] arr) -> f64[d:shp_t] {
     let shp_t = reverse(shp);
-    { @selVxA(reverse(iv), arr) | iv < shp_t }
+    [@selVxA(reverse(iv), arr) : iv < shp_t]
 }
 
 fn matmul(f64[p,q] a, f64[q,r] b) -> f64[p,r] {
     let bt = transpose(b);
-    { sum(a[i] * bt[j]) | [i,j] < [p,r] }
+    [sum(a[i] * bt[j]) : [i,j] < [p,r]]
 }

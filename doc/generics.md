@@ -11,7 +11,7 @@ fn add<T>(T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n]
 where
     T: add(T[n], T[n]) -> T[n]
 {
-    { a[iv] + b[iv] | iv < shp }
+    [a[iv] + b[iv] : iv < shp]
 }
 ```
 
@@ -21,7 +21,7 @@ Then, the syntax could be simpler:
 
 ```imp
 fn add<T>(T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n] {
-    { a[iv] + b[iv] | iv < shp }
+    [a[iv] + b[iv] : iv < shp]
 }
 ```
 

@@ -4,7 +4,7 @@
 //! `x#2 = @addSxS(a, _7);`. A variable prints as its source name, as `x#2` for the second
 //! variable with the source name `x`, or as `_7` (its `VarId`) for a temporary. The type of a
 //! `Let`'s variable, a parameter or a comprehension's index vector
-//! follows its name once known (`x#2: i32[n] = ...`, `i32[n] v: i32[5]`, `iv: usize[1] < _5`);
+//! follows its name once known (`x#2: i32[n] = ...`, `i32[n] v: i32[5]`, `(iv: usize[1]) < _5`);
 //! a failed typing prints as `<error>`. A callee prints as `add@3` (the UDF `FundefId` 3),
 //! `add@wrapper` (the family's dispatch wrapper), or `add?` (not resolved yet). The fundef
 //! header names the fundef with its id (`fn add@3(..)`) and lists `pattern_vars` as
@@ -25,9 +25,11 @@
 //! a tuple as `(x, y)` and a projection as `t.0` (Q76), and a non-empty shape prelude as a
 //! `// prelude` block before a `// body` block. An expanded `let a, b = e;` prints as its three
 //! `let`s. A projection's operand is parenthesised unless it is a name, a call or a tuple, so
-//! the text parses back (`(t.0).1`, not `t.0.1`, which lexes `0.1` as a real). A block without statements stays on one line
-//! (`{ x | iv < n }`); otherwise the statements are indented and the closing `}` (or a
-//! comprehension's `| iv < n }`) gets its own line.
+//! the text parses back (`(t.0).1`, not `t.0.1`, which lexes `0.1` as a real). A block without
+//! statements stays on one line. Otherwise the statements are indented and the closing `}` gets its
+//! own line. A comprehension prints as `[e : iv < n]` when it has one partition without
+//! statements, and otherwise with `[` and `]` on their own lines and one partition (statements,
+//! then `result : range`) per level-deeper line.
 //!
 //! `show_parse` calls `ParseFundef::show` with one `ParsePrinter`. As in the flat form, every
 //! node prints itself (`ParseNode::show`) through the `ParsePrinter`'s methods.
@@ -499,11 +501,11 @@ fn f@0(i32[n] v) -> (i32[n], i32) {  // pattern vars: n=n
     _3 = @shapeA(v);
     n = @selVxA(_2, _3);
     _5 = [n];
-    w = {
+    w = [
         x = @selVxA(iv, v);
         x#2 = inc?(x);
-        x#2
-    | iv < _5 };
+        x#2 : iv < _5
+    ];
     s: <error> = sum@1(w);
     debug_print(s);
     t: (i32[n], i32) = (w, s);
@@ -517,10 +519,10 @@ fn sum@1(i32[_] x) -> i32 {
     _2 = 0;
     _3 = [_2];
     _4 = @shapeA(x);
-    s = {
+    s = [
         e = @selVxA(iv, x);
-        e
-    | _3 <= iv < _4 };
+        e : _3 <= iv < _4
+    ];
     r = fold(_1, add@wrapper(_, _), s);
     c = @eqSxS(_1, _1);
     y: i32 = if c { r } else { _1 };
@@ -791,7 +793,7 @@ fn f@0(i32 x) -> i32 {{
         let expected = "\
 fn g@0(usize[_] x: usize[3]) -> usize[3] {
     _1: usize[1] = @shapeA(x);
-    w: usize[3] = { x | iv: usize[1] < _1 };
+    w: usize[3] = [x : (iv: usize[1]) < _1];
     w
 }
 ";
@@ -880,10 +882,11 @@ fn g@0(usize[_] x: usize[3]) -> usize[3] {
 fn g@0(usize[_] x: usize[3]) -> usize[3] {
     _1: usize[1] = @shapeA(x);
     _3: usize[_] = @shapeA(x);
-    w: usize[3] = { x | _1 <= i: usize[1] < _1;
-            y: usize[3] = @shapeA(x);
-            y
-        | j: usize[_] < _3 };
+    w: usize[3] = [
+        x : _1 <= (i: usize[1]) < _1;
+        y: usize[3] = @shapeA(x);
+        y : (j: usize[_]) < _3
+    ];
     w
 }
 ";
@@ -1177,11 +1180,11 @@ fn f(i32[n] v) -> (i32, i32[_]) {
     let __scp1 = g(v);
     let w: i32[_] = __scp1.0;
     let b = __scp1.1;
-    let s = fold(0i32, add(_, _), { @selVxA(iv, w) | iv < [n] });
-    let t = {
+    let s = fold(0i32, add(_, _), [@selVxA(iv, w) : iv < [n]]);
+    let t = [
         let x = add(iv, 1u32);
-        x
-    | [1] <= iv < [n] };
+        x : [1] <= iv < [n]
+    ];
     (s, if b { t } else {
         let y = neg(t);
         y

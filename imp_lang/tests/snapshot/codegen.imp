@@ -11,7 +11,7 @@ fn sum(i32[n] arr) -> i32 {
 }
 
 fn clamp(i32[n] arr, i32 hi) -> i32[n] {
-    { if @ltSxS(@selVxA(iv, arr), hi) { @selVxA(iv, arr) } else { hi } | iv < [n] }
+    [if @ltSxS(@selVxA(iv, arr), hi) { @selVxA(iv, arr) } else { hi } : iv < [n]]
 }
 
 fn clamped_sum(i32[n] arr, i32 hi) -> i32 {

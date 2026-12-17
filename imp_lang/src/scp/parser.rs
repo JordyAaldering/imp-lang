@@ -397,10 +397,8 @@ impl<'src> Parser<'src> {
     fn parse_expr(&mut self, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
         if let Some((Token::If, _)) = self.lexer.peek() {
             self.parse_cond()
-        } else if let Some((Token::LBrace, _)) = self.lexer.peek() {
-            self.parse_tensor()
         } else if let Some((Token::LSquare, _)) = self.lexer.peek() {
-            self.parse_array()
+            self.parse_bracket()
         } else {
             self.parse_binary(prev_op)
         }
@@ -433,30 +431,65 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <tensor> = "{" <partition> (";" <partition>)* "}"
+    /// <bracket> = "[" "]"
+    ///           | "[" <expr> ("," <expr>)* "]"
+    ///           | "[" <stmt>* <expr> ":" <range> (";" <partition>)* "]"
     /// ```
     ///
-    /// A `;` always separates two partitions: there is no trailing `;` (Q10).
-    fn parse_tensor(&mut self) -> ParseResult<ParseExpr> {
-        let span_from = self.expect(Token::LBrace)?;
+    /// An array literal or a comprehension. The choice is made once, after the first
+    /// expression: statements before it, or a `:` after it, make a comprehension, so
+    /// `[a, b : i < n]` is an error at `:`. A `;` always separates two partitions: there is no
+    /// trailing `;` (Q10). A comprehension body does not get `parse_body`'s missing-`let`
+    /// diagnostic, since `:` legitimately ends it.
+    fn parse_bracket(&mut self) -> ParseResult<ParseExpr> {
+        let span_from = self.expect(Token::LSquare)?;
+        if let Some(span_to) = self.matches(&Token::RSquare) {
+            let kind = ParseExprKind::Array(ParseArray { elems: Vec::new() });
+            return Ok(expr(kind, span_from.to(span_to)));
+        }
 
-        let mut parts = vec![self.parse_partition()?];
+        let stmts = self.parse_stmts()?;
+        let first = self.parse_expr(None::<Bop>)?;
+
+        if stmts.is_empty() && !matches!(self.lexer.peek(), Some((Token::Colon, _))) {
+            let mut elems = vec![first];
+            if self.matches(&Token::Comma).is_some() {
+                elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(None::<Bop>))?);
+            }
+            let span_to = self.expect(Token::RSquare)?;
+            let kind = ParseExprKind::Array(ParseArray { elems });
+            return Ok(expr(kind, span_from.to(span_to)));
+        }
+
+        self.expect(Token::Colon)?;
+        let body = ParseBlock {
+            stmts,
+            ret: Box::new(first),
+        };
+        let mut parts = vec![self.parse_range(body)?];
         while self.matches(&Token::Semicolon).is_some() {
             parts.push(self.parse_partition()?);
         }
 
-        let span_to = self.expect(Token::RBrace)?;
+        let span_to = self.expect(Token::RSquare)?;
 
         let tensor = ParseTensor { parts };
         Ok(expr(ParseExprKind::Tensor(tensor), span_from.to(span_to)))
     }
 
     /// ```bnf
-    /// <partition> = <body> "|" <range>
+    /// <partition> = <stmt>* <expr> ":" <range>
     /// ```
+    ///
+    /// The second and later partitions of a comprehension.
     fn parse_partition(&mut self) -> ParseResult<ParsePartition> {
-        let body = self.parse_body()?;
-        self.expect(Token::Bar)?;
+        let stmts = self.parse_stmts()?;
+        let ret = self.parse_expr(None::<Bop>)?;
+        self.expect(Token::Colon)?;
+        let body = ParseBlock {
+            stmts,
+            ret: Box::new(ret),
+        };
         self.parse_range(body)
     }
 
@@ -819,14 +852,6 @@ impl<'src> Parser<'src> {
             arr: Box::new(arr),
         };
         Ok(expr(ParseExprKind::Fold(fold), span_from.to(span_to)))
-    }
-
-    fn parse_array(&mut self) -> ParseResult<ParseExpr> {
-        let (elems, span) =
-            self.parse_items_enclosed(Token::LSquare, Token::RSquare, Token::Comma, |p| {
-                p.parse_expr(None::<Bop>)
-            })?;
-        Ok(expr(ParseExprKind::Array(ParseArray { elems }), span))
     }
 
     /// `arr[idx]` is `sel(idx, arr)`.

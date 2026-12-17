@@ -10,7 +10,7 @@ fn add<T>(T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n]
 where
     add(T[n], T[n]) -> T[n]
 {
-    return { a[iv] + b[iv] | iv < shp };
+    return [a[iv] + b[iv] : iv < shp];
 }
 ```
 

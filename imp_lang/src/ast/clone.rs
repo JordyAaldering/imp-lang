@@ -183,7 +183,7 @@ mod tests {
     fn nested() -> Nested {
         // x = param; c = true;
         // y = if c { a = 1; a } else { x };
-        // w = { b = @selVxA(iv, x); b | iv < x };
+        // w = [b = @selVxA(iv, x); b : iv < x];
         // r = fold(x, f(_, _), w);
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
         let mut var =

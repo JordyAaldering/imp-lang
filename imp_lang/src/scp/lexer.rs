@@ -22,7 +22,6 @@ pub enum Token {
     RParen,
     LSquare,
     RSquare,
-    Bar,
     Dot,
     Comma,
     Colon,
@@ -238,7 +237,6 @@ impl<'source> Iterator for Lexer<'source> {
             '≠' | '!' if self.match_char('=') => Ne,
             '!' => Not,
             '=' => Assign,
-            '|' => Bar,
             // Primitive function call
             '@' => {
                 self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');

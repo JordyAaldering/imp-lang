@@ -19,7 +19,7 @@ fn sub(usize a, usize b) -> usize {
 }
 
 fn sub(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
-    { @subSxS(@selVxA(iv, a), b) | iv < shp }
+    [@subSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
 fn eq(usize a, usize b) -> bool {
@@ -54,7 +54,7 @@ fn neighbors(bool[rows,cols] cells, usize i, usize j) -> usize {
 }
 
 fn step(bool[2:shp] cells) -> bool[2:shp] {
-    {
+    [
         let alive = cells[[i, j]];
         let n = neighbors(cells, i, j);
         if alive {
@@ -64,8 +64,8 @@ fn step(bool[2:shp] cells) -> bool[2:shp] {
             // Cell becomes alive if exactly 3 neighbors are alive
             (n == 3)
         }
-            | [1,1] <= [i,j] < shp-1;
+            : [1,1] <= [i,j] < shp-1;
         false
-            | iv < shp
-    }
+            : iv < shp
+    ]
 }

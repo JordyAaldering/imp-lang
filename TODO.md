@@ -104,7 +104,9 @@ Use `quote` (and `prettyplease`) for generating the Rust code, rather than using
       tuple, not `x` (deferred, ast-refactor Q76; F10 check, finding 1).
 - [ ] Nothing can follow an array literal, conditional or comprehension: `[x].0` and `[x][0]`
       give "expected RBrace, found Dot" (`parse_expr` does not call `parse_operators` after
-      them; F10 check).
+      them; F10 check). This covers binary operators too: `parse_expr` returns right after
+      `parse_bracket`, so `[a : i < n][k]` and `[n] + 1` do not parse, while `shp - [1, 1]`
+      does (tensor-brackets S2 check).
 - [ ] `LOWER`: an unbound name in a body annotation (`let z: i32[nn] = a;`) gets "pattern
       variable `nn` in a body annotation: not supported yet" instead of the unbound-name
       diagnostic used everywhere else (`lower.rs`, `annotate`; ast-refactor F24 check).
@@ -118,7 +120,7 @@ Use `quote` (and `prettyplease`) for generating the Rust code, rather than using
       `type_infer.rs` header and `fold` doc should say which type each is checked against
       (ast-refactor F27 check, finding 1).
 - [ ] Comprehension coverage is not checked (tensor-partitions Q2, Q6, Q7): an element that no
-      partition covers is 0. A statically uncovered element, as in `{ 7 | [2] <= i < [4] }`,
+      partition covers is 0. A statically uncovered element, as in `[7 : [2] <= i < [4]]`,
       should be a compile-time error, with one rule for any number of partitions; and once
       coverage is checked, uncovered elements become an error. Needs a coverage proof in `TI`.
 - [ ] A comprehension bound such as `[n - 1, n - 1]` with `n = 0` wraps around to `SIZE_MAX`;
@@ -130,15 +132,15 @@ Use `quote` (and `prettyplease`) for generating the Rust code, rather than using
       that a partition without `lb` has the max `ub`; the other `ub`s (`[n - 1, ...]`) are not
       provably smaller because of wraparound (tensor-partitions D8.4, Q13).
 - [ ] The number of names in an index vector is not checked against the length of the
-      bounds: `{ j | [i, j] < [m] }` compiles, and `@selVxA([1], iv)` reads past the
+      bounds: `[j : [i, j] < [m]]` compiles, and `@selVxA([1], iv)` reads past the
       one-element `iv` without a diagnostic (the same hole as a handwritten `@selVxA`). `TI`
       knows `iv: usize[d]` and should require `d` to equal the number of names; a typing rule.
 - [ ] A function cannot return a comprehension result of unknown rank: with bounds of unknown
-      length (`{ 1 | i < s; 2 | i < t }`, `s, t: usize[_]`) `TI` types the result `i32[_:_]`,
+      length (`[1 : i < s; 2 : i < t]`, `s, t: usize[_]`) `TI` types the result `i32[_:_]`,
       but `i32[_]` is not provable and `_:_` is an unconstrained rank capture. Needs a rank
       capture for such results (tensor-partitions Q15).
 - [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
-      folds it, so `fold(0i32, +, { arr[iv] | iv < shp })` copies `arr`. Fuse the two loops
+      folds it, so `fold(0i32, +, [arr[iv] : iv < shp])` copies `arr`. Fuse the two loops
       (fold-array, Performance model).
 - [ ] `CGRS` does not check generated Rust function names for clashes (`foo_i32` from
       overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98

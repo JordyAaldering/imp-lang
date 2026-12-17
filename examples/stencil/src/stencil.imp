@@ -7,7 +7,7 @@ fn add(usize a, usize b) -> usize {
 }
 
 fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn add(f64 a, f64 b) -> f64 {
@@ -19,7 +19,7 @@ fn sub(usize a, usize b) -> usize {
 }
 
 fn sub(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
-    { @subSxS(@selVxA(iv, a), b) | iv < shp }
+    [@subSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
 fn mod(usize a, usize b) -> usize {
@@ -27,7 +27,7 @@ fn mod(usize a, usize b) -> usize {
 }
 
 fn mod(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] {
-    { @modSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@modSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn mul(f64 a, f64 b) -> f64 {
@@ -43,7 +43,7 @@ fn div(f64 a, f64 b) -> f64 {
 }
 
 fn div(f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
-    { @divSxS(a[iv], b) | iv < shp }
+    [@divSxS(a[iv], b) : iv < shp]
 }
 
 fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
@@ -71,7 +71,7 @@ fn sum(f64[d:shp] arr) -> f64 {
 }
 
 fn outer_product(f64[n] arr) -> f64[n,n] {
-    { arr[i] * arr[j] | [i,j] < [n,n] }
+    [arr[i] * arr[j] : [i,j] < [n,n]]
 }
 
 fn normalize(f64[d:shp] arr) -> f64[d:shp] {
@@ -80,17 +80,17 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
 
 fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    { sum({ w[ov] * arr[(iv + ov - r) % shp]
-          | ov < [n,n] })
-    | iv < shp }
+    [sum([w[ov] * arr[(iv + ov - r) % shp]
+         : ov < [n,n]])
+    : iv < shp]
 }
 
 fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    {
-        sum({ w[ov] * arr[iv + ov - r] | ov < [n,n] })
-            | [r,r] <= iv < shp-r;
+    [
+        sum([w[ov] * arr[iv + ov - r] : ov < [n,n]])
+            : [r,r] <= iv < shp-r;
         // Default clause: outer ring unchanged
-        arr[iv] | iv < shp
-    }
+        arr[iv] : iv < shp
+    ]
 }

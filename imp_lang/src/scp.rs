@@ -20,7 +20,7 @@
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
 //! let a: i32, b = g(x);        // let __scp1 = g(x); let a: i32 = __scp1.0; let b = __scp1.1; (Q76)
-//! { e | [i, j] < ub }          // { let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e | __scp1 < ub }
+//! [e : [i, j] < ub]            // [let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e : __scp1 < ub]
 //! ```
 //!
 //! ## Edge cases
@@ -50,6 +50,9 @@
 //!   fresh index variable (from the same counter) and one `let` per name at the start of the
 //!   body, selecting that axis with `@selVxA`; each `let` has the span of its name. `[] < ub`
 //!   adds no `let`s. A repeated name or a non-name element is an error.
+//! - `[` starts an array literal or a comprehension. After `[`, a statement, or a `:` after the
+//!   first expression, makes a comprehension; `[]`, `,` or `]` an array literal. The choice is made
+//!   once, so `[a, b : i < n]` is an error.
 //! - The lexer reads a whole word before deciding whether it is a keyword, so `iffy`,
 //!   `fold_sum` and `boolean` are names.
 //! - `-` in prefix position whose next token is a signed integer or real literal is part of the
@@ -92,7 +95,7 @@ mod tests {
     };
     use crate::{
         Phase,
-        ast::{Const, ParseCall, ParseExpr, ParseExprKind, ParseStmt, ParseTuple},
+        ast::{Const, ParseArray, ParseCall, ParseExpr, ParseExprKind, ParseStmt, ParseTuple},
         common::{
             symbol::Symbol,
             ty::{AxisPattern, Rank},
@@ -114,22 +117,22 @@ mod tests {
         "fn f(i32 a) -> i32 {\n    g(a, @addSxS(a, 1i32), @dimA(a))\n}\n",
         "fn f() -> usize[7] {\n    [1, 2u32, 3i64, 4u64, 2.5f32, 1.5f64, true]\n}\n",
         "fn f(bool c, i32 a) -> i32 {\n    if c { a } else {\n        let y = neg(a);\n        y\n    }\n}\n",
-        "fn f(usize n) -> usize[n] {\n    { 0 | _ < [n] }\n}\n",
-        "fn f(usize n) -> usize[n] {\n    {\n        let x = add(iv, 1);\n        x\n    | [1] <= iv < [n] }\n}\n",
-        "fn f(i32[n] v) -> i32 {\n    fold(0i32, add(_, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
-        "fn f(i32[n] v) -> i32 {\n    fold(0i32, g(1i32, _, _), { @selVxA(iv, v) | iv < [n] })\n}\n",
+        "fn f(usize n) -> usize[n] {\n    [0 : _ < [n]]\n}\n",
+        "fn f(usize n) -> usize[n] {\n    [\n        let x = add(iv, 1);\n        x : [1] <= iv < [n]\n    ]\n}\n",
+        "fn f(i32[n] v) -> i32 {\n    fold(0i32, add(_, _), [@selVxA(iv, v) : iv < [n]])\n}\n",
+        "fn f(i32[n] v) -> i32 {\n    fold(0i32, g(1i32, _, _), [@selVxA(iv, v) : iv < [n]])\n}\n",
         "fn f(i32[n] arr) -> i32 {\n    fold(0i32, add(_, _), arr)\n}\n",
         "fn f(i32[n] x) -> i32 {\n    fold(0i32, add(_, _), f(x))\n}\n",
         "fn f(i32 x, i32[_] y) -> (i32, i32[_]) {\n    (x, y)\n}\n",
         "fn f(bool c, i32 x, i32 y) -> (i32, i32) {\n    if c { (x, y) } else { (y, x) }\n}\n",
         "fn f(i32[_] x) -> i32[_] {\n    let y: i32[_] = x;\n    y\n}\n",
         "fn f(i32 x) -> i32 {\n    let y: i32 = x;\n    let z: i32[_] = y;\n    z\n}\n",
-        "fn f(usize n) -> usize[n] {\n    {\n        let j: usize[1] = add(iv, 1);\n        j\n    | iv < [n] }\n}\n",
-        "fn f(usize n) -> usize[n] {\n    { (iv, iv) | iv < [n] }\n}\n",
+        "fn f(usize n) -> usize[n] {\n    [\n        let j: usize[1] = add(iv, 1);\n        j : iv < [n]\n    ]\n}\n",
+        "fn f(usize n) -> usize[n] {\n    [(iv, iv) : iv < [n]]\n}\n",
         "fn f(i32 x) -> i32 {\n    let t = (x, [x]);\n    add(t.0, g((x, x)).1)\n}\n",
         "fn f(i32 x) -> i32 {\n    sel(0, add((x, x), 1)).0\n}\n",
-        "fn f(usize n) -> usize[_] {\n    { 0 | [1] <= i < [n];\n            let x = add(i, 1);\n            x\n        | i < [n] }\n}\n",
-        "fn f(usize n) -> usize[_] {\n    {\n        let x = add(i, 1);\n        x\n    | i < [n];\n        0 | [1] <= i < [n];\n        2 | i < [3] }\n}\n",
+        "fn f(usize n) -> usize[_] {\n    [\n        0 : [1] <= i < [n];\n        let x = add(i, 1);\n        x : i < [n]\n    ]\n}\n",
+        "fn f(usize n) -> usize[_] {\n    [\n        let x = add(i, 1);\n        x : i < [n];\n        0 : [1] <= i < [n];\n        2 : i < [3]\n    ]\n}\n",
     })]
     fn round_trip(src: &str) {
         assert_eq!(run_to(src, Phase::SCP).unwrap(), src);
@@ -141,7 +144,7 @@ mod tests {
         ("-a[i] + !c", "add(neg(sel(i, a)), not(c))"),
         ("a[i][j]", "sel(j, sel(i, a))"),
         ("a == b + c", "eq(a, add(b, c))"),
-        ("fold(0, +, { a | iv < n })", "fold(0, add(_, _), { a | iv < n })"),
+        ("fold(0, +, [a : iv < n])", "fold(0, add(_, _), [a : iv < n])"),
         ("fold(0i32, +, arr)", "fold(0i32, add(_, _), arr)"),
         ("fold(0i32, +, f(x))", "fold(0i32, add(_, _), f(x))"),
     })]
@@ -290,7 +293,7 @@ fn f(i32 x) -> i32 {
     /// Partitions in source order, each with its own index variable name and optional `lb`.
     #[test]
     fn comprehension_with_several_partitions() {
-        let ret = parse_body("{ 0 | [1] <= i < [x]; let y = i; y | i < [x]; 2 | j < [3] }");
+        let ret = parse_body("[0 : [1] <= i < [x]; let y = i; y : i < [x]; 2 : j < [3]]");
         let ParseExprKind::Tensor(t) = ret.kind else {
             panic!("expected a comprehension, got {ret:?}")
         };
@@ -302,18 +305,85 @@ fn f(i32 x) -> i32 {
         assert_eq!(summary, [("i", true, 0), ("i", false, 1), ("j", false, 0)]);
     }
 
+    /// Without a statement after `[` and a `:` after the first expression, `[ .. ]` is an array
+    /// literal spanning its brackets, even when an element is a comprehension.
+    #[parameterized(body_and_len = {
+        ("[]", 0),
+        ("[x]", 1),
+        ("[x, y]", 2),
+        ("[[x : i < [2]], [1, 2]]", 2),
+    })]
+    fn brackets_without_colon_are_arrays(body_and_len: (&str, usize)) {
+        let (body, len) = body_and_len;
+        let ret = parse_body(body);
+        assert!(
+            matches!(&ret.kind, ParseExprKind::Array(ParseArray { elems }) if elems.len() == len),
+            "{ret:?}"
+        );
+        assert_eq!(ret.span.range().len(), body.len());
+    }
+
+    /// A statement after `[`, or a `:` after the first expression, makes a comprehension. One
+    /// partition without statements prints on one line, anything else in the block layout. The
+    /// output parses back unchanged.
+    #[parameterized(body_and_expected = {
+        ("[x : i < n]", "[x : i < n]"),
+        ("[a[iv] : iv < shp]", "[sel(iv, a) : iv < shp]"),
+        ("[let y = i; y : i < n]", "[\n        let y = i;\n        y : i < n\n    ]"),
+        ("[debug_print(x); x : i < n]", "[\n        debug_print(x);\n        x : i < n\n    ]"),
+        ("[[a : j < m] : i < n]", "[[a : j < m] : i < n]"),
+        ("[x : [r, r] <= iv < shp - r]", "[x : [r, r] <= iv < sub(shp, r)]"),
+        ("[[1, 2] : i < [3]]", "[[1, 2] : i < [3]]"),
+        ("[1 : i < [2]; 2 : i < [4]]", "[\n        1 : i < [2];\n        2 : i < [4]\n    ]"),
+        ("[1 : i < [2]; let y = i; y : i < [4]]", "[\n        1 : i < [2];\n        let y = i;\n        y : i < [4]\n    ]"),
+        ("g([[x : i < n]\n    : j < m])", "g([[x : i < n] : j < m])"),
+    })]
+    fn brackets_with_colon_are_comprehensions(body_and_expected: (&str, &str)) {
+        let (body, expected) = body_and_expected;
+        let text = run_to(&format!("fn f() -> i32 {{ {body} }}"), Phase::SCP).unwrap();
+        assert_eq!(text, format!("fn f() -> i32 {{\n    {expected}\n}}\n"));
+        assert_eq!(run_to(&text, Phase::SCP).unwrap(), text);
+    }
+
+    /// The stencil of the design: a nested comprehension in the first partition's result, and
+    /// each range on its own line.
+    #[test]
+    fn stencil_comprehension() {
+        let src = "\
+fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
+    let r = n / 2;
+    [
+        sum([w[ov] * arr[iv + ov - r] : ov < [n,n]])
+            : [r,r] <= iv < shp-r;
+        arr[iv]
+            : iv < shp
+    ]
+}
+";
+        let expected = "\
+fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
+    let r = div(n, 2);
+    [
+        sum([mul(sel(ov, w), sel(sub(add(iv, ov), r), arr)) : ov < [n, n]]) : [r, r] <= iv < sub(shp, r);
+        sel(iv, arr) : iv < shp
+    ]
+}
+";
+        assert_eq!(run_to(src, Phase::SCP).unwrap(), expected);
+    }
+
     /// An index vector of names becomes a fresh index variable and one selection per name at
     /// the start of the body, with or without a lower bound; `[]` adds no selections. The
     /// output parses back unchanged.
     #[parameterized(partition_and_expected = {
-        ("x | [i, j] < [m, n]", "{\n        let i = @selVxA([0], __scp1);\n        let j = @selVxA([1], __scp1);\n        x\n    | __scp1 < [m, n] }"),
-        ("let y = i; y | [1] <= [i] < [m]", "{\n        let i = @selVxA([0], __scp1);\n        let y = i;\n        y\n    | [1] <= __scp1 < [m] }"),
-        ("x | [] < []", "{ x | __scp1 < [] }"),
+        ("x : [i, j] < [m, n]", "[\n        let i = @selVxA([0], __scp1);\n        let j = @selVxA([1], __scp1);\n        x : __scp1 < [m, n]\n    ]"),
+        ("let y = i; y : [1] <= [i] < [m]", "[\n        let i = @selVxA([0], __scp1);\n        let y = i;\n        y : [1] <= __scp1 < [m]\n    ]"),
+        ("x : [] < []", "[x : __scp1 < []]"),
     })]
     fn index_vector_expands(partition_and_expected: (&str, &str)) {
         let (partition, expected) = partition_and_expected;
         let header = "fn f(usize m, usize n, usize x) -> usize[_] {\n    ";
-        let src = format!("{header}{{ {partition} }}\n}}\n");
+        let src = format!("{header}[{partition}]\n}}\n");
         let expected = format!("{header}{expected}\n}}\n");
         let text = run_to(&src, Phase::SCP).unwrap();
         assert_eq!(text, expected);
@@ -323,8 +393,8 @@ fn f(i32 x) -> i32 {
     /// Every statement of an index-vector expansion, and its parts, has the span of its name.
     #[test]
     fn index_vector_spans() {
-        let ret = parse_body("{ 0 | [ii, j] < [x, x] }");
-        let src = "fn f(i32 x) -> i32 { { 0 | [ii, j] < [x, x] } }";
+        let ret = parse_body("[0 : [ii, j] < [x, x]]");
+        let src = "fn f(i32 x) -> i32 { [0 : [ii, j] < [x, x]] }";
         let ParseExprKind::Tensor(t) = ret.kind else {
             panic!("expected a comprehension, got {ret:?}")
         };
@@ -452,11 +522,11 @@ fn f(i32 x) -> i32 {
         ("fn f() -> i32 { a < b < c }", "comparison operators do not chain; add parentheses"),
         ("fn f() -> i32 { @foo(a) }", "unknown primitive `@foo` with 1 argument(s)"),
         ("fn f() -> i32 { @addSxS(a) }", "unknown primitive `@addSxS` with 1 argument(s)"),
-        ("fn f() -> i32 { { a | [0] < n } }", "expected an index variable"),
-        ("fn f() -> i32 { { a | [i, j + 1] < n } }", "expected an index variable"),
-        ("fn f() -> i32 { { a | 1 < n } }", "expected an index variable or a vector of index variables"),
-        ("fn f() -> i32 { { a | [0] <= f(i) < n } }", "expected an index variable or a vector of index variables"),
-        ("fn f() -> i32 { { a | [i, i] < n } }", "index variable `i` appears twice in the index vector"),
+        ("fn f() -> i32 { [a : [0] < n] }", "expected an index variable"),
+        ("fn f() -> i32 { [a : [i, j + 1] < n] }", "expected an index variable"),
+        ("fn f() -> i32 { [a : 1 < n] }", "expected an index variable or a vector of index variables"),
+        ("fn f() -> i32 { [a : [0] <= f(i) < n] }", "expected an index variable or a vector of index variables"),
+        ("fn f() -> i32 { [a : [i, i] < n] }", "index variable `i` appears twice in the index vector"),
         ("fn f() -> i32 { a", "unexpected end of input"),
         ("x = 1;", "expected a function definition, found Identifier(\"x\")"),
         ("fn f() -> (i32) { a }", "a tuple type has at least two elements"),
@@ -469,7 +539,15 @@ fn f(i32 x) -> i32 {
         ("fn f(boolean b) -> i32 { b }", "expected a base type, found Identifier(\"boolean\")"),
         ("fn f() -> i32 { let i32 a = x; a }", "expected an identifier, found I32Type"),
         ("fn f() -> i32 { let let = x; x }", "expected an identifier, found Let"),
-        ("fn f() -> i32 { { 1 | i < [2]; } }", "expected an expression, found RBrace"),
+        ("fn f() -> i32 { [1 : i < [2];] }", "expected an expression, found RSquare"),
+        // `[`: the choice between array literal and comprehension is made once.
+        ("fn f() -> i32 { [a, b : i < n] }", "expected RSquare, found Colon"),
+        ("fn f() -> i32 { [x :] }", "expected an expression, found RSquare"),
+        ("fn f() -> i32 { [let y = 1; y] }", "expected Colon, found RSquare"),
+        ("fn f() -> i32 { [let y = 1; y, 2] }", "expected Colon, found Comma"),
+        // The old syntax gets the generic error (Q1), and `|` is no longer a token (Q10).
+        ("fn f() -> i32 { { 1 | i < [3] } }", "expected an expression, found LBrace"),
+        ("fn f() -> i32 { a | b }", "expected RBrace, found UnexpectedCharacter('|')"),
     })]
     fn syntax_errors(src_and_message: (&str, &str)) {
         let (src, message) = src_and_message;

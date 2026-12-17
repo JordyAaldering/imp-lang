@@ -178,13 +178,13 @@ See [architecture.md](architecture.md) for how these fit together.
 
 ## Expressions
 
-- **Tensor comprehension** *(code: `Tensor`)*: `{ expr | lb <= iv < ub; ... }`, which builds
+- **Tensor comprehension** *(code: `Tensor`)*: `[expr : lb <= iv < ub; ...]`, which builds
   an array from one or more partitions. It plays the role of SaC's genarray with-loop. The
   result's shape is the element-wise maximum of the partitions' `ub`s. The element at `iv` is
   the value of the first partition (in source order) whose range contains `iv` (priority). An
   element that no partition covers is zero (coverage is not checked yet). See
   [tensor.md](tensor.md) and [design/tensor-partitions.md](design/tensor-partitions.md).
-- **Partition** *(code: `Partition`)*: one `expr | lb <= iv < ub` unit of a tensor
+- **Partition** *(code: `Partition`)*: one `expr : lb <= iv < ub` unit of a tensor
   comprehension: a body, evaluated at every index vector `iv` in its range, and the range.
   Each partition binds its own `iv`. Not SaC's "generator" or "part", whose meanings differ
   slightly.

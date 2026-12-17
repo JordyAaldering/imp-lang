@@ -169,7 +169,7 @@ mod tests {
         let src = "\
 fn f(u32 x, usize n) -> u32[_] {
     let a = @addSxS(x, x);
-    { let dead = @subSxS(a, x); a | iv < [n] }
+    [let dead = @subSxS(a, x); a : iv < [n]]
 }";
         let out = run(src, false);
         assert!(out.contains("@addSxS"), "{out}");
@@ -182,7 +182,7 @@ fn f(u32 x, usize n) -> u32[_] {
 fn f(u32 x, usize n) -> u32 {
     let a = @addSxS(x, x);
     debug_print(a);
-    let w = { let b = @mulSxS(x, x); debug_print(b); let dead = @subSxS(x, x); x | iv < [n] };
+    let w = [let b = @mulSxS(x, x); debug_print(b); let dead = @subSxS(x, x); x : iv < [n]];
     x
 }";
         let with = run(src, true);

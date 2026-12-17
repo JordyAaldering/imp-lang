@@ -4,9 +4,9 @@ Tensor comprehensions describe the construction of a tensor by applying an expre
 They are inspired by SaC's with-loops.
 
 ```imp
-arr = { expr(iv) | lb <= iv < ub };
+arr = [expr(iv) : lb <= iv < ub];
 
-arr = { expr(iv) | iv < ub };
+arr = [expr(iv) : iv < ub];
 ```
 
 The index variable `iv` is bound by the comprehension and can be used in the expression.
@@ -18,10 +18,11 @@ If no lower bound is specified, it defaults to zero.
 Each partition ends with an expression, but may be preceded by multiple let-bindings.
 
 ```imp
-arr = { let x = 1;
-        let y = 2;
-        x + y
-      | iv < shp };
+arr = [
+    let x = 1;
+    let y = 2;
+    x + y : iv < shp
+];
 ```
 
 ## Index vector unpacking
@@ -29,15 +30,17 @@ arr = { let x = 1;
 Often, we want to unpack the index vector into its components for use in the expression.
 
 ```imp
-arr = { expr(i, j) | [i,j] < [n,m] };
+arr = [expr(i, j) : [i,j] < [n,m]];
 ```
 
 Which is syntactic sugar for:
 
 ```imp
-arr = { let i = @selVxA([0], iv);
-        let j = @selVxA([1], iv);
-        expr(i, j) | iv < [n,m] };
+arr = [
+    let i = @selVxA([0], iv);
+    let j = @selVxA([1], iv);
+    expr(i, j) : iv < [n,m]
+];
 ```
 
 ## Partitions
@@ -46,9 +49,10 @@ A tensor comprehension can be partitioned into multiple segments, each with its 
 The segments are separated by semicolons.
 
 ```imp
-arr = { expr1(iv) | iv < mid;
-        expr2(iv) | mid <= iv < shp
-      };
+arr = [
+    expr1(iv) : iv < mid;
+    expr2(iv) : mid <= iv < shp
+];
 ```
 
 Partitions may overlap.
@@ -70,9 +74,10 @@ For example, overlapping partitions are useful when implementing non-wrapping st
 Rather than explicitly defining separate partitions for the edges of a matrix, we can provide a fallback partition that covers the entire range:
 
 ```imp
-arr = { stencil(iv) | [1,1] <= iv < [n-1,n-1];
-        input[iv]   | iv < [n,n]
-      };
+arr = [
+    stencil(iv) : [1,1] <= iv < [n-1,n-1];
+    input[iv]   : iv < [n,n]
+];
 ```
 
 The first partition computes the stencil for interior elements, while the second copies the remaining elements from the array `input`.
@@ -94,9 +99,10 @@ Later partitions initialise the output first, and earlier partitions overwrite t
 For example:
 
 ```imp
-arr = { stencil(iv) | [1,1] <= iv < [n-1,n-1];
-        input[iv]   | iv < [n,n]
-      };
+arr = [
+    stencil(iv) : [1,1] <= iv < [n-1,n-1];
+    input[iv]   : iv < [n,n]
+];
 ```
 
 Can initially be implemented conceptually as:
@@ -151,9 +157,9 @@ The width must not exceed the step, as the step is relative to the start of the 
 The width is optional and defaults to 1 if not specified.
 
 ```imp
-arr = { expr(iv) | iv < [50,60] step [10,5] };
+arr = [expr(iv) : iv < [50,60] step [10,5]];
 
-arr = { expr(iv) | iv < [50,60] step [10,5] width [5,1] };
+arr = [expr(iv) : iv < [50,60] step [10,5] width [5,1]];
 ```
 
 The step and width are specified independently for each partition.

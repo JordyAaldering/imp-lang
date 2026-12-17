@@ -580,8 +580,8 @@ mod tests {
     fn fold_with_a_neutral_of_run_time_rank() {
         let j = jit("
             fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
-            fn add(i32[n] a, i32[n] b) -> i32[n] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < [n] } }
-            fn add(i32[d:s] a, i32[d:s] b) -> i32[d:s] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < s } }
+            fn add(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
+            fn add(i32[d:s] a, i32[d:s] b) -> i32[d:s] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < s] }
             fn g(i32[d:s] z, i32[k,d:t] a) -> i32[d:s] { fold(z, add, a) }
         ");
         let g = unsafe { j.get::<Out2>("IMP_g__i32_d0_s__i32_k_d0_t") };

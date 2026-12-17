@@ -90,7 +90,7 @@ If users want to apply an intrinsic to an array, they should use a tensor compre
 intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
 
 fn sqrt(f64[n] arr) -> f64[n] {
-    { sqrt(arr[iv]) | iv < [n] }
+    [sqrt(arr[iv]) : iv < [n]]
 }
 ```
 

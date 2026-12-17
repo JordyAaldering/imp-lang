@@ -1,4 +1,4 @@
-//! `{ body | lb <= iv < ub; ... }`: a tensor comprehension of one or more partitions. The first
+//! `[body : lb <= iv < ub; ...]`: a tensor comprehension of one or more partitions. The first
 //! partition (in source order) whose range contains an index gives its value.
 
 use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode, RebuildNode};
@@ -12,13 +12,13 @@ use crate::{
     common::{index_vec::VarId, symbol::Symbol},
 };
 
-/// `{ body | lb <= iv < ub; ... }`: one or more partitions, never none.
+/// `[body : lb <= iv < ub; ...]`: one or more partitions, never none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseTensor {
     pub parts: Vec<ParsePartition>,
 }
 
-/// `body | lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
+/// `body : lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsePartition {
     pub iv: Symbol,
@@ -27,13 +27,13 @@ pub struct ParsePartition {
     pub body: ParseBlock,
 }
 
-/// `{ body | lb <= iv < ub; ... }`: one or more partitions, never none.
+/// `[body : lb <= iv < ub; ...]`: one or more partitions, never none.
 #[derive(Clone, Debug)]
 pub struct Tensor<I: Inv> {
     pub parts: Vec<Partition<I>>,
 }
 
-/// `body | lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
+/// `body : lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
 #[derive(Clone, Debug)]
 pub struct Partition<I: Inv> {
     pub iv: VarId,
@@ -43,26 +43,30 @@ pub struct Partition<I: Inv> {
 }
 
 impl ParseNode for ParseTensor {
-    /// `{ .. }` around the partitions, separated by `;`. A later partition goes on its own line,
-    /// one level deeper; one whose body has statements starts that line itself.
+    /// `[e : iv < n]` on one line for one partition without statements. Otherwise `[` and `]`
+    /// on their own lines, with the partitions one level deeper, separated by `;`.
     fn show(&self, p: &mut ParsePrinter) {
         let ParseTensor { parts } = self;
-        p.write("{");
-        for (i, part) in parts.iter().enumerate() {
-            if i == 0 {
-                part.show(p);
-                continue;
-            }
-            p.write(";");
-            if part.body.stmts.is_empty() {
-                // One level deeper: the body's own leading space completes the indent.
-                p.write("\n");
-                p.indent();
-                p.write("   ");
-            }
-            p.nested(|p| part.show(p));
+        if let [part] = parts.as_slice()
+            && part.body.stmts.is_empty()
+        {
+            p.write("[");
+            part.show_line(p);
+            p.write("]");
+            return;
         }
-        p.write(" }");
+        p.write("[\n");
+        p.nested(|p| {
+            for (i, part) in parts.iter().enumerate() {
+                part.show(p);
+                if i + 1 < parts.len() {
+                    p.write(";");
+                }
+                p.write("\n");
+            }
+        });
+        p.indent();
+        p.write("]");
     }
 
     /// `parts` is not empty, then each partition.
@@ -73,25 +77,30 @@ impl ParseNode for ParseTensor {
     }
 }
 
-impl ParseNode for ParsePartition {
-    /// `body | lb <= iv < ub`. The `| ..` part goes on its own line when the body has
-    /// statements.
-    fn show(&self, p: &mut ParsePrinter) {
+impl ParsePartition {
+    /// `result : lb <= iv < ub`, without the statements and without an indent.
+    fn show_line(&self, p: &mut ParsePrinter) {
         let ParsePartition { iv, lb, ub, body } = self;
-        body.show(p);
-        if body.stmts.is_empty() {
-            p.write(" | ");
-        } else {
-            p.write("\n");
-            p.indent();
-            p.write("| ");
-        }
+        body.ret.show(p);
+        p.write(" : ");
         if let Some(lb) = lb {
             lb.show(p);
             p.write(" <= ");
         }
         p.write(&format!("{iv} < "));
         ub.show(p);
+    }
+}
+
+impl ParseNode for ParsePartition {
+    /// The partition's lines in a block-layout comprehension: each statement on its own line,
+    /// then the indent and `result : lb <= iv < ub`, with no newline after it.
+    fn show(&self, p: &mut ParsePrinter) {
+        for s in &self.body.stmts {
+            s.show(p);
+        }
+        p.indent();
+        self.show_line(p);
     }
 
     /// None of its own: `lb`, `ub`, `body`.
@@ -135,28 +144,32 @@ impl<I: Inv> Node<I> for Tensor<I> {
         }
     }
 
-    /// `{ .. }` around the partitions, separated by `;`, laid out as `ParseTensor::show`.
+    /// `[ .. ]` around the partitions, separated by `;`, laid out as `ParseTensor::show`.
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
     {
         let Tensor { parts } = self;
-        p.write("{");
-        for (i, part) in parts.iter().enumerate() {
-            if i == 0 {
-                part.show(p);
-                continue;
-            }
-            p.write(";");
-            if part.body.stmts.is_empty() {
-                // One level deeper: the body's own leading space completes the indent.
-                p.write("\n");
-                p.indent();
-                p.write("   ");
-            }
-            p.nested(|p| part.show(p));
+        if let [part] = parts.as_slice()
+            && part.body.stmts.is_empty()
+        {
+            p.write("[");
+            part.show_line(p);
+            p.write("]");
+            return;
         }
-        p.write(" }");
+        p.write("[\n");
+        p.nested(|p| {
+            for (i, part) in parts.iter().enumerate() {
+                part.show(p);
+                if i + 1 < parts.len() {
+                    p.write(";");
+                }
+                p.write("\n");
+            }
+        });
+        p.indent();
+        p.write("]");
     }
 
     /// `parts` is not empty. The `Validator` scopes each `iv` in `visit_partition`.
@@ -211,24 +224,17 @@ impl<I: Inv> Node<I> for Partition<I> {
         }
     }
 
-    /// `body | lb <= iv: type < ub`; `| ..` gets its own line if `body` has statements.
+    /// As `ParsePartition::show`: each statement, then the indent and
+    /// `result : lb <= (iv: type) < ub`. `iv` is bare while it has no type.
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
     {
-        let Partition { iv, lb, ub, body } = self;
-        body.show(p);
-        if body.stmts.is_empty() {
-            p.write(" | ");
-        } else {
-            p.write("\n");
-            p.indent();
-            p.write("| ");
+        for s in &self.body.stmts {
+            s.show(p);
         }
-        if let Some(lb) = lb {
-            p.write(&format!("{} <= ", p.var(*lb)));
-        }
-        p.write(&format!("{} < {}", p.typed_var(*iv), p.var(*ub)));
+        p.indent();
+        self.show_line(p);
     }
 
     /// None: no checks of its own (Q13). The `Validator` scopes `iv` in `visit_partition`.
@@ -247,6 +253,29 @@ impl<I: Inv> Node<I> for Partition<I> {
             body,
         } = self;
         vec![body]
+    }
+}
+
+impl<I: Inv> Partition<I> {
+    /// `result : lb <= (iv: type) < ub`, without the statements and without an indent.
+    fn show_line(&self, p: &mut Printer<'_, I>)
+    where
+        I: ShowInv,
+    {
+        let Partition { iv, lb, ub, body } = self;
+        p.write(&p.var(body.ret));
+        p.write(" : ");
+        if let Some(lb) = lb {
+            p.write(&format!("{} <= ", p.var(*lb)));
+        }
+        let name = p.var(*iv);
+        let typed = p.typed_var(*iv);
+        if typed == name {
+            p.write(&name);
+        } else {
+            p.write(&format!("({typed})"));
+        }
+        p.write(&format!(" < {}", p.var(*ub)));
     }
 }
 

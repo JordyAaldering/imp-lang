@@ -22,16 +22,16 @@ fn pairs(i32 x) -> i32[2,2] {
 // The stdlib's `cat` and partial `sel` instances for `i32`, which the cell examples use.
 // This module has no stdlib, so `cat` calls the primitives instead of `-` and `+`.
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
-    { @selVxA([i], a)             | [0] <= [i] < [n];
-      @selVxA([@subSxS(i, n)], b) | [n] <= [i] < [@addSxS(n, m)] }
+    [@selVxA([i], a)             : [0] <= [i] < [n];
+     @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [@addSxS(n, m)]]
 }
 
 fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
-    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
 fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 // sel([1], [[1, 2], [3, 4]]) = [3, 4]
 // sel(0, [[1, 2], [3, 4]]) = [1, 2]
@@ -40,24 +40,24 @@ fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
 
 fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {
-    { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn rows(i32[m,n] a) -> i32[m,n] {
-    { a[iv] | iv < [m] }            // cells i32[n]
+    [a[iv] : iv < [m]]            // cells i32[n]
 }
 // rows([[1, 2], [3, 4]]) = [[1, 2], [3, 4]]
 // rows(i32[0,3]) has shape [0, 3]
 
 fn whole(i32[d:shp] a) -> i32[d:shp] {
-    { a | iv < [] }                 // empty index vector: one cell
+    [a : iv < []]                 // empty index vector: one cell
 }
 // whole([1, 2, 3]) = [1, 2, 3]
 
 // Rank-polymorphic, so the cell `a[iv]` is not closed: on `i32[0,3]` no body runs, and the
 // cell shape comes from a dry run through `sel`.
 fn colsum(i32[m,d:shp] a) -> i32[d:shp] {
-    fold({ 0i32 | _ < shp }, +, { a[iv] | iv < [m] })
+    fold([0i32 : _ < shp], +, [a[iv] : iv < [m]])
 }
 // colsum([[1, 2, 3], [4, 5, 6]]) = [5, 7, 9]
 // colsum(i32[0,3]) = [0, 0, 0]

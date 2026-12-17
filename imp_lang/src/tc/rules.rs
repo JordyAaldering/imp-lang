@@ -54,7 +54,7 @@
 //! element when some bound's type has a constant length. Given `Defs` (Q90), when every upper
 //! bound is defined by an `Array`, axis `d` is the max of the `ub`s' elements `d` when all are
 //! `usize` constants, that variable when all are the same pattern variable, else `_`. So
-//! `{ .. | iv < [n] }` is `[n]`. The cell is the meet of the partitions' bodies (D10):
+//! `[.. : iv < [n]]` is `[n]`. The cell is the meet of the partitions' bodies (D10):
 //! all cells have one shape, so each axis takes the most precise extent any body shows. The
 //! elements of an array literal `[a, b]` meet the same way. Where the meet picked one extent
 //! over another that is not proven equal, `CGL` checks the cells at run time.

@@ -281,7 +281,7 @@ mod tests {
     fn dry_selection_of_an_empty_array() {
         let src = "
             fn mk(i32 x) -> i32[_:_] { [x, x] }
-            fn f(i32[n] a) -> i32[_:_] { { mk(@selVxA(iv, a)) | iv < [n] } }";
+            fn f(i32[n] a) -> i32[_:_] { [mk(@selVxA(iv, a)) : iv < [n]] }";
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(src, ctx);
             let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__i32_n") };
@@ -298,17 +298,28 @@ mod tests {
         let src = "
             fn id(i32[d:s] a) -> i32[_:_] { a }
             fn twice(i32[d:s] a) -> i32[_:_] { [a, a] }
-            fn f(i32[d:s] a) -> i32[_:_] { { id(twice(a)) | iv < [0] } }";
+            fn f(i32[d:s] a) -> i32[_:_] { [id(twice(a)) : iv < [0]] }";
         let ir = ir(src);
-        assert!(ir.contains("call fastcc { i64, ptr } @IMP_id__i32_d0_s.shape("), "{ir}");
-        assert!(ir.contains("call fastcc %ImpArrayRaw @IMP_twice__i32_d0_s.dry("), "{ir}");
+        assert!(
+            ir.contains("call fastcc { i64, ptr } @IMP_id__i32_d0_s.shape("),
+            "{ir}"
+        );
+        assert!(
+            ir.contains("call fastcc %ImpArrayRaw @IMP_twice__i32_d0_s.dry("),
+            "{ir}"
+        );
         assert!(!ir.contains("@IMP_id__i32_d0_s.dry"), "{ir}");
         assert!(!ir.contains("@IMP_twice__i32_d0_s.shape"), "{ir}");
-        assert_eq!(call1(&jit(src), "f", raw(vec![3], vec![1, 2, 3])), [0, 2, 3]);
-        let ir = self::ir("
+        assert_eq!(
+            call1(&jit(src), "f", raw(vec![3], vec![1, 2, 3])),
+            [0, 2, 3]
+        );
+        let ir = self::ir(
+            "
             fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn rep(i32[d:shp] a) -> i32[_:_] { { a | iv < [0] } }
-            fn one(i32[d:s] a) -> i32[_:_] { { id(a) | iv < [] } }");
+            fn rep(i32[d:shp] a) -> i32[_:_] { [a : iv < [0]] }
+            fn one(i32[d:s] a) -> i32[_:_] { [id(a) : iv < []] }",
+        );
         assert!(!ir.contains(".dry") && !ir.contains(".shape"), "{ir}");
     }
 
@@ -320,8 +331,8 @@ mod tests {
             fn id(i32[d:s] a) -> i32[_:_] { a }
             fn mk(i32 x) -> i32[_:_] { [x, x] }
             fn mk(i32[n] x) -> i32[_:_] { [x, x, x] }
-            fn f(i32[d:s] a) -> i32[_:_] { { mk(a) | iv < [0] } }
-            fn g(i32[d:s] a) -> i32[_:_] { { id(mk(a)) | iv < [0] } }";
+            fn f(i32[d:s] a) -> i32[_:_] { [mk(a) : iv < [0]] }
+            fn g(i32[d:s] a) -> i32[_:_] { [id(mk(a)) : iv < [0]] }";
         let ir = ir(src);
         for clone in [
             "define internal fastcc { i64, ptr } @IMP_mk__i32.shape(%ImpArrayRaw %0, ptr %1, i64 %2)",
@@ -346,10 +357,10 @@ mod tests {
     fn nested_dry_run_and_conditional() {
         let src = "
             fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn inner(i32[d:s] a) -> i32[_:_] { { id(a) | iv < [0] } }
-            fn outer(i32[d:s] a) -> i32[_:_] { { inner(a) | iv < [0] } }
+            fn inner(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
+            fn outer(i32[d:s] a) -> i32[_:_] { [inner(a) : iv < [0]] }
             fn pick(bool c, i32[d:s] a) -> i32[_:_] { if c { id(a) } else { [a, a] } }
-            fn g(bool c, i32[d:s] a) -> i32[_:_] { { pick(c, a) | iv < [0] } }";
+            fn g(bool c, i32[d:s] a) -> i32[_:_] { [pick(c, a) : iv < [0]] }";
         let ir = ir(src);
         assert!(ir.contains("@IMP_inner__i32_d0_s.shape("), "{ir}");
         assert!(ir.contains("@IMP_pick__bool_0__i32_d0_s.shape("), "{ir}");
@@ -367,10 +378,13 @@ mod tests {
     fn dry_run_that_aborts() {
         assert_aborts(
             concat!(module_path!(), "::dry_run_that_aborts"),
-            &format!("allocation of {} elements of 8 bytes overflows usize", usize::MAX),
+            &format!(
+                "allocation of {} elements of 8 bytes overflows usize",
+                usize::MAX
+            ),
             || {
                 let j = jit("fn f(usize[n] x) -> usize[_:_] {
-                    { { 1 | j < [@subSxS(@selVxA(iv, x), 1)] } | iv < [n] }
+                    [[1 : j < [@subSxS(@selVxA(iv, x), 1)]] : iv < [n]]
                 }");
                 let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__usize_n") };
                 let x = ImpArray::<usize>::vector(vec![]).into_raw();
@@ -386,8 +400,8 @@ mod tests {
     fn dry_run_prints_nothing() {
         let src = "
             fn show(i32[d:s] a) -> i32[_:_] { debug_print(a); a }
-            fn f(i32[d:s] a) -> i32[_:_] { { show(a) | iv < [0] } }
-            fn g(i32[d:s] a) -> i32[_:_] { { show(a) | iv < [1] } }";
+            fn f(i32[d:s] a) -> i32[_:_] { [show(a) : iv < [0]] }
+            fn g(i32[d:s] a) -> i32[_:_] { [show(a) : iv < [1]] }";
         let mut ctx = Ctx::new("IMPtest");
         ctx.debug_print = true;
         let stderr = child_stderr(concat!(module_path!(), "::dry_run_prints_nothing"), || {

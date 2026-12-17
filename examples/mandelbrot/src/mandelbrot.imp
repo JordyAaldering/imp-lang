@@ -11,7 +11,7 @@ fn add(f64 a, f64 b) -> f64 {
 }
 
 fn add(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn sub(usize a, usize b) -> usize {
@@ -23,7 +23,7 @@ fn sub(f64 a, f64 b) -> f64 {
 }
 
 fn sub(f64 a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    { @subSxS(a, @selVxA(iv, b)) | iv < shp }
+    [@subSxS(a, @selVxA(iv, b)) : iv < shp]
 }
 
 fn mul(f64 a, f64 b) -> f64 {
@@ -31,7 +31,7 @@ fn mul(f64 a, f64 b) -> f64 {
 }
 
 fn mul(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    { @mulSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@mulSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn div(f64 a, f64 b) -> f64 {
@@ -39,7 +39,7 @@ fn div(f64 a, f64 b) -> f64 {
 }
 
 fn div(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    { @divSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@divSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn and(bool a, bool b) -> bool {
@@ -57,24 +57,26 @@ fn le(f64 a, f64 b) -> bool {
 /// Concatenate two vectors
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
     let o = n + m;
-    { @selVxA([i], a)   | [0] <= [i] < [n];
-      @selVxA([i-n], b) | [n] <= [i] < [o] }
+    [
+        @selVxA([i], a)   : [0] <= [i] < [n];
+        @selVxA([i-n], b) : [n] <= [i] < [o]
+    ]
 }
 
 fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {
-    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
 fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
 fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
-    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
 fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
 //
@@ -85,14 +87,14 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
 
 fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
-    { sqrt(arr[iv]) | iv < shp }
+    [sqrt(arr[iv]) : iv < shp]
 }
 
 /// TODO: not sure if the llvm string is correct
 intrinsic fn sqrt(f64) -> f64 = "llvm.log2.f64";
 
 fn log2(f64[d>0:shp] arr) -> f64[d>0:shp] {
-    { log2(arr[iv]) | iv < shp }
+    [log2(arr[iv]) : iv < shp]
 }
 
 //
@@ -128,10 +130,11 @@ fn norm(f64[2] c) -> f64 {
 fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yres,xres,2] {
     let dr = real(cmax) - real(cmin);
     let di = imag(cmax) - imag(cmin);
-
-    { cmin + [(@tof64(x) / @tof64(xres)) * dr,
-              (@tof64(y) / @tof64(yres)) * di]
-    | [y,x] < [yres,xres] }
+    [
+        cmin + [(@tof64(x) / @tof64(xres)) * dr,
+                (@tof64(y) / @tof64(yres)) * di]
+        : [y,x] < [yres,xres]
+    ]
 }
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
@@ -151,12 +154,18 @@ fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
     )
 }
 
-fn escape_time_and_value(f64[2:shp,2] arr, usize depth) -> (usize[2:shp], f64[2:shp,2]) {
-    { escape_time_and_value(arr[iv], depth) | iv < shp }
+fn escape_time_and_value(
+    f64[2:shp,2] arr,
+    usize depth
+) -> (usize[2:shp], f64[2:shp,2]) {
+    [escape_time_and_value(arr[iv], depth) : iv < shp]
 }
 
-fn normalize_values(usize[2:shp] ts, f64[2:shp,2] vs) -> f64[2:shp,2] {
-    {
+fn normalize_values(
+    usize[2:shp] ts,
+    f64[2:shp,2] vs
+) -> f64[2:shp,2] {
+    [
         let t = ts[iv];
         let v = vs[iv];
         if norm_sq(v) <= 4f64 {
@@ -164,5 +173,6 @@ fn normalize_values(usize[2:shp] ts, f64[2:shp,2] vs) -> f64[2:shp,2] {
         } else {
             @tof64(t + 1) - log2(log2(norm(v)))
         }
-    | iv < shp }
+        : iv < shp
+    ]
 }

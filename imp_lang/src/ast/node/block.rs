@@ -87,7 +87,7 @@ impl<I: Inv> Node<I> for Block<I> {
 
     /// The inside of `{ .. }`, without the closing part: ` ret` on the same line when there are
     /// no statements, otherwise the statements and `ret` on lines one level deeper. The parent
-    /// prints the braces (`close_block`, or `Tensor`'s `| iv < ub }`).
+    /// prints the closing brace (`close_block`).
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,

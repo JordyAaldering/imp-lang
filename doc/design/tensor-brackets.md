@@ -273,7 +273,7 @@ otherwise with `[` and `]` on their own lines and one partition (statements, the
   Extract `parse_stmts` from `parse_body`, and `parse_range` from `parse_partition`. Files:
   `imp_lang/src/scp/parser.rs`. Done when: `scripts/test.sh` passes and the snapshot diff
   against the baseline is empty.
-- [ ] S2: Switch to the new syntax. In order of review:
+- [x] S2: Switch to the new syntax. In order of review:
   1. Lexer: remove `Bar`.
   2. Parser: `parse_bracket` replacing `parse_array`, drop the `LBrace` branch and
      `parse_tensor`, `parse_partition` with `:`, and update the bnf doc comments.
@@ -293,8 +293,20 @@ otherwise with `[` and `]` on their own lines and one partition (statements, the
   `grep -rnE '\{ [^}|]* \| [^|]*<' --include=*.imp --include=*.rs stdlib examples imp_lang`
   finds no comprehension (it may match Rust closures such as `|a, b| a < b` in `driver.rs` and
   `cg/llvm/fundef.rs`, which stay).
-- [ ] S3: Comments and living docs. The `//` and `///` comments that still show the old syntax
-  (e.g. `ast/node/block.rs`, `tc/rules.rs`, `cg/llvm/tensor.rs`). `doc/tensor.md`,
+- [x] F1: Fixes from the S2 check report. Docs only, no code changes:
+  1. S2 log: correct the line saying mandelbrot's `cat` "keeps `[ `". It is in block layout,
+     from the user's own concurrent edits to `examples/mandelbrot/src/mandelbrot.imp`.
+  2. `TODO.md`: add that `parse_expr` returns right after `parse_bracket` without continuing
+     into binary or postfix operators, so `[a : i < n][k]` and `[n] + 1` do not parse
+     (`shp - [1, 1]` does). Already true before this feature.
+  3. S3 below: name `imp_lang/src/ast/node/tensor.rs` (the `//!` header and struct `///`
+     docs, lines 1, 15, 30) and `ast/clone.rs` in its list of comments to update.
+
+  Files: `doc/design/tensor-brackets.md`, `TODO.md`.
+  Done when: the three edits are made. No build needed.
+- [x] S3: Comments and living docs. The `//` and `///` comments that still show the old syntax
+  (e.g. `ast/node/block.rs`, `tc/rules.rs`, `cg/llvm/tensor.rs`, `ast/clone.rs`, and
+  `ast/node/tensor.rs`: its `//!` header and struct `///` docs, lines 1, 15, 21, 30, 36). `doc/tensor.md`,
   `doc/glossary.md` (Tensor comprehension, Partition, Range), `doc/fold.md`,
   `doc/generics.md`, `doc/intrinsic.md`, `doc/module-boundaries.md`, `doc/architecture.md` if it
   shows the syntax, `TODO.md`, and `doc/design/closures.md` (a note at Q6 that the `{` clash is
@@ -382,6 +394,51 @@ Files: `imp_lang/src/scp/parser.rs`. Tests: 598 unit tests passed, basics ok, ce
 Deviations: none. `parse_partition` keeps its `|` for now and calls `parse_range`; S2 swaps
 the separator.
 
+### S2
+Files: `imp_lang/src/scp/lexer.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`,
+`imp_lang/src/ast/node/tensor.rs`, `imp_lang/src/ast/show.rs`; migrated: `stdlib/src/stdlib.imp`,
+`examples/{basics,cells,conway,mandelbrot,matmul,nbody,stencil}/src/*.imp`,
+`imp_lang/tests/snapshot/codegen.imp`, and the tests in `lower.rs`, `ast/show.rs`,
+`tc/type_infer.rs`, `opt/dead_code_removal.rs`, `cg/llvm/{tensor,clone,fold,dispatch}.rs`.
+Tests: 619 unit tests passed, basics ok, cells ok. Snapshot against a baseline taken before S2
+(HEAD, S1 committed): every `--- exit N` line is identical; every `.cgl`/`.cgrs` file is
+identical except mandelbrot's, whose (unchanged) error moves from line 85 to 87 because of
+edits to `mandelbrot.imp` made outside this step while it ran.
+Deviations:
+- `ast/show.rs` header: the typed-`iv` example in the first paragraph also became
+  `(iv: usize[1]) < _5` (Q7), next to the planned sentence on blocks.
+- Migration of the multi-line two-partition `cat`s: no space after `[` (Q3), and the second
+  line moved one column left to keep the alignment. Commented-out comprehensions in
+  `stdlib.imp` are migrated too, so the "Done when" grep finds none. The `cat` and
+  `gen_complex_array` in `mandelbrot.imp` are in block layout (`[` and `]` on their own
+  lines). That comes from the user's own concurrent edits to that file, not from this step.
+- rustfmt reformatted a few test asserts in `cg/llvm/clone.rs` and `cg/llvm/tensor.rs`, now
+  that the shorter source strings fit (what the format hook does).
+
+### F1
+Files: `doc/design/tensor-brackets.md`, `TODO.md`. Tests: none (docs only, no build needed).
+Deviations: `TODO.md` already had the item "Nothing can follow an array literal, conditional
+or comprehension" (F10 check). I extended that item with the binary-operator case instead of
+adding a near-duplicate.
+
+### S3
+Files: `imp_lang/src/ast/node/tensor.rs`, `imp_lang/src/ast/node/block.rs`,
+`imp_lang/src/ast/clone.rs`, `imp_lang/src/cg/llvm/tensor.rs`, `imp_lang/src/tc/rules.rs`,
+`doc/tensor.md`, `doc/glossary.md`, `doc/fold.md`, `doc/generics.md`, `doc/intrinsic.md`,
+`doc/module-boundaries.md`, `TODO.md`, `doc/design/closures.md`. Tests: 619 unit tests passed,
+basics ok, cells ok. The old syntax is left only in finished design docs, in closures Q6's
+own question text (kept as asked, with an appended update), and in the `scp.rs` test of the Q1 error.
+Deviations:
+- `ast/node/block.rs`: `Block::show`'s doc no longer names `Tensor` as a caller (it stopped
+  calling it in S2). It now says only that the parent prints the closing brace (`close_block`).
+- `doc/tensor.md`: the multi-line examples use the printer's block layout (`[` and `]` on their
+  own lines) instead of the old hanging alignment. `doc/fold.md`: the `|` pointer comments
+  under `sumlast` moved to match the shorter neutral. `doc/architecture.md` shows no
+  comprehension syntax, so it is unchanged.
+- `doc/design/closures.md`: besides Q6 and the example, the Design's note "until that change
+  lands" and the bullet on `|` inside a comprehension body now say that a comprehension no
+  longer uses `|`.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -405,3 +462,34 @@ What I checked:
 - Spans, error paths and the fresh-name order are unchanged, so a snapshot diff should come out empty.
 - I did not rerun the snapshot diff myself. Rebuilding the HEAD baseline would need a second checkout, and I am not allowed to make one. I relied on reading the code and on the implementer's statement that the diff against the pre-S1 baseline is empty.
 - The Implementation log lists no deviations, and I found none.
+
+### S2 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 619 unit tests passed, basics ok, cells ok. No failures, so nothing pre-existing to set aside.
+
+What I checked:
+- **Snapshot check (re-run independently):** I built HEAD from `git archive` into the scratchpad and ran `scripts/snapshot.sh` on both HEAD and the working tree, 360 files each. Every `--- exit N` line matches. Every `.cgl`/`.cgrs` file matches except mandelbrot's four. In those, the same error only moves from line 85 to line 87.
+- **Parser:** `parse_bracket` follows the Plan. `[]` and literal arrays keep their span and trailing-`,` behaviour. A statement or a `:` makes it a comprehension. The decision is made once, `Bar` is gone, and the `parse_body` diagnostic is not applied to comprehension bodies. The test plan is fully covered, including rank 0 through `[] < []`, the stencil, the old `{ | }` syntax and a lone `|`.
+- **Printers:** I tried deeply nested block layouts (a comprehension inside a `let` inside a block comprehension, plus a nested multi-partition one) in SCP and TI. Indentation is correct. The flat form shows `(iv: usize[1])` once typed and the bare name before. Rank 0 typed prints `(__scp1: usize[0]) < _1`. CGRS for rank 0, nested and multi-partition comprehensions builds.
+- **Old syntax left over:** the grep from "Done when" now finds only comments, which are S3 scope, plus the intended error test at `/home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:549`.
+
+Findings (most severe first):
+1. [docs] `/home/jordy/Documents/imp-lang/doc/design/tensor-brackets.md`, S2 log: the three listed deviations have no matching answered question in Questions. They are the extra `(iv: ..)` edit in the `ast/show.rs` header, re-aligning the second line of `cat`, and rustfmt reflowing asserts in `cg/llvm/{clone,tensor}.rs`. The log itself says the user must approve them. All three look harmless. Fix: record them as questions and get the user's answers before the whole-feature check.
+2. [docs] `/home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp`: the working-tree diff goes beyond swapping delimiters. A blank line is removed, two fundef signatures are split over several lines, and `cat` and `gen_complex_array` are moved to block layout, against Q6. The log says these edits were made outside the step, which explains the 85 to 87 line shift. But the log also says the mandelbrot `cat` "keeps `[ `", and it doesn't: it is in block layout `[\n ... \n]`. Fix: correct the log line, and have the user confirm the extra mandelbrot edits are theirs.
+3. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/ast/node/tensor.rs:1,15,30`: the `//!` header and the struct `///` docs still show `{ body | lb <= iv < ub; ... }`. S2 had to update the printer docs, and it did. These lines fall under S3's "e.g." list but are not named there. Fix: make sure S3 updates them, together with `ast/clone.rs:186`, `tc/rules.rs:57` and `cg/llvm/tensor.rs:1002`.
+4. [design] Already true before this step, but now more visible: `parse_expr` returns from `parse_bracket` without continuing into binary or postfix operators. So `[a : i < n][k]` and a bound like `[n] + 1` do not parse when the comprehension or array is the left operand; `shp - [1, 1]` does work. Fix: add it to TODO.md if it isn't there yet.
+
+### F1 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh reported 619 unit tests passed, basics ok, cells ok. F1 only changes docs, so I ran it to confirm nothing else had moved.
+
+All three F1 edits are made, and only the two planned files changed (/home/jordy/Documents/imp-lang/doc/design/tensor-brackets.md and /home/jordy/Documents/imp-lang/TODO.md).
+- Edit 1: the S2 log now says mandelbrot's `cat` and `gen_complex_array` are in block layout. This matches /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp lines 60-63 and 133-136.
+- Edit 2: the TODO.md claim is correct. I checked it with SCP: `[n[0]] + n` fails at the `+`, and `n - [1]` parses. The log records extending the existing F10 item instead of adding a new one. That is reasonable because it avoids a duplicate entry.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/tensor-brackets.md, S3 step text: it lists tensor.rs "lines 1, 15, 30" but leaves out lines 21 and 36. Those are the `///` docs on `ParsePartition` and `Partition`, and they still read `body | lb <= iv < ub`. S3's "Done when" check is a loose grep, and the S2 grep pattern needs a `{`, so it would not match these two lines. They could survive S3. Fix: name lines 1, 15, 21, 30, 36, or say "every doc comment in tensor.rs".
+2. [docs] Same file, S2 log: the three S2 deviations still have no matching answered question. These are the `(iv: ..)` edit in the show.rs header, the re-aligned `cat` line, and the rustfmt reflow. The S2 check (finding 1) asked for them to be recorded as questions and answered by the user. F1's plan did not cover this, so F1 is not at fault, but it is still open before the whole-feature check. Fix: add them as Q11–Q13 and get the user's answers.
+3. [nit] Same file: the user should still confirm that the extra mandelbrot edits are theirs. The S2 check asked for this, and the log only states it.

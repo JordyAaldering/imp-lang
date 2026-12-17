@@ -591,7 +591,7 @@ mod tests {
     fn per_axis_loops() {
         let j = jit("
             fn m() -> usize[_,_] {
-                { @addSxS(@mulSxS(@selVxA([0], iv), 10), @selVxA([1], iv)) | iv < [2, 3] }
+                [@addSxS(@mulSxS(@selVxA([0], iv), 10), @selVxA([1], iv)) : iv < [2, 3]]
             }
         ");
         let m = unsafe { j.get::<Out0>("IMP_m__void") };
@@ -602,8 +602,8 @@ mod tests {
     }
 
     const COPY: &str = "
-        fn copy(i32[d:s] a) -> i32[d:s] { { @selVxA(iv, a) | iv < @shapeA(a) } }
-        fn from(usize[d] l, i32[d:s] a) -> i32[d:s] { { @selVxA(iv, a) | l <= iv < @shapeA(a) } }
+        fn copy(i32[d:s] a) -> i32[d:s] { [@selVxA(iv, a) : iv < @shapeA(a)] }
+        fn from(usize[d] l, i32[d:s] a) -> i32[d:s] { [@selVxA(iv, a) : l <= iv < @shapeA(a)] }
     ";
 
     fn copy(j: &Jit, a: ImpArrayRaw) -> (Vec<usize>, Vec<i32>) {
@@ -651,7 +651,7 @@ mod tests {
     /// A zero extent gives an empty result, in both kinds of loop.
     #[test]
     fn zero_extent() {
-        let j = jit("fn z(usize n) -> usize[_,_] { { 1 | iv < [n, 3] } }");
+        let j = jit("fn z(usize n) -> usize[_,_] { [1 : iv < [n, 3]] }");
         let z = unsafe { j.get::<Out1<usize>>("IMP_z__usize_0") };
         assert_eq!(
             out::<usize>(|o| unsafe { z.call(o, 0) }),
@@ -673,8 +673,8 @@ mod tests {
     #[test]
     fn partitions_overwrite_in_source_order() {
         let j = jit("
-            fn p() -> usize[_] { { 1 | iv < [2]; 2 | [1] <= iv < [4]; 3 | iv < [5] } }
-            fn z() -> bool[_] { { true | [2] <= iv < [4] } }
+            fn p() -> usize[_] { [1 : iv < [2]; 2 : [1] <= iv < [4]; 3 : iv < [5]] }
+            fn z() -> bool[_] { [true : [2] <= iv < [4]] }
         ");
         let p = unsafe { j.get::<Out0>("IMP_p__void") };
         assert_eq!(
@@ -691,7 +691,7 @@ mod tests {
     /// `lb > ub` on an axis runs nothing (the extent does not wrap around).
     #[test]
     fn lower_bound_above_upper_bound() {
-        let j = jit("fn r(usize l) -> usize[_] { { 7 | [l] <= iv < [2] } }");
+        let j = jit("fn r(usize l) -> usize[_] { [7 : [l] <= iv < [2]] }");
         let r = unsafe { j.get::<Out1<usize>>("IMP_r__usize_0") };
         assert_eq!(
             out::<usize>(|o| unsafe { r.call(o, 3) }),
@@ -706,7 +706,7 @@ mod tests {
     /// A static `iv < []` runs the first body once; its value is the result.
     #[test]
     fn empty_index_vector() {
-        let j = jit("fn e(i32 x) -> i32 { { x | iv < [] } }");
+        let j = jit("fn e(i32 x) -> i32 { [x : iv < []] }");
         let e = unsafe { j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_e__i32_0") };
         assert_eq!(unsafe { e.call(5) }, 5);
     }
@@ -717,7 +717,7 @@ mod tests {
             concat!(module_path!(), "::bound_of_rank_two_aborts"),
             "<input>:1: bound of rank 2, expected rank 1",
             || {
-                let j = jit("fn b(usize[d:s] u) -> usize[d:s] { { 1 | iv < u } }");
+                let j = jit("fn b(usize[d:s] u) -> usize[d:s] { [1 : iv < u] }");
                 let b = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_b__usize_d0_s") };
                 out::<usize>(|o| unsafe { b.call(o, &raw(vec![1, 1], vec![1usize])) });
             },
@@ -731,7 +731,7 @@ mod tests {
             "<input>:1: bounds of different lengths: lower 1, upper 2",
             || {
                 let j =
-                    jit("fn l(usize[n] lo, usize[m] hi) -> usize[m:hi] { { 1 | lo <= iv < hi } }");
+                    jit("fn l(usize[n] lo, usize[m] hi) -> usize[m:hi] { [1 : lo <= iv < hi] }");
                 let l = unsafe {
                     j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_l__usize_n__usize_m")
                 };
@@ -750,9 +750,8 @@ mod tests {
             concat!(module_path!(), "::partitions_of_different_lengths_abort"),
             "<input>:1: partition bounds of different lengths: 1 and 2",
             || {
-                let j = jit(
-                    "fn q(usize[n] a, usize[m] b) -> usize[n:a] { { 1 | iv < a; 2 | iv < b } }",
-                );
+                let j =
+                    jit("fn q(usize[n] a, usize[m] b) -> usize[n:a] { [1 : iv < a; 2 : iv < b] }");
                 let q = unsafe {
                     j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_q__usize_n__usize_m")
                 };
@@ -776,7 +775,7 @@ mod tests {
                 usize::MAX
             ),
             || {
-                let j = jit("fn o(usize n) -> usize[_,_] { { 0 | j < [@subSxS(n, 1), 2] } }");
+                let j = jit("fn o(usize n) -> usize[_,_] { [0 : j < [@subSxS(n, 1), 2]] }");
                 let o_ = unsafe { j.get::<Out1<usize>>("IMP_o__usize_0") };
                 out::<usize>(|o| unsafe { o_.call(o, 0) });
             },
@@ -787,14 +786,14 @@ mod tests {
     /// `examples/cells/src/cells.imp`, which is the reference: keep the two in sync.
     const SEL: &str = "
         fn cat(usize[n] a, usize[m] b) -> usize[o] {
-            { @selVxA([i], a)             | [0] <= [i] < [n];
-              @selVxA([@subSxS(i, n)], b) | [n] <= [i] < [@addSxS(n, m)] }
+            [@selVxA([i], a)             : [0] <= [i] < [n];
+             @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [@addSxS(n, m)]]
         }
         fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
-            { @selVxA(cat(idx, iv), arr) | iv < ishp }
+            [@selVxA(cat(idx, iv), arr) : iv < ishp]
         }
         fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
-            { @selVxA(cat([idx], iv), arr) | iv < ishp }
+            [@selVxA(cat([idx], iv), arr) : iv < ishp]
         }
     ";
 
@@ -866,12 +865,12 @@ mod tests {
             "{SEL}
             fn add(i32 a, i32 b) -> i32 {{ @addSxS(a, b) }}
             fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {{
-                {{ @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }}
+                [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
             }}
-            fn rows(i32[m,n] a) -> i32[m,n] {{ {{ sel(iv, a) | iv < [m] }} }}
-            fn whole(i32[d:shp] a) -> i32[d:shp] {{ {{ a | iv < [] }} }}
+            fn rows(i32[m,n] a) -> i32[m,n] {{ [sel(iv, a) : iv < [m]] }}
+            fn whole(i32[d:shp] a) -> i32[d:shp] {{ [a : iv < []] }}
             fn colsum(i32[m,n] a) -> i32[n] {{
-                fold({{ 0i32 | _ < [n] }}, +, {{ sel(iv, a) | iv < [m] }})
+                fold([0i32 : _ < [n]], +, [sel(iv, a) : iv < [m]])
             }}"
         )
     }
@@ -915,7 +914,7 @@ mod tests {
         let src = format!(
             "{}
             fn sums(i32[m,d:shp] a) -> i32[d:shp] {{
-                fold({{ 0i32 | _ < shp }}, +, {{ sel(iv, a) | iv < [m] }})
+                fold([0i32 : _ < shp], +, [sel(iv, a) : iv < [m]])
             }}",
             cells()
         );
@@ -939,8 +938,8 @@ mod tests {
     /// result from its cell's shape, zero-filled where no partition covers it.
     const LAZY: &str = "
         fn id(i32[d:s] a) -> i32[_:_] { a }
-        fn twice(i32[d:s] a) -> i32[_:_] { { id(a) | iv < [2] } }
-        fn tail(i32[d:s] a) -> i32[_:_] { { id(a) | [1] <= iv < [3] } }
+        fn twice(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [2]] }
+        fn tail(i32[d:s] a) -> i32[_:_] { [id(a) : [1] <= iv < [3]] }
     ";
 
     #[test]
@@ -984,8 +983,8 @@ mod tests {
     #[test]
     fn empty_space_without_closed_cell() {
         let j = jit("fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn none(i32[d:s] a) -> i32[_:_] { { id(a) | iv < [0] } }
-            fn gap(i32[d:s] a) -> i32[_:_] { { id(a) | [2] <= iv < [1]; id(a) | [3] <= iv < [2] } }");
+            fn none(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
+            fn gap(i32[d:s] a) -> i32[_:_] { [id(a) : [2] <= iv < [1]; id(a) : [3] <= iv < [2]] }");
         let none = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_none__i32_d0_s") };
         let a = raw(vec![2], vec![1i32, 2]);
         assert_eq!(
@@ -1000,13 +999,13 @@ mod tests {
         );
     }
 
-    /// `{ iv | iv < [] }` returned from a function, directly (`ivs`) and through the `.shape`
+    /// `[iv : iv < []]` returned from a function, directly (`ivs`) and through the `.shape`
     /// clone of a dry run (`none`), has its buffers on the heap: `out` frees them, which
     /// aborts on a stack pointer, and no `iv` alloca is left in the IR.
     #[test]
     fn empty_iv_returned_from_a_function() {
-        let src = "fn ivs() -> usize[_:_] { { iv | iv < [] } }
-            fn none(usize n) -> usize[_:_] { { ivs() | iv < [n] } }";
+        let src = "fn ivs() -> usize[_:_] { [iv : iv < []] }
+            fn none(usize n) -> usize[_:_] { [ivs() : iv < [n]] }";
         let j = jit(src);
         let ivs = unsafe { j.get::<Out0>("IMP_ivs__void") };
         assert_eq!(out::<usize>(|o| unsafe { ivs.call(o) }), (vec![0], vec![]));
@@ -1035,8 +1034,8 @@ mod tests {
     /// `rep` has a closed cell with a segment (`i32[d:shp]`); `rep0` the same over an empty
     /// frame, whose result shape `[0] ++ shp` is known only because the cell is closed.
     const REP: &str = "
-        fn rep(i32[d:shp] a) -> i32[_:_] { { a | iv < [2] } }
-        fn rep0(i32[d:shp] a) -> i32[_:_] { { a | iv < [0] } }
+        fn rep(i32[d:shp] a) -> i32[_:_] { [a : iv < [2]] }
+        fn rep0(i32[d:shp] a) -> i32[_:_] { [a : iv < [0]] }
     ";
 
     /// A closed cell with a segment: its shape comes from the pattern variables, for a
@@ -1080,8 +1079,8 @@ mod tests {
             ),
             || {
                 let j = jit(&format!(
-                    "fn mk() -> i32[{m},2] {{ {{ 0i32 | iv < [{m}, 2] }} }}
-                    fn o() -> i32[_:_] {{ {{ mk() | iv < [0] }} }}",
+                    "fn mk() -> i32[{m},2] {{ [0i32 : iv < [{m}, 2]] }}
+                    fn o() -> i32[_:_] {{ [mk() : iv < [0]] }}",
                     m = usize::MAX
                 ));
                 let o_ = unsafe { j.get::<Out0>("IMP_o__void") };
@@ -1101,7 +1100,7 @@ mod tests {
             || {
                 let j = jit_with(
                     "fn bad(i32[k] x) -> i32[k] { [1i32, 2i32, 3i32] }
-                    fn g(i32[n] a) -> i32[_,_] { { bad(a) | iv < [2] } }",
+                    fn g(i32[n] a) -> i32[_,_] { [bad(a) : iv < [2]] }",
                     checked(),
                 );
                 let g = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_g__i32_n") };
@@ -1122,7 +1121,7 @@ mod tests {
                 let j = jit_with(
                     "fn g(usize i) -> i32[_] { if @eqSxS(i, 0) { [1i32, 2i32] } else { [1i32, 2i32, 3i32] } }
                     fn f() -> i32[_,_] {
-                        { g(i) | [i] < [2] }
+                        [g(i) : [i] < [2]]
                     }",
                     checked(),
                 );

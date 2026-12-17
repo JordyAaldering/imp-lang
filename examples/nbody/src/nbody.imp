@@ -15,7 +15,7 @@ fn add(f64 a, f64 b) -> f64 {
 }
 
 fn add(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < shp }
+    [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn sub(f64 a, f64 b) -> f64 {
@@ -33,16 +33,16 @@ fn div(f64 a, f64 b) -> f64 {
 /// Concatenate two vectors
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
     let o = n + m;
-    { @selVxA([i], a)   | [0] <= [i] < [n];
-      @selVxA([i-n], b) | [n] <= [i] < [o] }
+    [@selVxA([i], a)   : [0] <= [i] < [n];
+     @selVxA([i-n], b) : [n] <= [i] < [o]]
 }
 
 fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
-    { @selVxA(cat(idx, iv), arr) | iv < ishp }
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
 fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
-    { @selVxA(cat([idx], iv), arr) | iv < ishp }
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
 //
@@ -61,7 +61,7 @@ fn sqrt(f64 x) -> f64 {
 }
 
 fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
-    { sqrt(@selVxA(iv, arr)) | iv < shp }
+    [sqrt(@selVxA(iv, arr)) : iv < shp]
 }
 
 //
@@ -117,11 +117,11 @@ fn mul(f64[3] a, f64[3] b) -> f64[3] {
 }
 
 fn mul(f64[n,3] a, f64 b) -> f64[n,3] {
-    { a[iv] * b | iv < [n] }
+    [a[iv] * b : iv < [n]]
 }
 
 fn mul(f64 a, f64[n,3] b) -> f64[n,3] {
-    { a * b[iv] | iv < [n] }
+    [a * b[iv] : iv < [n]]
 }
 
 fn l2norm(f64[3] a) -> f64 {
@@ -155,11 +155,11 @@ fn timestep(
     f64 dt
 ) -> (f64[n,3], f64[n,3]) {
     // Accelerations: f64[n,3]
-    let acc = {
-        fold([0f64, 0f64, 0f64], +, {
+    let acc = [
+        fold([0f64, 0f64, 0f64], +, [
             acc(pos[iv], pos[jv], mass[jv])
-        | jv < [n] })
-    | iv < [n] };
+        : jv < [n]])
+    : iv < [n]];
 
     let vel = vel + acc * dt;
     let pos = pos + vel * dt;

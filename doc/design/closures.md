@@ -38,7 +38,9 @@ notation. Background notes: doc/closure.md.
 - Q6 [answered] May a closure body be a block `{ let ...; e }`? A `{` after `|...|` clashes with
   a tensor comprehension `{ e | iv < n }`. (asked in: design) → Yes, a closure body may be a
   block. The tensor comprehension notation is being changed to `[a[iv] | iv < shp]`, which
-  removes the clash.
+  removes the clash. *Update (tensor-brackets):* the notation became `[a[iv] : iv < shp]`, so
+  the clash is gone. That feature also removed the `|` token (`Bar`), so closures must add it
+  back to the lexer.
 - Q7 [answered] May a closure parameter, or a `let` inside a closure block, shadow an outer
   variable (`|(t, v)| { let t = t + 1; ... }` in the mandelbrot example)? doc/cond.md
   requires unique names inside branches. (asked in: design) → Allow shadowing.
@@ -80,9 +82,9 @@ block   ::= '{' stmt* expr '}'
 ```
 
 A block body works like an `if` branch: statements, then the result expression. The tensor
-comprehension notation is moving to `[e | iv < n]` (Q6), so `{` after `|...|` always opens
-a block. Until that change lands, a body `{ ...; e | iv < n }` is a comprehension and
-`{ ...; e }` a block, told apart by `|` or `}` after the final expression.
+comprehension notation is now `[e : iv < n]` (Q6), so `{` after `|...|` always opens a
+block. The lexer has no `|` token since that change, so closures add one back (`||` stays
+`Or`).
 
 - Parameter types are optional (Q3). Without one, the parameter's type comes from the
   construct. With one, as in `|i32 a, i32 b| a + b`, the annotation is a static assertion with
@@ -91,8 +93,9 @@ a block. Until that change lands, a body `{ ...; e | iv < n }` is a comprehensio
   construct gives it. The order is type then name, as in function signatures.
 - `||` stays the logical-or operator. A closure has at least one parameter, so `||` never
   starts a closure.
-- `|` inside a closure that sits in a tensor comprehension body is not ambiguous: the closure
-  is always inside the parentheses of `fold(...)`.
+- `|` inside a closure that sits in a tensor comprehension body is not ambiguous: a
+  comprehension no longer uses `|`, and the closure is always inside the parentheses of
+  `fold(...)`.
 
 ### Captures
 
@@ -144,7 +147,7 @@ separate construct.
 // Wrong: this is a left fold. fold may combine two partial sums with it.
 fold(0i32, |acc, x| acc + x * x, a)
 // Right: square first, then sum.
-fold(0i32, +, [a[iv] * a[iv] | iv < [n]])
+fold(0i32, +, [a[iv] * a[iv] : iv < [n]])
 ```
 
 ### Examples

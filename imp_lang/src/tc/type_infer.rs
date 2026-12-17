@@ -499,7 +499,7 @@ fn g(i32[_,_] y) -> i32[_] { foo(y) }";
     fn known_shape_mismatch_is_no_matching_instance() {
         let src = "\
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { { @selVxA(iv, a) + @selVxA(iv, b) | iv < shp } }
+fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { [@selVxA(iv, a) + @selVxA(iv, b) : iv < shp] }
 fn g() -> usize[5] {
     let four = [0, 1, 2, 3];
     let five = [0, 1, 2, 3, 4];
@@ -642,7 +642,7 @@ fn g(i32 a) -> i32 { a }
                 "only a tuple can be projected",
             ),
             (
-                "fn f(i32 x) -> i32[3] { { (x, x) | iv < [3] } }",
+                "fn f(i32 x) -> i32[3] { [(x, x) : iv < [3]] }",
                 "a tuple-valued comprehension body is not supported yet",
             ),
             (
@@ -651,7 +651,7 @@ fn g(i32 a) -> i32 { a }
             ),
             // The comprehension reports its tuple bound; the fold reports nothing more.
             (
-                "fn f(i32 x) -> i32 { let t = ([3], [3]); fold(x, add, { x | iv < t }) }",
+                "fn f(i32 x) -> i32 { let t = ([3], [3]); fold(x, add, [x : iv < t]) }",
                 operand,
             ),
         ];
@@ -682,8 +682,8 @@ fn g(i32 a) -> i32 { a }
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn mad(i32 k, i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn f(i32[n] x) -> i32 {
-    let s = fold(0i32, add, { @selVxA(iv, x) | iv < [n] });
-    fold(s, mad(s, _, _), { @selVxA(iv, x) | iv < [n] })
+    let s = fold(0i32, add, [@selVxA(iv, x) : iv < [n]]);
+    fold(s, mad(s, _, _), [@selVxA(iv, x) : iv < [n]])
 }";
         let text = typed(src);
         assert!(
@@ -696,7 +696,7 @@ fn f(i32[n] x) -> i32 {
         );
         assert_eq!(
             errors(
-                "fn add(i32 a, i32 b) -> i32 { a }\nfn f(i32 x) -> i32 { fold(x, add(_, _, _), { x | iv < [3] }) }",
+                "fn add(i32 a, i32 b) -> i32 { a }\nfn f(i32 x) -> i32 { fold(x, add(_, _, _), [x : iv < [3]]) }",
                 Phase::TI
             ),
             ["a fold function takes exactly two placeholders `_`, found 3"]
@@ -707,9 +707,9 @@ fn f(i32[n] x) -> i32 {
     fn fold_function_must_keep_the_accumulator_type() {
         // `foo@0` fits the first step, but its `i32[6]` result does not fit `foo@0` again.
         let src = "\
-fn foo(i32[5] a, i32[5] b) -> i32[6] { { 0i32 | iv < [6] } }
+fn foo(i32[5] a, i32[5] b) -> i32[6] { [0i32 : iv < [6]] }
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
-fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
+fn f(i32[5] x) -> i32[_] { fold(x, foo, [x : iv < [3]]) }";
         assert_eq!(
             errors(src, Phase::TI),
             ["the fold function changes the accumulator's type"]
@@ -721,7 +721,7 @@ fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
         let src = "\
 fn foo(i32[5] a, i32[5] b) -> i32[_] { a }
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
-fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
+fn f(i32[5] x) -> i32[_] { fold(x, foo, [x : iv < [3]]) }";
         let text = typed(src);
         assert!(
             text.contains("_5: i32[_] = fold(x, foo@wrapper(_, _), _4);"),
@@ -732,7 +732,7 @@ fn f(i32[5] x) -> i32[_] { fold(x, foo, { x | iv < [3] }) }";
     /// Scalar and vector `add`, for folds with `+` (tests have no stdlib).
     const ADD: &str = "\
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
-fn add(i32[n] a, i32[n] b) -> i32[n] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b)) | iv < [n] } }
+fn add(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
 ";
 
     /// The cells are the trailing `rank(neutral)` axes of the array, so the function is
@@ -742,9 +742,9 @@ fn add(i32[n] a, i32[n] b) -> i32[n] { { @addSxS(@selVxA(iv, a), @selVxA(iv, b))
         let src = format!(
             "{ADD}\
 fn total(i32[d:shp] arr) -> i32 {{ fold(0i32, +, arr) }}
-fn colsum(i32[m,n] arr) -> i32[n] {{ fold({{ 0i32 | _ < [n] }}, +, arr) }}
-fn sumlast(i32[d:shp,n] arr) -> i32[n] {{ fold({{ 0i32 | _ < [n] }}, +, arr) }}
-fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32, 4i32]] | iv < [3] }}) }}"
+fn colsum(i32[m,n] arr) -> i32[n] {{ fold([0i32 : _ < [n]], +, arr) }}
+fn sumlast(i32[d:shp,n] arr) -> i32[n] {{ fold([0i32 : _ < [n]], +, arr) }}
+fn stacked() -> i32[2] {{ fold([0i32 : _ < [2]], +, [[[1i32, 2i32], [3i32, 4i32]] : iv < [3]]) }}"
         );
         let text = typed(&src);
         // total: scalar cells of an array of any rank.
@@ -763,7 +763,7 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
             "{text}"
         );
         // stacked: cells i32[2] of the comprehension's i32[3,2,2].
-        assert!(text.contains("_15: i32[3,2,2] = {"), "{text}");
+        assert!(text.contains("_15: i32[3,2,2] = ["), "{text}");
         assert!(
             text.contains("_16: i32[2] = fold(_4, add@1(_, _), _15);"),
             "{text}"
@@ -774,7 +774,7 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
     fn fold_split_errors() {
         let cases = [
             (
-                "fn tooBig(i32[n] arr) -> i32[2,2] { fold({ 0i32 | _ < [2, 2] }, +, arr) }",
+                "fn tooBig(i32[n] arr) -> i32[2,2] { fold([0i32 : _ < [2, 2]], +, arr) }",
                 "the neutral element has rank 2, but the folded array only 1",
             ),
             (
@@ -782,7 +782,7 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
                 "the folded array has base type i32, but the neutral element f64",
             ),
             (
-                "fn f(i32[_,3] arr) -> i32[5] { fold({ 0i32 | _ < [5] }, +, arr) }",
+                "fn f(i32[_,3] arr) -> i32[5] { fold([0i32 : _ < [5]], +, arr) }",
                 "the folded array's cells (i32[3]) differ from the neutral element (i32[5])",
             ),
         ];
@@ -792,7 +792,7 @@ fn stacked() -> i32[2] {{ fold({{ 0i32 | _ < [2] }}, +, {{ [[1i32, 2i32], [3i32,
         // A less precise cell is accepted and does not widen the accumulator (Q94).
         let src = "\
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
-fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
+fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, [y : iv < [3]]) }";
         let text = typed(src);
         assert!(
             text.contains(": i32[5] = fold(x, foo@wrapper(_, _), "),
@@ -840,7 +840,7 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
         );
         // Erased to `i32[_:_]`, which the comprehension's `i32[_:_]` proves.
         typed(
-            "fn f(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] { { @addSxS(a, @selVxA(iv, b)) | iv < shp } }",
+            "fn f(i32 a, i32[d>0:shp] b) -> i32[d>0:shp] { [@addSxS(a, @selVxA(iv, b)) : iv < shp] }",
         );
     }
 
@@ -849,7 +849,7 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
         let msg = "the lower bound has length 2, but the upper bound has length 3";
         assert_eq!(
             errors(
-                "fn f(usize[2] lb) -> usize[4, 4, 4] { { 1 | lb <= iv < [4, 4, 4] } }",
+                "fn f(usize[2] lb) -> usize[4, 4, 4] { [1 : lb <= iv < [4, 4, 4]] }",
                 Phase::TI
             ),
             [msg]
@@ -857,28 +857,28 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, { y | iv < [3] }) }";
         assert_eq!(
             errors(
                 "fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }",
+fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, [1 : lb <= iv < ub]) }",
                 Phase::TI
             ),
             [msg]
         );
         // Not provably different: left to the run-time check in `CGL`.
-        typed("fn f(usize[k] lb, usize[3] ub) -> usize[_, _, _] { { 1 | lb <= iv < ub } }");
+        typed("fn f(usize[k] lb, usize[3] ub) -> usize[_, _, _] { [1 : lb <= iv < ub] }");
     }
 
     #[test]
     fn comprehension_with_several_partitions() {
         // The stencil with a fallback: the shape is the max of the `ub`s.
         typed(
-            "fn g(i32[3,3] a) -> i32[3,3] { { 0i32 | [1,1] <= i < [2,2]; @selVxA(i, a) | i < [3,3] } }",
+            "fn g(i32[3,3] a) -> i32[3,3] { [0i32 : [1,1] <= i < [2,2]; @selVxA(i, a) : i < [3,3]] }",
         );
         // Each `iv` is typed from its own `ub`, even when another partition fixes the rank.
-        let text = typed("fn h(usize[_] t) -> i32[_] { { 1i32 | i < [2]; 2i32 | j < t } }");
-        assert!(text.contains("| i: usize[1] < _2;"), "{text}");
-        assert!(text.contains("| j: usize[_] < t }"), "{text}");
+        let text = typed("fn h(usize[_] t) -> i32[_] { [1i32 : i < [2]; 2i32 : j < t] }");
+        assert!(text.contains(": (i: usize[1]) < _2;"), "{text}");
+        assert!(text.contains(": (j: usize[_]) < t\n"), "{text}");
         assert_eq!(
             errors(
-                "fn f() -> usize[_] { { 1 | i < [2]; 2 | j < [2, 2] } }",
+                "fn f() -> usize[_] { [1 : i < [2]; 2 : j < [2, 2]] }",
                 Phase::TI
             ),
             [
@@ -887,7 +887,7 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
         );
         assert_eq!(
             errors(
-                "fn f(i32[n] x) -> i32[_] { { 1i32 | i < [2]; x | j < [2] } }",
+                "fn f(i32[n] x) -> i32[_] { [1i32 : i < [2]; x : j < [2]] }",
                 Phase::TI
             ),
             ["the bodies of a comprehension differ in shape or base type: `i32` and `i32[n]`"]
@@ -912,14 +912,14 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
     fn bounds_of_a_rank_other_than_1_are_an_error() {
         assert_eq!(
             errors(
-                "fn f(usize lb) -> usize[_] { { 1 | lb <= iv < [4] } }",
+                "fn f(usize lb) -> usize[_] { [1 : lb <= iv < [4]] }",
                 Phase::TI
             ),
             ["the lower bound must be a vector, but its rank is 0"]
         );
         assert_eq!(
             errors(
-                "fn f(usize[2, 2] lb) -> usize[_, _] { { 1 | lb <= iv < [4, 4] } }",
+                "fn f(usize[2, 2] lb) -> usize[_, _] { [1 : lb <= iv < [4, 4]] }",
                 Phase::TI
             ),
             ["the lower bound must be a vector, but its rank is 2"]
@@ -927,13 +927,13 @@ fn f(usize[2] lb, usize[3] ub) -> usize { fold(0, add, { 1 | lb <= iv < ub }) }"
         assert_eq!(
             errors(
                 "fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
+fn f(usize[d>1:s] ub) -> usize { fold(0, add, [1 : iv < ub]) }",
                 Phase::TI
             ),
             ["the upper bound must be a vector, but its rank is at least 2"]
         );
         // An unknown rank is not provably different from 1.
-        typed("fn f(usize[d:s] ub) -> usize[d:s] { { 1 | iv < ub } }");
+        typed("fn f(usize[d:s] ub) -> usize[d:s] { [1 : iv < ub] }");
     }
 
     #[test]
@@ -947,8 +947,8 @@ fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
     #[test]
     fn return_type_parameter_takes_a_known_value() {
         let src = "
-            fn iota(usize n) -> usize[n] { { 0 | iv < [n] } }
-            fn first(usize[k] shp) -> i32[k:shp] { { 0i32 | iv < shp } }
+            fn iota(usize n) -> usize[n] { [0 : iv < [n]] }
+            fn first(usize[k] shp) -> i32[k:shp] { [0i32 : iv < shp] }
             fn g(usize n) -> usize {
                 let a = iota(5);
                 let b = iota(n);
@@ -962,7 +962,7 @@ fn f(usize[d>1:s] ub) -> usize { fold(0, add, { 1 | iv < ub }) }",
         assert!(text.contains("c: i32[2,3] = first@1(_6);"), "{text}");
         // A parameter that is the caller's pattern variable is known as that variable.
         let text = typed(
-            "fn iota(usize n) -> usize[n] { { 0 | iv < [n] } }
+            "fn iota(usize n) -> usize[n] { [0 : iv < [n]] }
 fn h(usize m, i32[m] a) -> usize { let b = iota(m); 0 }",
         );
         assert!(text.contains("b: usize[m] = iota@0(m);"), "{text}");
