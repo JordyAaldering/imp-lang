@@ -32,6 +32,28 @@ fn main() {
     assert_eq!(fold3d_sum, 300);
     println!("sum3d = {}", fold3d_sum);
 
+    // Closures (doc/design/closures.md, Examples).
+    let sm = sum_mod(ImpArray::vector(vec![5i32, 7, 9]), 10).unwrap();
+    assert_eq!(sm, 1);
+    let sm0 = sum_mod(ImpArray::vector(vec![]), 10).unwrap();
+    assert_eq!(sm0, 0);
+    println!("sum_mod = {}, {}", sm, sm0);
+    let sh = shadow(ImpArray::vector(vec![3i32, 5]), 100).unwrap();
+    assert_eq!(sh, 101);
+    println!("shadow = {}", sh);
+    let far = farthest(
+        ImpArray::vector(vec![0f64, 0.]),
+        ImpArray::vector(vec![1f64, 0.]),
+        ImpArray::new(vec![3, 2], vec![0f64, 1., 2., 3., 5., -1.]),
+    )
+    .unwrap();
+    assert_eq!(far.data(), vec![2., 3.]);
+    println!("farthest = {:?}", far.data());
+    let abc = || ImpArray::vector(vec![1i32, 2, 3]);
+    assert_eq!(sum2(abc()).unwrap(), 6);
+    assert_eq!(sum3(abc()).unwrap(), 6);
+    println!("sum2 = sum3 = 6");
+
     let fold_last_input = ImpArray::new(vec![2, 3], vec![1i32, 2, 3, 4, 5, 6]);
     let fold_last = sumlast(fold_last_input).unwrap();
     assert_eq!(fold_last.data(), vec![5, 7, 9]);

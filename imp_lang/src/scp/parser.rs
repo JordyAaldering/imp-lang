@@ -599,6 +599,12 @@ impl<'src> Parser<'src> {
                 ));
             }
             Token::LParen => self.parse_paren(span_from)?,
+            Token::Bar => {
+                return Err(Diagnostic::error(
+                    span_from,
+                    "a closure is only allowed as the function argument of `fold`",
+                ));
+            }
             token => {
                 let op = (&token)
                     .try_into()
@@ -731,7 +737,13 @@ impl<'src> Parser<'src> {
                 p.parse_expr(None::<Bop>)
             })?;
         let span = span_from.to(span_to);
+        let prf = Self::prf(name, args, span)?;
+        Ok(expr(ParseExprKind::Prf(prf), span))
+    }
 
+    /// The primitive `@name` applied to `args`, or an error if there is none with that name and
+    /// arity.
+    fn prf(name: &str, args: Vec<ParseExpr>, span: Span) -> ParseResult<Prf<Box<ParseExpr>>> {
         let arity = args.len();
         let mut args = args.into_iter().map(Box::new);
         let mut arg = || args.next().expect("arity matched below");
@@ -773,61 +785,134 @@ impl<'src> Parser<'src> {
             }
         };
 
-        Ok(expr(ParseExprKind::Prf(prf), span))
+        Ok(prf)
     }
 
     /// ```bnf
-    /// <foldfun> = (<id> | <binop>) ("(" <foldarg> ("," <foldarg>)* ")")?
+    /// <foldfun> = <closure> | <id> | <binop> | <prf>
     /// ```
     ///
-    /// The bare form `f` is `f(_, _)` (doc/fold.md).
-    fn parse_fold_fun(&mut self) -> ParseResult<ParseFoldFun> {
+    /// A bare function `g` becomes the closure `|__scp1, __scp2| g(__scp1, __scp2)` (Q13), a
+    /// primitive `@p` the same with `@p(..)` (Q14). Every part has the span of the name. A `(`
+    /// after it is an error: the hole syntax `f(.., _, ..)` was removed. A closure must take
+    /// exactly two parameters.
+    fn parse_fold_fun(&mut self) -> ParseResult<ParseClosure> {
         let (token, span) = self.next()?;
-        let name = match token {
-            Token::Identifier(name) => name,
-            Token::Prf(_) => {
-                return Err(Diagnostic::error(
-                    span,
-                    "folding with a primitive function is not supported yet",
-                ));
+        if token == Token::Bar {
+            let closure = self.parse_closure(span)?;
+            if closure.params.len() != 2 {
+                let msg = format!(
+                    "a fold closure takes exactly two parameters, found {}",
+                    closure.params.len()
+                );
+                return Err(Diagnostic::error(closure.span, msg));
             }
+            return Ok(closure);
+        }
+
+        enum Bare {
+            Call(Symbol),
+            Prf(String),
+        }
+        let bare = match token {
+            Token::Identifier(name) => Bare::Call(name),
+            Token::Prf(name) => Bare::Prf(name),
             token => {
                 let op: Bop = (&token)
                     .try_into()
                     .map_err(|_| unexpected("a fold function", &token, span))?;
-                Symbol::intern(op.symbol())
+                Bare::Call(Symbol::intern(op.symbol()))
             }
         };
 
-        let Some((Token::LParen, _)) = self.lexer.peek() else {
-            return Ok(ParseFoldFun {
-                name,
-                args: vec![None, None],
-                span,
-            });
-        };
+        if let Some((Token::LParen, paren)) = self.lexer.peek() {
+            return Err(Diagnostic::error(
+                *paren,
+                "the hole syntax `f(.., _, ..)` was removed: write `|a, b| f(.., a, .., b)`",
+            ));
+        }
 
-        let (args, span_to) = self.parse_items_enclosed(
-            Token::LParen,
-            Token::RParen,
-            Token::Comma,
-            Self::parse_fold_fun_arg,
-        )?;
-
-        Ok(ParseFoldFun {
+        let a = Symbol::intern(&self.fresh.next());
+        let b = Symbol::intern(&self.fresh.next());
+        let params = [a, b].map(|name| ParseClosureParam {
             name,
-            args,
-            span: span.to(span_to),
+            ty: None,
+            span,
+        });
+        let args: Vec<ParseExpr> = [a, b]
+            .map(|name| expr(ParseExprKind::Var(name), span))
+            .into();
+        let body = match bare {
+            Bare::Call(name) => ParseExprKind::Call(ParseCall { name, args }),
+            Bare::Prf(name) => ParseExprKind::Prf(Self::prf(&name, args, span)?),
+        };
+        Ok(ParseClosure {
+            params: params.into(),
+            body: ParseBlock {
+                stmts: Vec::new(),
+                ret: Box::new(expr(body, span)),
+            },
+            span,
         })
     }
 
-    /// A bound argument, or `None` for the placeholder `_`.
-    fn parse_fold_fun_arg(&mut self) -> ParseResult<Option<ParseExpr>> {
-        let arg = self.parse_expr(None::<Bop>)?;
-        match arg.kind {
-            ParseExprKind::Var(name) if pattern_var(name).is_none() => Ok(None),
-            _ => Ok(Some(arg)),
+    /// ```bnf
+    /// <closure> = "|" <cparam> ("," <cparam>)* "|" (<expr> | "{" <body> "}")
+    /// <cparam>  = <type>? <id>
+    /// ```
+    ///
+    /// Called after the opening `|`, whose span is `span_from`. A parameter has a type iff it
+    /// starts with a base type keyword. `|(` is reserved for tuple parameters (Q5). A `{` starts
+    /// a block body, parsed like a branch of an `if`; anything else is an expression that ends
+    /// at the `,` or `)` that ends the argument.
+    fn parse_closure(&mut self, span_from: Span) -> ParseResult<ParseClosure> {
+        if let Some((Token::LParen, paren)) = self.lexer.peek() {
+            return Err(Diagnostic::error(
+                span_from.to(*paren),
+                "tuple parameters are not supported yet",
+            ));
         }
+        let params = self.parse_items(Token::Comma, Self::parse_closure_param)?;
+        self.expect(Token::Bar)?;
+
+        let (body, span_to) = if self.matches(&Token::LBrace).is_some() {
+            let body = self.parse_body()?;
+            let span_to = self.expect(Token::RBrace)?;
+            (body, span_to)
+        } else {
+            let ret = self.parse_expr(None::<Bop>)?;
+            let span_to = ret.span;
+            let body = ParseBlock {
+                stmts: Vec::new(),
+                ret: Box::new(ret),
+            };
+            (body, span_to)
+        };
+        Ok(ParseClosure {
+            params,
+            body,
+            span: span_from.to(span_to),
+        })
+    }
+
+    fn parse_closure_param(&mut self) -> ParseResult<ParseClosureParam> {
+        let ty = match self.lexer.peek() {
+            Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),
+            _ => None,
+        };
+        let (name, name_span) = self.parse_id()?;
+        Ok(match ty {
+            Some((ty, ty_span)) => ParseClosureParam {
+                name,
+                ty: Some(ty),
+                span: ty_span.to(name_span),
+            },
+            None => ParseClosureParam {
+                name,
+                ty: None,
+                span: name_span,
+            },
+        })
     }
 
     /// ```bnf

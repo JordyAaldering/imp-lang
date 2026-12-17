@@ -26,6 +26,8 @@ pub enum Token {
     Comma,
     Colon,
     Semicolon,
+    /// A single `|`, which opens and closes a closure's parameters. `||` is `Or`.
+    Bar,
     // Keywords
     Fn,
     Fold,
@@ -229,6 +231,7 @@ impl<'source> Iterator for Lexer<'source> {
             '%' => Mod,
             '&' if self.match_char('&') => And,
             '|' if self.match_char('|') => Or,
+            '|' => Bar,
             '≤' | '<' if self.match_char('=') => Le,
             '<' => Lt,
             '≥' | '>' if self.match_char('=') => Ge,
@@ -305,5 +308,11 @@ mod tests {
                 (Token::I32Value(3), Span::new(20, 24)),
             ]
         );
+    }
+
+    #[test]
+    fn a_single_bar_is_not_or() {
+        let tokens: Vec<_> = Lexer::new("| || |").map(|(t, _)| t).collect();
+        assert_eq!(tokens, vec![Token::Bar, Token::Or, Token::Bar]);
     }
 }

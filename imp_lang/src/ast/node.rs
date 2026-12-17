@@ -25,12 +25,12 @@ mod tuple;
 pub use array::{Array, ParseArray};
 pub use block::{Block, ParseBlock};
 pub use call::{Call, ParseCall};
-pub use closure::Closure;
+pub use closure::{Closure, ParseClosure, ParseClosureParam};
 pub use cond::{Cond, ParseCond};
 pub use constant::Const;
 pub use debug_print::{DebugPrint, ParseDebugPrint};
 pub use expr::{Expr, ParseExpr, ParseExprKind};
-pub use fold::{Fold, FoldFun, ParseFold, ParseFoldFun};
+pub use fold::{Fold, ParseFold};
 #[cfg(test)] // only the show tests name it; phases get one from `each_fundef_mut`
 pub use fundef::FundefMut;
 pub use fundef::{Fundef, Param, ParseFundef, ParseParam, ParseType, each_fundef_mut};
@@ -99,7 +99,7 @@ pub trait RebuildNode<F: Inv, T: Inv> {
 }
 
 /// Conversion of `Expr` and its nodes. `site` is the lhs of the `Let` whose rhs holds this
-/// expression; `Call` and `Fold` pass it to `rebuild_callee`, and the others ignore it.
+/// expression; `Call` passes it to `rebuild_callee`, and the others ignore it.
 pub trait RebuildExprNode<F: Inv, T: Inv> {
     /// The node in invariant `T`; `Self` for a node that does not depend on the invariant.
     type Out;

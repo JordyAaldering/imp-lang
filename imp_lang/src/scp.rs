@@ -15,7 +15,8 @@
 //! ```imp
 //! let y = a + b * c;           // add(a, mul(b, c))
 //! let x = arr[iv];             // sel(iv, arr)
-//! let s = fold(0, +, arr);    // any array; the bare fold function `+` is add(_, _)
+//! let s = fold(0, +, arr);    // fold(0, |__scp1, __scp2| add(__scp1, __scp2), arr)
+//! let t = fold(0i32, |a, b| (a + b) % m, arr);  // a closure with two parameters
 //! fn f(i32[d>0:shp] a)         // Rank::Var { name: d, min: 1 }: at least one axis
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
@@ -29,8 +30,15 @@
 //!   Comparisons do not chain: `a < b < c` is an error.
 //! - `d>k:shp` stores `min: k + 1` (Q68). `d>=k:shp` is an error.
 //! - `i32[]` is the same type as `i32` (atp-segments Q18).
-//! - `_` is a wildcard in a type pattern and a placeholder in a fold function's arguments;
-//!   elsewhere it is an ordinary name (for example an unused index variable).
+//! - `_` is a wildcard in a type pattern; elsewhere it is an ordinary name (for example an
+//!   unused index variable).
+//! - A closure `|params| body` is parsed only as the function argument of `fold`; `|` elsewhere
+//!   is an error. A fold closure has exactly two parameters, each `name` or `type name`. An
+//!   expression body ends at the `,` or `)` that ends the argument; a body starting with `{` is
+//!   a block. `|(` is reserved for tuple parameters (Q5).
+//! - A bare fold function (a name, operator or primitive) becomes a closure with two fresh
+//!   parameters `__scpN` (Q13, Q14), all at the span of the bare name. `||` there is the
+//!   operator `or`. A `(` after it is an error: the hole syntax was removed.
 //! - `(e)` is grouping; its span covers the parentheses. `(a, b)` is a tuple, an ordinary
 //!   expression to the parser: `(x, y) + 1` and `g((x, y))` parse, and `TI` rejects them (Q76).
 //!   `-> (T)` is an error.
@@ -70,10 +78,6 @@
 //! either then continues as the left operand of any operators after it. `operator.rs` holds the
 //! precedence table.
 //! Parsing stops at the first error, which is returned as one diagnostic.
-//!
-//! ## Limitations
-//!
-//! - A fold function cannot be a primitive function.
 
 mod lexer;
 mod operator;
@@ -119,10 +123,10 @@ mod tests {
         "fn f(bool c, i32 a) -> i32 {\n    if c { a } else {\n        let y = neg(a);\n        y\n    }\n}\n",
         "fn f(usize n) -> usize[n] {\n    [0 : _ < [n]]\n}\n",
         "fn f(usize n) -> usize[n] {\n    [\n        let x = add(iv, 1);\n        x : [1] <= iv < [n]\n    ]\n}\n",
-        "fn f(i32[n] v) -> i32 {\n    fold(0i32, add(_, _), [@selVxA(iv, v) : iv < [n]])\n}\n",
-        "fn f(i32[n] v) -> i32 {\n    fold(0i32, g(1i32, _, _), [@selVxA(iv, v) : iv < [n]])\n}\n",
-        "fn f(i32[n] arr) -> i32 {\n    fold(0i32, add(_, _), arr)\n}\n",
-        "fn f(i32[n] x) -> i32 {\n    fold(0i32, add(_, _), f(x))\n}\n",
+        "fn f(i32[n] v) -> i32 {\n    fold(0i32, |__scp1, __scp2| add(__scp1, __scp2), [@selVxA(iv, v) : iv < [n]])\n}\n",
+        "fn f(i32[n] v) -> i32 {\n    fold(0i32, |a, b| g(1i32, a, b), [@selVxA(iv, v) : iv < [n]])\n}\n",
+        "fn f(i32[n] arr) -> i32 {\n    fold(0i32, |a, i32 b| add(a, b), arr)\n}\n",
+        "fn f(i32[n] x) -> i32 {\n    fold(0i32, |a, b| {\n        let c = add(a, b);\n        c\n    }, f(x))\n}\n",
         "fn f(i32 x, i32[_] y) -> (i32, i32[_]) {\n    (x, y)\n}\n",
         "fn f(bool c, i32 x, i32 y) -> (i32, i32) {\n    if c { (x, y) } else { (y, x) }\n}\n",
         "fn f(i32[_] x) -> i32[_] {\n    let y: i32[_] = x;\n    y\n}\n",
@@ -144,9 +148,12 @@ mod tests {
         ("-a[i] + !c", "add(neg(sel(i, a)), not(c))"),
         ("a[i][j]", "sel(j, sel(i, a))"),
         ("a == b + c", "eq(a, add(b, c))"),
-        ("fold(0, +, [a : iv < n])", "fold(0, add(_, _), [a : iv < n])"),
-        ("fold(0i32, +, arr)", "fold(0i32, add(_, _), arr)"),
-        ("fold(0i32, +, f(x))", "fold(0i32, add(_, _), f(x))"),
+        ("fold(0, +, [a : iv < n])", "fold(0, |__scp1, __scp2| add(__scp1, __scp2), [a : iv < n])"),
+        ("fold(0i32, +, arr)", "fold(0i32, |__scp1, __scp2| add(__scp1, __scp2), arr)"),
+        ("fold(false, ||, a)", "fold(false, |__scp1, __scp2| or(__scp1, __scp2), a)"),
+        ("fold(0i32, @addSxS, a)", "fold(0i32, |__scp1, __scp2| @addSxS(__scp1, __scp2), a)"),
+        ("fold(0i32, |a, b| a || b, x)", "fold(0i32, |a, b| or(a, b), x)"),
+        ("fold(0i32, |x, y| fold(x, |u, v| u + v, y), z)", "fold(0i32, |x, y| fold(x, |u, v| add(u, v), y), z)"),
     })]
     fn operators_are_calls(body_and_expected: (&str, &str)) {
         let (body, expected) = body_and_expected;
@@ -545,9 +552,16 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
         ("fn f() -> i32 { [x :] }", "expected an expression, found RSquare"),
         ("fn f() -> i32 { [let y = 1; y] }", "expected Colon, found RSquare"),
         ("fn f() -> i32 { [let y = 1; y, 2] }", "expected Colon, found Comma"),
-        // The old syntax gets the generic error (Q1), and `|` is no longer a token (Q10).
+        // The old syntax gets the generic error (Q1).
         ("fn f() -> i32 { { 1 | i < [3] } }", "expected an expression, found LBrace"),
-        ("fn f() -> i32 { a | b }", "expected RBrace, found UnexpectedCharacter('|')"),
+        ("fn f() -> i32 { a | b }", "expected RBrace, found Bar"),
+        ("fn f(i32 a) -> i32 { let f = |a, b| a; 1i32 }", "a closure is only allowed as the function argument of `fold`"),
+        ("fn f(i32 a) -> i32 { fold(|a, b| a, |a, b| a, a) }", "a closure is only allowed as the function argument of `fold`"),
+        ("fn f(i32 a) -> i32 { fold(0, |a| a, a) }", "a fold closure takes exactly two parameters, found 1"),
+        ("fn f(i32 a) -> i32 { fold(0, |a, b, c| a, a) }", "a fold closure takes exactly two parameters, found 3"),
+        ("fn f(i32 a) -> i32 { fold(0, |(t, v)| t, a) }", "tuple parameters are not supported yet"),
+        ("fn f(i32 a) -> i32 { fold(0, g(x, _, _), a) }", "the hole syntax `f(.., _, ..)` was removed: write `|a, b| f(.., a, .., b)`"),
+        ("fn f(i32 a) -> i32 { fold(0, @negS, a) }", "unknown primitive `@negS` with 2 argument(s)"),
     })]
     fn syntax_errors(src_and_message: (&str, &str)) {
         let (src, message) = src_and_message;

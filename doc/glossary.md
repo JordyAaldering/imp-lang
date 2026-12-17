@@ -121,7 +121,7 @@ See [architecture.md](architecture.md) for how these fit together.
   [overloading.md](overloading.md) and [design/atp-segments.md](design/atp-segments.md).
 - **Derivation rules** *(code: `derivation::derive`)*: the rules that compute pattern
   variables from argument ranks, shapes and values, by subtraction only, repeated as a
-  fixpoint: a `usize` argument used in a pattern is derived from its value; an argument's one
+  foldfix: a `usize` argument used in a pattern is derived from its value; an argument's one
   segment of unknown rank gets `dim(a)` minus the other ranks; extents and shapes are read at
   derived positions. A signature is accepted only when the rules derive every variable in its
   argument patterns and the rank of every axis pattern. One implementation in
@@ -194,15 +194,15 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Range**: the `lb <= iv < ub` of a partition, the index vectors `iv` with `lb <= iv < ub`
   on every axis. `lb` is optional and defaults to zeros. A range with `lb >= ub` on some axis
   is empty.
-- **Closure** *(proposed)*: an anonymous function `|a, b| body`, where `body` is an
+- **Closure**: an anonymous function `|a, b| body`, where `body` is an
   expression or a block. Closures are second-class: a closure may appear only directly as the
-  function argument of a built-in construct (`fold`, later `fixpoint`). It is always inlined
+  function argument of a built-in construct (`fold`, later `foldfix`). It is always inlined
   where the construct calls it, so no closure value exists at run time. It may use every
   variable in scope (captures). See [design/closures.md](design/closures.md).
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
-  Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `arr` may be any
-  array expression, including a tensor comprehension. See [fold.md](fold.md) and
-  [design/fold-array.md](design/fold-array.md).
+  Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `foldfun` is a
+  closure or a bare function name or operator. `arr` may be any array expression, including a
+  tensor comprehension. See [fold.md](fold.md) and [design/fold-array.md](design/fold-array.md).
 - **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
   `fold(neutral, f, arr)`. The fold iterates over the frame. Usual APL/J/SaC term.
 - **Cell**: one sub-array over the trailing axes of an array, below its frame. In

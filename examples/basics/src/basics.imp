@@ -66,6 +66,51 @@ fn sum(i32[d:shp] arr) -> i32 {
     fold(0i32, +, [@selVxA(iv, arr) : iv < shp])
 }
 
+fn mod(i32 a, i32 b) -> i32 {
+    @modSxS(a, b)
+}
+
+// Closures (see doc/design/closures.md). Captures m. Associative and commutative with
+// identity 0 for values in [0, m).
+fn sum_mod(i32[n] a, i32 m) -> i32 {
+    fold(0i32, |x, y| (x + y) % m, a)
+}
+
+// The parameter x shadows the argument x, and the `let` shadows the parameter.
+fn shadow(i32[n] a, i32 x) -> i32 {
+    let s = fold(0i32, |x, y| {
+        let x = x % 7i32;
+        (x + y % 7i32) % 7i32
+    }, a);
+    s + x
+}
+
+// Absolute cross product of (q - p) and (u - p): the distance of u to the line through p
+// and q, up to a constant factor.
+fn dist(f64[2] p, f64[2] q, f64[2] u) -> f64 {
+    let c = @subSxS(@mulSxS(@subSxS(@selVxA([0], q), @selVxA([0], p)),
+                            @subSxS(@selVxA([1], u), @selVxA([1], p))),
+                    @mulSxS(@subSxS(@selVxA([1], q), @selVxA([1], p)),
+                            @subSxS(@selVxA([0], u), @selVxA([0], p))));
+    if @gtSxS(c, 0f64) { c } else { @subSxS(0f64, c) }
+}
+
+fn frt(f64[2] p, f64[2] q, f64[2] u, f64[2] v) -> f64[2] {
+    if @gtSxS(dist(p, q, u), dist(p, q, v)) { u } else { v }
+}
+
+fn farthest(f64[2] p, f64[2] q, f64[n,2] ps) -> f64[2] {
+    fold(p, |u, v| frt(p, q, u, v), ps)
+}
+
+fn sum2(i32[n] a) -> i32 {
+    fold(0i32, |x, y| x + y, a)
+}
+
+fn sum3(i32[n] a) -> i32 {
+    fold(0i32, |i32 x, i32 y| x + y, a)
+}
+
 fn cat(usize[n] a, usize[m] b) -> usize[nm] {
     [a[iv]                    : iv < [n];
      b[[@subSxS(iv[[0]], n)]] : [n] <= iv < [n+m]]

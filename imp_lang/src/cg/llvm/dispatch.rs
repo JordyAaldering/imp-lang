@@ -1,4 +1,4 @@
-//! Dispatch wrappers in `CGL` (D12). Every family that some call or fold reaches through
+//! Dispatch wrappers in `CGL` (D12). Every family that some call reaches through
 //! `Callee::Wrapper` (`Reached`) gets one internal `fastcc` function, named by `link_names`. It
 //! evaluates the family's `dispatch_plan` in order, each UDF's tests as a short-circuit chain,
 //! and returns the result of the first UDF whose tests all pass, calling its `.body`. If none

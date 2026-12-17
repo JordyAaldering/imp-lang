@@ -276,7 +276,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Cond, Const, DebugPrint, Expr, Fold, FoldFun, FundefMut, Let, Param,
+            Array, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, FundefMut, Let, Param,
             Partition, Prf, Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
         },
         common::{
@@ -431,15 +431,23 @@ pub(crate) mod tests {
                 }],
             }),
         );
+        let (acc, cell) = (
+            b.var(Some("acc"), VarKind::ClosureParam),
+            b.var(Some("cell"), VarKind::ClosureParam),
+        );
+        let outer = std::mem::take(&mut b.stmts);
+        let sum = b.let_(
+            Some("sum"),
+            call("add", Some(Callee::Wrapper(add_family)), vec![acc, cell]),
+        );
+        let fun = Closure {
+            params: vec![acc, cell],
+            body: b.block(sum),
+        };
+        b.stmts = outer;
         let fold = Fold {
             neutral: zero,
-            fun: FoldFun {
-                callee: CallTarget {
-                    name: sym("add"),
-                    resolved: Some(Callee::Wrapper(add_family)),
-                },
-                args: vec![None, None],
-            },
+            fun,
             arr: s,
         };
         let r = b.let_(Some("r"), Expr::Fold(fold));
@@ -542,7 +550,10 @@ fn sum@1(i32[_] x) -> i32 {
         e = @selVxA(iv, x);
         e : _3 <= iv < _4
     ];
-    r = fold(_1, add@wrapper(_, _), s);
+    r = fold(_1, |acc, cell| {
+        sum = add@wrapper(acc, cell);
+        sum
+    }, s);
     c = @eqSxS(_1, _1);
     y: i32 = if c { r } else { _1 };
     y
@@ -998,9 +1009,9 @@ mod parse_tests {
     use super::*;
     use crate::{
         ast::{
-            Const, ParseArray, ParseCall, ParseCond, ParseDebugPrint, ParseExprKind, ParseFold,
-            ParseFoldFun, ParseFundef, ParseLet, ParseParam, ParsePartition, ParseProj, ParseStmt,
-            ParseTensor, ParseTuple, Prf,
+            Const, ParseArray, ParseCall, ParseClosure, ParseClosureParam, ParseCond,
+            ParseDebugPrint, ParseExprKind, ParseFold, ParseFundef, ParseLet, ParseParam,
+            ParsePartition, ParseProj, ParseStmt, ParseTensor, ParseTuple, Prf,
         },
         common::{
             span::Span,
@@ -1090,9 +1101,15 @@ mod parse_tests {
         };
         let fold = e(ParseExprKind::Fold(ParseFold {
             neutral: Box::new(e(ParseExprKind::Const(Const::I32(0)))),
-            fun: ParseFoldFun {
-                name: sym("add"),
-                args: vec![None, None],
+            fun: ParseClosure {
+                params: ["a", "b"]
+                    .map(|n| ParseClosureParam {
+                        name: sym(n),
+                        ty: None,
+                        span: Span::default(),
+                    })
+                    .into(),
+                body: block(vec![], call("add", vec![var("a"), var("b")])),
                 span: Span::default(),
             },
             arr: Box::new(e(ParseExprKind::Tensor(ParseTensor {
@@ -1199,7 +1216,7 @@ fn f(i32[n] v) -> (i32, i32[_]) {
     let __scp1 = g(v);
     let w: i32[_] = __scp1.0;
     let b = __scp1.1;
-    let s = fold(0i32, add(_, _), [@selVxA(iv, w) : iv < [n]]);
+    let s = fold(0i32, |a, b| add(a, b), [@selVxA(iv, w) : iv < [n]]);
     let t = [
         let x = add(iv, 1u32);
         x : [1] <= iv < [n]

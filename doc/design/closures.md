@@ -1,6 +1,6 @@
 # closures
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -81,6 +81,14 @@ notation. Background notes: doc/closure.md.
   `i32[m]`). Keep that, or type it as the meet of the cell and the neutral (`i32[5]`), which the
   split check guarantees at run time, so `|a, i32[5] b|` is provable? (asked in: refine)
   → The meet of the cell and the neutral.
+- Q16 [answered] S2's deviations: `TI::fold` keeps the placeholder-count error until S4, and the
+  DCR test for a dead `Let` in a closure body moves to S4. Accepted? (asked in: check) →
+  Accepted. The parse form still allows any number of `_` until S4, and cannot produce a dead
+  `Let` in a closure body.
+- Q17 [answered] Two closure parameters with the same name (`|x, x| x`): `LOWER` accepts it today,
+  and the body sees the second one. Report it at the second parameter, as for fundef
+  parameters? (asked in: check S4) → Yes: an error at the second parameter, worded as for
+  fundef parameters.
 
 ## Design
 
@@ -330,9 +338,9 @@ captured array. A captured array is one more use of a variable that already exis
      split error, failed operand), the body is walked once with them `Error`, so every
      variable in it gets a type (the annotation check panics on `Unknown`), and the error is
      returned.
-  2. Parameter 2 gets `meet_type(cell, neutral)` (Q15). `fold_cells` already rejects cells
-     that provably differ, so the meet exists; `expect` it. (S2 gives it the `fold_cells`
-     cell, as today; S3 switches to the meet.)
+  2. Parameter 2 gets `meet_type(neutral, cell)` (Q15; on a tie it keeps the neutral's
+     names). `fold_cells` already rejects cells that provably differ, so the meet exists;
+     `expect` it. (S2 gives it the `fold_cells` cell, as today; S3 switches to the meet.)
   3. Loop: set the accumulator type on parameter 1, remember `diags.len()`, walk the body with
      `visit_block_mut`, read the body's `ret` type. `Error` ends with `FromErrorOperand`;
      a tuple or a provable difference ends with "the fold function changes the accumulator's
@@ -424,13 +432,11 @@ No new phase.
   validator's fold tests; the `show.rs`, `clone.rs` and `rebuild.rs` fixtures). New:
   - LOWER: `fold(0i32, g(x, _, _), a)` lowers to a closure whose body calls `g(x, p1, p2)`,
     with `x` from the outer scope.
-  - TI: the cell parameter has the `fold_cells` cell type, as today; widening still converges
-    and leaves one set of diagnostics; an early error (`fold(x, add, pair(x))`) types the
-    parameters `Error` and does not panic.
+  - TI: the cell parameter has the `fold_cells` cell type, as today; an early error
+    (`fold(x, add, pair(x))`) types the parameters `Error` and does not panic.
   - Validator: a closure parameter used outside its closure breaks "use in scope".
   - CGL (JIT, `fold.rs`): all existing fold tests pass unchanged (they use bare names and
     holes); `fold(z, second, arr)` still returns a copy of the cell.
-  - DCR: a dead `Let` in a closure body is removed; a `debug_print` in one is kept.
 - **S3** (TI and CGL): the cell parameter is the meet (`fold(x, foo, [y : iv < [3]])` with
   `x: i32[5]`, `y: i32[m]`: parameter 2 is `i32[5]`, and a UDF overload on `i32[5]` is now
   chosen for it); a JIT test of that fold. CGL `debug_assert`s that the cell's `from_scalar`
@@ -450,7 +456,9 @@ No new phase.
   - TI: `|i32[_] a, i32[_] b| a` with an `i32[d:shp]` neutral: "cannot prove the annotation";
     `|i32[5] a, i32[5] b|` in Q15's example is proven; `fold(0i32, |a, b| 1f64, a)`: "the
     fold function changes the accumulator's type"; `fold(0i32, x, a)` with a local `x`: "no
-    function `x`", reported at the span of the bare name `x`.
+    function `x`", reported at the span of the bare name `x`; widening still converges and
+    leaves one set of diagnostics (the `diags.truncate(mark)` path).
+  - DCR: a dead `Let` in a closure body is removed; a `debug_print` in one is kept.
   - CGL (JIT): `sum_mod([5, 7, 9], 10) == 1`, `sum_mod([], 10) == 0`, a closure capturing an
     array, and a nested closure capturing the outer closure's parameter
     (`fold(0i32, |x, y| fold(x, |u, v| u + v + 0i32 * y, [y]), a)` sums `a`).
@@ -470,7 +478,16 @@ No new phase.
   name closure parameters too. Nothing creates a closure yet. Files: `ast/node/closure.rs`,
   `ast/node.rs`, `ast/vars.rs`, `ast/visit.rs`, `ast/visit_mut.rs`, `ast/validate.rs`,
   `ast/clone.rs`. Done when: S1's unit tests pass and `scripts/test.sh` is unchanged.
-- [ ] S2: `Fold` carries a closure (pure refactor). `Fold { neutral, fun: Closure<I>, arr }`,
+- [x] F1: fix S1 check nits. Reflow the edited `//!` headers to 100 columns
+  (`ast/clone.rs:7`, `ast/validate.rs:13`, the ragged paragraph at `ast/validate.rs:37-40`).
+  Drop the unused `k` parameter from the `closure(..)` test helper in `ast/node/closure.rs`
+  (keep `k` in `untyped()`). Files: `ast/clone.rs`, `ast/validate.rs`, `ast/node/closure.rs`.
+  Done when: `scripts/test.sh` is unchanged.
+- [x] F2: fix F1 check nit. Reflow the whole second paragraph of the `//!` header in
+  `ast/clone.rs` (lines 5-14) to 100 columns; line 8 is still 110 columns. Comment only.
+  Files: `ast/clone.rs`. Done when: no `//!` line in `ast/clone.rs` exceeds 100 columns and
+  `scripts/test.sh` is unchanged.
+- [x] S2: `Fold` carries a closure (pure refactor). `Fold { neutral, fun: Closure<I>, arr }`,
   `FoldFun` removed (D1, D2). `LOWER` turns today's `ParseFoldFun` into a closure: bound
   arguments are lowered in the outer scope, each `_` becomes an unnamed `ClosureParam`, the
   body is one `Let` of the call. `TI` per D9, with parameter 2 typed as the `fold_cells` cell
@@ -481,18 +498,65 @@ No new phase.
   (doc only), `cg.rs`, `cg/llvm.rs`, `cg/llvm/fold.rs`, `cg/llvm/dispatch.rs` (doc only).
   Done when: S2's tests pass, all existing fold tests and examples pass, and
   `scripts/snapshot.sh` differs from before only in how folds print. (The largest step, D13.)
-- [ ] S3: the cell parameter is the meet (Q15). `TI` types parameter 2 as
-  `meet_type(cell, neutral)` (D9 step 2); the TI header says so. Files: `tc/type_infer.rs`,
+- [x] F3: fix S2 check findings 2-5. (a) Add Q16 [answered] to Questions: S2's deviations
+  are accepted. `TI::fold` keeps the placeholder-count error until S4 (the parse form still
+  allows any number of `_`), and the DCR test for a dead `Let` in a closure body moves to S4.
+  (b) Add to S4's step and test plan: that DCR test, the TI test "widening leaves one set of
+  diagnostics" (the `diags.truncate(mark)` path), and removing the placeholder-count error.
+  (c) S2 log: replace "`scripts/snapshot.sh` was not compared" with the checker's result (only
+  fold printing and CGL IR differ; no stderr or exit code changed). (d) Reflow the long or
+  ragged comment lines: `ast/validate.rs` `//!` header (about line 26), the comment in
+  `ast/rebuild.rs` test `callee_sites_are_let_lhs...`, the test doc of
+  `blocks_are_the_directly_nested_ones` in `ast/clone.rs`, and the "Folds (`fold.rs`)" bullet
+  in `cg/llvm.rs`. Comments and docs only. Files: `doc/design/closures.md`,
+  `ast/validate.rs`, `ast/rebuild.rs`, `ast/clone.rs`, `cg/llvm.rs`. Done when:
+  `scripts/test.sh` passes and no edited comment line exceeds 100 columns.
+- [x] F4: fix F3 check findings 1-3. Docs only. (a) Test plan: move "DCR: a dead `Let` in a
+  closure body is removed; a `debug_print` in one is kept" and "widening still converges and
+  leaves one set of diagnostics" from the S2 bullet to the S4 bullet, under DCR and TI.
+  (b) Reflow the S4 step paragraph so no line exceeds 100 columns. (c) S2 check finding 6:
+  add `opt/dead_code_removal.rs` (`//!` header names fold closure bodies as nested blocks) to
+  S4's files and work, next to the DCR test. Files: `doc/design/closures.md`. Done when: the
+  Test plan's S2 and S4 bullets match the Steps, and no line edited in this step exceeds 100
+  columns.
+- [x] S3: the cell parameter is the meet (Q15). `TI` types parameter 2 as
+  `meet_type(neutral, cell)` (D9 step 2); the TI header says so. Files: `tc/type_infer.rs`,
   `cg/llvm/fold.rs` (tests). Done when: S3's tests pass and `scripts/test.sh` passes.
-- [ ] S4: closure syntax. `Token::Bar` (D6), `ParseClosure`/`ParseClosureParam` (D4),
+- [x] F5: fix S3 check findings 1-4. (a) `fold_start` calls `meet_type(neutral, &cells.ty)`,
+  so on a tie parameter 2 keeps the neutral's pattern names (Q15). Update D9 step 2 and the
+  S3 step text to that order. (b) TI tests: `i32[n]` neutral with `i32[m]` cells and
+  `same(i32[k], i32[k])` types parameter 2 `i32[n]` and resolves `same@0`; add an `i32[5]`
+  overload to the existing Q15 TI test, as the Test plan asks. Document that the JIT test
+  `cell_parameter_is_the_meet` covers code generation only. (c) Reword the `//!` header of
+  `tc/type_infer.rs` (lines 61-63): the cell is met with the neutral and never widens the
+  accumulator (Q15, Q94). (d) rustfmt `tc/type_infer.rs`; reflow the test comment at line 849.
+  Files: `tc/type_infer.rs`, `cg/llvm/fold.rs`, `doc/design/closures.md`. Done when: the new
+  TI tests pass, `scripts/test.sh` passes, and `rustfmt --check` is clean on
+  `tc/type_infer.rs`.
+- [x] S4: closure syntax. `Token::Bar` (D6), `ParseClosure`/`ParseClosureParam` (D4),
   `ParseFold::fun: ParseClosure`, `ParseFoldFun` removed, the parser per D7 with the bare-name
-  desugaring (D5), `LOWER` per D8 (replacing S2's `ParseFoldFun` lowering). Header changes for
-  SCP and LOWER. Test fixtures that use the hole syntax (`mad(k, _, _, m)` and similar in
-  `tc/type_infer.rs`, `cg/llvm/*.rs`) become closures. Files: `scp/lexer.rs`,
-  `scp/parser.rs`, `scp.rs`, `ast/node/closure.rs`, `ast/node/fold.rs`, `ast/node.rs`,
-  `ast/show.rs`, `lower.rs`, those test fixtures. Done when: S4's tests pass and
-  `scripts/test.sh` passes.
-- [ ] S5: examples and docs. The Design's examples in `examples/basics` with host asserts
+  desugaring (D5), `LOWER` per D8 (replacing S2's `ParseFoldFun` lowering). `TI::fold` drops
+  the placeholder-count error (Q16). New tests: DCR removes a dead `Let` in a closure body and
+  keeps a `debug_print` in one (Q16); TI "widening leaves one set of diagnostics" (the
+  `diags.truncate(mark)` path). The `//!` header of `opt/dead_code_removal.rs` names fold
+  closure bodies as nested blocks. Header changes for SCP and LOWER. Test fixtures that use
+  the hole syntax (`mad(k, _, _, m)` and similar in `tc/type_infer.rs`, `cg/llvm/*.rs`)
+  become closures. Files: `scp/lexer.rs`, `scp/parser.rs`, `scp.rs`, `ast/node/closure.rs`,
+  `ast/node/fold.rs`, `ast/node.rs`, `ast/show.rs`, `lower.rs`, `opt/dead_code_removal.rs`,
+  those test fixtures. Done when: S4's tests pass and `scripts/test.sh` passes.
+- [x] F6: fix S4 check findings 1-3. (a) Duplicate closure parameter names, per Q17
+  (recommended: an error at the second parameter, worded as for fundef parameters), with a
+  LOWER test and a line in the LOWER `//!` header. (b) LOWER test: in `fn g(i32[n] a)`,
+  `|n, b| n + b` binds the closure's own `n` (the output contains `|n#2, b|` and
+  `add?(n#2, b)`). (c) `Fold::validate` checks that the closure has exactly two parameters,
+  with a validator test. Files: `lower.rs`, `ast/node/fold.rs` (or `ast/validate.rs`),
+  `doc/design/closures.md`. Done when: the new tests pass and `scripts/test.sh` passes.
+- [x] F7: fix F6 check findings 1-2. (a) Run rustfmt on `lower.rs`. (b) In
+  `duplicate_closure_parameters_are_reported`, also assert that the error's span is on the
+  second parameter, as `duplicate_parameters_are_reported` does for fundefs. Files:
+  `lower.rs`. Done when: `rustfmt --check` is clean on `lower.rs` and `scripts/test.sh`
+  passes.
+- [x] S5: examples and docs. The Design's examples in `examples/basics` with host asserts
   (test plan S5). `doc/fold.md`: closures, the bare-name shorthand, the removed hole syntax,
   the left-fold pitfall with the Design's Wrong/Right example (Q8), the unspecified number of
   calls (Q12). `doc/closure.md`: point to this design and answer its trampoline question.
@@ -575,9 +639,367 @@ Deviations: two `#[cfg(test)]` helpers, `show_with` in `ast/show.rs` and `with_c
 build them; `show.rs` is not in S1's file list. I also updated the `//!` headers of
 `validate.rs` and `visit.rs` and the `visit_def` doc for closure parameters (S2 lists them).
 
+### F1
+Files: `ast/clone.rs`, `ast/validate.rs`, `ast/node/closure.rs`. Tests: 623 unit tests pass,
+basics ok, cells ok.
+Deviations: none.
+
+### F2
+Files: `ast/clone.rs` (comment only). Tests: unchanged (623 unit tests pass; basics and cells ok).
+Deviations: none.
+
+### S2
+Files: `ast/node/fold.rs`, `ast/node.rs`, `ast/validate.rs`, `ast/visit.rs`, `ast/visit_mut.rs`,
+`ast/rebuild.rs`, `ast/inv.rs`, `ast/show.rs`, `ast/clone.rs`, `lower.rs`, `tc/type_infer.rs`,
+`tc/rules.rs` (doc, panic text), `cg.rs`, `cg/llvm.rs`, `cg/llvm/fold.rs`,
+`cg/llvm/dispatch.rs` (doc). Tests: 625 unit tests pass, basics ok, cells ok. New: a LOWER test
+(`g(x, _, _)` becomes a closure), validator tests (closure parameter out of scope, a bad callee
+and an extra argument inside a closure body), a visit order test for `Fold`. Existing fixtures
+and TI expectations updated to the closure printing. The checker compared `scripts/snapshot.sh` against S1: only fold printing and
+the CGL IR (the body is inlined) differ; no stderr or exit code changed.
+Deviations: (1) `TI::fold` still reports "a fold function takes exactly two placeholders `_`,
+found N" (the parser allows other counts until S4), typing the parameters `Error` and walking
+the body once. (2) The DCR test (dead `Let` in a closure body) is not written: the parse
+form cannot produce a closure body with a dead `Let` until S4; it goes there. (3) `visit_mut.rs`
+and `rebuild.rs` test expectations changed with the closure's extra variables. (4) `visit.rs`
+test `bound_fold_args_are_uses` became `fold_visits_its_operands_then_its_closure`.
+
+### F3
+Files: `doc/design/closures.md` (Q16, S4 step, S2 log), `ast/validate.rs`, `ast/rebuild.rs`,
+`ast/clone.rs`, `cg/llvm.rs` (comments only). Tests: 625 unit tests pass, basics ok, cells ok.
+Deviations: none. One 101-column line remains at `ast/validate.rs:432`, a `should_panic`
+string that cannot be wrapped.
+
+### F4
+Files: `doc/design/closures.md` (Test plan, S4 step). Tests: `scripts/test.sh` not rerun (docs
+only). Deviations: none.
+
+### S3
+Files: `tc/type_infer.rs` (`fold_start` meets the cell with the neutral; header and `fold` doc;
+test expectation now `_11: i32[5]` and a direct `foo@0` callee), `cg/llvm/fold.rs` (new JIT test
+`cell_parameter_is_the_meet`). Tests: 626 unit tests pass, basics ok, cells ok. The CGL
+`debug_assert` on the cell representation already existed from S2.
+Deviations: none.
+
+### F5
+Files: `tc/type_infer.rs` (`fold_start` calls `meet_type(neutral, cell)`; header reworded; the Q15
+test gets an `i32[5]` overload, so it resolves `foo@1`; new test
+`cell_parameter_keeps_the_neutral_names_on_a_tie`; rustfmt), `cg/llvm/fold.rs` (JIT test doc says
+it covers code generation only), `doc/design/closures.md` (D9 step 2, S3 step). Tests: 627 unit
+tests pass, basics ok, cells ok. `rustfmt --check` is clean on `tc/type_infer.rs`.
+Deviations: none.
+
+### S4
+Files: `scp/lexer.rs`, `scp/parser.rs`, `scp.rs`, `ast/node/closure.rs`, `ast/node/fold.rs`,
+`ast/node.rs`, `ast/show.rs` (fixture), `lower.rs`, `tc/type_infer.rs`,
+`opt/dead_code_removal.rs`, `cg/llvm/fold.rs`. Tests: 648 unit tests pass, basics ok, cells ok.
+New: lexer `Bar`; SCP round trips and error cases; LOWER scope, outer-use and annotation tests;
+TI annotation, accumulator-type, bare-local, early-error and widening-diagnostics tests; a DCR
+closure-body test; JIT tests for `sum_mod`, a captured array and a nested closure. The
+`mad(k, _, _, m)` fixture in `cg/llvm/fold.rs` became a closure; TI fixtures with bare names
+changed from `_N` to `__scpN` parameter names.
+Deviations: (1) `parse_prf_call`'s primitive table moved into a helper `Parser::prf`, so the
+bare primitive `@p` can reuse it. (2) `Lower::annotate` takes the annotation kind (`what`) for
+the message; the body message is unchanged. (3) `LOWER` lowers a fold's neutral, closure, then
+`arr` (source order), so temporaries are numbered differently from S2; the `lower.rs` fixture
+changed. (4) The JIT tests use primitives, since test programs have no stdlib. (5) Plan test
+items not written as separate tests: the `|i32[n] a, i32 b|` annotation error is covered by
+`closure_parameter_annotations`; the "`|i32[5] a, i32[5] b|` is proven" case is in
+`closure_parameter_annotations_are_proven`.
+
+### F6
+Files: `lower.rs` (duplicate closure parameter error at the second parameter, checked in the
+closure's own scope so shadowing an outer name stays legal; `//!` header; tests
+`duplicate_closure_parameters_are_reported` and `a_closure_parameter_shadows_a_pattern_variable`),
+`ast/node/fold.rs` (`Fold::validate` checks two parameters), `ast/validate.rs` (header rule
+"fold closure arity" and a test). Tests: 651 unit tests pass, basics ok, cells ok.
+Deviations: none.
+
+### F7
+Files: `lower.rs` (rustfmt; `duplicate_closure_parameters_are_reported` also asserts the
+error's span is the second parameter). Tests: 651 unit tests pass, basics ok, cells ok.
+Deviations: none.
+
+### S5
+Files: `examples/basics/src/basics.imp`, `examples/basics/src/main.rs`,
+`examples/matmul/src/matmul.imp`, `doc/fold.md`, `doc/closure.md`, `doc/fixpoint.md`,
+`doc/glossary.md`. Tests: 651 unit tests pass, basics ok (with host asserts for `sum_mod`,
+`shadow`, `farthest`, `sum2`, `sum3`), cells ok.
+Deviations: the Design's `f` is named `shadow`, because basics already has an `f`; `mod` (i32),
+`dist` and `frt` are defined in basics, which does not use the stdlib.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+### S1 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 623 unit tests passed, 0 failed (4 new in closure.rs); basics ok; cells ok. There are no failures, pre-existing or new.
+
+S1 does what it set out to do:
+- `Closure<I>` walks per D2: the parameters as defs in order, then the body through `visit_block`/`visit_block_mut`.
+- `clone_fresh` gives the parameters fresh `VarId`s through `c.def` and renames their uses.
+- `show` uses the block layout per D12, so an empty body prints inline, the same as `Cond` through `close_block`.
+- `RebuildNode` has no hook, `blocks()` returns the body, and `validate` is empty.
+- `VarKind::ClosureParam` is added. Nothing outside tests matches `VarKind` without a wildcard, so no existing pass silently mishandles the new kind.
+- The validator's `visit_closure` opens a scope, walks, then closes it, like `visit_partition`.
+- The clone.rs header, the `defs` doc and the test match arm are all updated.
+- Nothing creates a closure yet, so behaviour is unchanged.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/closures.md (Implementation log, S1): the log lists deviations, and its own template says "the user must approve them before check". None of them has a matching answered question in Questions. The deviations are two `#[cfg(test)]` helpers (`show_with` in ast/show.rs, `with_clone_fresh` in ast/clone.rs) and the edit to show.rs, which is not in S1's file list. They are harmless, and they are needed because `Printer` and `CloneFresh` have private fields. Fix: record a question (for example Q16) with the user's approval, or have the user approve them before check.
+2. [nit] Two edited `//!` header lines are about 115 characters long, and rustfmt does not wrap comments:
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/clone.rs:7 ("...inside the copied types are")
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs:13 ("...or a closure parameter. A variable")
+   The paragraph edited at validate.rs:37-40 is now ragged: it has a short line ("...go out of scope at"). Fix: reflow these to 100 columns.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/closure.rs: the test helper `closure(k, x, y, z)` takes `k` and only returns it unchanged in a tuple. Fix: drop `k` from the helper and keep it in `untyped()`.
+4. [test] The validator's closure scope (D11) has no test in S1. A closure parameter used outside its closure should break "use in scope", but nothing exercises that yet. The Plan defers this test to S2, which is acceptable because nothing can build a closure inside a `Fold` yet. S2 has to add it.
+5. [nit] `Closure`'s `RebuildNode` impl has no test. The Plan did not ask for one, and the impl is trivial.
+
+The `FoldFun` references in the visit.rs and validate.rs headers are left as they are, correctly, for S2.
+
+### F1 2026-12-17
+
+Verdict: changes needed
+Tests: scripts/test.sh gives 623 unit tests passed, 0 failed, basics ok, cells ok. This is the same as after S1, so the "Done when" holds. There are no pre-existing failures.
+
+Findings (most severe first):
+1. [nit] imp_lang/src/ast/clone.rs:8: the reflow did not fix the long line, it only moved it down one line. Line 7 now ends at "inside", and line 8 is 110 columns long ("//! the copied types are renamed to match. Variables defined outside the block are renamed by the starting map"). F1 exists to bring this header to 100 columns, so this part of the step is not done. Fix: reflow the whole paragraph (lines 5-14) to 100 columns, so "by the starting map" joins the "`outer`: ..." line.
+
+The rest of the step is correct:
+- imp_lang/src/ast/validate.rs:13 and :37-40 are now under 100 columns, and the paragraph is no longer ragged. The only other line over 100 columns in validate.rs is a test string at :432 (101 columns), which was already in HEAD and is not a comment.
+- imp_lang/src/ast/node/closure.rs: the `closure(x, y, z)` helper now returns `Closure<I>` directly, `untyped()` keeps `k`, and the helper's `///` doc is updated.
+- Nothing outside the three planned files changed, apart from the design doc's Plan and log entries. The log says "Deviations: none", which matches the diff.
+
+### F2 2026-12-17
+Verdict: pass
+Tests: scripts/test.sh: 623 unit tests passed, 0 failed. basics ok, cells ok. Same result as S1/F1, with no pre-existing failures.
+Findings:
+1. [nit] doc/design/closures.md (Implementation log): F2 has no log entry. The log stops at F1, and the Plan marks F2 `[x]`. Fix: add an entry like "### F2 / Files: `ast/clone.rs`. Tests: 623 pass, basics ok, cells ok. / Deviations: none."
+
+What I checked: F2 only reflows lines 5-14 of the `//!` header in imp_lang/src/ast/clone.rs. The words are the same as in HEAD in the same order, and only the line breaks changed. No `//!` line in the file is now longer than 100 columns (the longest is 96). No code changed, and nothing outside the plan changed in this file.
+
+### S2 2026-12-17
+Verdict: pass (with docs fixes)
+Tests: scripts/test.sh: 625 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures. I also compared scripts/snapshot.sh output for HEAD (S1, extracted with `git archive` into my scratchpad) against the working tree. 96 files differ. For lower/ti/dr/cf/dcr the only change is fold printing (closure layout and renumbered variables). The other differing files are cgl/vo/so: the IR changes because the closure body is now inlined. No stderr or exit code changed anywhere, so the "Done when" holds.
+
+What I checked and found correct:
+- `Fold` walks, clones, rebuilds and prints per D2/D12, and `blocks()` returns the closure body.
+- LOWER puts bound arguments in the outer scope and makes each `_` a `ClosureParam`.
+- TI's `visit_closure_mut` does nothing. Its early-error path types the parameters `Error` and walks the body once. Its widening loop truncates diagnostics per iteration.
+- CGL assigns the accumulator and cell to the parameter slots, inlines the body, and `debug_assert`s the cell's representation. `Reached::visit_fold` is removed; the default walk finds the wrapper calls.
+- The validator has its closure-scope test.
+- My test programs behave as expected:
+  - Errors at the fold span: an unknown name, a tuple bound argument, `add(_)`.
+  - These compile through CGL without panics: a fold inside a comprehension, a fold inside an `if`, a fold as a bound argument of another fold, and `second`.
+
+Findings (most severe first):
+1. [docs] doc/design/closures.md: the "### S2" log entry is at the end of the file, under "## Check report", not under "## Implementation log". Move it there.
+2. [docs] doc/design/closures.md (S2 log): the Plan's own template says deviations need user approval, but none of the four has an answered question. The two that matter:
+   - (1) TI still has the placeholder-count error, where D9 says "the placeholder count error goes away".
+   - (2) The Plan's S2 DCR test is moved to S4.
+
+   Both are reasonable, because S2's parse form still allows any number of holes and cannot produce a dead `Let` in a closure body. Still, record them as a question (e.g. Q16) or get the user's approval. Also, the log says "snapshot.sh was not compared", but that is one of S2's "Done when" criteria. I compared it (see Tests), so the log can say so.
+3. [test] tc/type_infer.rs: the Plan asks for a test that "widening leaves one set of diagnostics", and none exists. In S2 it cannot be tested from source: the body is one call, so any body diagnostic makes the result `Error` and ends the loop before widening. Move it explicitly to S4, where the `diags.truncate(mark)` path becomes reachable. The early-error case is covered by the existing `fold(x, add, pair(x))` case in the tuple-operand test.
+4. [nit] imp_lang/src/ast/validate.rs:26: the `//!` line "as the family's base signature has types for a `Wrapper`. In `Program<Untyped>` a wrong count is a user error, which `TI`" is about 125 columns. Reflow it.
+5. [nit] Ragged or long comment lines:
+   - imp_lang/src/ast/rebuild.rs, in the test `callee_sites_are_let_lhs...`: the comment is 104 columns.
+   - imp_lang/src/ast/clone.rs, test doc of `blocks_are_the_directly_nested_ones`: the break after "and the" is ragged.
+   - imp_lang/src/cg/llvm.rs, "Folds (`fold.rs`)" bullet: the break after "(no call); a non-scalar cell is a copy of its part" is ragged.
+6. [nit] imp_lang/src/opt/dead_code_removal.rs:3: the header says nested blocks are "(conditionals and comprehensions)". Fold closure bodies are now nested blocks too, and DCR handles them through the generic walk, so the header should name them. This file is not in S2's list, so it can go into S4 or S5.
+7. [nit] imp_lang/src/tc/type_infer.rs `fold`: the parameter count is now checked before the neutral and array types. So a fold with 3 placeholders and a failed neutral now reports "takes exactly two placeholders", where before it stayed silent with FromErrorOperand. This is harmless, and S4 removes the check.
+
+Design-level: nothing new. D9's re-typing of the body per widening iteration is (iterations)^depth for nested folds, as the Plan already acknowledges.
+
+### F3 2026-12-17
+
+Verdict: changes needed (docs only; the code and comment parts of F3 are correct)
+Tests: scripts/test.sh: 625 unit tests passed, 0 failed. basics ok, cells ok. No pre-existing failures.
+
+What I checked and found correct:
+- (a) Q16 is in Questions, marked answered, and its wording matches the S2 deviations.
+- (c) The S2 log now gives the snapshot comparison result. It also now sits under "Implementation log", which fixes S2 check finding 1 as a side effect.
+- (d) The reflows:
+  - `ast/validate.rs`: the `//!` header, including the argument-count bullet that was about line 26.
+  - `ast/rebuild.rs`: the comment in `callee_sites_are_let_lhs...`. It is now correct: site 10 is `sum` in the fold closure of `sample()`.
+  - `ast/clone.rs`: the test doc of `blocks_are_the_directly_nested_ones`.
+  - `cg/llvm.rs`: the Folds bullet.
+  - None of the four `.rs` files has a comment line over 100 columns. The only remaining 101-column line is the `should_panic` string at `validate.rs:432`, as the log says.
+- The F3 log entry ("Deviations: none") matches the diff.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/closures.md, Test plan: item (b) is only half done. The S4 Steps entry gained the DCR test, the widening-diagnostics test and the removal of the placeholder-count error. The "### Test plan" section did not change:
+   - The **S2** bullet still lists "DCR: a dead `Let` in a closure body is removed; a `debug_print` in one is kept" and "widening still converges and leaves one set of diagnostics".
+   - The **S4** bullet lists neither test.
+
+   The S4 implementer reads the test plan, so these two tests could be missed again. Fix: move both items from the S2 test-plan bullet to the S4 bullet, under DCR and TI.
+2. [nit] /home/jordy/Documents/imp-lang/doc/design/closures.md:518: the S4 step line that F3 edited is now 138 columns and ragged ("...Header changes for SCP and LOWER. Test fixtures that use the hole syntax (`mad(k, _, _, m)` and similar in"). F3's "Done when" says no edited line exceeds 100 columns. That is worded for comments, but it is the same rule. Fix: reflow the S4 step paragraph.
+3. [nit] S2 check finding 6 was not carried forward. It says the `//!` header of `opt/dead_code_removal.rs` should name fold closure bodies as nested blocks, "into S4 or S5". F3 covered findings 2-5 only, and no step in the Plan picks up finding 6. Fix: add `opt/dead_code_removal.rs` (header) to S4's file list, next to the DCR test that already moved there.
+
+### F4 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh gives 625 unit tests passed, 0 failed, basics ok, cells ok. There are no failures, pre-existing or new. The F4 log says the run was skipped because the step is docs only, so I ran it.
+
+F4 meets all three "Done when" criteria in /home/jordy/Documents/imp-lang/doc/design/closures.md:
+- (a) The Test plan's S2 bullet no longer lists the DCR test or the widening test. The S4 bullet now has the widening test, with the `diags.truncate(mark)` path, under TI, and the DCR test on its own line.
+- (b) The S4 step paragraph is reflowed, and no line in it is over 100 columns.
+- (c) S4's file list and work now include `opt/dead_code_removal.rs` and its `//!` header change, next to the DCR test.
+
+Nothing outside the design doc changed in this step. The S2 and S4 test-plan bullets now match the Steps. The removal of the placeholder-count error is step work rather than a test, and the S4 SCP-error test `|a| a` covers the arity case.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/doc/design/closures.md:631: one line in the S2 log is 130 columns and the paragraph is ragged ("...The checker compared `scripts/snapshot.sh` against S1: only fold printing and"). F3 edited this line and the F3 check missed it; F4 did not touch it. Fix: reflow it at the next edit of the doc. It does not block anything.
+
+### S3 2026-12-17
+
+Verdict: changes needed (small)
+Tests: scripts/test.sh: 626 unit tests passed, 0 failed; basics ok; cells ok. No failures, so nothing pre-existing to set aside.
+
+S3 is the `meet_type` line in `fold_start`, the TI header and `fold` doc, the updated expectation in `fold_split_errors`, and the new JIT test. It matches Q15 and D9 step 2. The CGL `debug_assert` from D10 is in place, and the log's "Deviations: none" is accurate. Rank-0 still works: `fold(x, add, i32[n])` gives `|_6: i32, _7: i32|` with `add@5`.
+
+Findings:
+1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:384: `meet_type(&cells.ty, neutral)` puts the cell first. `meet_type` is not symmetric on ties: two different pattern variables keep `a`, and when neither rank is known it returns `a` (rules.rs:676-680). So the parameter gets the cell's names, not the neutral's. Tried on two functions:
+   - `fn f(i32[n] x, i32[j,m] y) { fold(x, same, y) }` with `same(i32[k] a, i32[k] b)` types the closure `|_14: i32[n], _15: i32[m]|` and resolves to `same@wrapper`.
+   - `fn g(i32[d:shp] x, i32[e:shp2] y)` gives parameter 2 the type `i32[_:_]`, not `i32[d:shp]`.
+   The split check guarantees at run time that the cell has the neutral's shape, so the neutral's names are the more useful choice. That is Q15's intent. With them, `same@0` resolves statically and an annotation can name the same type. Fix: call `meet_type(neutral, &cells.ty)` and add a TI test for the `i32[n]`/`i32[m]` case (expect `_: i32[n]` and `same@0`).
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:317 (`cell_parameter_is_the_meet`): this JIT test would also pass without S3. Before S3 the cell `i32[m]` resolves `foo` through the run-time-checked wrapper, which gives the same result. Only the TI test at type_infer.rs:849-858 catches a regression. Also, the Test plan asks for an overload "on `i32[5]`" in TI, but the TI test uses `foo(i32[n], i32[n])`. Suggested fix: add an `i32[5]` overload to the TI test, or check that the JIT test's IR has a direct call rather than the wrapper. Otherwise, document that the JIT test only covers code generation.
+3. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:61-63: the `//!` header still says "A less precise cell is accepted as it is". Since S3 the cell parameter is met with the neutral. Reword to: "the cell is met with the neutral and never widens the accumulator (Q15, Q94)".
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:101: the import line is 110 columns, and `rustfmt --check` reports it. The format hook skipped it because the file was not clean in HEAD. The new test comment at line 849 is 101 columns. Run rustfmt and reflow the comment.
+
+### F5 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh gives 627 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures.
+
+All four S3 check findings are fixed, and every F5 "Done when" criterion holds:
+- (a) `fold_start` (/home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:384) now calls `meet_type(neutral, &cells.ty)`. D9 step 2 and the S3 step text both give the same order, and D9 adds "on a tie it keeps the neutral's names". I tried the AUD case from the S3 check, `g(i32[d:shp] x, i32[e:shp2] y) { fold(x, add, y) }`: parameter 2 is now `i32[d:shp]`, not `i32[_:_]`.
+- (b) Both new TI tests would fail if the meet went back to cell-first:
+  - `cell_parameter_keeps_the_neutral_names_on_a_tie` expects `|_14: i32[n], _15: i32[n]|` and `same@0`. With the cell first it would get `i32[m]` and the wrapper.
+  - The Q15 test in `fold_split_errors` now has the `i32[5]` overload and expects `foo@1`.
+  - The doc of the JIT test `cell_parameter_is_the_meet` says it covers code generation only.
+- (c) The `//!` header (type_infer.rs:63-67) now says the cell is met with the neutral and never widens the accumulator (Q15, Q94).
+- (d) `rustfmt --check` is clean on type_infer.rs, and no comment line in it is over 100 columns.
+- The F5 log's "Deviations: none" is accurate. No files outside the plan were changed.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:318: F5 added the sentence "This covers code generation only; the typing is tested in `tc/type_infer.rs`" at the end of line 318 without reflowing it. That line is now 140 columns. rustfmt does not wrap doc comments, so the hook will not fix it. Fix: reflow the doc comment (lines 317-319) to 100 columns.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:340-345: the `fold` doc paragraph is ragged: line 342 ("provably fails. The body is walked, and its result is joined") is short. It also does not mention the tie rule, which the Plan's D9 does. Fix: reflow it, and optionally add "on a tie it keeps the neutral's names".
+
+Pre-existing, outside F5, for TODO.md if it is not already there: the type of a call to a function with segment patterns loses the segment. For `add(i32[d:shp] a, i32[d:shp] b) -> i32[d:shp]`, `add(x, x)` with `x: i32[d:shp]` resolves to `add@0` but gets the type `i32[_:_]`. In a fold this widens the accumulator to `i32[_:_]`, and the second iteration then resolves `add@wrapper`. This comes from `type_of_call`, not from this step.
+
+### S4 2026-12-17
+
+Verdict: pass (one design gap below should become a question before S5)
+Tests: scripts/test.sh: 648 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures.
+
+I also ran the Design's `f` (shadowing), `sum_mod`, the nested closure, and `|n, b| n + b` (a parameter shadowing the pattern variable `n`) through TI with run.sh. All of them type as the Design says: `x#2` shadows the argument `x`, `let x` becomes `x#3`, the later `s + x` uses the argument, the nested closure uses the outer `y`, and the parameter is `n#2`.
+
+Findings (most severe first):
+1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:319 (`Lower::closure`): duplicate closure parameter names are accepted without any error. `fold(0i32, |x, x| x, a)` lowers to `|x, x#2| { x#2 }`, so the body silently gets the cell. A fundef with `fn f(i32 x, i32 x)` is reported ("A duplicate parameter name ... is reported at the second parameter", lower.rs header). The Design (Q7) allows shadowing an outer name, but it does not say anything about two parameters with the same name. Suggested fix: record a question in the design doc, then probably report this the same way as for fundef parameters, at the second parameter, and add a LOWER test.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs (tests): the Plan asks for a LOWER test that `fn g(i32[n] a)` with `|n, b| n + b` lowers to the parameter. That test is missing, and deviation (5) in the log does not mention it. `closure_parameter_annotations` only checks the error messages. The behaviour itself is correct (I checked it manually). Suggested fix: add an assertion that the output contains `|n#2, b|` and `add?(n#2, b)`.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs (`fold`, `unreachable!`) and /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs (`panic!`): the rule that a fold closure has exactly two parameters is now enforced only by SCP. The flat-form validator does not check it. Optional: add a check to `Fold::validate` so that a broken rewrite fails in validation and not with a panic in TI or CGL.
+4. [nit] /home/jordy/Documents/imp-lang/examples/matmul/src/matmul.imp:62: the commented-out closure was deleted, but the Plan schedules that for S5. /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp and /home/jordy/Documents/imp-lang/imp_core/src/array.rs (a TODO comment with the typo "insteaf") are also changed in the working tree, and no step plans them. They may be the user's own edits. If so, ignore this.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs, doc of `cell_parameter_is_the_meet`: the line is longer than 100 columns. It comes from F5, not S4, so I only note it.
+
+Every S4 item in the Plan is met:
+- Lexer: `Token::Bar` (D6).
+- Parse form: `ParseClosure`/`ParseClosureParam` (D4); `ParseFoldFun` is removed.
+- Parser (D7): every error message the Plan lists, and the desugaring of bare names, operators, `||` and primitives with `__scpN` (D5).
+- LOWER (D8): scope and the "closure parameter annotation" message.
+- TI: the placeholder-count error is gone.
+- DCR: the header names fold closure bodies, and the closure-body test is in.
+- The TI widening-diagnostics test actually goes through the `truncate` path, because `foo` returns `i32[_]`, which widens the accumulator.
+- The SCP, LOWER, DCR and `fold.rs` docs match the code. rustfmt is clean on the touched files.
+
+The log's deviations (1)-(4) are implementation details or follow from the planned tests, so none of them needs a question.
+
+### F6 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 651 unit tests passed, 0 failed; basics ok; cells ok. No failures, so none are pre-existing.
+
+F6 meets its three "Done when" criteria.
+- (a) `Lower::closure` reports a duplicate parameter only within the closure's own scope, so a parameter can still shadow an outer name (Q7). The message is the same as for fundef parameters, and it is reported at the second parameter, as Q17 asks. I checked this by hand: `|x, i32 x| { let x = x; x }` gives one error, `duplicate parameter `x``, with the span on `i32 x`. The test and the LOWER `//!` header line are both there.
+- (b) The test `a_closure_parameter_shadows_a_pattern_variable` checks both `|n#2, b|` and `add?(n#2, b)`.
+- (c) `Fold::validate` now enforces the "fold closure arity" rule, and the validator's `//!` header lists it. The test `fold_closure_with_one_parameter` covers it.
+
+Q17 is recorded as answered. The implementation log lists no deviations, which matches the diff. Besides the planned files, F6 also edits `ast/validate.rs`, which the plan allows ("or `ast/validate.rs`").
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:324: the file is not rustfmt-clean. `rustfmt --check` wants `self.env.last().is_some_and(...)` split as a chain. The file was clean in HEAD, so the format hook should have caught this. Fix: run rustfmt on lower.rs.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:536: `duplicate_closure_parameters_are_reported` checks only the message. The header and Q17 promise the error is reported at the second parameter, but nothing tests the span. The fundef test `duplicate_parameters_are_reported` (line 743) does check its span. Fix: assert the span the same way.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs:794: the `should_panic` expected string makes the line 110 columns. There is a similar existing case at line 433 (101 columns), so this is acceptable. Shortening the expected text to a prefix would also work.
+
+### F7 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 651 unit tests passed, 0 failed; basics ok; cells ok. The LOWER tests also pass on their own (25 passed). No failures, so none are pre-existing.
+Findings: none. Both "Done when" criteria are met:
+- (a) `rustfmt --check --edition 2024` reports nothing to change in /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs.
+- (b) `duplicate_closure_parameters_are_reported` (/home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:540) now checks that the error's span covers exactly the second `x` in `|x, x|` (`rfind("x, x") + 3`, length 1). That matches `duplicate_parameters_are_reported` at line 751. If the error were reported at the first parameter, the test would fail. The span is one character because the closure parameter has no type, while the fundef test's span covers `i32 x`. This difference is correct.
+The implementation log for F7 lists no deviations, and I found none.
+
+### S5 2026-12-17
+
+Verdict: pass (two small docs/test nits)
+Tests: scripts/test.sh: 651 unit tests passed, 0 failed; basics ok; cells ok. No failures.
+
+S5's files and "Done when" are met. The basics example covers the Design's examples with host asserts: `sum_mod` gives 1 for [5,7,9] and 0 for an empty frame, `shadow` (the Design's `f`) gives 101, `farthest` gives [2., 3.], and `sum2` and `sum3` give 6. The changes to doc/closure.md, doc/fixpoint.md, the glossary and matmul.imp match the plan. The only logged deviations are a rename and helper definitions, and neither needs a question.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/fold.md:51-53: the leftover sentence "Thus, writing `+` means the same as `|a, b| a + b`." now sits before the paragraph that introduces bare names and closures. The "Thus" refers to nothing, and the next paragraph says the same thing again ("A bare name `g` is shorthand for ..."). Suggested fix: delete the line, or move it after the shorthand sentence as an example.
+2. [test] /home/jordy/Documents/imp-lang/examples/basics/src/main.rs:51-55: the test plan asks for `sum([1, 2, 3]) == 6` next to `sum2` and `sum3`, but only `sum2` and `sum3` are asserted on [1, 2, 3]. The existing generic `sum(i32[d:shp])` is still asserted on other inputs, so the bare-`+` case is covered. Suggested fix (optional): add `assert_eq!(sum(abc()).unwrap(), 6)` so all three spellings are checked on the same input.
+3. [nit] Two files outside S5's file list (and every other step's) are changed in the working tree:
+   - /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp: a comprehension is reformatted.
+   - /home/jordy/Documents/imp-lang/imp_core/src/array.rs:3: a `/// TODO: ... insteaf ...` comment, with a typo.
+   The implementation log does not mention either, so they are probably the user's own edits. Confirm, and keep them out of this feature's change set if they are unrelated.
+
+I spot-checked the Design's left-fold pitfall example `fold(0i32, |acc, x| acc + x * x, a)` up to TI, and it type-checks as the Design expects. It needs no separate diagnostic.
+
+### Feature 2026-12-17
+
+Verdict: pass
+
+Tests: `scripts/test.sh` reports 651 unit tests passed, 0 failed; basics ok; cells ok. There are no failures, pre-existing or new.
+
+The steps fit together and match the Design:
+- **Parsing (SCP):** `|` is a token again. A closure is parsed only in fold's function position, and the error messages match D7. Bare names, operators, `||` and `@p` become `__scpN` closures.
+- **Lowering (LOWER):** each closure is its own scope. Shadowing works (Q7), duplicate parameters are reported at the second one (Q17), and annotations go through the body-annotation rules (Q9).
+- **Typing (TI):** the closure is typed in place. The cell parameter is the meet with the neutral (Q15), widening keeps only the last iteration's diagnostics, and an early error walks the body once with both parameters typed `Error`.
+- **Code generation (CGL):** the body is inlined per cell, with no call. `Reached` finds the calls in the body through the default walk.
+- **Validator and DCR:** the validator scopes closure parameters to their closure and checks the arity is 2. DCR treats a closure body as a nested block.
+
+I also tried programs by hand and none of these showed a problem:
+- a nested closure that shadows the outer closure's parameter;
+- `fold(false, ||, a)` and `fold(0i32, @addSxS, a)`;
+- an annotated `|i32 x, i32 y|` with an AUD array;
+- a cell neutral `i32[d:s]` with a rank-1 array, through CGL in a debug build (the representation `debug_assert` holds);
+- a body that returns a tuple ("changes the accumulator's type");
+- `|a, b| a | b` and `|a, b,|` (both syntax errors);
+- `|x, y| x, x` (the arr is resolved outside the closure scope, so `x` is undefined, as intended);
+- `debug_print` and a `Cond` inside a body.
+
+The SSA form is preserved: TI re-walks the body without adding `Let`s, and `clone_fresh` gives the parameters fresh ids.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/closures.md (Implementation log): three steps list deviations that have no matching answered question. Q16 covers only S2 and Q17 only F6. These are small and look harmless, but the log template requires user approval.
+   - S1: the test helpers `show_with` and `with_clone_fresh`, and the edit to `show.rs` (also flagged by the S1 check).
+   - S4 (1)-(5): the `Parser::prf` helper, the `what` parameter of `annotate`, lowering in the order neutral/closure/arr, JIT tests written with primitives, and two plan tests folded into others.
+   - S5: `f` renamed to `shadow`, and local `mod`/`dist`/`frt` helpers.
+   Fix: record one answered question approving them, or get the user's sign-off.
+2. [docs] /home/jordy/Documents/imp-lang/doc/fold.md:50: "Thus, writing `+` means the same as `|a, b| a + b`." comes before closures and bare names are explained, so "Thus" points to nothing. It is a leftover of the old `+(_, _)` paragraph. Fix: delete it, or move it after "A bare name `g` is shorthand for ...".
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fold.rs:318: the doc comment of `cell_parameter_is_the_meet` is 140 columns wide (added in F5). Fix: reflow it to 100 columns.
+4. [nit] Three changes are outside every step's file list and are probably your own edits:
+   - /home/jordy/Documents/imp-lang/imp_core/src/array.rs:3 adds a TODO comment with the typo "insteaf".
+   - /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp:133 reformats a comprehension.
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/inv.rs adds blank lines between associated types.
+
+   Fix: confirm they are intended, or leave them out of the feature.
+5. [design] Q15 means TI types the cell parameter with the neutral's pattern names. In `fold(x: i32[n], same, [y: i32[m] ...])`, TI then treats `m` as `n` inside the body, so overload choice and annotation proofs rely on the run-time split check (`FoldSplit`). This is what the Design decided. The consequence is that a static proof in the body holds only if that check passes, and doc/fold.md does not mention it. Consider one sentence there for users.
+
+The `__scpN` parameter names can show up in TI messages, for example in annotation or type errors inside a desugared bare call. This is acceptable for now.

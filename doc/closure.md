@@ -12,7 +12,7 @@ Where `foo` has two arguments and `bar` has five.
 
 Where the two folded values are placed in the holes.
 This was already odd and potentially unclear, but was I price I was willing to pay at that point.
-However, now the plan is to also add a `fixpoint` for loop operations.
+However, now the plan is to also add a `foldfix` for loop operations.
 Here, we again need the same thing, where we potentially need to capture surrounding variables.
 Rather than again going with this weird syntax, I think a more natural evolution is to now introduce closures:
 
@@ -26,7 +26,7 @@ fold(neutral, |a, b| bar(x, a, y, b, z), arr)
 
 ```imp
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    fixpoint(
+    foldfix(
         // Initial value
         (0, c),
         // Continue condition
@@ -61,3 +61,10 @@ The above is a main point of concern for the design of closures that we should c
 
 How do we deal with this within LLVM?
 Trampolines?
+
+## Outcome
+
+This note is superseded by [design/closures.md](design/closures.md).
+Closures are second-class: they may appear only as the function argument of a built-in construct (`fold` now, `foldfix` later), and they are always inlined where the construct calls them.
+There is no function pointer and no environment, so no trampolines are needed.
+Captured arrays are not copied, and tuple parameters are left to the `foldfix` design.

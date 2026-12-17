@@ -34,7 +34,12 @@
 //! - A copy `let y = x` binds the name, so a variable may have several source names; it keeps the
 //!   first.
 //! - A `debug_print` of an unbound name is reported even when the print is dropped.
-//! - A duplicate parameter name (`fn f(i32 x, i32 x)`) is reported at the second parameter.
+//! - A closure is its own scope: each parameter is a fresh `ClosureParam` variable, which may
+//!   shadow an outer name and be shadowed by a `let` in the body (Q7). Its annotation is
+//!   recorded like a body annotation (Q9). A use of an outer variable is a plain use: there is
+//!   no capture list.
+//! - A duplicate parameter name (`fn f(i32 x, i32 x)`, `|x, x|`) is reported at the second
+//!   parameter.
 //!
 //! ## Implementation
 //!
@@ -52,9 +57,9 @@ use indexmap::IndexMap;
 use crate::{
     ast,
     ast::{
-        Annotation, Array, BaseSignature, Block, Call, CallTarget, Cond, DebugPrint, Expr, Fold,
-        FoldFun, Fundef, Let, Param, Partition, Program, Proj, Stmt, Tensor, Tuple, Untyped,
-        VarKind, Vars,
+        Annotation, Array, BaseSignature, Block, Call, CallTarget, Closure, Cond, DebugPrint, Expr,
+        Fold, Fundef, Let, Param, Partition, Program, Proj, Stmt, Tensor, Tuple, Untyped, VarKind,
+        Vars,
     },
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
@@ -240,15 +245,16 @@ impl Lower<'_> {
             }
         };
         if let Some(ty) = &a.ty {
-            self.annotate(var, ty, a.span);
+            self.annotate(var, ty, a.span, "body annotation");
         }
         self.bind(a.lhs, var);
         var
     }
 
-    /// Records the annotation `ty` on `var`, or reports the first name in it (Q35, Q43). A name
-    /// counts as a local when it resolves to a variable other than its pattern variable.
-    fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span) {
+    /// Records the annotation `ty` on `var`, or reports the first name in it (Q35, Q43), as
+    /// part of a `what`. A name counts as a local when it resolves to a variable other than its
+    /// pattern variable.
+    fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &str) {
         match ty.try_map_vars(|name| Err::<Never, Symbol>(*name)) {
             Ok(ty) => self.annotations.push(Annotation { var, ty, span }),
             Err(name) => {
@@ -256,9 +262,9 @@ impl Lower<'_> {
                     .find(name)
                     .is_some_and(|v| self.pattern_vars.get(&name) != Some(&v));
                 let msg = if is_local {
-                    format!("`{name}` in a body annotation: extents must be constants or wildcards")
+                    format!("`{name}` in a {what}: extents must be constants or wildcards")
                 } else {
-                    format!("pattern variable `{name}` in a body annotation: not supported yet")
+                    format!("pattern variable `{name}` in a {what}: not supported yet")
                 };
                 self.diags.push(Diagnostic::error(span, msg));
             }
@@ -294,17 +300,9 @@ impl Lower<'_> {
             ast::ParseExprKind::Tensor(t) => Expr::Tensor(self.tensor(t, e.span, out)),
             ast::ParseExprKind::Fold(f) => {
                 let neutral = self.lower_expr(*f.neutral, out);
-                let args = (f.fun.args.into_iter())
-                    .map(|arg| arg.map(|arg| self.lower_expr(arg, out)))
-                    .collect();
-                Expr::Fold(Fold {
-                    neutral,
-                    fun: FoldFun {
-                        callee: unresolved(f.fun.name),
-                        args,
-                    },
-                    arr: self.lower_expr(*f.arr, out),
-                })
+                let fun = self.closure(f.fun);
+                let arr = self.lower_expr(*f.arr, out);
+                Expr::Fold(Fold { neutral, fun, arr })
             }
         };
         let lhs = self.vars.fresh(None, VarKind::Local, e.span);
@@ -314,6 +312,40 @@ impl Lower<'_> {
             span: e.span,
         }));
         lhs
+    }
+
+    /// A closure is its own scope: each parameter is a fresh `ClosureParam` variable, bound
+    /// before the next parameter's annotation is recorded, and the body is lowered in the same
+    /// scope, so a `let` in it may shadow a parameter. A use of an outer variable is a plain use.
+    fn closure(&mut self, c: ast::ParseClosure) -> Closure<Untyped> {
+        self.env.push(IndexMap::new());
+        let params = (c.params.into_iter())
+            .map(|p| {
+                if self
+                    .env
+                    .last()
+                    .is_some_and(|scope| scope.contains_key(&p.name))
+                {
+                    self.diags.push(Diagnostic::error(
+                        p.span,
+                        format!("duplicate parameter `{}`", p.name),
+                    ));
+                }
+                let v = self.vars.fresh(Some(p.name), VarKind::ClosureParam, p.span);
+                self.bind(p.name, v);
+                if let Some(ty) = &p.ty {
+                    self.annotate(v, ty, p.span, "closure parameter annotation");
+                }
+                v
+            })
+            .collect();
+        let mut stmts = Vec::new();
+        let ret = self.block_items(c.body, &mut stmts);
+        self.env.pop();
+        Closure {
+            params,
+            body: Block { stmts, ret },
+        }
     }
 
     fn lower_exprs(&mut self, es: Vec<ast::ParseExpr>, out: &mut Vec<Stmt<Untyped>>) -> Vec<VarId> {
@@ -436,7 +468,7 @@ fn f@0(i32 a) -> i32 {
 fn f(i32[n] v, i32 x, bool c) -> i32 {
     let y = if c { let x = 1i32; x } else { x };
     let w = [let x = sel(iv, v); x : iv < [n]];
-    let s = fold(0i32, add(x, _), [sel(iv, w) : [0] <= iv < [n]]);
+    let s = fold(0i32, |a, b| add(x, b), [sel(iv, w) : [0] <= iv < [n]]);
     add(y, x)
 }";
         let expected = "\
@@ -455,19 +487,90 @@ fn f@0(i32[n] v, i32 x, bool c) -> i32 {  // pattern vars: n=n
         x#3 : iv < _9
     ];
     _13 = 0i32;
-    _14 = 0;
-    _15 = [_14];
-    _16 = [n];
-    _19 = [
-        _18 = sel?(iv#2, w);
-        _18 : _15 <= iv#2 < _16
+    _17 = 0;
+    _18 = [_17];
+    _19 = [n];
+    _22 = [
+        _21 = sel?(iv#2, w);
+        _21 : _18 <= iv#2 < _19
     ];
-    s = fold(_13, add?(x, _), _19);
-    _21 = add?(y, x);
-    _21
+    s = fold(_13, |a, b| {
+        _16 = add?(x, b);
+        _16
+    }, _22);
+    _24 = add?(y, x);
+    _24
 }
 ";
         assert_eq!(lowered(src), expected);
+    }
+
+    /// A closure is its own scope: the parameter `x` shadows the argument `x`, `let x` shadows
+    /// the parameter, and `s + x` uses the argument again after the closure.
+    #[test]
+    fn a_closure_is_a_scope() {
+        let src = "\
+fn f(i32 x, i32[n] a) -> i32 {
+    let s = fold(0i32, |x, y| { let x = add(x, y); x }, a);
+    add(s, x)
+}";
+        let text = lowered(src);
+        assert!(
+            text.contains(
+                "fold(_6, |x#2, y| {\n        x#3 = add?(x#2, y);\n        x#3\n    }, a);"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("add?(s, x)"), "{text}");
+    }
+
+    /// A bound outer variable is a plain use inside the closure body.
+    #[test]
+    fn a_closure_uses_outer_variables() {
+        let src = "fn f(i32 x, i32[n] a) -> i32 { fold(0i32, |u, v| g(x, u, v), a) }";
+        let text = lowered(src);
+        assert!(
+            text.contains("fold(_6, |u, v| {\n        _9 = g?(x, u, v);\n        _9\n    }, a);"),
+            "{text}"
+        );
+    }
+
+    /// Two closure parameters with the same name are reported at the second one.
+    #[test]
+    fn duplicate_closure_parameters_are_reported() {
+        let src = "fn f(i32[n] a) -> i32 { fold(0i32, |x, x| x, a) }";
+        let diags = run_to(src, Phase::LOWER).expect_err("expected a duplicate parameter");
+        let messages: Vec<_> = diags.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, ["duplicate parameter `x`"]);
+        let lo = src.rfind("x, x").unwrap() as u32 + 3;
+        assert_eq!((diags[0].span.lo, diags[0].span.hi), (lo, lo + 1));
+    }
+
+    /// A closure parameter that shadows a pattern variable binds the closure's own variable.
+    #[test]
+    fn a_closure_parameter_shadows_a_pattern_variable() {
+        let text = lowered("fn g(i32[n] a) -> i32 { fold(0i32, |n, b| add(n, b), a) }");
+        assert!(text.contains("|n#2, b|"), "{text}");
+        assert!(text.contains("add?(n#2, b)"), "{text}");
+    }
+
+    /// A closure parameter annotation follows the body annotation rules: wildcards and
+    /// constants only, and a name is reported as a local or a pattern variable.
+    #[test]
+    fn closure_parameter_annotations() {
+        let ok = lowered("fn f(i32[n] a) -> i32 { fold(0i32, |i32[_] x, i32 y| add(x, y), a) }");
+        assert!(ok.contains("|x, y|"), "{ok}");
+        let src = |ann: &str, params: &str| {
+            format!("fn g(i32[n] a) -> i32 {{ fold(0i32, |{params}| 1i32, a) }}{ann}")
+        };
+        assert_eq!(
+            errors(&src("", "i32[n] x, y"), Phase::LOWER),
+            ["pattern variable `n` in a closure parameter annotation: not supported yet"]
+        );
+        assert_eq!(
+            errors(&src("", "n, i32[n] y"), Phase::LOWER),
+            ["`n` in a closure parameter annotation: extents must be constants or wildcards"]
+        );
     }
 
     /// Each partition's bounds are lowered into the enclosing block, in source order, and each

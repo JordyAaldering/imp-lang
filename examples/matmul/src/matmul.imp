@@ -59,9 +59,6 @@ fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
 
 fn sum(f64[d:shp] arr) -> f64 {
     fold(0f64, +, arr)
-
-    // Although not needed here, with closures we should be able to write:
-    // fold(0f64, |a, b| a + b, arr)
 }
 
 fn iota(usize n) -> f64[n] {

@@ -6,13 +6,13 @@
 //! whose walk goes through `Prf::operands`, itself an exhaustive match. Every `VarId` field is
 //! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
 //! `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
-//! `Fold::neutral`, bound `FoldFun` args, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
+//! `Fold::neutral`, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
 //! `Let::lhs`, `Partition::iv` and `Closure::params`. Parameters are not in the `Block`.
 //!
 //! Order (a contract later phases rely on, Q85): a `Let`'s rhs before its `lhs`; a
 //! comprehension's partitions in source order, each its `lb`, `ub`, then `iv`, then its body;
-//! a fold's `neutral`, then its bound `FoldFun` args, then `arr`; a block's statements in
-//! order, then its `ret`.
+//! a fold's `neutral`, then `arr`, then its closure (the parameters as defs, then the body); a
+//! block's statements in order, then its `ret`.
 
 use super::{
     inv::Inv,
@@ -135,31 +135,27 @@ pub(crate) mod tests {
              u5 d6 u6 u0 d7 u7 d8 u8 d9 \
              u9 d10 u10 u9 u10 d11 u11 d12 u11"
         );
-        // sum@1: x=0, _1=1, _2=2, lb=3, shape=4, iv=5, e=6, s=7, r=8, c=9, y=10.
+        // sum@1: x=0, _1=1, _2=2, lb=3, shape=4, iv=5, e=6, s=7, acc=8, cell=9, sum=10, r=11,
+        // c=12, y=13.
         assert_eq!(
             record(&p.fundefs[FundefId::new(1)].body),
-            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u1 u7 d8 u1 u1 d9 u9 u8 u1 d10 u10"
+            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u1 u7 d8 d9 u8 u9 d10 u10 \
+             d11 u1 u1 d12 u12 u11 u1 d13 u13"
         );
     }
 
+    /// A fold's `neutral` and `arr` are uses, then the closure defines its parameters and walks
+    /// its body, which uses a captured variable and the parameters.
     #[test]
-    fn bound_fold_args_are_uses() {
-        let mut p = sample();
-        let body = &mut p.fundefs[FundefId::new(1)].body;
-        let Stmt::Let(Let {
-            rhs: Expr::Fold(fold),
-            ..
-        }) = &mut body.stmts[5]
-        else {
-            panic!("sum@1's sixth statement is the fold");
-        };
-        fold.fun.args = vec![None, Some(VarId::new(2, FundefId::new(1)))];
+    fn fold_visits_its_operands_then_its_closure() {
+        let p = sample();
+        let body = &p.fundefs[FundefId::new(1)].body;
         let Stmt::Let(Let { rhs, .. }) = &body.stmts[5] else {
-            unreachable!()
+            panic!("sum@1's sixth statement is the fold");
         };
         let mut r = Recorder::default();
         r.visit_expr(rhs);
-        assert_eq!(r.0.join(" "), "u1 u2 u7");
+        assert_eq!(r.0.join(" "), "u1 u7 d8 d9 u8 u9 d10 u10");
     }
 
     /// Records the name of every hook it is called through, then walks as the default does.

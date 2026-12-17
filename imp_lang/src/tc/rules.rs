@@ -219,8 +219,8 @@ impl Defs<'_> {
 
 /// The type of `e`, given its operands' types. `ty` returns `Err(())` for an operand whose
 /// typing already failed. `defs` refines a comprehension's leading axes (see `tensor_type`).
-/// Panics on `Call` and `Fold`: their callee is opaque here, so they are typed by
-/// `type_of_call` once resolved.
+/// Panics on `Call` and `Fold`: a `Call`'s callee is opaque here, so it is typed by
+/// `type_of_call` once resolved, and a `Fold` is typed by `TI` through its closure.
 pub fn type_of<'a, I: Inv>(
     e: &Expr<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
@@ -239,7 +239,9 @@ pub fn type_of<'a, I: Inv>(
                 invalid("the branches of a conditional differ in base type or tuple arity")
             });
         }
-        Expr::Call(_) | Expr::Fold(_) => panic!("type_of: a Call or Fold is typed by type_of_call"),
+        Expr::Call(_) | Expr::Fold(_) => {
+            panic!("type_of: a Call is typed by type_of_call, a Fold by TI")
+        }
         Expr::Prf(prf) => prf_type(prf, arr, defs)?,
         Expr::Tensor(t) => tensor_type(t, &ty, defs)?,
         Expr::Array(Array { elems }) => array_type(elems, arr)?,
@@ -973,7 +975,7 @@ fn known_axes(elems: &[ArgElem]) -> Option<Vec<Extent<VarId>>> {
 /// A call argument, as the caller knows it (D8).
 #[derive(Clone, Debug)]
 pub struct Arg<'a> {
-    /// The caller's variable; `None` for a fold's accumulator and cell.
+    /// The caller's variable; `None` when the argument is not a variable of the caller.
     pub var: Option<VarId>,
     pub ty: &'a Type<VarId>,
     /// The value read as a `usize` scalar: a constant, a caller pattern variable, or `_`.

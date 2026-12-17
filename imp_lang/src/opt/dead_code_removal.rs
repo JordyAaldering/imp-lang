@@ -1,7 +1,7 @@
 //! # Dead code removal (`DCR`)
 //!
 //! Removes `Let`s whose variable is never used, in function bodies and in every nested block
-//! (conditionals and comprehensions).
+//! (conditionals, comprehensions and fold closure bodies).
 //!
 //! **Runs:** after `CF`. **Input:** `Program<Typed>`.
 //! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a
@@ -174,6 +174,28 @@ fn f(u32 x, usize n) -> u32[_] {
         let out = run(src, false);
         assert!(out.contains("@addSxS"), "{out}");
         assert!(!out.contains("@subSxS"), "{out}");
+    }
+
+    /// A fold closure body is a nested block: its dead `Let` is removed, and its `debug_print`
+    /// is kept.
+    #[test]
+    fn closure_bodies_are_nested_blocks() {
+        let src = "\
+fn f(u32[n] a) -> u32 {
+    fold(0u32, |x, y| {
+        let dead = @subSxS(x, y);
+        let kept = @mulSxS(x, y);
+        debug_print(kept);
+        @addSxS(x, y)
+    }, a)
+}";
+        let with = run(src, true);
+        assert!(!with.contains("@subSxS"), "{with}");
+        assert!(with.contains("debug_print(kept)"), "{with}");
+        assert!(with.contains("@mulSxS"), "{with}");
+        let without = run(src, false);
+        assert!(!without.contains("@subSxS"), "{without}");
+        assert!(!without.contains("@mulSxS"), "{without}");
     }
 
     #[test]

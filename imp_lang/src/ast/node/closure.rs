@@ -1,24 +1,72 @@
 //! `|x, y| { body }`: a closure, the function argument of a built-in construct such as `fold`
-//! (doc/design/closures.md). Flat form only. It is a child node, not an expression: it only
-//! exists inside its construct, and `CGL` inlines its body. A use of an outer variable inside
-//! the body is a plain use (no capture list).
+//! (doc/design/closures.md). It is a child node, not an expression: it only exists inside its
+//! construct, and `CGL` inlines its body. A use of an outer variable inside the body is a plain
+//! use (no capture list).
 
-use super::{Block, Node, RebuildNode};
+use super::{Block, Node, ParseBlock, ParseNode, ParseType, RebuildNode};
 use crate::{
     ast::{
         Inv, Rebuild, Visit, VisitMut,
         clone::CloneFresh,
-        show::{Printer, ShowInv},
+        show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::index_vec::VarId,
+    common::{index_vec::VarId, span::Span, symbol::Symbol},
 };
+
+/// `|a, i32 b| body`: the parse form. An expression body is a block without statements.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParseClosure {
+    pub params: Vec<ParseClosureParam>,
+    pub body: ParseBlock,
+    pub span: Span,
+}
+
+/// A closure parameter with its optional type annotation (`i32 a`, Q3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParseClosureParam {
+    pub name: Symbol,
+    pub ty: Option<ParseType>,
+    pub span: Span,
+}
 
 /// `|params| body`: each parameter is a `VarKind::ClosureParam` variable.
 #[derive(Clone, Debug)]
 pub struct Closure<I: Inv> {
     pub params: Vec<VarId>,
     pub body: Block<I>,
+}
+
+impl ParseNode for ParseClosure {
+    /// `|a, b| e` when the body has no statements, else `|a, b| {`, the body one level deeper,
+    /// and `}`. A typed parameter prints as `i32 a`.
+    fn show(&self, p: &mut ParsePrinter) {
+        let ParseClosure {
+            params,
+            body,
+            span: _,
+        } = self;
+        let params: Vec<String> = params
+            .iter()
+            .map(|param| match &param.ty {
+                Some(ty) => format!("{ty} {}", param.name),
+                None => param.name.to_string(),
+            })
+            .collect();
+        p.write(&format!("|{}|", params.join(", ")));
+        if body.stmts.is_empty() {
+            body.show(p);
+        } else {
+            p.write(" {");
+            body.show(p);
+            p.close_block(body);
+        }
+    }
+
+    /// None of its own: the body.
+    fn validate(&self) {
+        self.body.validate();
+    }
 }
 
 impl<I: Inv> Node<I> for Closure<I> {
@@ -112,9 +160,8 @@ mod tests {
         Symbol::intern(s)
     }
 
-    /// `|x, y| { z = @addSxS(x, y); z }`, over the variables `k` (a parameter of the fundef,
-    /// used nowhere), `x`, `y`, `z`, in that order.
-    fn closure<I: Inv>(k: VarId, x: VarId, y: VarId, z: VarId) -> (VarId, Closure<I>) {
+    /// `|x, y| { z = @addSxS(x, y); z }`.
+    fn closure<I: Inv>(x: VarId, y: VarId, z: VarId) -> Closure<I> {
         let body = Block {
             stmts: vec![Stmt::Let(Let {
                 lhs: z,
@@ -123,13 +170,10 @@ mod tests {
             })],
             ret: z,
         };
-        (
-            k,
-            Closure {
-                params: vec![x, y],
-                body,
-            },
-        )
+        Closure {
+            params: vec![x, y],
+            body,
+        }
     }
 
     /// A program of one fundef over `vars`, whose body returns `ret`.
@@ -160,7 +204,7 @@ mod tests {
         let x = fresh("x", VarKind::ClosureParam);
         let y = fresh("y", VarKind::ClosureParam);
         let z = fresh("z", VarKind::Local);
-        let (k, c) = closure(k, x, y, z);
+        let c = closure(x, y, z);
         (program(vars, k, vec![]), c)
     }
 

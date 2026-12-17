@@ -174,7 +174,8 @@ mod tests {
         Substitute { from, to }.visit_block_mut(body);
         assert_eq!(
             record(body),
-            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u2 u7 d8 u2 u2 d9 u9 u8 u2 d10 u10"
+            "d1 d2 u2 d3 u0 d4 u3 u4 d5 u5 u0 d6 u6 d7 u2 u7 d8 d9 u8 u9 d10 u10 \
+             d11 u2 u2 d12 u12 u11 u2 d13 u13"
         );
     }
 

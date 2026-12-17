@@ -1,14 +1,15 @@
 //! Folds in `CGL`.
 //!
 //! The accumulator, `lhs`'s slot, starts as the neutral element. One flat loop runs over the
-//! frame, the product of the array's leading `rank(arr) - rank(neutral)` extents, and stores
-//! the fold function's result on the accumulator and each cell back in the slot. Ranks known
-//! from the types are constants, others are read at run time.
+//! frame, the product of the array's leading `rank(arr) - rank(neutral)` extents. Per cell, the
+//! accumulator and the cell go into the closure's two parameter slots, its body is emitted
+//! inline, and its result is stored back as the accumulator: no call (Q1). Ranks known from the
+//! types are constants, others are read at run time.
 //!
 //! A cell that is surely a scalar (`rules::fold_cells`, as in `TI`) is loaded directly; any
 //! other is a fresh `%ImpArrayRaw` holding a copy of the array's trailing shape and of its
 //! data at offset `k * cell length`. It is a copy, not a view into the array's buffers,
-//! because the fold function may return its cell, which then escapes as the accumulator and
+//! because the closure body may return its cell, which then escapes as the accumulator and
 //! perhaps to the host, which frees its buffers. An array that is surely a scalar is boxed
 //! first.
 //!
@@ -36,9 +37,9 @@ use crate::{
 };
 
 impl<'ctx> FunGen<'_, 'ctx> {
-    /// A fold, its accumulator in `lhs`'s slot. The first placeholder of the fold function is
-    /// the accumulator, any other the cell. `span` locates the split check and is the call
-    /// site of a fold function called through a dispatch wrapper.
+    /// A fold, its accumulator in `lhs`'s slot. Per cell, the accumulator and the cell are
+    /// assigned to the closure's two parameters, its body is emitted inline, and its result is
+    /// the new accumulator (Q1). `span` locates the split check.
     pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Typed>, span: Span) {
         self.assign(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
@@ -82,20 +83,18 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 g.copy_elems(cell_data, from, clen, &base);
                 (g.raw(clen, dn, cell_shp, cell_data).into(), false)
             };
-            let mut holes = 0;
-            let args: Vec<_> = (f.fun.args.iter())
-                .map(|arg| match *arg {
-                    Some(v) => (g.load(v), g.is_scalar(v)),
-                    None => {
-                        holes += 1;
-                        match holes {
-                            1 => (g.load(lhs), g.is_scalar(lhs)),
-                            _ => cell,
-                        }
-                    }
-                })
-                .collect();
-            g.call_callee(lhs, f.fun.callee, &args, span, false);
+            let [acc_var, cell_var] = f.fun.params[..] else {
+                panic!("a fold closure has two parameters");
+            };
+            g.assign(acc_var, g.load(lhs), g.is_scalar(lhs));
+            debug_assert_eq!(
+                g.is_scalar(cell_var),
+                cell.1,
+                "the cell parameter's representation"
+            );
+            g.assign(cell_var, cell.0, cell.1);
+            g.block(&f.fun.body);
+            g.assign(lhs, g.load(f.fun.body.ret), g.is_scalar(f.fun.body.ret));
         });
     }
 
@@ -265,12 +264,12 @@ mod tests {
         );
     }
 
-    /// A fixed argument of the fold function is passed in every call, in its position.
+    /// A closure captures `k` and `m` from the enclosing function.
     #[test]
     fn fixed_arguments() {
         let j = jit("
             fn mad(i32 k, i32 acc, i32 x, i32 m) -> i32 { @addSxS(acc, @subSxS(@mulSxS(k, x), m)) }
-            fn f(i32 k, i32 m, i32[n] a) -> i32 { fold(0i32, mad(k, _, _, m), a) }
+            fn f(i32 k, i32 m, i32[n] a) -> i32 { fold(0i32, |acc, v| mad(k, acc, v, m), a) }
         ");
         let f = unsafe {
             j.get::<unsafe extern "C" fn(i32, i32, *const ImpArrayRaw) -> i32>(
@@ -313,6 +312,60 @@ mod tests {
             out(|o| unsafe { last.call(o, &z, &arr) }),
             (vec![2], vec![5, 6])
         );
+    }
+
+    /// The cell parameter is the meet of the cell and the neutral (Q15): `foo` takes two
+    /// `i32[5]`, so it is chosen for the cell `i32[m]`, which the split check proves is `[5]`. This covers code generation only; the typing
+    /// is tested in `tc/type_infer.rs`.
+    #[test]
+    fn cell_parameter_is_the_meet() {
+        let j = jit("
+            fn foo(i32[5] a, i32[5] b) -> i32[5] { b }
+            fn f(i32[5] x, i32[m] y) -> i32[5] { fold(x, foo, [y : iv < [3]]) }
+        ");
+        let f = unsafe { j.get::<Out2>("IMP_f__i32_5__i32_m") };
+        let (x, y) = (raw(vec![5], vec![0; 5]), raw(vec![5], vec![1, 2, 3, 4, 5]));
+        assert_eq!(
+            out(|o| unsafe { f.call(o, &x, &y) }),
+            (vec![5], vec![1, 2, 3, 4, 5])
+        );
+    }
+
+    /// A closure body runs per cell, with outer variables as plain uses.
+    #[test]
+    fn closure_sum_mod() {
+        let j = jit("
+            fn sum_mod(i32[n] a, i32 m) -> i32 { fold(0i32, |x, y| @modSxS(@addSxS(x, y), m), a) }
+        ");
+        let f = unsafe {
+            j.get::<unsafe extern "C" fn(*const ImpArrayRaw, i32) -> i32>(
+                "IMP_sum_mod__i32_n__i32_0",
+            )
+        };
+        assert_eq!(unsafe { f.call(&raw(vec![3], vec![5, 7, 9]), 10) }, 1);
+        assert_eq!(unsafe { f.call(&raw(vec![0], vec![]), 10) }, 0);
+    }
+
+    /// A closure may use an outer array, and a nested closure the outer closure's parameter.
+    #[test]
+    fn closures_capture_arrays_and_parameters() {
+        let j = jit("
+            fn cap(i32[k] w, i32[n] a) -> i32 {
+                fold(0i32, |x, y| @addSxS(x, @mulSxS(y, @selVxA([0], w))), a)
+            }
+            fn nested(i32[n] a) -> i32 {
+                fold(0i32, |x, y| fold(x, |u, v| @addSxS(@addSxS(u, v), @mulSxS(0i32, y)), [y]), a)
+            }
+        ");
+        let cap = unsafe {
+            j.get::<unsafe extern "C" fn(*const ImpArrayRaw, *const ImpArrayRaw) -> i32>(
+                "IMP_cap__i32_k__i32_n",
+            )
+        };
+        let a = raw(vec![3], vec![1, 2, 3]);
+        assert_eq!(unsafe { cap.call(&raw(vec![2], vec![2, 9]), &a) }, 12);
+        let nested = unsafe { j.get::<Scalar1>("IMP_nested__i32_n") };
+        assert_eq!(unsafe { nested.call(&a) }, 6);
     }
 
     /// `ImpArrayRaw`'s layout, to build an array by hand whose shape `ImpArray::new` rejects,

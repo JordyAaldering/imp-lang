@@ -1,4 +1,4 @@
-# **Fixpoint**
+# **foldfix**
 
 ## **Motivation**
 
@@ -106,15 +106,8 @@ This keeps the iterative computation in one place without requiring a separate r
 
 The example uses lambda functions to define the condition and update directly at the call site.
 
-This is also relevant to other higher-order functions in `imp`. For example, the current `fold` syntax is:
-
-```
-fold(init, foo(x, _, y, _, z), arr)
-```
-
-Here, the underscores indicate the arguments supplied by `fold,` while the other arguments are captured from the surrounding scope.
-
-A more general and arguably clearer approach would be to use lambda functions:
+This is also relevant to other higher-order functions in `imp`. For example, `fold` used to take the hole syntax `fold(init, foo(x, _, y, _, z), arr)`, where the underscores were the arguments supplied by `fold` and the other arguments were captured from the surrounding scope.
+It was replaced by closures (see [design/closures.md](design/closures.md)):
 
 ```
 fold(init, |a, b| {

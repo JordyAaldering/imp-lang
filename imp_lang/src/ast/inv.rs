@@ -14,8 +14,10 @@ use crate::common::{
 pub trait Inv {
     /// `VarInfo::ty`. Untyped: `TypeState`; Typed: `ValueType`.
     type VarType: Clone + Debug;
-    /// The callee of a `Call` or `Fold`. Untyped: `CallTarget`; Typed: `Callee`.
+
+    /// The callee of a `Call`. Untyped: `CallTarget`; Typed: `Callee`.
     type Callee: Clone + Debug;
+
     /// `Fundef::annotations`. Untyped: `Vec<Annotation>`; Typed: `()`, because `TI` has proven
     /// them all (Q32).
     type Annotations: Clone + Debug;
@@ -34,7 +36,9 @@ pub struct Typed;
 
 impl Inv for Untyped {
     type VarType = TypeState;
+
     type Callee = CallTarget;
+
     type Annotations = Vec<Annotation>;
 
     fn map_var_type(ty: &TypeState, mut f: impl FnMut(VarId) -> VarId) -> TypeState {
@@ -48,7 +52,9 @@ impl Inv for Untyped {
 
 impl Inv for Typed {
     type VarType = ValueType;
+
     type Callee = Callee;
+
     type Annotations = ();
 
     fn map_var_type(ty: &ValueType, mut f: impl FnMut(VarId) -> VarId) -> ValueType {

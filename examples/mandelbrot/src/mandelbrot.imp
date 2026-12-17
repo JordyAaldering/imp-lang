@@ -130,14 +130,13 @@ fn norm(f64[2] c) -> f64 {
 fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yres,xres,2] {
     let dr = real(cmax) - real(cmin);
     let di = imag(cmax) - imag(cmin);
-    [
-        cmin + [(@tof64(x) / @tof64(xres)) * dr,
-                (@tof64(y) / @tof64(yres)) * di]
+    [cmin + [(@tof64(x) / @tof64(xres)) * dr,
+             (@tof64(y) / @tof64(yres)) * di]
     : [y,x] < [yres,xres]]
 }
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    fixpoint(
+    foldfix(
         // Initial value
         (0, c),
         // Continue condition

@@ -18,7 +18,7 @@ pub use dispatch_plan::{DispatchPlan, dispatch_plan};
 pub use names::{LinkNames, TupleField, TupleStruct, link_names};
 
 use crate::{
-    ast::{Call, Callee, Expr, Fold, Node, Program, Typed, Visit},
+    ast::{Call, Callee, Expr, Node, Program, Typed, Visit},
     common::{
         index_vec::{FamilyId, Idx},
         ty::ValueType,
@@ -29,7 +29,7 @@ use crate::{
 pub(crate) struct Reached(Vec<bool>);
 
 impl Reached {
-    /// The families of `p` that some call or fold reaches through `Callee::Wrapper`, in family
+    /// The families of `p` that some call reaches through `Callee::Wrapper`, in family
     /// order. Only these get a dispatch wrapper.
     pub(crate) fn families(p: &Program<Typed>) -> Vec<FamilyId> {
         let mut reached = Reached(vec![false; p.families.len()]);
@@ -54,14 +54,6 @@ impl Visit<Typed> for Reached {
             self.0[fam.index()] = true;
         }
         e.walk(self)
-    }
-
-    /// Marks the family of a fold function called through a dispatch wrapper.
-    fn visit_fold(&mut self, f: &Fold<Typed>) {
-        if let Callee::Wrapper(fam) = f.fun.callee {
-            self.0[fam.index()] = true;
-        }
-        f.walk(self)
     }
 }
 

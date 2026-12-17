@@ -13,7 +13,7 @@
 //! `Proj`, `Const`, `Prf<VarId>`, `DebugPrint`) rebuild to themselves. `FundefId`s and `VarId`s
 //! are kept: fundefs are rebuilt in order, and `rebuild_fundef` rebuilds `vars` (in `VarId`
 //! order) before `body`. Statements are rebuilt in order. The `Expr` hooks take a `site`: the
-//! lhs of the `Let` whose rhs holds the expression, which `Call` and `Fold` pass to
+//! lhs of the `Let` whose rhs holds the expression, which `Call` passes to
 //! `rebuild_callee`.
 
 use super::{
@@ -32,7 +32,7 @@ pub trait Rebuild<F: Inv, T: Inv> {
     /// The type of `var`, rebuilt before the body.
     fn rebuild_var_type(&mut self, var: VarId, ty: F::VarType) -> T::VarType;
 
-    /// `site` is the lhs of the `Let` whose rhs holds this `Call` or `Fold`.
+    /// `site` is the lhs of the `Let` whose rhs holds this `Call`.
     fn rebuild_callee(&mut self, site: VarId, callee: F::Callee) -> T::Callee;
 
     /// `DR` drops the proven annotations. `Typed` to `Typed` rebuilds pass `()` through.
@@ -266,10 +266,11 @@ mod tests {
         // f@0: prelude 1..=5, `w` (9) the comprehension, `x` (7) and `x#2` (8) in its body.
         assert_eq!(
             expr_hooks.join(" "),
-            "rebuild_expr@1 rebuild_const@1 rebuild_expr@2 rebuild_array@2 rebuild_expr@3 rebuild_prf@3 \
-             rebuild_expr@4 rebuild_prf@4 rebuild_expr@5 rebuild_array@5 \
-             rebuild_expr@9 rebuild_tensor@9 rebuild_expr@7 rebuild_prf@7 rebuild_expr@8 rebuild_call@8 \
-             rebuild_expr@10 rebuild_call@10 rebuild_expr@11 rebuild_tuple@11 rebuild_expr@12 rebuild_proj@12"
+            "rebuild_expr@1 rebuild_const@1 rebuild_expr@2 rebuild_array@2 rebuild_expr@3 \
+             rebuild_prf@3 rebuild_expr@4 rebuild_prf@4 rebuild_expr@5 rebuild_array@5 \
+             rebuild_expr@9 rebuild_tensor@9 rebuild_expr@7 rebuild_prf@7 rebuild_expr@8 \
+             rebuild_call@8 rebuild_expr@10 rebuild_call@10 rebuild_expr@11 rebuild_tuple@11 \
+             rebuild_expr@12 rebuild_proj@12"
         );
     }
 
@@ -293,8 +294,9 @@ mod tests {
     fn callee_sites_are_let_lhs_and_vars_are_rebuilt_in_order() {
         let mut r = ToTyped::default();
         let typed = r.rebuild_program(sample());
-        // f@0: `x#2 = inc(x)` (8), `s = sum(w)` (10); sum@1: the fold (`r`, 8); add@2: none.
-        assert_eq!(r.sites, [8, 10, 8]);
+        // f@0: `x#2 = inc(x)` (8), `s = sum(w)` (10); sum@1: the call in the fold's closure
+        // (`sum`, 10); add@2: none.
+        assert_eq!(r.sites, [8, 10, 10]);
         let counts: Vec<usize> = typed.fundefs.iter().map(|f| f.vars.len()).collect();
         let expected: Vec<usize> = (0..counts[0])
             .chain(0..counts[1])

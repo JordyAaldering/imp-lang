@@ -1,5 +1,6 @@
 use std::{ffi::c_void, mem, ptr, slice};
 
+/// TODO: use the printer from rs insteaf of deriving debug.
 #[derive(Clone, Debug)]
 pub struct ImpArray<T>
 where

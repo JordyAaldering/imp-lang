@@ -10,11 +10,12 @@
 //!   `VarId`s inside types) indexes the fundef's `Vars`.
 //! - **VarId owned by its fundef**: `Vars::owner` is the fundef's id, and in debug builds every
 //!   `VarId`'s owner is too.
-//! - **defined at most once**: by a parameter, a `Let`, a comprehension's `iv` or a closure parameter. A variable
-//!   without a definition is fine (`DCR` deletes `Let`s but keeps their `VarInfo`), unless it is
-//!   used.
+//! - **defined at most once**: by a parameter, a `Let`, a comprehension's `iv` or a closure
+//!   parameter. A variable without a definition is fine (`DCR` deletes `Let`s but keeps their
+//!   `VarInfo`), unless it is used.
 //! - **use in scope**: a use is defined earlier in the same block or an enclosing one; an `iv`
-//!   only inside its comprehension; a parameter everywhere. So every used variable is defined.
+//!   only inside its comprehension and a closure parameter only inside its closure; a
+//!   parameter everywhere. So every used variable is defined.
 //! - **pattern variable defined**: every `pattern_vars` entry keeps its definition (Q28), as a
 //!   parameter or a `Let` at the body's top level: it is in scope at the end of the body.
 //! - **types name only pattern variables**: every `VarId` in a parameter type, the return type
@@ -22,23 +23,22 @@
 //! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined (Q32).
 //! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
 //!   only for a `CallTarget` that `TI` has resolved.
-//! - **argument count** (`Typed`): a `Call` has, and a `Fold`'s function takes (placeholders
-//!   included), as many arguments as the UDF has parameters, or as the family's base signature has
-//!   types for a `Wrapper`. In `Program<Untyped>` a wrong count is a user error, which `TI`
-//!   reports.
+//! - **argument count** (`Typed`): a `Call` has as many arguments as the UDF has parameters, or
+//!   as the family's base signature has types for a `Wrapper`. In `Program<Untyped>` a wrong
+//!   count is a user error, which `TI` reports.
+//! - **fold closure arity**: a `Fold`'s closure has exactly two parameters.
 //!
 //! "Every `Call` and `Fold` is the rhs of exactly one `Let`" needs no check: an `Expr` occurs
 //! only as a `Let`'s rhs.
 //!
 //! The `Validator` is a `Visit`. Checks of one node alone live in the node's `Node::validate`
-//! (the callee rules in `Call` and `Fold`), which `visit_block`, `visit_stmt` and `visit_expr`
+//! (the callee rules in `Call`), which `visit_block`, `visit_stmt` and `visit_expr`
 //! call before walking the node, so each node is checked exactly once. The fundef rules, which
 //! read the validator's scope state, stay here. The scope check uses a stack of variables in
-//! scope: `visit_block`, `visit_partition` and `visit_closure` open a scope and close it after the
-//! walk, so an `iv` is in scope only in its own partition's body, a closure parameter only in
-//! its closure, and a block's `Let`s go out of scope at
-//! the end of their region. The walk order (Q85: a
-//! `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
+//! scope: `visit_block`, `visit_partition` and `visit_closure` open a scope and close it after
+//! the walk, so an `iv` is in scope only in its own partition's body, a closure parameter only
+//! in its closure, and a block's `Let`s go out of scope at the end of their region. The walk
+//! order (Q85: a `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
 //!
 //! The parse form has two checks, in its node files: a `ParseTuple` and a tuple return type
 //! (`ParseFundef`) have at least two elements (Q76). Its `validate` recurses by itself, since
@@ -72,7 +72,7 @@ const ARGS: &str = "argument count";
 
 /// What the validator checks per invariant.
 pub trait ValidateInv: ShowInv {
-    /// Checks a `Call` or `Fold` callee given `nargs` arguments. `Err` holds the broken rule
+    /// Checks a `Call` callee given `nargs` arguments. `Err` holds the broken rule
     /// and the details.
     fn check_callee(
         callee: &Self::Callee,
@@ -198,7 +198,7 @@ impl<I: ValidateInv> Validator<'_, I> {
         )
     }
 
-    /// The callee rules for a `Call` or `Fold` with `nargs` arguments
+    /// The callee rules for a `Call` with `nargs` arguments
     /// (`ValidateInv::check_callee`).
     pub(crate) fn check_call(&self, callee: &I::Callee, nargs: usize) {
         if let Err((rule, detail)) = I::check_callee(callee, nargs, self.p) {
@@ -375,7 +375,7 @@ mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Cond, Fold, FoldFun, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind,
+            Array, Call, Closure, Cond, Fold, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind,
             Vars, show::tests::sample,
         },
         common::{
@@ -670,8 +670,8 @@ mod tests {
         validate(&typed(Callee::Wrapper(FamilyId::new(0)), 2));
     }
 
-    /// A `Typed` fold whose function takes the wrong number of arguments:
-    /// `r = fold(x, g(_, _), x)`, while `g` takes 1.
+    /// A `Typed` fold whose closure calls `g` with the wrong number of arguments:
+    /// `r = fold(x, |a, b| { z = g(a, b); z }, x)`, while `g` takes 1.
     #[test]
     #[should_panic(
         expected = "rule `argument count` broken in fn g@0: 2 arguments to `g`, which takes 1"
@@ -680,14 +680,28 @@ mod tests {
         let mut p = typed(Callee::Wrapper(FamilyId::new(0)), 1);
         let f = &mut p.fundefs[FundefId::new(0)];
         let x = f.params[0].var;
+        let i32_ = || ValueType::Array(Type::scalar(BaseType::I32));
+        let mut fresh = |kind| f.vars.fresh_typed(None, kind, Span::default(), i32_());
+        let (a, b) = (fresh(VarKind::ClosureParam), fresh(VarKind::ClosureParam));
+        let z = fresh(VarKind::Local);
         let Stmt::Let(Let { rhs, .. }) = &mut f.body.stmts[0] else {
             panic!("g@0's statement is `r = ..`");
         };
         *rhs = Expr::Fold(Fold {
             neutral: x,
-            fun: FoldFun {
-                callee: Callee::Wrapper(FamilyId::new(0)),
-                args: vec![None, None],
+            fun: Closure {
+                params: vec![a, b],
+                body: Block {
+                    stmts: vec![Stmt::Let(Let {
+                        lhs: z,
+                        rhs: Expr::Call(Call {
+                            callee: Callee::Wrapper(FamilyId::new(0)),
+                            args: vec![a, b],
+                        }),
+                        span: Span::default(),
+                    })],
+                    ret: z,
+                },
             },
             arr: x,
         });
@@ -746,11 +760,42 @@ mod tests {
             .expect("sum@1 has a fold")
     }
 
+    /// The call in `sum_fold`'s closure body.
+    fn closure_call(p: &mut Program<Untyped>) -> &mut Call<Untyped> {
+        match &mut sum_fold(p).fun.body.stmts[0] {
+            Stmt::Let(Let {
+                rhs: Expr::Call(call),
+                ..
+            }) => call,
+            _ => panic!("the closure's statement is a call"),
+        }
+    }
+
     #[test]
     #[should_panic(expected = "rule `callee exists` broken in fn sum@1: no family 5")]
     fn untyped_fold_resolved_to_a_missing_family() {
         let mut p = sample();
-        sum_fold(&mut p).fun.callee.resolved = Some(Callee::Wrapper(FamilyId::new(5)));
+        closure_call(&mut p).callee.resolved = Some(Callee::Wrapper(FamilyId::new(5)));
+        validate(&p);
+    }
+
+    /// A closure parameter is in scope only inside its closure.
+    #[test]
+    #[should_panic(expected = "rule `use in scope` broken in fn sum@1")]
+    fn closure_parameter_used_outside_its_closure() {
+        let mut p = sample();
+        let acc = sum_fold(&mut p).fun.params[0];
+        p.fundefs[FundefId::new(1)].body.ret = acc;
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "rule `fold closure arity` broken in fn sum@1: a fold closure has 1 parameters, expected 2"
+    )]
+    fn fold_closure_with_one_parameter() {
+        let mut p = sample();
+        sum_fold(&mut p).fun.params.pop();
         validate(&p);
     }
 
@@ -898,7 +943,8 @@ mod tests {
     #[test]
     fn untyped_argument_count_is_not_checked() {
         let mut p = sample();
-        sum_fold(&mut p).fun.args.push(None);
+        let x = closure_call(&mut p).args[0];
+        closure_call(&mut p).args.push(x);
         validate(&p);
     }
 }

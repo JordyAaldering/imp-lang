@@ -4,14 +4,14 @@
 //!
 //! `clone_block_fresh` copies a block for inlining and unrolling. Every def in it (a `Let` lhs,
 //! a comprehension's `iv` or a closure's parameter, also nested) gets a fresh `VarId` in the
-//! destination `Vars`, with a copy of its `VarInfo`. Uses of those defs and the `VarId`s inside the copied types are
-//! renamed to match. Variables defined outside the block are renamed by the starting map
-//! `outer`: when inlining, the caller maps the callee's parameters (including parameters that
-//! are pattern variables, `fn f(usize n)`) to its own values for them (Q25); when unrolling,
-//! `outer` is empty. A pattern variable defined by a prelude `Let` is a def of the block and is
-//! copied fresh, so it never goes in `outer`; in debug builds a key of `outer` that is also a
-//! def of the block panics. An outer variable not in `outer` is left alone. Body annotations
-//! are off-tree and not copied (Q32).
+//! destination `Vars`, with a copy of its `VarInfo`. Uses of those defs and the `VarId`s inside
+//! the copied types are renamed to match. Variables defined outside the block are renamed by
+//! the starting map `outer`: when inlining, the caller maps the callee's parameters (including
+//! parameters that are pattern variables, `fn f(usize n)`) to its own values for them (Q25);
+//! when unrolling, `outer` is empty. A pattern variable defined by a prelude `Let` is a def of
+//! the block and is copied fresh, so it never goes in `outer`; in debug builds a key of `outer`
+//! that is also a def of the block panics. An outer variable not in `outer` is left alone. Body
+//! annotations are off-tree and not copied (Q32).
 //!
 //! Each node copies itself (`Node::clone_fresh`) through `CloneFresh`, which holds the renaming
 //! state, and `defs` finds nested blocks through `Node::blocks`, so neither names an `Expr`
@@ -19,7 +19,7 @@
 
 use super::{
     inv::Inv,
-    node::{Block, DebugPrint, Expr, Let, Node, Stmt},
+    node::{Block, Expr, Let, Node, Stmt},
     vars::{VarInfo, Vars},
 };
 use crate::common::index_vec::{VarId, VarMap};
@@ -33,16 +33,15 @@ pub fn defs<I: Inv>(b: &Block<I>) -> VarMap<Option<&Expr<I>>> {
 }
 
 fn defs_in_block<'a, I: Inv>(b: &'a Block<I>, map: &mut VarMap<Option<&'a Expr<I>>>) {
-    let Block { stmts, ret: _ } = b;
-    for s in stmts {
+    for s in &b.stmts {
         match s {
-            Stmt::Let(Let { lhs, rhs, span: _ }) => {
+            Stmt::Let(Let { lhs, rhs, .. }) => {
                 for nested in rhs.blocks() {
                     defs_in_block(nested, map);
                 }
                 map[*lhs] = Some(rhs);
             }
-            Stmt::DebugPrint(DebugPrint { var: _, span: _ }) => {}
+            Stmt::DebugPrint(_) => {}
         }
     }
 }
@@ -65,14 +64,17 @@ pub fn clone_block_fresh<I: Inv>(
         map: outer,
         fresh: Vec::new(),
     };
+
     let block = src.clone_fresh(&mut c);
     // Types are renamed once every def has its copy, so their order does not matter.
     let CloneFresh {
         dst, map, fresh, ..
     } = c;
+
     for v in fresh {
         dst[v].ty = I::map_var_type(&dst[v].ty, |u| map[u].unwrap_or(u));
     }
+
     (block, map)
 }
 
@@ -90,6 +92,7 @@ pub(crate) fn with_clone_fresh<I: Inv, R>(
         map: VarMap::default(),
         fresh: Vec::new(),
     };
+
     let r = f(&mut c);
     (r, c.map)
 }
@@ -110,18 +113,21 @@ impl<I: Inv> CloneFresh<'_, I> {
             self.map[v].is_none(),
             "{v:?} is a def of the copied block, so it must not be in `outer`"
         );
+
         let VarInfo {
             name,
             ty,
             kind,
             span,
         } = &self.src_vars[v];
+
         let copy = self.dst.push(VarInfo {
             name: *name,
             ty: ty.clone(),
             kind: *kind,
             span: *span,
         });
+
         self.map[v] = Some(copy);
         self.fresh.push(copy);
         copy
@@ -143,7 +149,7 @@ mod tests {
     use super::*;
     use crate::{
         ast::{
-            CallTarget, Cond, Const, Fold, FoldFun, Partition, Prf, Proj, Tensor, TypeState,
+            Call, CallTarget, Closure, Cond, Const, Fold, Partition, Prf, Proj, Tensor, TypeState,
             Untyped, VarKind, Vars, Visit, show::tests::sample,
         },
         common::{
@@ -198,13 +204,14 @@ mod tests {
         b: VarId,
         w: VarId,
         r: VarId,
+        s: VarId,
     }
 
     fn nested() -> Nested {
         // x = param; c = true;
         // y = if c { a = 1; a } else { x };
         // w = [b = @selVxA(iv, x); b : iv < x];
-        // r = fold(x, f(_, _), w);
+        // r = fold(x, |p, q| { s = f(p, q); s }, w);
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
         let mut var =
             |name: &str, kind| vars.fresh(Some(Symbol::intern(name)), kind, Span::default());
@@ -216,6 +223,9 @@ mod tests {
         let b = var("b", VarKind::Local);
         let w = var("w", VarKind::Local);
         let r = var("r", VarKind::Local);
+        let p = var("p", VarKind::ClosureParam);
+        let q = var("q", VarKind::ClosureParam);
+        let s = var("s", VarKind::Local);
         let let_ = |lhs, rhs: Expr<Untyped>| {
             Stmt::Let(Let {
                 lhs,
@@ -247,12 +257,21 @@ mod tests {
         });
         let fold = Expr::Fold(Fold {
             neutral: x,
-            fun: FoldFun {
-                callee: CallTarget {
-                    name: Symbol::intern("f"),
-                    resolved: None,
+            fun: Closure {
+                params: vec![p, q],
+                body: Block {
+                    stmts: vec![let_(
+                        s,
+                        Expr::Call(Call {
+                            callee: CallTarget {
+                                name: Symbol::intern("f"),
+                                resolved: None,
+                            },
+                            args: vec![p, q],
+                        }),
+                    )],
+                    ret: s,
                 },
-                args: vec![None, None],
             },
             arr: w,
         });
@@ -276,6 +295,7 @@ mod tests {
             b,
             w,
             r,
+            s,
         }
     }
 
@@ -292,6 +312,7 @@ mod tests {
             b,
             w,
             r,
+            s,
         } = nested();
         let map = defs(&body);
         assert!(matches!(map[a], Some(Expr::Const(Const::Usize(1)))));
@@ -299,17 +320,18 @@ mod tests {
         assert!(matches!(map[y], Some(Expr::Cond(_))));
         assert!(matches!(map[w], Some(Expr::Tensor(_))));
         assert!(matches!(map[r], Some(Expr::Fold(_))));
+        assert!(matches!(map[s], Some(Expr::Call(_))));
         assert!(map[x].is_none());
         assert!(map[iv].is_none());
     }
 
     /// `Cond` and `Tensor` report their blocks, `Stmt` and `Let` forward to the rhs, and the
-    /// rest (`Fold`, `Const`, `Block`) report none.
+    /// `Fold` reports its closure's body, and the rest (`Const`, `Block`) report none.
     #[test]
     fn blocks_are_the_directly_nested_ones() {
         let Nested { body, .. } = nested();
         let counts: Vec<_> = body.stmts.iter().map(|s| s.blocks().len()).collect();
-        assert_eq!(counts, [0, 2, 1, 0]);
+        assert_eq!(counts, [0, 2, 1, 1]);
         let Stmt::Let(Let { rhs: cond, .. }) = &body.stmts[1] else {
             panic!("the second statement is a let");
         };
@@ -435,18 +457,19 @@ mod tests {
             b,
             w,
             r,
+            s,
         } = nested();
         let mut dst = vars.clone();
         let (copy, map) = clone_block_fresh(&body, &vars, &mut dst, VarMap::default());
         let mut fresh = Vec::new();
-        for v in [c, a, y, iv, b, w, r] {
+        for v in [c, a, y, iv, b, w, r, s] {
             let n = map[v].expect("each def is copied");
             assert!(n.index() >= vars.len(), "{v:?} gets a fresh id");
             fresh.push(n.index());
         }
         fresh.sort();
         fresh.dedup();
-        assert_eq!(fresh.len(), 7, "no two defs share a copy");
+        assert_eq!(fresh.len(), 8, "no two defs share a copy");
         assert_eq!(map[x], None);
         // The copy has the same fields in the same order, each renamed through the map.
         let renamed: Vec<_> = fields(&body)
