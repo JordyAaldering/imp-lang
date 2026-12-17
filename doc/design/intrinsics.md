@@ -68,6 +68,16 @@ those for shape knowledge and specialisation. The original motivation is in
   takes two, so the signature check fires before the `immarg` check. (asked in: refine) →
   Refine corrected the example to `(u32, bool) -> u32`, and named `llvm.readcyclecounter` as
   the example of an impure intrinsic.
+- Q16 [answered] `Instr::check` compares `ScalarTy`s, so `intrinsic fn f(i32, u32) -> i32 =
+  "add"` mixes signedness and is accepted. Reject in VI? (asked in: F2 check) → No, ignore
+  mixed signedness; it is allowed.
+- Q17 [answered] Where does the P3 parse-form check live? (asked in: S3 check) →
+  `ParseFundef::validate` (per-node pattern), not `ast/validate.rs`.
+- Q18 [answered] Is `Instr::check` needed? The `///` doc on `BinOp` in `common/llvm_op.rs` asks
+  whether the manual opcode mappings are needed, since the programmer is responsible for
+  correct code. Neither inkwell nor the LLVM C API looks up an opcode by name (Q9), so a
+  table stays; only the typing rules could go. Settle before S5/S6. (asked in: implement)
+  → The `BinOp` comment was outdated and the user removed it; no change to `Instr::check`.
 
 ## Design
 
@@ -563,18 +573,110 @@ Changes to existing headers:
 
 ### Steps
 
-- [ ] S1: `LlvmOp`, string grammar and instruction typing rules. Files:
+- [x] S1: `LlvmOp`, string grammar and instruction typing rules. Files:
   `imp_lang/src/common/llvm_op.rs`, `imp_lang/src/common.rs`. Done when: S1 tests pass and
   the module is LLVM-free (no `inkwell` import).
-- [ ] S2: Intrinsic resolution against LLVM (P8). Files: `imp_lang/src/cg/llvm_op.rs`,
+- [x] F1: Fixes from the S1 check. (1) `LlvmOp::parse` rejects anything after `llvm.` other
+  than `[A-Za-z0-9._]`, so trailing spaces and flags are grammar errors; add `"llvm.sqrt "`
+  and `"llvm.sqrt nsw"` to `parse_rejects_malformed_strings`. (2) `Instr::check` returns only
+  the reason, not a message with LLVM scalar types; the caller (VI, S5) formats the message
+  from the declared `BaseType`s, and the P8 message does the same. (3) `ScalarTy::of` asserts
+  `usize_bits` is 32 or 64. Files: `imp_lang/src/common/llvm_op.rs`. Done when: S1 tests and
+  the new cases pass, and no error text built in `llvm_op.rs` names an LLVM scalar type.
+- [x] F2: Fixes from the F1 check. (1) `Instr::check` returns a short reason per rule that
+  names no types (e.g. "`zext` must widen an integer", "a comparison returns `bool`",
+  "`select` takes (bool, T, T) -> T"), so each rejected example in the Design gets its own
+  reason. (2) The `//!` header states the name grammar: after `llvm.`, only letters, digits,
+  `.` and `_`. (3) `LlvmOp::parse` rejects empty segments and a trailing `.` (`"llvm.sqrt."`,
+  `"llvm..x"`); add both to `parse_rejects_malformed_strings`. (4) A `#[should_panic]` test
+  for `ScalarTy::of` with `usize_bits` 16. (5) The parse error names whitespace explicitly
+  instead of printing "unexpected ` `". Files: `imp_lang/src/common/llvm_op.rs`. Done when:
+  all `llvm_op` tests pass, different rules give different reasons, and no error text names
+  an LLVM scalar type.
+- [x] S2: Intrinsic resolution against LLVM (P8). Files: `imp_lang/src/cg/llvm_op.rs`,
   `imp_lang/src/cg.rs`. Done when: S2 tests pass, and every `get_declaration` call takes
   `Resolved.overload_types` (a list that verified).
-- [ ] S3: Parse form: lexer string and keyword, `intrinsic` declarations desugared (P1, P5),
+- [x] F3: Fixes from the F2 and S2 checks. In `imp_lang/src/common/llvm_op.rs`: (1) `parse`
+  rejects leading, trailing or doubled whitespace in any string (opcode, predicate, `llvm.`
+  name) with the explicit "whitespace" message. (2) `check_reasons_differ_per_rule` takes one
+  failing case per rule (arity, bin same-type, bin int/float, fneg, icmp/fcmp operand kind,
+  casts, select, bitcast) and asserts no reason contains any `ScalarTy` name (`i1`, `i32`,
+  `f64`, `float`, `double`, ...). (3) Float/integer cast reasons name the opcodes, e.g.
+  "`fptosi`/`fptoui` cast a float to an integer". (4) `///` docs on `BinOp`, `CastOp`,
+  `IntPred`, `FloatPred`, `is_int`, `is_float`, `bits`. In `imp_lang/src/cg/llvm_op.rs`:
+  (5) `Resolved` stores the intrinsic ID (or unmangled name); `declare` and `check_pure` use
+  it instead of `Intrinsic::find` on the mangled name. (6) Tests: a successful
+  non-overloaded intrinsic, a wrong argument count (`llvm.sqrt` with `(F64, F64) -> F64`),
+  and the full message of the `r` case. (7) One `find` that binds `base` instead of `any`
+  then `find`; `format!` for the backticked attribute name. (8) Correct the S2
+  Implementation log entry: 4 new tests, the right reason for deviation 2, and record
+  deviations 3 and 4 as accepted. Done when: all `llvm_op` tests in both modules pass and
+  `scripts/test.sh` passes.
+- [x] F4: Fixes from the F3 check. In `imp_lang/src/common/llvm_op.rs`: (1)
+  `check_reasons_differ_per_rule` also covers the 5 missing rules: `fneg` same type, the
+  comparison operand same-type rule, `trunc`/`sext`, `fptrunc`/`fpext`, and
+  `sitofp`/`uitofp`. All 21 distinct reasons (3 arity, 3 binary-op, 2 fneg, 8 cast, 4 comparison, 1 select) are asserted pairwise different and free of
+  type names. (2) Any whitespace other than the single ASCII space after `icmp`/`fcmp` (for
+  example a tab) gets the "whitespace" message, with a tab case added to the rejected strings.
+  In `imp_lang/src/cg/llvm_op.rs`: (3) The non-overloaded success test that uses
+  `llvm.x86.bmi.bzhi.32` is gated with `#[cfg(target_arch = "x86_64")]`, or uses a
+  target-independent non-overloaded intrinsic if one exists. (4) Run rustfmt on both
+  `llvm_op.rs` files (both are untracked, so the format hook skips them). Done when: all
+  `llvm_op` tests in both modules pass, `rustfmt --check --edition 2024` is clean on both
+  files, and `scripts/test.sh` passes.
+- [x] F5: Fixes from the F4 check. In `imp_lang/src/common/llvm_op.rs`: (1) After the
+  `icmp `/`fcmp ` prefix is stripped, and before the opcode lookup, any remaining whitespace
+  (including a single ASCII space) gets the "whitespace" message. So `"add nsw"` (Design
+  example h), `"icmp ult nsw"` and `"fneg x"` are rejected with that message, not with a
+  misleading reason. (2) `parse_names_whitespace` loops over the tab cases (`"icmp\tult"`,
+  `"add\t"`, `"llvm.sqrt\tnsw"`) plus `"add nsw"`, `"icmp ult nsw"` and `"fneg x"`, and
+  asserts that each error contains "whitespace". (3) In this doc, fix the F4 plan text to say
+  21 distinct reasons (3 arity, 3 binary-op, 2 fneg, 8 cast, 4 comparison, 1 select), and
+  drop the "21 not 19" deviation from the F4 Implementation log. Done when: all `llvm_op`
+  tests pass, `rustfmt --check --edition 2024` is clean on `common/llvm_op.rs`, and
+  `scripts/test.sh` passes.
+- [x] F6: Fixes from the F5 check. In `imp_lang/src/common/llvm_op.rs`, `LlvmOp::parse`
+  replaces its three overlapping whitespace checks (the `bad_space` pre-scan, the `llvm.`
+  branch check, and the `no_space` closure) with one rule: strip `icmp `/`fcmp ` if present,
+  then reject any whitespace left in the remainder (or in the whole string otherwise) with a
+  single shared "whitespace" message, written once. Behaviour is otherwise unchanged; the
+  `llvm.` branch no longer has its own message. Done when: all `llvm_op` tests pass
+  unchanged, `rustfmt --check --edition 2024` is clean on `common/llvm_op.rs`, and
+  `scripts/test.sh` passes.
+- [x] F7: Fixes from the F6 check. In `imp_lang/src/common/llvm_op.rs`, `LlvmOp::parse`
+  strips the `icmp `/`fcmp ` prefix once, binding the comparison kind and predicate (for
+  example as an `Option<(kind, pred)>`), and uses that binding both for the whitespace rule
+  and for the predicate branches. An empty predicate (`"icmp "`, `"fcmp "`) is rejected
+  with "expected a predicate after `icmp`" (or `fcmp`) instead of a message with empty
+  backticks. Behaviour is otherwise unchanged. Done when: a test covers the empty-predicate
+  message for both `icmp` and `fcmp`, all other `llvm_op` tests pass unchanged,
+  `rustfmt --check --edition 2024` is clean on `common/llvm_op.rs`, and `scripts/test.sh`
+  passes.
+- [x] S3: Parse form: lexer string and keyword, `intrinsic` declarations desugared (P1, P5),
   the parse-form `Intrinsic` node with show and validate. `LOWER` reports "intrinsics are not
   lowered yet" at the declaration (removed in S4). Files: `scp/lexer.rs`, `scp/parser.rs`,
   `ast/node/intrinsic.rs`, `ast/node/expr.rs`, `ast/node.rs`, `ast/show.rs`,
   `ast/validate.rs`, `lower.rs`, `scp.rs` (header). Done when: S3 tests pass, and
   `scripts/run.sh` to `ATP` prints the desugared fundef.
+- [x] F8: Fixes from the S3 check. (1) In `scp/parser.rs`, `parse_scalar` accepts only an
+  exactly scalar type (empty pattern, as `i32[]` gives), not `is_definitely_scalar`, so
+  `f64[0:shp]` and `f64[0:_]` are rejected in parameter and in result position, with tests in
+  `bad_intrinsic_declarations`. (2) In `ast/node/fundef.rs`, `validate_intrinsic` asserts the
+  shape prelude is empty and compares every parameter type with `ParseType::scalar(base)`,
+  the same rule as for `ret`. (3) In `scp.rs`, the `"load"` case asserts part of the
+  `LlvmOp::parse` message, and `intrinsic_is_not_an_identifier` asserts the message and span.
+  (4) rustfmt `ast/node/expr.rs`, `ast/node/fundef.rs`, `scp/lexer.rs`. (5) Record in
+  Questions, answered: the P3 parse-form check lives in `ParseFundef::validate` (per-node
+  pattern), not `ast/validate.rs`. Add an open question on whether `Instr::check` (TODO in
+  `BinOp`'s `///` doc in `common/llvm_op.rs`) is needed, to settle before S5/S6. (6) The
+  `///` doc of `Intrinsic`'s `ParseNode::validate` says a panic means an `Intrinsic` outside
+  a fundef body. Done when: the new rejection tests pass, `rustfmt --check --edition 2024`
+  is clean on the touched files, and `scripts/test.sh` passes.
+- [x] F9: Fixes from the F8 check. In `scp.rs`: (1) `intrinsic_is_not_an_identifier` asserts
+  "expected an identifier", not just "expected". (2) The `"load"` case of
+  `bad_intrinsic_declarations` asserts text that comes from `LlvmOp::parse` (for example
+  "supported instruction"), not just "load". Done when: both tests pass and
+  `scripts/test.sh` passes.
 - [ ] S4: Flat form: `Expr::Intrinsic`, hooks in `visit.rs`, `visit_mut.rs`, `rebuild.rs`,
   `clone_fresh`, the validator rule (P3), `Fundef::intrinsic()`, the `LOWER` arm, and the
   `rules::type_of` arm (P6). The `CGL` arm is `unimplemented!("intrinsic codegen: S6")`.
@@ -696,9 +798,306 @@ Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
 
+### S1
+Files: imp_lang/src/common/llvm_op.rs, imp_lang/src/common.rs. Tests: scripts/test.sh: 657 unit passed, basics ok, cells ok (6 new in `common::llvm_op`).
+Deviations: none.
+
+### F1
+Files: imp_lang/src/common/llvm_op.rs. Tests: scripts/test.sh: 657 unit passed, basics ok, cells ok (two new reject cases).
+Deviations: none. `Instr::check` now returns the generic reason "the operand and result types are not valid for `<instr>`".
+
+### F2
+Files: imp_lang/src/common/llvm_op.rs. Tests: scripts/test.sh: 660 unit passed, basics ok, cells ok (3 new tests, 2 new reject cases).
+Deviations: none. `Instr::check` gives one reason per rule (arity, same type, int/float kind, per-cast direction, comparison returns `bool`, `select` shape); `parse` names whitespace and rejects empty segments.
+
+### S2
+Files: imp_lang/src/cg/llvm_op.rs, imp_lang/src/cg.rs. Tests: scripts/test.sh: 664 unit passed, basics ok, cells ok (4 new in `cg::llvm_op`).
+Deviations: (1) `resolve` errors name no types (per F1): "the signature does not agree with `llvm.sqrt`", and the caller adds the declared types. (2) The empty candidate is skipped for an overloaded intrinsic, because the probe's verifier rejects the bare name of an overloaded intrinsic. (3) Candidates are probed shortest first (accepted: it only affects speed, since at most one name verifies). (4) `check_pure` is a separate fresh-module `get_declaration` in `resolve`, so purity is checked on the real declaration (accepted).
+
+### F3
+Files: imp_lang/src/common/llvm_op.rs, imp_lang/src/cg/llvm_op.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 665 unit passed, basics ok, cells ok (1 new in `cg::llvm_op`, `check_reasons_differ_per_rule` rewritten with 14 cases).
+Deviations: the reason test rejects `i1`, `i32`, `i64`, `f32`, `f64` and `double` but not the word `float`, because F3 (3) requires the cast reasons to say "float". The non-overloaded success test uses `llvm.x86.bmi.bzhi.32`, the only pure non-overloaded scalar intrinsic found; it depends on the X86 intrinsic table being in LLVM.
+
+### F4
+Files: imp_lang/src/common/llvm_op.rs, imp_lang/src/cg/llvm_op.rs. Tests: scripts/test.sh: 665 unit passed, basics ok, cells ok (`check_reasons_differ_per_rule` now has 21 cases, 3 new rejected strings).
+Deviations: the non-overloaded test is gated with `#[cfg(target_arch = "x86_64")]`. Both files are rustfmt-clean. Any whitespace other than a single ASCII space gets the "whitespace" message.
+
+### F5
+Files: imp_lang/src/common/llvm_op.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 665 unit passed, basics ok, cells ok (`parse_names_whitespace` now loops over 7 strings).
+Deviations: none. Whitespace left after the `icmp `/`fcmp ` prefix, or anywhere in a non-`llvm.` string, gets the "whitespace" message. The F4 plan text now says 21 reasons, and the "21 not 19" deviation is removed from the F4 log.
+
+### F6
+Files: imp_lang/src/common/llvm_op.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 665 unit passed, basics ok, cells ok (no test changes).
+Deviations: none. `LlvmOp::parse` strips `icmp `/`fcmp ` if present, then rejects any whitespace in the remainder with one shared message; the `bad_space` pre-scan, the `llvm.` branch check and `no_space` are gone.
+
+
+### F7
+Files: imp_lang/src/common/llvm_op.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 666 unit passed, basics ok, cells ok (1 new: `parse_names_missing_predicate`).
+Deviations: none. `LlvmOp::parse` strips `icmp `/`fcmp ` once into `cmp: Option<(&str, &str)>` (kind, predicate), used by the whitespace rule and the predicate lookup. An empty predicate gives "expected a predicate after `icmp`" (or `fcmp`).
+
+
+### S3
+Files: imp_lang/src/scp/lexer.rs, imp_lang/src/scp/parser.rs, imp_lang/src/ast/node/intrinsic.rs, imp_lang/src/ast/node/expr.rs, imp_lang/src/ast/node/fundef.rs, imp_lang/src/ast/node.rs, imp_lang/src/lower.rs, imp_lang/src/scp.rs. Tests: scripts/test.sh: 685 unit passed (the count includes tests added since F7), basics ok, cells ok (new: 2 lexer tests, 4 + 11 + 1 + 1 parameterized and plain parser tests in `scp::tests`). `scripts/run.sh` to `ATP` prints `fn sqrt(f64 arg0) -> f64 { intrinsic "llvm.sqrt"(arg0) -> f64 }` as three lines.
+Deviations: (1) The parse-form check of P3 lives in `ParseFundef::validate` (`fundef.rs`), not in `ast/validate.rs`, because that is where the parse-form checks already are; `ast/show.rs` needed no change. (2) The lexer also has `Token::UnterminatedString`, the error token P5 asks for. (3) The `LOWER` error is raised in `lower_expr` at the `Intrinsic`'s span, which is the whole declaration.
+
+
+### F8
+Files: imp_lang/src/scp/parser.rs, imp_lang/src/ast/node/fundef.rs, imp_lang/src/ast/node/intrinsic.rs, imp_lang/src/scp.rs, imp_lang/src/ast/node/expr.rs, imp_lang/src/scp/lexer.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 688 unit passed, basics ok, cells ok (3 new rejection cases in `bad_intrinsic_declarations`; stronger assertions in the `"load"` case and `intrinsic_is_not_an_identifier`).
+Deviations: none. `parse_scalar` tests `ty.shape.0.is_empty()`. Q17 recorded as answered, Q18 as open. The TODO in `BinOp`'s `///` doc was left in place for the user.
+
+
+### F9
+Files: imp_lang/src/scp.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 688 unit passed, basics ok, cells ok.
+Deviations: none.
+
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+### S1 2026-12-17
+
+Verdict: pass
+
+Tests: scripts/test.sh reports 657 unit tests passed, basics ok, cells ok. The 6 new `common::llvm_op` tests pass. There are no pre-existing failures.
+
+S1 meets its "Done when": every S1 test-plan case is covered, and the module has no inkwell import. `Instr::check` matches the P4 rules, I1 included. Only the two planned files changed, plus the design doc's checkbox and log entry. The log lists no deviations, which is correct.
+
+Findings (most severe first):
+1. [bug, minor] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:193-198: `parse` accepts any `llvm.` prefix followed by anything. So `"llvm.sqrt "`, `"llvm.sqrt nsw"` and `"llvm.sqrt\t"` pass, which breaks the Design's rule "No leading or trailing spaces, no flags, no other text." S2's `Intrinsic::find` will still reject them, but with the wrong message ("unknown LLVM intrinsic" instead of a grammar error at the string's span), and the step S1 calls exact is not. Fix: after `llvm.`, reject whitespace or allow only `[A-Za-z0-9._]`, and add `"llvm.sqrt "` to `parse_rejects_malformed_strings`.
+2. [design] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:321-322: the `check` error prints LLVM scalar types. For `intrinsic fn c(u32, u32) -> u32 = "icmp ult"` the user reads "signature `(i32, i32) -> i32`", and `usize` shows as `i64`. The P8 message has the same problem. The error points at the declaration but names types the user never wrote. Fix: have `check` return only the reason, or let VI (S5) format the message from the declared `BaseType`s.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:264: `ScalarTy::of` maps any `usize_bits` other than 32 to I64, including 16, without a word. An `assert!(matches!(usize_bits, 32 | 64))` or a doc line would state the assumption.
+4. [test, nit] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:331-395: the round-trip test starts from the tables, so a variant that is missing from a table is only caught by the `name_of` panic at run time and is never exercised. doc/conventions.md also asks for `parameterized` for tables, and these tests use loops and assert lists. Both are acceptable as is.
+5. [nit] Building gives dead-code warnings for every item in the new module, because nothing uses it until S2/S3. This is expected for a leaf step. Do not add `#[allow]`.
+
+### F1 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 657 unit passed, 0 failed; basics ok; cells ok. The 6 `common::llvm_op` tests pass, including the new rejects `"llvm.sqrt "` and `"llvm.sqrt nsw"`. No failures, pre-existing or otherwise.
+
+All three F1 items are done, in imp_lang/src/common/llvm_op.rs:
+- `parse` now limits what follows `llvm.` to `[A-Za-z0-9._]`.
+- `check` returns only a reason, and none of the error text names an LLVM scalar type.
+- `ScalarTy::of` asserts that the pointer width is 32 or 64.
+
+Nothing outside the step changed: `common.rs` gains only its `pub mod` line. The module has no `inkwell` import. The log's one note (`check` now returns a generic reason) is not a deviation from the Plan, so it needs no question.
+
+Findings (most severe first):
+1. [design] llvm_op.rs:328: every failure gets the same reason, "the operand and result types are not valid for `<instr>`". It no longer says why, though the Design's rejected examples promise reasons like "zext cannot narrow" and "comparison returns bool". The error string is also a constant, so `Result<(), String>` is really a `bool`. Suggested fix: return a short reason for each rule that names no types, such as "`zext` must widen an integer", "a comparison returns `bool`", "`select` takes (bool, T, T) -> T". VI can then put the declared `BaseType`s around it.
+2. [docs] llvm_op.rs:6-8: the `//!` header still describes the grammar as "`llvm.` and more". It should state the character rule F1 added (letters, digits, `.`, `_`), which is now part of the language grammar.
+3. [nit] llvm_op.rs:193-203: names such as `"llvm.sqrt."` and `"llvm..x"` are still accepted. In S2, P8 check 2 (a prefix ending before `.` finds the same intrinsic) would then probably report `"llvm.sqrt."` as a mangled name, which is a misleading message. Suggested fix: reject an empty segment or a trailing `.` in `parse`.
+4. [test] llvm_op.rs:267: no `#[should_panic]` test covers the new `usize_bits` assert (for example a width of 16).
+5. [nit] llvm_op.rs:200: for a trailing space the message reads "unexpected ` ` in an LLVM intrinsic name", which is hard to read. Consider naming whitespace explicitly.
+
+### F2 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh reports 660 unit tests passed, basics ok, cells ok. No failures, so none pre-existing either. All 9 `common::llvm_op` tests pass.
+
+All five F2 items are met in /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:
+- (1) Each rule gives its own reason, and no reason names an LLVM scalar type. Design examples c and d get "a comparison returns `bool`" and "`zext` must widen an integer".
+- (2) The header states the name grammar (lines 8-9).
+- (3) Empty segments and a trailing `.` are rejected, and the tests include "llvm.sqrt." and "llvm..x".
+- (4) There is a `#[should_panic]` test for `usize_bits` 16.
+- (5) Whitespace inside an `llvm.` name gets its own message, with a test.
+
+No unplanned files changed: only llvm_op.rs (untracked), the one-line `pub mod` in common.rs, and the design doc. The module has no inkwell import. The Implementation log lists no deviations, and I found none that needed an answered question.
+
+Findings (most severe first):
+1. [nit] llvm_op.rs:216-237: (5) only covers `llvm.` names. Whitespace in an opcode or predicate string still goes into the generic message in backticks, where it is hard to see. `"add "` gives "`add ` is neither an LLVM intrinsic ... nor a supported instruction", and `"icmp  ult"` gives "` ult` is not an integer comparison predicate". Suggested fix: check for leading, trailing or doubled spaces once at the top of `parse`, with the same "whitespace" wording, so that every Design string gets the explicit message.
+2. [test] llvm_op.rs:487-503: `check_reasons_differ_per_rule` compares only 5 of the rules: zext, trunc, comparison returns `bool`, select and bitcast. It does not cover the arity reasons, the bin same-type and int/float reasons, the fneg reasons, or the icmp/fcmp operand-kind reasons. The "no type names" assertion also checks only "i32" and "i64", not "i1", "f32", "f64", "float" or "double". Suggested fix: build the list from one failing case per rule and assert against all `ScalarTy` names.
+3. [nit] llvm_op.rs:366-371: "a float to integer cast needs a float to an integer" (and its integer-to-float twin) reads awkwardly. Suggested wording: "`fptosi`/`fptoui` cast a float to an integer". Naming the opcode would also match the other cast reasons.
+4. [docs] llvm_op.rs:19,41,55,69,292-306: the public `BinOp`, `CastOp`, `IntPred` and `FloatPred` and the methods `is_int`, `is_float` and `bits` have no `///` docs. That is minor for a leaf module, but S2 and S6 will consume them from `cg/`.
+5. [design, for S5] `Instr::check` compares `ScalarTy`s, so `i32` and `u32` count as the same type. `intrinsic fn f(i32, u32) -> i32 = "add"` and `select(bool, i32, u32) -> u32` are accepted. That is sound for LLVM and follows the Design's signless rule, but the result is an IMP function that mixes signedness. If S5/VI should reject this, it needs a separate `BaseType` check. Otherwise the Design should say it is allowed.
+
+### S2 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 664 unit passed, basics ok, cells ok. The 4 tests in `cg::llvm_op` pass. rustfmt --check is clean. No pre-existing failures.
+
+S2 meets its "Done when" criteria. Both `get_declaration` calls (`declare` and `check_pure`) receive `Resolved.overload_types`, and that list only exists after the probe's call passed `Module::verify()`. The verifier compares `Intrinsic::getName(id, ArgTys)` with the callee's name, and a suffix like `.i32.f64` determines its type list uniquely. So a verified name means the list matches LLVM's own `ArgTys`, which satisfies the hard requirement in the Notes for refine. Mangled-name detection (a prefix ending before a `.` that finds the same ID) is correct, including for `llvm.sqrt.foo`. Only the two planned files plus the cg.rs header changed.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm_op.rs:107: `declare` finds the ID again with `LlvmIntrinsic::find(&r.mangled)`. That depends on LLVM's longest-prefix lookup, which could return a different intrinsic if one is ever named `<name>.<ty>`. It is also what deviation (4) relies on. Fix: store the ID (or the unmangled name) in `Resolved` and use it in both `declare` and `check_pure`.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm_op.rs:252-275: gaps in coverage.
+   - The success path for a non-overloaded intrinsic (the `vec![vec![]]` branch) is never tested. The only non-overloaded case, readcyclecounter, fails the purity check.
+   - No test has the wrong number of arguments (e.g. `llvm.sqrt` with `(F64, F64) -> F64`).
+   - The `r` case only checks the message prefix, so it would not catch a broken `lacks` list. Fix: assert the full message.
+3. [docs] Implementation log, S2: four deviations are listed, but no Question records them as answered.
+   - (1) follows F1, so it needs no answer.
+   - (3) "shortest first" differs from the plan's "every subsequence, in order". It only affects speed, because at most one name can verify.
+   - (2) gives the wrong reason: the bare name is rejected by the probe's verifier, not by `get_declaration`.
+   - The log also says "5 new" tests; there are 4.
+   - Fix: correct the log, and record (3) and (4) as answered questions or accepted decisions.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm_op.rs:55-59: the prefix search runs twice (`any`, then `find`). One `find` that binds `base` is enough.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm_op.rs:187-194: the `if attr == "willreturn"` mapping to a backticked string can be `format!("`{attr}`")`.
+6. [design, minor] Each `resolve` creates up to 2^(n+1) LLVM contexts, and per P9 `CGL` calls it again for every intrinsic. This is fine for scalar arities (fma: 15). If compile time ever matters, `VI` could cache `Resolved` per declaration.
+
+Nothing else is wrong. Purity, `immarg` and the name assertion run on a real `get_declaration` declaration. For `immarg`, zero constants keep the probe valid (ctlz, is.fpclass), as the header's Limitations already say.
+
+### F3 2026-12-17
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 665 unit tests passed, 0 failed; basics ok; cells ok. All 14 `llvm_op` tests in both modules pass. There are no pre-existing failures.
+
+All eight F3 items are done:
+- (1) Leading, trailing or doubled whitespace gets the explicit "whitespace" message, for opcodes, predicates and `llvm.` names alike.
+- (3) The float and integer cast reasons name their opcodes.
+- (4) The `///` docs are present.
+- (5) `Resolved.id` is stored, and `declare` and `check_pure` use it.
+- (6) The three new tests are present. The `r` case asserts the full message.
+- (7) There is one `find` that binds `base`, and `format!` builds the backticked attribute name.
+- (8) The log is corrected. The new deviations (the word `float` is not banned; the `llvm.x86.bmi.bzhi.32` test) are logged with reasons. They follow from F3 (3) and do not change the language.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:513: `check_reasons_differ_per_rule` covers 14 of the 19 distinct reasons. These are never asserted:
+   - `fneg` same type ("the operand and the result must have the same type");
+   - the comparison operand same-type rule ("both operands must have the same type");
+   - `trunc`, `sext`, `fptrunc`, `fpext`;
+   - `sitofp`/`uitofp`.
+
+   F3 (2) asks for one failing case per rule, casts included. The "no type name" check also runs only over the listed cases, so a future reason that names a type in an uncovered rule would pass. Fix: add one case per missing rule. Or iterate over all `Instr` × small signature combinations, collect the distinct reasons, and run the type-name check on all of them.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm_op.rs:161: not rustfmt-clean. `rustfmt --check --edition 2024` wants `let f =\n r.id.get_declaration(...)\n .expect(...)`. The file is untracked, so the format hook will not fix it. Fix: run rustfmt on the file.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:199-210: a single tab or other interior whitespace outside an `llvm.` name gets the generic message ("`icmp<TAB>ult` is neither an LLVM intrinsic ... nor a supported instruction"), not the "whitespace" one. That is within F3's wording (leading, trailing or doubled), and the string is still rejected. Optional fix: treat any whitespace other than the single ASCII space after `icmp`/`fcmp` as the whitespace error.
+
+The working tree also has changes in `examples/mandelbrot/*` and `doc/overloading*`. They are not part of F3, and I did not review them.
+
+### F4 2026-12-17
+
+Verdict: changes needed (two small items; the rest of F4 is done)
+Tests: scripts/test.sh: 665 unit passed, 0 failed, basics ok, cells ok. `cargo test -p imp_lang llvm_op`: 14/14 pass. `rustfmt --check --edition 2024` is clean on both llvm_op.rs files. No pre-existing failures.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/common/llvm_op.rs:198-212, 245-256: F4(2) says that any whitespace other than the single space after `icmp`/`fcmp` gets the "whitespace" message. The code only does this for leading, trailing, doubled or non-ASCII-space whitespace, and for spaces inside `llvm.` names. A single ASCII space anywhere else is missed:
+   - `"add nsw"` (Design example h, "flags are not supported") falls through to "`add nsw` is neither an LLVM intrinsic (`llvm.<name>`) nor a supported instruction".
+   - `"icmp ult nsw"` gives "`ult nsw` is not an integer comparison predicate".
+   - `"fneg x"` behaves the same way.
+   The Implementation log changes the rule to "other than a single ASCII space", and no question records that. Why it matters: the Design's flagship rejected example gets a misleading reason, not "flags/whitespace". Fix: after the `icmp `/`fcmp ` prefix strip, reject any remaining whitespace with the whitespace message, and do the same before the opcode lookup.
+2. [test] imp_lang/src/common/llvm_op.rs:465-467, 509-513: the new tab cases (`"icmp\tult"`, `"add\t"`, `"llvm.sqrt\tnsw"`) are only checked with `is_err()`. Only `"llvm.sqrt nsw"` is checked for the "whitespace" text, so the F4(2) behaviour has no test that would fail if it regressed. Fix: make `parse_names_whitespace` loop over the tab cases plus `"add nsw"` and `"icmp ult nsw"`, and assert `contains("whitespace")` for each.
+3. [nit] doc/design/intrinsics.md, Implementation log F4: it lists "21 cases, not 19" as a deviation, but no question covers it. Really the plan's count was wrong: there are 3 arity reasons, 3 binary-op, 2 fneg, 8 cast, 4 comparison and 1 select, which is 21. The test checks all 21 reasons pairwise and none contains a type name, which is correct. It would be cleaner to fix the count in the F4 plan text than to call this a deviation.
+
+Otherwise F4 is met:
+- (1) The cases for `fneg` same-type, comparison same-type, `trunc`/`sext`, `fptrunc`/`fpext` and `sitofp` are added.
+- (3) `resolves_non_overloaded_intrinsic` is gated with `#[cfg(target_arch = "x86_64")]`.
+- (4) rustfmt is clean.
+
+Files: imp_lang/src/common/llvm_op.rs, imp_lang/src/cg/llvm_op.rs
+
+### F5 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 665 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang llvm_op`: 14 passed (both modules). `rustfmt --check --edition 2024` is clean on common/llvm_op.rs.
+
+F5 meets all three "Done when" criteria:
+- (1) A single ASCII space is rejected with the "whitespace" message in every position except the one after `icmp`/`fcmp`. I traced "add nsw", "fneg x" and "icmp ult nsw" (stripped to "ult nsw") and all hit `no_space`. "llvm.sqrt nsw" hits the `llvm.` branch, whose message also contains "whitespace".
+- (2) `parse_names_whitespace` loops over the 3 tab cases plus "add nsw", "icmp ult nsw" and "fneg x".
+- (3) The F4 plan text says 21 reasons with the right breakdown. The F4 log no longer has the "21 not 19" deviation, and the F5 log says "Deviations: none", which matches the code.
+
+No unplanned files changed for this step. The other modified files belong to earlier steps or to unrelated work: the mandelbrot example, doc/overloading-*.
+
+Findings:
+1. [nit] imp_lang/src/common/llvm_op.rs:197-254: whitespace is now checked in three overlapping places:
+   - the `bad_space` pre-scan (leading, trailing, doubled, non-space);
+   - the `llvm.` branch check, with its own message;
+   - the `no_space` closure.
+
+   The message "whitespace is only allowed as the single space of ..." is written out twice (lines 209 and 237). A simpler equivalent: strip `icmp `/`fcmp ` first, then reject any whitespace left in the remainder (or in the whole string otherwise) with one shared message. This is optional, since the behaviour is correct.
+2. [nit] imp_lang/src/common/llvm_op.rs:216-220: the `llvm.` whitespace message ("flags and spaces are not allowed") differs from the generic one. It is only reachable for a single interior ASCII space. It passes the test because both messages contain "whitespace", but one shared message would be more consistent.
+
+### F6 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh: 665 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang llvm_op`: 14 passed. `rustfmt --check --edition 2024 imp_lang/src/common/llvm_op.rs` is clean. Nothing fails, so there are no pre-existing failures to mark.
+
+I found no bugs. F6 meets its "Done when". `LlvmOp::parse` (/home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:197-247) now has a single whitespace rule with one message, written once (lines 198-207). The `bad_space`, `llvm.`-branch and `no_space` checks are gone. I traced every case in `parse_rejects_malformed_strings` and `parse_names_whitespace` by hand and they behave as the plan says:
+- doubled spaces (`"icmp  ult"`), trailing whitespace (`"fcmp true "`) and leading whitespace (`" llvm.sqrt"`) get the whitespace message;
+- a tab after `icmp`, where the prefix does not strip, also gets the whitespace message;
+- flags after an opcode or name (`"add nsw"`, `"llvm.sqrt nsw"`) get the whitespace message.
+
+No test changes were needed, which matches the log's claim that the tests passed unchanged. The `//!` header still matches the grammar. The Implementation log lists no deviations, and I saw none, so no unanswered questions are needed.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:198-201 and 225-234: the `icmp `/`fcmp ` prefix is stripped twice, once for the whitespace check and again in the predicate branches. Binding the stripped prefix once, for example `Option<(kind, pred)>`, would remove the duplication. This is cosmetic only.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:228: `"icmp "`, with an empty predicate, gives the message "`` is not an integer comparison predicate", with empty backticks. A dedicated "expected a predicate after `icmp`" message would read better. This is not a regression from F6.
+
+### F7 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh reports 666 unit tests passed, basics ok, cells ok. All 15 `llvm_op` tests pass, including the new `parse_names_missing_predicate`. `rustfmt --check --edition 2024` is clean on /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs. There are no pre-existing failures.
+
+All F7 "Done when" criteria are met:
+- `LlvmOp::parse` strips the `icmp `/`fcmp ` prefix once, into `cmp: Option<(kind, pred)>`. Both the whitespace rule and the predicate branch use that one binding.
+- `"icmp "` and `"fcmp "` now get "expected a predicate after `icmp`" (or `fcmp`), and the new test checks both.
+- I traced the other inputs and they behave as before: `"icmp  ult"` gives the whitespace message, `"icmp"` gives the "neither" message, and `"icmp llvm.x"` gives the predicate error.
+- No unplanned files changed. The Implementation log has an F7 entry with "Deviations: none", which matches the diff.
+
+Findings:
+1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:20-24: the `///` doc on `BinOp` contains a TODO, likely written by the user: "do we really need all of these manual mappings? I though inkwell could get these from strings automatically. I don't care if this might produce incorrect code...". This questions P4/Q9. If the user accepts that ill-typed code can be produced, `Instr::check` is not needed. F7 did not add this note (the file is untracked, so I cannot tell when it was added). It should not stay as a doc comment: record it as an open question in the Questions section before S3–S6 build on `Instr::check`. Background for that question: Q9 records that neither inkwell nor the LLVM C API can look up an opcode by name, so some table is needed either way. Only the typing rules could be dropped.
+2. [nit] llvm_op.rs:204-207, 236: the comparison kind is bound as a `&str` and then compared with `"icmp"` again (`if kind == "icmp"`). Binding a small enum or a bool for the kind would remove the second string comparison. Behaviour is the same, so this is optional.
+
+### S3 2026-12-17
+
+Verdict: changes needed
+Tests: scripts/test.sh passes: 685 unit tests passed, 0 failed; basics ok; cells ok. I saw no pre-existing failures. Running scripts/run.sh to ATP on the Design's accepted declarations prints the desugared fundefs, as the plan expects.
+
+Findings (most severe first):
+
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs (`parse_scalar`): the check uses `ty.is_definitely_scalar()`. That accepts rank-0 segment patterns such as `f64[0:shp]` and `f64[0:_]`, which still carry a type pattern. The Design says "no type patterns".
+   - As a result type, the compiler crashes in the parse-form validator. `intrinsic fn f(f64) -> f64[0:_] = "llvm.sqrt";` panics at /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs:117 ("an intrinsic returns a scalar of its `ret`").
+   - As a parameter type, `intrinsic fn f(f64[0:shp]) -> f64 = ...` passes validation, and ATP adds a shape prelude (`let shp = @takeSxV(...)`). So the body is no longer only the `Intrinsic`. In S4 that breaks P3's flat-form shape (`x = Intrinsic(..)` as the whole body).
+   - Fix: require an empty pattern (`ty.shape == TypePattern::scalar()`, which is what `i32[]` gives) or normalise to it. Add `f64[0:shp]` and `f64[0:_]`, in parameter and in result position, to `bad_intrinsic_declarations`.
+
+2. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs:92-122 (`validate_intrinsic`): this check is too weak, which is why the parameter case of finding 1 got through.
+   - It does not assert that `shape_prelude` is empty. The early `return` also skips validating the prelude.
+   - It checks parameters with `is_definitely_scalar` but the result with exact equality, so the two sides are inconsistent.
+   - Fix: assert that `shape_prelude` is empty, and compare each parameter type with `ParseType::scalar(base)`, the same rule used for `ret`.
+
+3. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs, `bad_intrinsic_declarations`: the `"load"` case (Design example g) expects the message `""`, so `contains("")` always passes. It does not check that the error says why. Assert part of the `LlvmOp::parse` message for unsupported instructions.
+
+4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs, `intrinsic_is_not_an_identifier`: it only checks that there is one diagnostic. It would also pass if the error came from an unrelated cause. Assert the message ("expected an identifier, found Intrinsic") and its span.
+
+5. [nit] rustfmt is not clean on files that the hook should have formatted:
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/expr.rs: the `use super::{...}` line is over 100 columns.
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs: the two `assert!`s in `validate_intrinsic`.
+   - /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs: the `vec![...]` in `intrinsic_is_a_keyword_but_not_a_prefix`.
+   - Both fundef.rs and lexer.rs were rustfmt-clean in HEAD.
+
+6. [docs] The Implementation log's deviation (1) has no matching question. P3's check is in `ParseFundef::validate` instead of `ast/validate.rs`, and `ast/show.rs` is unchanged. The reason given is reasonable (the per-node pattern), but it changes the plan's file list without a recorded answer. Deviations (2) and (3) are not real deviations, because P5 and S3 asked for both.
+
+7. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/intrinsic.rs: `ParseNode::validate` panics unconditionally. That is fine today, since only `ParseFundef::validate` reaches an `Intrinsic`, and it returns early. Its `///` doc should say that a panic here means an `Intrinsic` appeared outside a fundef body. The panic message implies that, but the doc says "never reaches this".
+
+8. [nit] The working tree also deletes doc/overloading_expressions.md and adds doc/overloading-builtins.md with the same content. This is outside S3 and outside the plan. It is presumably the user's own rename; just confirm it is not part of this step.
+
+Other checks were fine. Lexer: an unterminated string and an empty string behave correctly. Parser: empty parameter lists, trailing commas, a missing `;`, and errors at the string are handled. LOWER reports "intrinsics are not lowered yet" at the declaration span. The `//!` header in scp.rs matches the plan's draft.
+
+### F8 2026-12-17
+
+Verdict: pass
+Tests: scripts/test.sh reports 688 unit tests passed, basics ok, cells ok. All 14 `bad_intrinsic_declarations` cases, the 4 desugar cases, `intrinsic_is_not_an_identifier` and `intrinsics_are_not_lowered_yet` pass. `rustfmt --check --edition 2024` is clean on expr.rs, fundef.rs, lexer.rs, parser.rs, scp.rs and intrinsic.rs. No failures, pre-existing or new.
+
+All six F8 items are done:
+- (1) `parse_scalar` now tests `ty.shape.0.is_empty()`. `f64[0:shp]`, `f64[0:_]` and `f64[0]` are rejected in both parameter and result position, with the error at the type. I confirmed this with run.sh. `i32[]` is still accepted.
+- (2) `validate_intrinsic` asserts the shape prelude is empty, and checks each parameter against `ParseType::scalar(base)`, the same rule as for `ret`.
+- (5) Q17 is recorded as answered and Q18 as open. (6) The `///` doc on `Intrinsic::validate` is fixed. The log lists no deviations, which matches the diff.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (`intrinsic_is_not_an_identifier`): the test only checks that the message contains "expected", which nearly every parse error does. F8 (3) asked it to assert the message. Suggested fix: assert "expected an identifier".
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (`"load"` case of `bad_intrinsic_declarations`): checking for "load" only shows that the message echoes the input. It would still pass for a generic "unexpected `load`". Suggested fix: assert "neither an LLVM intrinsic" or "supported instruction", text that comes from `LlvmOp::parse`.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs: the message for case b reads "expected an identifier, found Intrinsic", using the token's Debug name. Other keywords are probably printed the same way, so this predates F8. Printing `intrinsic` would read better.
+4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs (`validate_intrinsic`): no test reaches the new assertions (non-empty prelude, non-scalar parameter type). The parser cannot produce these shapes. A `#[should_panic]` test on a hand-built `ParseFundef` would stop them from going stale. F8's "Done when" does not require this.
+
+Not reviewed: the changes to examples/stencil, doc/overloading_expressions.md and doc/overloading-builtins.md are not part of the intrinsics plan.
+
+### F9 2026-12-17
+
+Verdict: pass
+Tests: `scripts/test.sh` passed: 688 unit tests, basics ok, cells ok. The 22 `intrinsic`-filtered lib tests also pass. There were no failures, pre-existing or new.
+
+Findings: none. Both F9 "Done when" criteria are met, and nothing outside the plan changed.
+- (1) `intrinsic_is_not_an_identifier` in `/home/jordy/Documents/imp-lang/imp_lang/src/scp.rs` (around line 712) now asserts that the message contains "expected an identifier". It still checks that the span covers `intrinsic`.
+- (2) The `"load"` case of `bad_intrinsic_declarations` (around line 677) asserts "neither an LLVM intrinsic". That text comes from `LlvmOp::parse` (`/home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:249`), so the test would fail if this error stopped coming from that function. The span check on `"load"` is kept.
+- The Implementation log lists no deviations, which matches the code. Q18 is now answered, and the outdated TODO in `BinOp`'s `///` doc is gone (no TODO remains in `common/llvm_op.rs`).
