@@ -1,6 +1,6 @@
 # llvm-codegen
 
-**Stage:** check
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -2949,3 +2949,28 @@ Findings (most severe first):
    Both are reasonable, but the workflow needs every deviation recorded and answered. Fix: add Q48 and Q49 with their answers.
 2. [nit] `doc/design/llvm-codegen.md`, Q44–Q47: the answers ("Yes (F30)", "No: F30 makes ...") do not say who decided, while the other Qs say "(user, date)" or "(fixer)". Add the decider so it is clear these were not self-approved.
 3. [nit] `tensor.rs:84-92`: the heap path also runs for `usize` array bodies that never alias `iv` (e.g. `{ [1usize, 2] | iv < [] }`). That costs two small extra allocations that are never freed. This is acceptable under Q32 (leaks deferred) and needs no fix now; reference counting should remove it later.
+
+### Feature 2026-12-17
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gives 598 unit tests passed, basics ok, cells ok. I also ran `cargo run -p cells --release` and every Design example asserted there passes. That includes `colsum(i32[0,3]) = [0, 0, 0]`, which goes through a dry run and `sel.shape`. In the debug build, `show` writes `src/cells.imp:65 i32[2,2] = [[1, 2],\n [3, 4]]` to stderr. One warning was already there before this feature: an unused import `FundefId` in imp_lang/src/ast/show.rs:41, a file the feature does not touch.
+
+Note: while I was reviewing, the working tree was committed as b25fc71 ("finalize llvm cg implementation step"). I reviewed `git diff HEAD~1 HEAD` (S21 to F30, plus clone.rs) and checked the earlier steps through the Plan and the Implementation log.
+
+What I checked and found consistent with the Design and Plan:
+- Lazy versus closed cells (D10). The cell type is the meet of the bodies' types, so one AKS body makes it closed. A dry run happens only when the cell is not closed and no body ran, and its result is zero-filled.
+- Dry mode (D11).
+  - Guarded `sel`: the extent loop is skipped when the index has the wrong length.
+  - `debug_print` is suppressed, also inside clones.
+  - `dry` and `shape_var` are saved and restored around nested dry runs and `Cond` branches, and `FunGen::new` resets them for each function, so state does not leak between fundefs.
+  - Wrapper clones call the same kind of clone of each UDF.
+  - The shape-position rule (Q45) means no other statement can read a null-data placeholder. A tuple can never be in shape position, because a comprehension body is never a tuple.
+- I probed TI to see whether closed-cell pattern variables could name variables local to the body. They cannot: return types are not substituted with the caller's arguments (`mk(k+1)` is typed `i32[_]`).
+- The F30 heap allocation of `iv` covers aliasing through a call, a `Cond` and `@shapeA(iv)`. The other `iv` allocas never escape, because cells are copied.
+- Every deviation in the Implementation log (S23, F28, F29, S24, F30) has a matching answered question (Q42 to Q49). The `//!` headers of llvm.rs, tensor.rs, clone.rs, dispatch.rs and fundef.rs match the code.
+
+Findings (most severe first):
+1. [design, nit] imp_lang/src/cg/llvm/clone.rs (D11, "the data stores ... are dead and O2 removes them"). A `.shape` clone whose result is a comprehension still calls `imp.alloc` and fills the data. `imp.alloc` is an internal wrapper around malloc that may call `imp_rt_fail`, so LLVM likely cannot treat it as an allocator and drop the allocation and the stores. I did not check this in the O2 output. Correctness is unaffected, because the selections are guarded anyway. Suggested fix: soften the D11 and clone.rs wording, or add a TODO.md item to compute a `.shape` result's shape directly (frame ++ cell) instead of building the value.
+2. [test, nit] examples/cells/src/main.rs: the host run of `show` checks only the returned value, not the stderr entry the Design gives as the expected result. The JIT test `debug_print_writes_entries_to_stderr` covers the same case, so this is minor. Option: say in the cells.imp comment that the JIT test asserts the stderr.
+3. [nit] The commit includes changes that belong to no step: TODO.md (the `quote`/`prettyplease` line), doc/closure.md (a new paragraph) and examples/matmul/src/matmul.imp (a closure comment). They look like the user's own notes. Fine if that is intended, but they are not part of llvm-codegen.
