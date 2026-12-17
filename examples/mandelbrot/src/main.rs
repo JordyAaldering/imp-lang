@@ -98,6 +98,8 @@ fn render(view: &View, buffer: &mut [u32]) {
             let (iterations, _) =
                 escape_time_and_value([re, im], DEPTH);
 
+            // TODO: use `gradient` implementation from imp.
+            // it returns an u8[2:shp,3]
             let color = if iterations >= DEPTH {
                 0x000000
             } else {

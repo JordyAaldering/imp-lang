@@ -137,14 +137,11 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
     foldfix(
-        // Initial value
-        (0, c),
-        // Continue condition
-        |(t, v)| {
+        (0, c), // Initial value
+        |(t, v)| { // Continue condition
             (t < depth) && (norm_sq(v) <= 4f64)
         },
-        // Update function
-        |(t, v)| {
+        |(t, v)| { // Update function
             let t = t + 1;
             let v = v * v + c;
             (t, v)
@@ -170,6 +167,23 @@ fn normalize_values(
             [0f64, 0f64]
         } else {
             @tof64(t + 1) - log2(log2(norm(v)))
+        }
+    : iv < shp]
+}
+
+fn gradient(usize[2:shp] ts, usize depth) -> u8[2:shp,3] {
+    [
+        let t = ts[iv];
+        if t >= depth {
+            [0u8, 0u8, 0u8]
+        } else {
+            let tn = tof64(iterations) / tof64(depth);
+
+            let r = tou8((9.0 * (1.0 - tn) * tn * tn * tn * 255.0));
+            let g = tou8((15.0 * (1.0 - tn) * (1.0 - tn) * tn * tn * 255.0));
+            let b = tou8((8.5 * (1.0 - tn) * (1.0 - tn) * (1.0 - tn) * tn * 255.0));
+
+            [min(r, 255), min(g, 255), min(b, 255)]
         }
     : iv < shp]
 }
