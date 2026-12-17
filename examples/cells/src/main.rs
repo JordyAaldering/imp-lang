@@ -11,7 +11,7 @@ fn main() {
     println!("divmod(7, 2) = {d:?}");
     assert_eq!(d, (3, 1));
 
-    let s = swap(ImpArray::vector(vec![1i32, 2])).unwrap();
+    let s = swap(ImpArray::vec(vec![1i32, 2])).unwrap();
     println!("swap([1, 2]) = {:?}", s.data());
     assert_eq!((s.shape(), s.data()), (&[2][..], &[2, 1][..]));
 
@@ -20,7 +20,7 @@ fn main() {
     assert_eq!((p.shape(), p.data()), (&[2, 2][..], &[5, 5, 5, 5][..]));
 
     let m = || ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
-    let r = sel(ImpArray::vector(vec![1usize]), m()).unwrap();
+    let r = sel(ImpArray::vec(vec![1usize]), m()).unwrap();
     println!("sel([1], [[1, 2], [3, 4]]) = {:?}", r.data());
     assert_eq!((r.shape(), r.data()), (&[2][..], &[3, 4][..]));
 
@@ -28,7 +28,7 @@ fn main() {
     println!("sel(0, [[1, 2], [3, 4]]) = {:?}", r.data());
     assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 2][..]));
 
-    let e = sel(ImpArray::vector(vec![0usize, 0, 0]), m()).unwrap_err();
+    let e = sel(ImpArray::vec(vec![0usize, 0, 0]), m()).unwrap_err();
     println!("sel([0, 0, 0], [[1, 2], [3, 4]]) = {e:?}");
     assert_eq!(e, ImpError::NoMatchingUdf { function: "sel" });
 
@@ -40,7 +40,7 @@ fn main() {
     println!("rows(i32[0,3]) has shape {:?}", r.shape());
     assert_eq!((r.shape(), r.data()), (&[0, 3][..], &[][..]));
 
-    let w = whole(ImpArray::vector(vec![1i32, 2, 3])).unwrap();
+    let w = whole(ImpArray::vec(vec![1i32, 2, 3])).unwrap();
     println!("whole([1, 2, 3]) = {:?}", w.data());
     assert_eq!((w.shape(), w.data()), (&[3][..], &[1, 2, 3][..]));
 

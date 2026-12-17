@@ -105,7 +105,7 @@ fn write(channels: Vec<ImpArray<f64>>, info: png::OutputInfo) {
 }
 
 fn main() -> Result<(), ImpError> {
-    let row = ImpArray::vector(vec![1.0, 4.0, 6.0, 4.0, 1.0]);
+    let row = ImpArray::vec(vec![1.0, 4.0, 6.0, 4.0, 1.0]);
 
     let kernel = outer_product(row)?;
     println!("kernel = {:?}", kernel);

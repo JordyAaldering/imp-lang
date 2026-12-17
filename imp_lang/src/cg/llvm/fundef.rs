@@ -1594,7 +1594,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let p = j.get::<unsafe extern "C" fn(i32, *const ImpArrayRaw) -> i32>(
                 "IMP_p__i32_0__i32_d0_s",
             );
-            let y = ImpArray::vector(vec![4i32, 5]).into_raw();
+            let y = ImpArray::vec(vec![4i32, 5]).into_raw();
             assert_eq!(p.call(3, &y), 3);
         });
         if let Some(stderr) = stderr {
@@ -1623,7 +1623,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             )
         };
         for (c, data, second) in [(true, vec![1, 2], 7), (false, vec![7], -7)] {
-            let a = ImpArray::vector(vec![1i32, 2]).into_raw();
+            let a = ImpArray::vec(vec![1i32, 2]).into_raw();
             let mut out = MaybeUninit::uninit();
             let r = unsafe {
                 pick.call(out.as_mut_ptr(), c, 7, &a);
@@ -1686,7 +1686,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 (&[][..], &[5][..], true)
             );
             let f = j.get::<unsafe extern "C" fn(*mut ArrBool, *const ImpArrayRaw)>("IMP_f__i32_n");
-            let x = ImpArray::vector(vec![1i32, 2]).into_raw();
+            let x = ImpArray::vec(vec![1i32, 2]).into_raw();
             let mut out = MaybeUninit::uninit();
             f.call(out.as_mut_ptr(), &x);
             let r = out.assume_init();
@@ -2226,11 +2226,11 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let p = out::<i32>(|o| pairs.call(o, 5));
             assert_eq!((p.shape(), p.data()), (&[2, 2][..], &[5, 5, 5, 5][..]));
             let st = j.get::<Two>("IMP_st__i32_n__i32_n");
-            let a = ImpArray::vector(vec![1i32, 2]).into_raw();
-            let b = ImpArray::vector(vec![3i32, 4]).into_raw();
+            let a = ImpArray::vec(vec![1i32, 2]).into_raw();
+            let b = ImpArray::vec(vec![3i32, 4]).into_raw();
             let r = out::<i32>(|o| st.call(o, &a, &b));
             assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
-            let e = || ImpArray::vector(Vec::<i32>::new()).into_raw();
+            let e = || ImpArray::vec(Vec::<i32>::new()).into_raw();
             let r = out::<i32>(|o| st.call(o, &e(), &e()));
             assert_eq!((r.shape(), r.data()), (&[2, 0][..], &[][..]));
             let m = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
@@ -2272,8 +2272,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     fn stack(ctx: Ctx, a: Vec<i32>, b: Vec<i32>) -> ImpArray<i32> {
         let j = jit_with("fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }", ctx);
         type Two = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
-        let a = ImpArray::vector(a).into_raw();
-        let b = ImpArray::vector(b).into_raw();
+        let a = ImpArray::vec(a).into_raw();
+        let b = ImpArray::vec(b).into_raw();
         unsafe {
             let st = j.get::<Two>("IMP_st__i32_n__i32_m");
             out::<i32>(|o| st.call(o, &a, &b))
@@ -2311,7 +2311,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 let m = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
                     "IMP_m__i32_0__i32_d0_s",
                 );
-                out::<i32>(|o| m.call(o, 1, &ImpArray::vector(vec![7i32]).into_raw()));
+                out::<i32>(|o| m.call(o, 1, &ImpArray::vec(vec![7i32]).into_raw()));
             },
         );
     }
@@ -2353,12 +2353,12 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 ([1, 2], 5.0),
             ] {
                 let a = ImpArray::new(vec![2, 3], vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]).into_raw();
-                let i = ImpArray::vector(i.to_vec()).into_raw();
+                let i = ImpArray::vec(i.to_vec()).into_raw();
                 assert_eq!(sel.call(&i, &a), expect);
             }
             let first =
                 j.get::<unsafe extern "C" fn(*const ImpArrayRaw) -> bool>("IMP_first__bool_X");
-            let a = ImpArray::vector(vec![false, false, true, false]).into_raw();
+            let a = ImpArray::vec(vec![false, false, true, false]).into_raw();
             assert!(first.call(&a));
         }
     }
@@ -2371,8 +2371,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let r = j.get::<
                 unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw),
             >("IMP_r__usize_2__i32_d0_t");
-            let s = ImpArray::vector(vec![3usize, 2]).into_raw();
-            let a = ImpArray::vector(vec![1, 2, 3, 4, 5, 6]).into_raw();
+            let s = ImpArray::vec(vec![3usize, 2]).into_raw();
+            let a = ImpArray::vec(vec![1, 2, 3, 4, 5, 6]).into_raw();
             let r = out::<i32>(|o| r.call(o, &s, &a));
             assert_eq!(
                 (r.shape(), r.data()),
@@ -2400,7 +2400,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         unsafe {
             let f =
                 j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, usize, *const ImpArrayRaw)>(name);
-            let v = ImpArray::vector(v).into_raw();
+            let v = ImpArray::vec(v).into_raw();
             out::<T>(|o| f.call(o, n, &v))
         }
     }
@@ -2463,10 +2463,10 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let c = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, bool, i32, *const ImpArrayRaw)>(
                 "IMP_c__bool_0__i32_0__i32_d0_s",
             );
-            let a = ImpArray::vector(vec![1, 2]).into_raw();
+            let a = ImpArray::vec(vec![1, 2]).into_raw();
             let r = out::<i32>(|o| c.call(o, true, 7, &a));
             assert_eq!((r.shape(), r.data()), (&[][..], &[7][..]));
-            let a = ImpArray::vector(vec![1, 2]).into_raw();
+            let a = ImpArray::vec(vec![1, 2]).into_raw();
             let r = out::<i32>(|o| c.call(o, false, 7, &a));
             assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 2][..]));
         }
@@ -2498,7 +2498,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let c = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
                 "IMP_c__i32_0__i32_d0_s",
             );
-            c.call(o, 7, &ImpArray::vector(vec![1i32]).into_raw());
+            c.call(o, 7, &ImpArray::vec(vec![1i32]).into_raw());
         });
     }
 
@@ -2526,7 +2526,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 "IMP_sel__usize_d__i32_d0_t",
             );
             let a = ImpArray::new(vec![2, 3], vec![0; 6]).into_raw();
-            sel.call(&ImpArray::vector(i).into_raw(), &a)
+            sel.call(&ImpArray::vec(i).into_raw(), &a)
         }
     }
 
@@ -2578,8 +2578,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                         *const ImpArrayRaw,
                         *const ImpArrayRaw,
                     )>("IMP_r__usize_2__i32_d0_t");
-                    let s = ImpArray::vector(vec![3usize, 2]).into_raw();
-                    let a = ImpArray::vector(vec![1, 2, 3, 4]).into_raw();
+                    let s = ImpArray::vec(vec![3usize, 2]).into_raw();
+                    let a = ImpArray::vec(vec![1, 2, 3, 4]).into_raw();
                     out::<i32>(|o| r.call(o, &s, &a));
                 }
             },
@@ -2601,8 +2601,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                         *const ImpArrayRaw,
                     )>("IMP_r__usize_2__i32_d0_t");
                     // 2^32 * 2^32 wraps to 0, the count of the empty array.
-                    let s = ImpArray::vector(vec![1usize << 32, 1 << 32]).into_raw();
-                    let a = ImpArray::vector(Vec::<i32>::new()).into_raw();
+                    let s = ImpArray::vec(vec![1usize << 32, 1 << 32]).into_raw();
+                    let a = ImpArray::vec(Vec::<i32>::new()).into_raw();
                     out::<i32>(|o| r.call(o, &s, &a));
                 }
             },

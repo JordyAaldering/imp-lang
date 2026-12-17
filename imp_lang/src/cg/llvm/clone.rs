@@ -387,7 +387,7 @@ mod tests {
                     [[1 : j < [@subSxS(@selVxA(iv, x), 1)]] : iv < [n]]
                 }");
                 let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__usize_n") };
-                let x = ImpArray::<usize>::vector(vec![]).into_raw();
+                let x = ImpArray::<usize>::vec(vec![]).into_raw();
                 let mut out = MaybeUninit::uninit();
                 unsafe { f.call(out.as_mut_ptr(), &x) };
             },

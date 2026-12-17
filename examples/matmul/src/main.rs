@@ -11,8 +11,8 @@ fn main() -> Result<(), ImpError> {
     let q = 30;
     let r = 40;
 
-    let shp_a = ImpArray::vector(vec![p, q]);
-    let shp_b = ImpArray::vector(vec![q, r]);
+    let shp_a = ImpArray::vec(vec![p, q]);
+    let shp_b = ImpArray::vec(vec![q, r]);
     println!("Shapes {:?} and {:?}", shp_a.data(), shp_b.data());
 
     let a = reshape(shp_a.clone(), iota(p * q)?)?;
@@ -23,7 +23,7 @@ fn main() -> Result<(), ImpError> {
 
     let res = matmul(a, b)?;
     debug_assert!(
-        shapes_equal(&ImpArray::vector(vec![p, r]), &res),
+        shapes_equal(&ImpArray::vec(vec![p, r]), &res),
         "Shape of result does not match expected shape"
     );
 

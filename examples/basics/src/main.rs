@@ -12,7 +12,7 @@ fn main() {
     println!("cat = {:?}", cat.data());
     assert_eq!(cat.data(), vec![0, 1, 2, 0, 1, 2, 3]);
 
-    let fold_input = ImpArray::vector(vec![1i32, 2, 3, 4]);
+    let fold_input = ImpArray::vec(vec![1i32, 2, 3, 4]);
     let fold_sum = sum(fold_input).unwrap();
     assert_eq!(fold_sum, 10);
     println!("sum = {}", fold_sum);
@@ -33,23 +33,23 @@ fn main() {
     println!("sum3d = {}", fold3d_sum);
 
     // Closures (doc/design/closures.md, Examples).
-    let sm = sum_mod(ImpArray::vector(vec![5i32, 7, 9]), 10).unwrap();
+    let sm = sum_mod(ImpArray::vec(vec![5i32, 7, 9]), 10).unwrap();
     assert_eq!(sm, 1);
-    let sm0 = sum_mod(ImpArray::vector(vec![]), 10).unwrap();
+    let sm0 = sum_mod(ImpArray::vec(vec![]), 10).unwrap();
     assert_eq!(sm0, 0);
     println!("sum_mod = {}, {}", sm, sm0);
-    let sh = shadow(ImpArray::vector(vec![3i32, 5]), 100).unwrap();
+    let sh = shadow(ImpArray::vec(vec![3i32, 5]), 100).unwrap();
     assert_eq!(sh, 101);
     println!("shadow = {}", sh);
     let far = farthest(
-        ImpArray::vector(vec![0f64, 0.]),
-        ImpArray::vector(vec![1f64, 0.]),
+        ImpArray::vec(vec![0f64, 0.]),
+        ImpArray::vec(vec![1f64, 0.]),
         ImpArray::new(vec![3, 2], vec![0f64, 1., 2., 3., 5., -1.]),
     )
     .unwrap();
     assert_eq!(far.data(), vec![2., 3.]);
     println!("farthest = {:?}", far.data());
-    let abc = || ImpArray::vector(vec![1i32, 2, 3]);
+    let abc = || ImpArray::vec(vec![1i32, 2, 3]);
     assert_eq!(sum2(abc()).unwrap(), 6);
     assert_eq!(sum3(abc()).unwrap(), 6);
     println!("sum2 = sum3 = 6");
@@ -64,10 +64,10 @@ fn main() {
     println!("sumlast3d = {:?}", sumlast3d.data());
 
     let m = || ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
-    let planar = sel_usize_i32(ImpArray::vector(vec![1usize]), m()).unwrap();
+    let planar = sel_usize_i32(ImpArray::vec(vec![1usize]), m()).unwrap();
     assert_eq!((planar.shape(), planar.data()), (&[2][..], &[3, 4][..]));
     println!("sel([1], m) = {:?}", planar.data());
-    let whole = sel_usize_i32(ImpArray::vector(vec![]), m()).unwrap();
+    let whole = sel_usize_i32(ImpArray::vec(vec![]), m()).unwrap();
     assert_eq!(
         (whole.shape(), whole.data()),
         (&[2, 2][..], &[1, 2, 3, 4][..])
@@ -95,8 +95,8 @@ fn main() {
     assert!(p7.is_err());
     println!("p(7) = {:?}", p7);
     let same34 = same(
-        ImpArray::vector(vec![1i32, 2, 3]),
-        ImpArray::vector(vec![1i32, 2, 3, 4]),
+        ImpArray::vec(vec![1i32, 2, 3]),
+        ImpArray::vec(vec![1i32, 2, 3, 4]),
     );
     assert!(same34.is_err());
     println!("same([3], [4]) = {:?}", same34);
@@ -107,13 +107,13 @@ fn main() {
         (vec![1, 1, 1, 1], None),
     ] {
         let a = ImpArray::new(vec![2, 3, 4], vec![0i32; 24]);
-        let res = h(a, ImpArray::vector(b.clone()));
+        let res = h(a, ImpArray::vec(b.clone()));
         assert_eq!(res.as_ref().ok().map(|r| r.data().to_vec()), expected);
         println!("h([2,3,4], {:?}) = {:?}", b, res.map(|r| r.data().to_vec()));
     }
     // `r(usize n, i32[n] a)` and `t(usize[k] shp, i32[k:shp, _:_] a)`: value occurrences.
     for (n, ok) in [(3, true), (2, false)] {
-        let res = r(n, ImpArray::vector(vec![1i32, 2, 3]));
+        let res = r(n, ImpArray::vec(vec![1i32, 2, 3]));
         assert_eq!(res.is_ok(), ok);
         println!("r({}, [1,2,3]) = {:?}", n, res);
     }
@@ -124,7 +124,7 @@ fn main() {
     ] {
         let len = shp.iter().product();
         let res = t(
-            ImpArray::vector(vec![2, 3]),
+            ImpArray::vec(vec![2, 3]),
             ImpArray::new(shp.clone(), vec![0i32; len]),
         );
         assert_eq!(res.is_ok(), ok);

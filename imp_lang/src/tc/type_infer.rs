@@ -604,8 +604,8 @@ fn g(i32 x) -> usize { bnd(x, x) }";
                 ) -> usize;
                 let j = jit(src);
                 let g = unsafe { j.get::<Usize2>("IMP_g__i32_m__i32_k") };
-                let a = ImpArray::vector(vec![1i32, 2, 3]).into_raw();
-                let b = ImpArray::vector(vec![1i32, 2, 3, 4]).into_raw();
+                let a = ImpArray::vec(vec![1i32, 2, 3]).into_raw();
+                let b = ImpArray::vec(vec![1i32, 2, 3, 4]).into_raw();
                 unsafe { g.call(&a, &b) };
             },
         );

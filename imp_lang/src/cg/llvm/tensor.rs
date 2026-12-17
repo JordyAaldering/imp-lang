@@ -615,7 +615,7 @@ mod tests {
         let from = unsafe {
             j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_from__usize_d__i32_d0_s")
         };
-        out(|o| unsafe { from.call(o, &ImpArray::vector(l).into_raw(), &a) })
+        out(|o| unsafe { from.call(o, &ImpArray::vec(l).into_raw(), &a) })
     }
 
     /// A run-time `iv` length gets one flat loop, unravelled in row-major order; the run-time
@@ -736,8 +736,8 @@ mod tests {
                     j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_l__usize_n__usize_m")
                 };
                 let (lo, hi) = (
-                    ImpArray::vector(vec![0usize]),
-                    ImpArray::vector(vec![1usize, 2]),
+                    ImpArray::vec(vec![0usize]),
+                    ImpArray::vec(vec![1usize, 2]),
                 );
                 out::<usize>(|o| unsafe { l.call(o, &lo.into_raw(), &hi.into_raw()) });
             },
@@ -756,8 +756,8 @@ mod tests {
                     j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_q__usize_n__usize_m")
                 };
                 let (a, b) = (
-                    ImpArray::vector(vec![1usize]),
-                    ImpArray::vector(vec![1usize, 2]),
+                    ImpArray::vec(vec![1usize]),
+                    ImpArray::vec(vec![1usize, 2]),
                 );
                 out::<usize>(|o| unsafe { q.call(o, &a.into_raw(), &b.into_raw()) });
             },
@@ -809,7 +809,7 @@ mod tests {
         };
         let call = |idx: Vec<usize>| {
             let (idx, a) = (
-                ImpArray::vector(idx).into_raw(),
+                ImpArray::vec(idx).into_raw(),
                 raw(vec![2, 2], vec![1i32, 2, 3, 4]),
             );
             out::<i32>(|o| unsafe { sel.call(o, &idx, &a) })
@@ -829,7 +829,7 @@ mod tests {
             )
         };
         let (idx, a) = (
-            ImpArray::vector(vec![0usize]).into_raw(),
+            ImpArray::vec(vec![0usize]).into_raw(),
             raw(vec![2, 0], Vec::<i32>::new()),
         );
         assert_eq!(

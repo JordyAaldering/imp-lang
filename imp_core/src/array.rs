@@ -42,7 +42,7 @@ where
     /// Create a new vector (1-dimensional array) with the given length and data.
     ///
     /// The length of the data must match the specified length.
-    pub fn vector(data: Vec<T>) -> Self {
+    pub fn vec(data: Vec<T>) -> Self {
         Self {
             shp: vec![data.len()],
             data,
