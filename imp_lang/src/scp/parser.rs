@@ -5,6 +5,7 @@ use super::{lexer::*, operator::*};
 use crate::{
     ast::*,
     common::{
+        llvm_op::LlvmOp,
         span::Span,
         symbol::Symbol,
         ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
@@ -176,7 +177,7 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <program> = <fundef>*
+    /// <program> = (<fundef> | <intrinsic>)*
     /// ```
     pub fn parse_program(&mut self) -> ParseResult<ParseProgram> {
         let mut fundefs = Vec::new();
@@ -184,6 +185,8 @@ impl<'src> Parser<'src> {
         while let Some((token, _)) = self.lexer.peek() {
             if *token == Token::Fn {
                 fundefs.push(self.parse_fundef()?);
+            } else if *token == Token::Intrinsic {
+                fundefs.push(self.parse_intrinsic()?);
             } else {
                 let (token, span) = self.next()?;
                 return Err(unexpected("a function definition", &token, span));
@@ -225,6 +228,90 @@ impl<'src> Parser<'src> {
             body,
             span: span_from.to(span_to),
         })
+    }
+
+    /// ```bnf
+    /// <intrinsic> = "intrinsic" "fn" <id> "(" (<scalar> ("," <scalar>)*)? ")" "->" <scalar>
+    ///               "=" <string> ";"
+    /// ```
+    ///
+    /// Desugars to `fn f(T arg0, ..) -> R { intrinsic "op"(arg0, ..) -> R }` (P1). Each
+    /// parameter gets the span of its type, the fundef and its body the span of the whole
+    /// declaration. The string is parsed by `LlvmOp::parse`, with its error at the string.
+    fn parse_intrinsic(&mut self) -> ParseResult<ParseFundef> {
+        let span_from = self.expect(Token::Intrinsic)?;
+        self.expect(Token::Fn)?;
+        let (name, _) = self.parse_id()?;
+
+        let (tys, _) = self.parse_items_enclosed(
+            Token::LParen,
+            Token::RParen,
+            Token::Comma,
+            Self::parse_scalar,
+        )?;
+        let params: Vec<ParseParam> = tys
+            .into_iter()
+            .enumerate()
+            .map(|(i, (ty, span))| ParseParam {
+                name: Symbol::intern(&format!("arg{i}")),
+                ty,
+                span,
+            })
+            .collect();
+
+        self.expect(Token::Arrow)?;
+        let (ret, ret_span) = self.parse_scalar()?;
+        self.expect(Token::Assign)?;
+        let (token, str_span) = self.next()?;
+        let Token::Str(op) = token else {
+            return Err(unexpected("a string", &token, str_span));
+        };
+        let op = LlvmOp::parse(&op).map_err(|msg| Diagnostic::error(str_span, msg))?;
+        let span_to = self.expect(Token::Semicolon)?;
+        let span = span_from.to(span_to);
+
+        let args = params
+            .iter()
+            .map(|p| expr(ParseExprKind::Var(p.name), p.span))
+            .collect();
+        let body = Intrinsic {
+            op,
+            args,
+            ret: ret.base.clone(),
+        };
+
+        phase_log!("parsed intrinsic fn {name}");
+        Ok(ParseFundef {
+            name,
+            params,
+            ret: ValueType::Array(ret),
+            ret_span,
+            shape_prelude: Vec::new(),
+            body: ParseBlock {
+                stmts: Vec::new(),
+                ret: Box::new(expr(ParseExprKind::Intrinsic(body), span)),
+            },
+            span,
+        })
+    }
+
+    /// ```bnf
+    /// <scalar> = <type>
+    /// ```
+    ///
+    /// A type of an intrinsic declaration: a rank-0 scalar of a base type (`i32[]` counts).
+    /// Anything else, a `(` included, is an error at that type.
+    fn parse_scalar(&mut self) -> ParseResult<(ParseType, Span)> {
+        const MSG: &str = "an intrinsic's parameters and result are scalars of a base type";
+        if let Some((Token::LParen, span)) = self.lexer.peek() {
+            return Err(Diagnostic::error(*span, MSG));
+        }
+        let (ty, span) = self.parse_type()?;
+        if ty.shape.0.is_empty() {
+            Ok((ty, span))
+        } else {
+            Err(Diagnostic::error(span, MSG))
+        }
     }
 
     /// ```bnf

@@ -64,6 +64,8 @@
 //!   with the neutral and never widens the accumulator (Q15, Q94); a less precise result
 //!   widens the accumulator to the join and the body is typed again, until stable (Q91). Only
 //!   the last iteration's diagnostics are kept.
+//! - An `Intrinsic` (the body of an intrinsic declaration) has the scalar type of its `ret`;
+//!   its parameters already have their declared scalar types (`rules::type_of`).
 //! - Declared parameter types and annotations are put in `normal_form` first, so `join` and
 //!   `satisfies` never compare two spellings of one type.
 //!

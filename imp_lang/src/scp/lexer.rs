@@ -30,6 +30,7 @@ pub enum Token {
     Bar,
     // Keywords
     Fn,
+    Intrinsic,
     Fold,
     If,
     Else,
@@ -64,6 +65,8 @@ pub enum Token {
     RealValue(f32),
     F32Value(f32),
     F64Value(f64),
+    /// A string literal, without the quotes: `"` to `"`, no escapes, no newline.
+    Str(String),
     /// `@` is used as a prefix for primitive function calls
     Prf(String),
     Identifier(Symbol),
@@ -73,6 +76,8 @@ pub enum Token {
     /// Error: integer literal that does not fit its type
     /// Example: `99999999999i32`
     IntegerOverflow(String),
+    /// Error: a string literal without a closing `"` on its line
+    UnterminatedString,
     /// Error: unexpected token during lexing
     UnexpectedCharacter(char),
 }
@@ -174,6 +179,7 @@ fn keyword_or_identifier(word: &str) -> Token {
         "f32" => F32Type,
         "f64" => F64Type,
         "fn" => Fn,
+        "intrinsic" => Intrinsic,
         "fold" => Fold,
         "if" => If,
         "else" => Else,
@@ -245,6 +251,15 @@ impl<'source> Iterator for Lexer<'source> {
                 self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');
                 Prf(self.src[start_idx + 1..self.current].to_string())
             }
+            // String literal
+            '"' => {
+                self.skip_while(|c| c != '"' && c != '\n');
+                if self.match_char('"') {
+                    Str(self.src[start_idx + 1..self.current - 1].to_string())
+                } else {
+                    UnterminatedString
+                }
+            }
             // Literals
             c if c.is_ascii_digit() => {
                 self.skip_while(|c| c.is_ascii_digit());
@@ -314,5 +329,31 @@ mod tests {
     fn a_single_bar_is_not_or() {
         let tokens: Vec<_> = Lexer::new("| || |").map(|(t, _)| t).collect();
         assert_eq!(tokens, vec![Token::Bar, Token::Or, Token::Bar]);
+    }
+
+    #[test]
+    fn strings_end_at_the_quote_or_the_line() {
+        let tokens: Vec<_> = Lexer::new("\"llvm.sqrt\" \"\" \"open\nx").collect();
+        assert_eq!(
+            tokens,
+            vec![
+                (Token::Str("llvm.sqrt".to_string()), Span::new(0, 11)),
+                (Token::Str(String::new()), Span::new(12, 14)),
+                (Token::UnterminatedString, Span::new(15, 20)),
+                (Token::Identifier(Symbol::intern("x")), Span::new(21, 22)),
+            ]
+        );
+    }
+
+    #[test]
+    fn intrinsic_is_a_keyword_but_not_a_prefix() {
+        let tokens: Vec<_> = Lexer::new("intrinsic intrinsics").map(|(t, _)| t).collect();
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Intrinsic,
+                Token::Identifier(Symbol::intern("intrinsics"))
+            ]
+        );
     }
 }

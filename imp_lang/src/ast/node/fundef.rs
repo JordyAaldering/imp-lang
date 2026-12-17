@@ -5,7 +5,10 @@
 
 use indexmap::IndexMap;
 
-use super::{Block, Node, ParseBlock, ParseLet, ParseNode, Program, RebuildNode};
+use super::{
+    Block, Expr, Intrinsic, Let, Node, ParseBlock, ParseExpr, ParseExprKind, ParseLet, ParseNode,
+    Program, RebuildNode, Stmt,
+};
 use crate::{
     ast::{
         Inv, Rebuild, Vars,
@@ -86,8 +89,48 @@ impl ParseFundef {
                 self.name
             );
         }
+        if let ParseExprKind::Intrinsic(i) = &self.body.ret.kind {
+            self.validate_intrinsic(i);
+            return;
+        }
         self.shape_prelude.iter().for_each(ParseNode::validate);
         self.body.validate();
+    }
+
+    /// P3: the body is only the `Intrinsic`, whose arguments are the parameters in order, and
+    /// every parameter and the result is a rank-0 scalar of the intrinsic's types.
+    fn validate_intrinsic(&self, i: &Intrinsic<ParseExpr>) {
+        let name = self.name;
+        assert!(
+            self.shape_prelude.is_empty(),
+            "{name}: an intrinsic has no shape prelude"
+        );
+        assert!(
+            self.body.stmts.is_empty(),
+            "{name}: an intrinsic body has no statements"
+        );
+        assert_eq!(
+            i.args.len(),
+            self.params.len(),
+            "{name}: an intrinsic takes every parameter"
+        );
+        for (arg, param) in i.args.iter().zip(&self.params) {
+            assert_eq!(
+                arg.kind,
+                ParseExprKind::Var(param.name),
+                "{name}: an intrinsic's arguments are the parameters in order"
+            );
+            assert_eq!(
+                param.ty,
+                ParseType::scalar(param.ty.base.clone()),
+                "{name}: an intrinsic's parameters are scalars"
+            );
+        }
+        assert_eq!(
+            self.ret,
+            ValueType::Array(ParseType::scalar(i.ret.clone())),
+            "{name}: an intrinsic returns a scalar of its `ret`"
+        );
     }
 }
 
@@ -109,6 +152,21 @@ pub struct Fundef<I: Inv> {
 }
 
 impl<I: Inv> Fundef<I> {
+    /// The `Intrinsic` when the body is exactly `x = intrinsic ..` returning `x` (P3).
+    pub fn intrinsic(&self) -> Option<&Intrinsic<VarId>> {
+        let [
+            Stmt::Let(Let {
+                lhs,
+                rhs: Expr::Intrinsic(i),
+                ..
+            }),
+        ] = self.body.stmts.as_slice()
+        else {
+            return None;
+        };
+        (self.body.ret == *lhs).then_some(i)
+    }
+
     /// `fn add@3(i32 x, i32 y) -> i32 {`, with the pattern variables in a comment, then the
     /// body one level deeper and `}`, then one `// annotation:` line per annotation. Unlike a
     /// nested block (`Block::show`), the body puts its `ret` on its own line even without

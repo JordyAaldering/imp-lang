@@ -278,6 +278,13 @@ impl Lower<'_> {
             ast::ParseExprKind::Var(name) => return self.lookup(name, e.span),
             ast::ParseExprKind::Const(c) => Expr::Const(c),
             ast::ParseExprKind::Prf(prf) => Expr::Prf(prf.map(|a| self.lower_expr(*a, out))),
+            ast::ParseExprKind::Intrinsic(ast::Intrinsic { op, args, ret }) => {
+                Expr::Intrinsic(ast::Intrinsic {
+                    op,
+                    args: self.lower_exprs(args, out),
+                    ret,
+                })
+            }
             ast::ParseExprKind::Call(ast::ParseCall { name, args }) => Expr::Call(Call {
                 callee: unresolved(name),
                 args: self.lower_exprs(args, out),
@@ -433,6 +440,17 @@ mod tests {
 
     fn lowered(src: &str) -> String {
         run_to(src, Phase::LOWER).unwrap_or_else(|diags| panic!("{diags:?}"))
+    }
+
+    /// An intrinsic body lowers to one `Let` of the flat-form `Intrinsic` (S4).
+    #[test]
+    fn intrinsics_lower_to_a_single_let() {
+        let decl = r#"intrinsic fn add(i32[], i32[]) -> i32[] = "add";"#;
+        let text = lowered(decl);
+        assert!(
+            text.contains("intrinsic \"add\"(arg0, arg1) -> i32;"),
+            "{text}"
+        );
     }
 
     #[test]

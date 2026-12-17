@@ -8,7 +8,9 @@
 //! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
 //! every `ParseLet` has one name: `let a, b = e;` is expanded (Q76). Every partition has one
-//! index variable: an index vector `[i, j] < ub` is expanded.
+//! index variable: an index vector `[i, j] < ub` is expanded. An intrinsic declaration becomes
+//! a fundef with parameters `arg0`, `arg1`, ... whose body is a single `Intrinsic`, with a
+//! rank-0 scalar type on every parameter and on the result.
 //!
 //! ## Examples
 //!
@@ -21,6 +23,7 @@
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
 //! let a: i32, b = g(x);        // let __scp1 = g(x); let a: i32 = __scp1.0; let b = __scp1.1; (Q76)
+//! intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";  // fn sqrt(f64 arg0) -> f64 { intrinsic "llvm.sqrt"(arg0) -> f64 }
 //! [e : [i, j] < ub]            // [let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e : __scp1 < ub]
 //! ```
 //!
@@ -30,6 +33,9 @@
 //!   Comparisons do not chain: `a < b < c` is an error.
 //! - `d>k:shp` stores `min: k + 1` (Q68). `d>=k:shp` is an error.
 //! - `i32[]` is the same type as `i32` (atp-segments Q18).
+//! - `intrinsic` is a keyword. Every type of an intrinsic declaration is a rank-0 scalar of a
+//!   base type, and the string goes through `LlvmOp::parse`; each error is at the offending
+//!   type or string. A string has no escapes and ends on its line.
 //! - `_` is a wildcard in a type pattern; elsewhere it is an ordinary name (for example an
 //!   unused index variable).
 //! - A closure `|params| body` is parsed only as the function argument of `fold`; `|` elsewhere
@@ -101,6 +107,7 @@ mod tests {
         Phase,
         ast::{Const, ParseArray, ParseCall, ParseExpr, ParseExprKind, ParseStmt, ParseTuple},
         common::{
+            span::Span,
             symbol::Symbol,
             ty::{AxisPattern, Rank},
         },
@@ -617,6 +624,101 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
             format!("a tuple index has no leading zeros: `{index}`")
         );
         assert_eq!(&src[diags[0].span.range()], index);
+    }
+
+    /// An intrinsic declaration desugars to a fundef whose body is one `Intrinsic`. `i32[]` is a
+    /// scalar, and the fundef and its body span the whole declaration.
+    #[parameterized(decl_and_expected = {
+        (
+            r#"intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";"#,
+            "fn sqrt(f64 arg0) -> f64 {\n    intrinsic \"llvm.sqrt\"(arg0) -> f64\n}\n",
+        ),
+        (
+            r#"intrinsic fn f(i32[], i32[]) -> i32[] = "add";"#,
+            "fn f(i32 arg0, i32 arg1) -> i32 {\n    intrinsic \"add\"(arg0, arg1) -> i32\n}\n",
+        ),
+        (
+            r#"intrinsic fn lt(u32, u32) -> bool = "icmp ult";"#,
+            "fn lt(u32 arg0, u32 arg1) -> bool {\n    intrinsic \"icmp ult\"(arg0, arg1) -> bool\n}\n",
+        ),
+        (
+            r#"intrinsic fn c() -> usize = "llvm.readcyclecounter";"#,
+            "fn c() -> usize {\n    intrinsic \"llvm.readcyclecounter\"() -> usize\n}\n",
+        ),
+    })]
+    fn intrinsic_declarations_desugar(decl_and_expected: (&str, &str)) {
+        let (decl, expected) = decl_and_expected;
+        assert_eq!(run_to(decl, Phase::SCP).unwrap(), expected);
+        let fundef = &parse(decl).fundefs[0];
+        assert_eq!(fundef.span, Span::new(0, decl.len() as u32));
+        assert_eq!(fundef.body.ret.span, fundef.span);
+    }
+
+    /// Each rejected declaration is reported once, at the text in the second field.
+    #[parameterized(decl_message_and_at = {
+        (r#"intrinsic fn f(f64[.]) -> f64 = "llvm.sqrt";"#, "expected", "."),
+        (r#"intrinsic fn f(f64[*]) -> f64 = "llvm.sqrt";"#, "expected", "*"),
+        (
+            r#"intrinsic fn f(f64[n]) -> f64 = "llvm.sqrt";"#,
+            "an intrinsic's parameters and result are scalars of a base type",
+            "f64[n]",
+        ),
+        (
+            r#"intrinsic fn f(f64) -> f64[3] = "llvm.sqrt";"#,
+            "an intrinsic's parameters and result are scalars of a base type",
+            "f64[3]",
+        ),
+        (
+            r#"intrinsic fn f(f64) -> (f64, f64) = "llvm.sqrt";"#,
+            "an intrinsic's parameters and result are scalars of a base type",
+            "(",
+        ),
+        (
+            r#"intrinsic fn f(i32) -> i32 = "load";"#,
+            "neither an LLVM intrinsic",
+            r#""load""#,
+        ),
+        (
+            r#"intrinsic fn f(f64[0:shp]) -> f64 = "llvm.sqrt";"#,
+            "an intrinsic's parameters and result are scalars of a base type",
+            "f64[0:shp]",
+        ),
+        (
+            r#"intrinsic fn f(f64[0:_]) -> f64 = "llvm.sqrt";"#,
+            "an intrinsic's parameters and result are scalars of a base type",
+            "f64[0:_]",
+        ),
+        (
+            r#"intrinsic fn f(f64) -> f64[0:shp] = "llvm.sqrt";"#,
+            "an intrinsic's parameters and result are scalars of a base type",
+            "f64[0:shp]",
+        ),
+        (r#"intrinsic fn f(i32) -> i32 = "add nsw";"#, "whitespace", r#""add nsw""#),
+        (r#"intrinsic fn f(i32) -> i32 = "add;"#, "expected a string", r#""add;"#),
+        (r#"intrinsic fn f(i32) -> i32 = add;"#, "expected a string", "add"),
+        (r#"intrinsic fn f(i32 x) -> i32 = "add";"#, "expected", "x"),
+        (r#"intrinsic fn f(i32) -> i32 = "add""#, "unexpected end of input", ""),
+    })]
+    fn bad_intrinsic_declarations(decl_message_and_at: (&str, &str, &str)) {
+        let (decl, message, at) = decl_message_and_at;
+        let diags = run_to(decl, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert!(diags[0].message.contains(message), "{}", diags[0].message);
+        assert_eq!(&decl[diags[0].span.range()], at);
+    }
+
+    /// `intrinsic` is a keyword, so it is not an identifier.
+    #[test]
+    fn intrinsic_is_not_an_identifier() {
+        let src = "fn f(i32 intrinsic) -> i32 { 1i32 }";
+        let diags = run_to(src, Phase::SCP).unwrap_err();
+        assert_eq!(diags.len(), 1);
+        assert!(
+            diags[0].message.contains("expected an identifier"),
+            "{}",
+            diags[0].message
+        );
+        assert_eq!(&src[diags[0].span.range()], "intrinsic");
     }
 
     /// A result starting with `(` is parsed once, so deep nesting of grouped conditionals

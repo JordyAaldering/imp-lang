@@ -4,12 +4,13 @@
 //! family's dispatch wrapper and every tuple struct, and `dispatch_plan` lists the tests that
 //! select a UDF of a family at runtime (Q38). `Reached` finds the families that need a dispatch
 //! wrapper, and `scalar_positions` says where a family's values are plain scalars across UDFs.
-//! `llvm` (`CGL`) emits the LLVM IR, `object` (`OBJ`) the native object, and `codegen_ffi`
-//! (`CGRS`) the Rust wrapper.
+//! `llvm_op` resolves an intrinsic declaration against LLVM. `llvm` (`CGL`) emits the LLVM IR,
+//! `object` (`OBJ`) the native object, and `codegen_ffi` (`CGRS`) the Rust wrapper.
 
 mod codegen_ffi;
 mod dispatch_plan;
 pub mod llvm;
+pub mod llvm_op;
 mod names;
 pub mod object;
 

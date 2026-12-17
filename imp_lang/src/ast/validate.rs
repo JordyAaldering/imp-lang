@@ -26,6 +26,11 @@
 //! - **argument count** (`Typed`): a `Call` has as many arguments as the UDF has parameters, or
 //!   as the family's base signature has types for a `Wrapper`. In `Program<Untyped>` a wrong
 //!   count is a user error, which `TI` reports.
+//! - **intrinsic is the body** (P3): an `Intrinsic` is the whole body of its fundef
+//!   (`Fundef::intrinsic`), its arguments are the parameters in order, and the parameters and
+//!   the return type are the rank-0 scalars of its types. Limitation: a future IMP-level
+//!   inliner must skip intrinsic fundefs or relax P3, since inlining one into a caller breaks
+//!   "the whole body".
 //! - **fold closure arity**: a `Fold`'s closure has exactly two parameters.
 //!
 //! "Every `Call` and `Fold` is the rhs of exactly one `Let`" needs no check: an `Expr` occurs
@@ -47,7 +52,7 @@
 
 use super::{
     inv::{CallTarget, Callee, Inv, Typed, Untyped},
-    node::{Block, Closure, Expr, Fundef, Node, ParseProgram, Partition, Program, Stmt},
+    node::{Block, Closure, Expr, Fundef, Intrinsic, Node, ParseProgram, Partition, Program, Stmt},
     show::{ShowInv, show, show_parse},
     visit::Visit,
 };
@@ -55,6 +60,7 @@ use crate::{
     common::{
         index_vec::{FundefId, Idx, VarId, VarMap},
         symbol::Symbol,
+        ty::{Type, ValueType},
     },
     driver::Repr,
 };
@@ -69,6 +75,7 @@ const TYPE_VARS: &str = "types name only pattern variables";
 const ANNOTATION: &str = "annotation variable defined";
 const CALLEE: &str = "callee exists";
 const ARGS: &str = "argument count";
+const INTRINSIC: &str = "intrinsic is the body";
 
 /// What the validator checks per invariant.
 pub trait ValidateInv: ShowInv {
@@ -203,6 +210,36 @@ impl<I: ValidateInv> Validator<'_, I> {
     pub(crate) fn check_call(&self, callee: &I::Callee, nargs: usize) {
         if let Err((rule, detail)) = I::check_callee(callee, nargs, self.p) {
             self.fail(rule, detail);
+        }
+    }
+
+    /// The rule `intrinsic is the body`, for an `Intrinsic` met while walking: it is the one
+    /// `Fundef::intrinsic` finds, and its fundef has the signature P3 asks for.
+    pub(crate) fn check_intrinsic(&self, n: &Intrinsic<VarId>) {
+        if !self.f.intrinsic().is_some_and(|i| std::ptr::eq(i, n)) {
+            self.fail(INTRINSIC, "an intrinsic is not the whole body".to_string());
+        }
+        let args_are_params = n.args.len() == self.f.params.len()
+            && n.args.iter().zip(&self.f.params).all(|(a, p)| *a == p.var);
+        if !args_are_params {
+            self.fail(
+                INTRINSIC,
+                "its arguments are not the parameters in order".to_string(),
+            );
+        }
+        if let Some(p) = self
+            .f
+            .params
+            .iter()
+            .find(|p| p.ty != Type::scalar(p.ty.base.clone()))
+        {
+            self.fail(
+                INTRINSIC,
+                format!("the parameter v{} is not a scalar", p.var.index()),
+            );
+        }
+        if self.f.ret != ValueType::Array(Type::scalar(n.ret.clone())) {
+            self.fail(INTRINSIC, "the result is not a scalar of `ret`".to_string());
         }
     }
 
@@ -375,11 +412,12 @@ mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Closure, Cond, Fold, Let, Param, Proj, Stmt, Tuple, TypeState, VarKind,
-            Vars, show::tests::sample,
+            Array, Call, Closure, Cond, Const, Fold, Let, Param, Proj, Stmt, Tuple, TypeState,
+            VarKind, Vars, show::tests::sample,
         },
         common::{
             index_vec::{FamilyId, IndexVec},
+            llvm_op::LlvmOp,
             span::Span,
             symbol::Symbol,
             ty::{AxisPattern, BaseType, Extent, Type, ValueType},
@@ -642,6 +680,119 @@ mod tests {
         });
         let families = IndexMap::from([((Symbol::intern("g"), vec![BaseType::I32]), vec![id])]);
         Program { fundefs, families }
+    }
+
+    /// `g@0(i32 x) -> i32` whose body is `r = intrinsic "fneg"(x) -> i32`.
+    fn intrinsic_program() -> Program<Typed> {
+        let mut p = typed(Callee::Wrapper(FamilyId::new(0)), 1);
+        let f = &mut p.fundefs[FundefId::new(0)];
+        let x = f.params[0].var;
+        let Stmt::Let(Let { rhs, .. }) = &mut f.body.stmts[0] else {
+            panic!("g@0's statement is `r = ..`");
+        };
+        *rhs = Expr::Intrinsic(Intrinsic {
+            op: LlvmOp::parse("fneg").unwrap(),
+            args: vec![x],
+            ret: BaseType::I32,
+        });
+        p
+    }
+
+    #[test]
+    fn an_intrinsic_as_the_whole_body_passes() {
+        let p = intrinsic_program();
+        assert!(p.fundefs[FundefId::new(0)].intrinsic().is_some());
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `intrinsic is the body` broken in fn g@0: an intrinsic is not")]
+    fn an_intrinsic_after_another_statement() {
+        let mut p = intrinsic_program();
+        let f = &mut p.fundefs[FundefId::new(0)];
+        let extra = f.vars.fresh_typed(
+            None,
+            VarKind::Local,
+            Span::default(),
+            ValueType::Array(Type::scalar(BaseType::I32)),
+        );
+        let first = f.body.stmts[0].clone();
+        let Stmt::Let(Let { lhs, .. }) = &first else {
+            panic!("g@0's statement is `r = ..`");
+        };
+        f.body.stmts.push(Stmt::Let(Let {
+            lhs: extra,
+            rhs: Expr::Const(Const::U32(0)),
+            span: Span::default(),
+        }));
+        f.body.ret = *lhs;
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `intrinsic is the body` broken in fn g@0: an intrinsic is not")]
+    fn an_intrinsic_in_a_conditional_branch() {
+        let mut p = intrinsic_program();
+        let f = &mut p.fundefs[FundefId::new(0)];
+        let x = f.params[0].var;
+        let [Stmt::Let(Let { lhs: r, rhs, .. })] = f.body.stmts.as_mut_slice() else {
+            panic!("g@0's statement is `r = intrinsic ..`");
+        };
+        let (r, intrinsic) = (*r, rhs.clone());
+        let mut fresh = |ty| {
+            f.vars
+                .fresh_typed(None, VarKind::Local, Span::default(), ty)
+        };
+        let c = fresh(ValueType::Array(Type::scalar(BaseType::Bool)));
+        let t = fresh(ValueType::Array(Type::scalar(BaseType::I32)));
+        let let_ = |lhs, rhs| {
+            Stmt::Let(Let {
+                lhs,
+                rhs,
+                span: Span::default(),
+            })
+        };
+        let then = Block {
+            stmts: vec![let_(t, intrinsic)],
+            ret: t,
+        };
+        let els = Block {
+            stmts: vec![],
+            ret: x,
+        };
+        f.body.stmts = vec![
+            let_(c, Expr::Const(Const::Bool(true))),
+            let_(r, Expr::Cond(Cond { cond: c, then, els })),
+        ];
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "rule `intrinsic is the body` broken in fn g@0: its arguments are not the parameters"
+    )]
+    fn an_intrinsic_with_other_arguments() {
+        let mut p = intrinsic_program();
+        let f = &mut p.fundefs[FundefId::new(0)];
+        let Stmt::Let(Let {
+            lhs,
+            rhs: Expr::Intrinsic(i),
+            ..
+        }) = &mut f.body.stmts[0]
+        else {
+            panic!("g@0's statement is `r = intrinsic ..`");
+        };
+        i.args = vec![*lhs];
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `intrinsic is the body` broken in fn g@0: the result is not")]
+    fn an_intrinsic_with_another_result_type() {
+        let mut p = intrinsic_program();
+        let f = &mut p.fundefs[FundefId::new(0)];
+        f.ret = ValueType::Array(Type::scalar(BaseType::F64));
+        validate(&p);
     }
 
     #[test]

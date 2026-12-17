@@ -5,7 +5,7 @@
 //! replace it. Walks destructure every node without `..` (Q10); the one exception is `Prf`,
 //! whose walk goes through `Prf::operands`, itself an exhaustive match. Every `VarId` field is
 //! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
-//! `Prf`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
+//! `Prf`, `Intrinsic`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
 //! `Fold::neutral`, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
 //! `Let::lhs`, `Partition::iv` and `Closure::params`. Parameters are not in the `Block`.
 //!
@@ -17,8 +17,8 @@
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Partition,
-        Prf, Proj, Stmt, Tensor, Tuple,
+        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Intrinsic, Let, Node,
+        Partition, Prf, Proj, Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -55,6 +55,10 @@ pub trait Visit<I: Inv> {
     }
 
     fn visit_prf(&mut self, n: &Prf<VarId>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_intrinsic(&mut self, n: &Intrinsic<VarId>) {
         Node::<I>::walk(n, self)
     }
 
@@ -101,8 +105,13 @@ pub trait Visit<I: Inv> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        ast::show::tests::sample,
-        common::index_vec::{FundefId, Idx},
+        ast::{Untyped, show::tests::sample},
+        common::{
+            index_vec::{FundefId, Idx},
+            llvm_op::LlvmOp,
+            span::Span,
+            ty::BaseType,
+        },
     };
 
     /// Records every visited `VarId` as `u<index>` (use) or `d<index>` (def), in order.
@@ -117,6 +126,20 @@ pub(crate) mod tests {
         fn visit_def(&mut self, v: VarId) {
             self.0.push(format!("d{}", v.index()));
         }
+    }
+
+    /// `v1 = intrinsic "add"(v2, v3) -> i32;`, in fundef 0.
+    pub(crate) fn intrinsic_stmt<I: Inv>() -> Stmt<I> {
+        let v = |i| VarId::new(i, FundefId::new(0));
+        Stmt::Let(Let {
+            lhs: v(1),
+            rhs: Expr::Intrinsic(Intrinsic {
+                op: LlvmOp::parse("add").unwrap(),
+                args: vec![v(2), v(3)],
+                ret: BaseType::I32,
+            }),
+            span: Span::default(),
+        })
     }
 
     pub(crate) fn record<I: Inv>(b: &Block<I>) -> String {
@@ -178,8 +201,9 @@ pub(crate) mod tests {
     hooks! {
         visit_block: Block<I>, visit_stmt: Stmt<I>, visit_let: Let<I>,
         visit_debug_print: DebugPrint, visit_expr: Expr<I>, visit_cond: Cond<I>,
-        visit_call: Call<I>, visit_prf: Prf<VarId>, visit_tensor: Tensor<I>,
-        visit_partition: Partition<I>, visit_fold: Fold<I>, visit_array: Array, visit_const: Const, visit_tuple: Tuple, visit_proj: Proj,
+        visit_call: Call<I>, visit_prf: Prf<VarId>, visit_intrinsic: Intrinsic<VarId>,
+        visit_tensor: Tensor<I>, visit_partition: Partition<I>, visit_fold: Fold<I>,
+        visit_array: Array, visit_const: Const, visit_tuple: Tuple, visit_proj: Proj,
     }
 
     /// Every node is reached through its own hook, from `visit_block` on.
@@ -190,6 +214,7 @@ pub(crate) mod tests {
         for (_, f) in p.fundefs.iter_enumerated() {
             h.visit_block(&f.body);
         }
+        Visit::<Untyped>::visit_stmt(&mut h, &intrinsic_stmt());
         for hook in ALL_HOOKS {
             assert!(h.0.contains(hook), "{hook} is never called");
         }
@@ -206,5 +231,16 @@ pub(crate) mod tests {
             h.0,
             ["visit_stmt", "visit_let", "visit_expr", "visit_const"]
         );
+    }
+
+    /// An intrinsic is reached through `visit_intrinsic`, which uses its arguments in order.
+    #[test]
+    fn intrinsic_hook_is_reached_and_uses_args_in_order() {
+        let mut h = Hooks::default();
+        Visit::<Untyped>::visit_stmt(&mut h, &intrinsic_stmt());
+        assert!(h.0.contains(&"visit_intrinsic"));
+        let mut r = Recorder::default();
+        Visit::<Untyped>::visit_stmt(&mut r, &intrinsic_stmt());
+        assert_eq!(r.0.join(" "), "u2 u3 d1");
     }
 }

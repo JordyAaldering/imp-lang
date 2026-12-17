@@ -20,6 +20,7 @@
 //! - Division and modulo by a constant zero are not folded.
 //! - `add`, `sub` and `mul` wrap on overflow, like C's `uint32_t`: `@subSxS(2u32, 3u32)` folds
 //!   to `4294967295u32`.
+//! - An `Intrinsic` is opaque and never folded.
 //! - A projection's `Let` is deleted, but its `VarInfo` stays in `vars` (never compacted).
 //!
 //! ## Implementation

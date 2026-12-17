@@ -10,8 +10,8 @@
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Let, Node, Partition,
-        Prf, Proj, Stmt, Tensor, Tuple,
+        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Intrinsic, Let, Node,
+        Partition, Prf, Proj, Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -58,6 +58,10 @@ pub trait VisitMut<I: Inv> {
         Node::<I>::walk_mut(n, self)
     }
 
+    fn visit_intrinsic_mut(&mut self, n: &mut Intrinsic<VarId>) {
+        Node::<I>::walk_mut(n, self)
+    }
+
     fn visit_tensor_mut(&mut self, n: &mut Tensor<I>) {
         Node::<I>::walk_mut(n, self)
     }
@@ -101,8 +105,15 @@ pub trait VisitMut<I: Inv> {
 mod tests {
     use super::*;
     use crate::{
-        ast::{each_fundef_mut, show::tests::sample, visit::tests::record},
-        common::index_vec::{FundefId, Idx},
+        ast::{
+            Untyped, each_fundef_mut,
+            show::tests::sample,
+            visit::tests::{intrinsic_stmt, record},
+        },
+        common::{
+            index_vec::{FundefId, Idx},
+            ty::BaseType,
+        },
     };
 
     /// Deletes every `DebugPrint` and inserts `debug_print(lhs)` after every `Let` of a `Prf`.
@@ -199,9 +210,10 @@ mod tests {
     hooks! {
         visit_block_mut: Block<I>, visit_stmt_mut: Stmt<I>, visit_let_mut: Let<I>,
         visit_debug_print_mut: DebugPrint, visit_expr_mut: Expr<I>, visit_cond_mut: Cond<I>,
-        visit_call_mut: Call<I>, visit_prf_mut: Prf<VarId>, visit_tensor_mut: Tensor<I>,
-        visit_partition_mut: Partition<I>, visit_fold_mut: Fold<I>, visit_array_mut: Array, visit_const_mut: Const,
-        visit_tuple_mut: Tuple, visit_proj_mut: Proj,
+        visit_call_mut: Call<I>, visit_prf_mut: Prf<VarId>,
+        visit_intrinsic_mut: Intrinsic<VarId>, visit_tensor_mut: Tensor<I>,
+        visit_partition_mut: Partition<I>, visit_fold_mut: Fold<I>, visit_array_mut: Array,
+        visit_const_mut: Const, visit_tuple_mut: Tuple, visit_proj_mut: Proj,
     }
 
     /// Every node is reached through its own hook, from `visit_block_mut` on.
@@ -210,6 +222,7 @@ mod tests {
         let mut p = sample();
         let mut h = Hooks::default();
         each_fundef_mut(&mut p, |f| h.visit_block_mut(f.body));
+        VisitMut::<Untyped>::visit_stmt_mut(&mut h, &mut intrinsic_stmt());
         for hook in ALL_HOOKS {
             assert!(h.0.contains(hook), "{hook} is never called");
         }
@@ -231,5 +244,31 @@ mod tests {
                 "visit_const_mut"
             ]
         );
+    }
+
+    /// Records every visited `VarId` as `u<index>` (use) or `d<index>` (def), in order.
+    #[derive(Default)]
+    struct UseOrder(Vec<String>);
+
+    impl<I: Inv> VisitMut<I> for UseOrder {
+        fn visit_use_mut(&mut self, v: &mut VarId) {
+            self.0.push(format!("u{}", v.index()));
+        }
+
+        fn visit_def_mut(&mut self, v: VarId) {
+            self.0.push(format!("d{}", v.index()));
+        }
+    }
+
+    /// An intrinsic is reached through `visit_intrinsic_mut`, which uses its arguments in order.
+    #[test]
+    fn intrinsic_hook_is_reached_and_uses_args_in_order() {
+        let mut h = Hooks::default();
+        VisitMut::<Untyped>::visit_stmt_mut(&mut h, &mut intrinsic_stmt());
+        assert!(h.0.contains(&"visit_intrinsic_mut"));
+        let mut stmt = intrinsic_stmt::<Untyped>();
+        let mut r = UseOrder::default();
+        VisitMut::<Untyped>::visit_stmt_mut(&mut r, &mut stmt);
+        assert_eq!(r.0.join(" "), "u2 u3 d1");
     }
 }

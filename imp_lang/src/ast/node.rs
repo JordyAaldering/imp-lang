@@ -14,6 +14,7 @@ mod debug_print;
 mod expr;
 mod fold;
 mod fundef;
+mod intrinsic;
 mod let_;
 mod prf;
 mod program;
@@ -34,6 +35,7 @@ pub use fold::{Fold, ParseFold};
 #[cfg(test)] // only the show tests name it; phases get one from `each_fundef_mut`
 pub use fundef::FundefMut;
 pub use fundef::{Fundef, Param, ParseFundef, ParseParam, ParseType, each_fundef_mut};
+pub use intrinsic::Intrinsic;
 pub use let_::{Let, ParseLet};
 pub use prf::Prf;
 pub use program::{BaseSignature, ParseProgram, Program};

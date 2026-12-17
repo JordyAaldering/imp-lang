@@ -10,17 +10,17 @@
 //! `RebuildNode::rebuild` or `RebuildExprNode::rebuild` (`node/*.rs`), so an override can work
 //! before or after it, or replace it. `Program` and `Fundef` have hooks too. Nodes destructure
 //! every field without `..` (Q10); nodes that do not depend on the invariant (`Array`, `Tuple`,
-//! `Proj`, `Const`, `Prf<VarId>`, `DebugPrint`) rebuild to themselves. `FundefId`s and `VarId`s
-//! are kept: fundefs are rebuilt in order, and `rebuild_fundef` rebuilds `vars` (in `VarId`
-//! order) before `body`. Statements are rebuilt in order. The `Expr` hooks take a `site`: the
-//! lhs of the `Let` whose rhs holds the expression, which `Call` passes to
-//! `rebuild_callee`.
+//! `Proj`, `Const`, `Prf<VarId>`, `Intrinsic<VarId>`, `DebugPrint`) rebuild to themselves.
+//! `FundefId`s and `VarId`s are kept: fundefs are rebuilt in order, and `rebuild_fundef`
+//! rebuilds `vars` (in `VarId` order) before `body`. Statements are rebuilt in order. The
+//! `Expr` hooks take a `site`: the lhs of the `Let` whose rhs holds the expression, which
+//! `Call` passes to `rebuild_callee`.
 
 use super::{
     inv::Inv,
     node::{
-        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Let, Prf, Program, Proj,
-        RebuildExprNode, RebuildNode, Stmt, Tensor, Tuple,
+        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Intrinsic, Let, Prf,
+        Program, Proj, RebuildExprNode, RebuildNode, Stmt, Tensor, Tuple,
     },
 };
 use crate::common::index_vec::VarId;
@@ -78,6 +78,10 @@ pub trait Rebuild<F: Inv, T: Inv> {
         RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
 
+    fn rebuild_intrinsic(&mut self, site: VarId, n: Intrinsic<VarId>) -> Intrinsic<VarId> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
+    }
+
     fn rebuild_tensor(&mut self, site: VarId, n: Tensor<F>) -> Tensor<T> {
         RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
@@ -110,6 +114,7 @@ mod tests {
         ast::{
             Annotation, CallTarget, Callee, TypeState, Typed, Untyped,
             show::{show, tests::sample},
+            visit::tests::intrinsic_stmt,
         },
         common::{
             index_vec::{FamilyId, FundefId, Idx},
@@ -214,7 +219,8 @@ mod tests {
         rebuild_block: Block<Untyped>, rebuild_stmt: Stmt<Untyped>, rebuild_let: Let<Untyped>,
         rebuild_debug_print: DebugPrint;
         rebuild_expr: Expr<Untyped>, rebuild_cond: Cond<Untyped>, rebuild_call: Call<Untyped>,
-        rebuild_prf: Prf<VarId>, rebuild_tensor: Tensor<Untyped>, rebuild_fold: Fold<Untyped>,
+        rebuild_prf: Prf<VarId>, rebuild_intrinsic: Intrinsic<VarId>,
+        rebuild_tensor: Tensor<Untyped>, rebuild_fold: Fold<Untyped>,
         rebuild_array: Array, rebuild_const: Const, rebuild_tuple: Tuple, rebuild_proj: Proj,
     }
 
@@ -225,6 +231,7 @@ mod tests {
     fn every_hook_is_reached() {
         let mut h = Hooks::default();
         h.rebuild_program(sample());
+        h.rebuild_stmt(intrinsic_stmt());
         for hook in ALL_HOOKS {
             assert!(
                 h.0.iter()
@@ -308,5 +315,32 @@ mod tests {
             typed.fundefs[FundefId::new(0)].vars[s].ty,
             ValueType::Array(_)
         ));
+    }
+
+    /// An intrinsic is reached through `rebuild_intrinsic`, with the `Let`'s lhs as site, and
+    /// keeps its arguments in order.
+    #[test]
+    fn intrinsic_hook_is_reached_and_keeps_args() {
+        let v = |i| VarId::new(i, FundefId::new(0));
+        let stmt = intrinsic_stmt();
+        let mut h = Hooks::default();
+        let rebuilt = h.rebuild_stmt(stmt);
+        assert_eq!(
+            h.0,
+            [
+                "rebuild_stmt",
+                "rebuild_let",
+                "rebuild_expr@1",
+                "rebuild_intrinsic@1"
+            ]
+        );
+        let Stmt::Let(Let {
+            rhs: Expr::Intrinsic(i),
+            ..
+        }) = rebuilt
+        else {
+            panic!("the rebuilt statement is still an intrinsic `Let`");
+        };
+        assert_eq!(i.args, [v(2), v(3)]);
     }
 }

@@ -243,6 +243,7 @@ pub fn type_of<'a, I: Inv>(
             panic!("type_of: a Call is typed by type_of_call, a Fold by TI")
         }
         Expr::Prf(prf) => prf_type(prf, arr, defs)?,
+        Expr::Intrinsic(i) => Type::scalar(i.ret.clone()),
         Expr::Tensor(t) => tensor_type(t, &ty, defs)?,
         Expr::Array(Array { elems }) => array_type(elems, arr)?,
         Expr::Const(c) => Type::scalar(const_base(c)),
@@ -1395,8 +1396,8 @@ fn substitute_type(ty: &Type<VarId>, m: &Match) -> Type<VarId> {
 mod tests {
     use super::*;
     use crate::{
-        ast::{Block, Call, Fundef, Program, Untyped},
-        common::index_vec::Idx,
+        ast::{Block, Call, Fundef, Intrinsic, Program, Untyped},
+        common::{index_vec::Idx, llvm_op::LlvmOp},
         driver::Ctx,
         lower, scp,
         tc::signatures::signatures,
@@ -1910,6 +1911,21 @@ mod tests {
             message(type_in(Expr::Prf(Prf::AddSxS(var(2), var(0))), &env)),
             "a tuple cannot be an operand; take it apart first (`t.0`)"
         );
+    }
+
+    /// An `Intrinsic` has the scalar type of its `ret`, whatever its arguments are.
+    #[test]
+    fn type_of_intrinsic() {
+        let env = [arr(F64, &[])];
+        let intrinsic = |ret| {
+            Expr::Intrinsic(Intrinsic {
+                op: LlvmOp::parse("llvm.sqrt").unwrap(),
+                args: vec![var(0)],
+                ret,
+            })
+        };
+        assert_eq!(type_in(intrinsic(F64), &env).unwrap(), "f64");
+        assert_eq!(type_in(intrinsic(I32), &env).unwrap(), "i32");
     }
 
     #[test]

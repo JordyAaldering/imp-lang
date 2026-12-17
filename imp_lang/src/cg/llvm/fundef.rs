@@ -439,6 +439,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
                 p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..)),
             ) => self.array_prf(lhs, p, span),
             Expr::Prf(p) => self.store(lhs, self.prf(lhs, p)),
+            Expr::Intrinsic(_) => unimplemented!("intrinsic codegen: S6"),
             Expr::Array(a) => self.array(lhs, &a.elems, span),
             Expr::Tensor(t) => self.tensor(lhs, t, span),
             Expr::Fold(f) => self.fold(lhs, f, span),
