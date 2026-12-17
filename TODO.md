@@ -4,6 +4,18 @@ Known problems and work to look at later. The project is not stable, and this li
 place for things we noticed but chose not to fix yet. Small items can go through `/quick`, and
 larger ones get a design doc. Each phase's `//!` header also lists its limitations.
 
+The scope of the project is quickly growing out of hand due to feature creep.
+Once the mandelbrot example is working; that is, foldfix is implemented, we will pause new feature and optimisation implementation.
+At that point, considerable effort should be put in:
+1. Refactoring the testing suite. `examples` and `stdlib` should serve as system tests. We should add a `tests` (or `inttests`) directory for integration tests, these should test actual code snippets. Unit tests in code sources should only test internal logic, and the amount of these tests should be significantly reduced.
+2. Attempt a bit of code reduction by using libraries, such as `internment` and `quote`.
+3. Remove no longer necessary claude memory.
+4. Remove the old `cells` and `basics` smoke tests from the examples, these really should be in the inttests.
+5. Add git pipelines for CI/CD.
+6. Make `main` a stable target: future changes should go through a merge request to keep the main branch stable.
+7. Start refactoring the actual code, lots it AI generated and not yet carefully checked, so it is likely that lots of unnecessary decisions have been made. We have to bite the bullet here and manually check everything.
+8. Now, `main` should be a stable, human-verified target, and we can start adding new features and optimisations again.
+
 ## Use crates
 
 Use `internment` instead of implementing interning manually?
@@ -189,3 +201,6 @@ Use `quote` (and `prettyplease`) for generating the Rust code, rather than using
       found LBrace"): `scp::imp_files_parse`, `lower::imp_files_lower_and_validate`,
       `tp::imp_files_pass_atp`, `tc::type_infer::stdlib_is_fully_typed_and_resolved`. They
       should read the rendered stdlib (llvm-codegen F17).
+- [ ] Parse errors print a keyword token by its `Debug` name, e.g. "expected an identifier,
+      found Intrinsic" instead of "found `intrinsic`". Probably affects every keyword, so it
+      predates intrinsics (intrinsics F8 check, finding 3).
