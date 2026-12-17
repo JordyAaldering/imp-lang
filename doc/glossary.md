@@ -191,6 +191,11 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Range**: the `lb <= iv < ub` of a partition, the index vectors `iv` with `lb <= iv < ub`
   on every axis. `lb` is optional and defaults to zeros. A range with `lb >= ub` on some axis
   is empty.
+- **Closure** *(proposed)*: an anonymous function `|a, b| body`, where `body` is an
+  expression or a block. Closures are second-class: a closure may appear only directly as the
+  function argument of a built-in construct (`fold`, later `fixpoint`). It is always inlined
+  where the construct calls it, so no closure value exists at run time. It may use every
+  variable in scope (captures). See [design/closures.md](design/closures.md).
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `arr` may be any
   array expression, including a tensor comprehension. See [fold.md](fold.md) and

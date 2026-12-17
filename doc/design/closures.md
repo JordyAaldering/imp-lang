@@ -1,0 +1,232 @@
+# closures
+
+**Stage:** design
+<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+## Summary
+
+Closures (`|a, b| expr`) give higher-order constructs a function argument that can use
+variables from the surrounding scope. Today only `fold` takes a function, written as a name
+(`+`) or with the ad-hoc hole syntax `frt(p, q, _, _)` (doc/fold.md). The planned `fixpoint`
+(doc/fixpoint.md) needs a condition and an update function that capture variables too, and
+the hole syntax cannot express either. Closures replace the hole syntax with one general
+notation. Background notes: doc/closure.md.
+
+## Questions
+
+<!-- One line per question, starting with "- ". Never delete a question; mark it answered.
+  Q1 [open] <question> (asked in: design)
+  Q2 [answered] <question> → <answer, in the user's words where possible>
+-->
+
+- Q1 [answered] Are closures first-class values (let-bound, passed to UDFs, returned), or only
+  allowed directly as the function argument of a built-in construct (`fold`, `fixpoint`)?
+  (asked in: design) → Second-class: only directly as the function argument of a built-in
+  construct. Always inlined; first-class (by lambda lifting) stays possible later.
+- Q2 [answered] Does this design also cover `fixpoint`, or only closures plus `fold`, with
+  `fixpoint` as its own design doc on top? (asked in: design) → Closures plus `fold` only.
+  `fixpoint` gets its own design doc next.
+- Q3 [answered] Closure parameter syntax: types inferred from the construct, optional
+  annotations, and how tuple-valued parameters are written (`|(t, v)|`). (asked in: design)
+  → Types inferred from the construct; an optional annotation `|i32 a, i32 b|` is a static
+  assertion, like a body annotation. Tuple parameters: see Q5.
+- Q4 [answered] What happens to the hole syntax `f(x, _, y, _)` and to bare names (`+`) as fold
+  functions? (asked in: design) → Keep bare names as shorthand, drop the hole syntax.
+- Q5 [answered] Tuple parameters (`|(t, v)|`): design them now, or leave them to the `fixpoint`
+  design? Today tuples are not arguments and a fold cannot have a tuple accumulator.
+  (asked in: design) → Defer to the `fixpoint` design. The syntax `|(a, b)|` is reserved.
+- Q6 [answered] May a closure body be a block `{ let ...; e }`? A `{` after `|...|` clashes with
+  a tensor comprehension `{ e | iv < n }`. (asked in: design) → Yes, a closure body may be a
+  block. The tensor comprehension notation is being changed to `[a[iv] | iv < shp]`, which
+  removes the clash.
+- Q7 [answered] May a closure parameter, or a `let` inside a closure block, shadow an outer
+  variable (`|(t, v)| { let t = t + 1; ... }` in the mandelbrot example)? doc/cond.md
+  requires unique names inside branches. (asked in: design) → Allow shadowing.
+- Q8 [answered] A closure invites left-fold thinking (`|acc, x| acc + x * x`), which `fold`'s
+  semantics break. Is documenting it enough, or do we want a sequential left fold as a
+  separate construct later? (asked in: design) → Document the pitfall now. A sequential left
+  fold may come later as a separate construct.
+
+## Design
+
+<!-- Stage: design. Written with the user. Language-level only: syntax, semantics, typing,
+     examples (with expected results), edge cases, interaction with the host language and with
+     existing features, alternatives considered and why they were rejected. No Rust. -->
+
+### Overview
+
+A **closure** is an anonymous function written at the place where a built-in construct
+needs a function:
+
+```imp
+fold(neutral, |a, b| frt(p, q, a, b), ps)
+```
+
+Closures are **second-class** (Q1). A closure may appear only directly as the function
+argument of a built-in construct: `fold` now, and `fixpoint` once it is designed. It cannot be
+bound with `let`, passed to a UDF, returned, or stored in an array. Anywhere else it is a
+compile error. So no closure value ever exists at run time: the compiler places the body
+wherever the construct calls its function (inlining). This is the answer to the
+"trampolines?" question in doc/closure.md: none are needed, because there is no function
+pointer and no environment.
+
+### Syntax
+
+```
+closure ::= '|' param (',' param)* '|' body
+param   ::= [type] name
+body    ::= expr | block
+block   ::= '{' stmt* expr '}'
+```
+
+A block body works like an `if` branch: statements, then the result expression. The tensor
+comprehension notation is moving to `[e | iv < n]` (Q6), so `{` after `|...|` always opens
+a block. Until that change lands, a body `{ ...; e | iv < n }` is a comprehension and
+`{ ...; e }` a block, told apart by `|` or `}` after the final expression.
+
+- Parameter types are optional (Q3). Without one, the parameter's type comes from the
+  construct. With one, as in `|i32 a, i32 b| a + b`, the annotation is a static assertion with
+  the same rules as a body annotation (`let y: T = e;`): the compiler proves it or reports a
+  compile error, and it never adds a run-time check. The parameter keeps the type that the
+  construct gives it. The order is type then name, as in function signatures.
+- `||` stays the logical-or operator. A closure has at least one parameter, so `||` never
+  starts a closure.
+- `|` inside a closure that sits in a tensor comprehension body is not ambiguous: the closure
+  is always inside the parentheses of `fold(...)`.
+
+### Captures
+
+The body may use every variable in scope at the construct: function arguments, pattern
+variables (`n`, `shp`), `let`-bound variables, the index vector of an enclosing partition, and
+the parameters of an enclosing closure. Variables are immutable, so capturing a value and
+capturing a reference to it cannot be told apart. The language does not say which one
+happens, and the performance model (below) says that nothing is copied.
+
+Shadowing is allowed (Q7). A parameter may have the name of an outer variable, and a `let` in
+a closure block may rebind a parameter or an outer name. The new binding is visible only in
+the rest of the closure body, and the outer variable is unchanged after the construct:
+
+```imp
+fn f(i32[n] a, i32 x) -> i32 {
+    let s = fold(0i32, |x, y| {
+        let x = x % 7;   // shadows parameter x, which shadows argument x
+        (x + y % 7) % 7
+    }, a);
+    s + x                // the argument x
+}
+// f([3, 5], 100) == 101
+```
+
+A closure body may itself contain a construct with a closure. The inner closure captures the
+outer closure's parameters like any other variable.
+
+Tuple parameters `|(t, v)|` are reserved syntax, designed together with `fixpoint` (Q5).
+
+### Fold
+
+`fold(neutral, f, arr)` keeps its semantics (doc/fold.md, design/fold-array.md). `f` is now
+either a closure with exactly two parameters or a bare function name (Q4):
+
+- `fold(n, |a, b| e, arr)`: `e` combines two values `a` and `b`, each of the accumulator type
+  `T[d:shp]` (the neutral's type). The body must have that type as well.
+- `fold(n, g, arr)`, where `g` is a function name or an operator (`+`, `*`), is shorthand for
+  `fold(n, |a, b| g(a, b), arr)`. An operator stands for its overload function
+  (doc/overloading_expressions.md), so `+` means `add`. Overloads are resolved as for any
+  call `g(a, b)`.
+- The hole syntax `g(x, _, y, _)` is removed. It is written `|a, b| g(x, a, y, b)`.
+
+`f` must still be associative and commutative, with `neutral` as its identity, and the order of
+calls is unspecified. A closure makes it easy to break this by accident, so the fold
+documentation must show this pitfall (Q8). A sequential left fold may be added later as a
+separate construct.
+
+```imp
+// Wrong: this is a left fold. fold may combine two partial sums with it.
+fold(0i32, |acc, x| acc + x * x, a)
+// Right: square first, then sum.
+fold(0i32, +, [a[iv] * a[iv] | iv < [n]])
+```
+
+### Examples
+
+```imp
+// Captures m. Associative and commutative with identity 0 for values in [0, m).
+fn sum_mod(i32[n] a, i32 m) -> i32 {
+    fold(0i32, |x, y| (x + y) % m, a)
+}
+// sum_mod([5, 7, 9], 10) == 1
+
+// fold.md's convex hull helper, without the hole syntax.
+fn farthest(f64[2] p, f64[2] q, f64[n,2] ps) -> f64[2] {
+    fold(p, |u, v| frt(p, q, u, v), ps)
+}
+
+// Equivalent spellings.
+fn sum(i32[n] a) -> i32 { fold(0i32, +, a) }
+fn sum2(i32[n] a) -> i32 { fold(0i32, |x, y| x + y, a) }
+fn sum3(i32[n] a) -> i32 { fold(0i32, |i32 x, i32 y| x + y, a) }
+// sum([1, 2, 3]) == sum2([1, 2, 3]) == sum3([1, 2, 3]) == 6
+```
+
+### Errors
+
+- A closure anywhere other than the function argument of a built-in construct.
+- A fold closure with a parameter count other than two.
+- A parameter annotation that is provably different from the type the construct gives.
+- A body whose type is provably different from the accumulator type (as for named
+  functions today).
+
+### Host interface
+
+Unchanged. Closures never cross the host boundary, because UDFs cannot take or return them.
+
+### Performance model
+
+A closure costs nothing beyond its body: no allocation, no indirect call, no copy of a
+captured array. A captured array is one more use of a variable that already exists.
+
+### Alternatives considered
+
+- **First-class closures** (Q1). They need function types in type patterns, overloading,
+  dispatch (which instance does a closure argument match?) and the host interface, plus a
+  run-time closure representation (a function pointer and an environment, or trampolines).
+  Rejected for now. If needed later, lambda lifting (each closure becomes a generated function
+  that takes its captures as extra arguments, specialised per call site) still needs no
+  trampolines, so this design does not block it.
+- **Keeping the hole syntax** (Q4). Two notations for the same thing, and holes cannot
+  express a body that is more than one call, or a tuple-valued state for `fixpoint`.
+- **Closures only, no bare names** (Q4). `fold(0, |a, b| a + b, x)` is noisier than
+  `fold(0, +, x)` for the most common case.
+
+## Plan
+
+<!-- Stage: refine. Compiler-level: AST node and invariant changes, new or changed phases (position in
+     the pipeline, input and output invariants), which visit_*/rebuild_* methods change, drafts of
+     the `//!` headers, test plan, and implementation steps small enough to review one by one.
+     Every step compiles and passes tests on its own. Format each step as "- " followed by:
+
+### Steps
+
+  [ ] S1: <title>. Files: <paths>. Done when: <observable result>.
+-->
+
+## Reviews
+
+<!-- Written by the reviewer subagent at the end of design and refine, verbatim, each under
+     "### Design review <date>" or "### Plan review <date>". Below each, note how the
+     findings were resolved. -->
+
+## Implementation log
+
+<!-- Stage: implement. One entry per step:
+### S1
+Files: <paths>. Tests: <scripts/test.sh summary>.
+Deviations: <none | what and why; the user must approve them before check>.
+-->
+
+## Check report
+
+<!-- Written by the checker subagent from the design, the plan, and the diff only: after each
+     implemented step ("### S1 <date>") and for the whole feature in the check stage
+     ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
+     most severe first. -->

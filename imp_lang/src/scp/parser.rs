@@ -270,11 +270,7 @@ impl<'src> Parser<'src> {
     /// result. Before `,` the message also hints at a tuple result without parentheses
     /// (`{ a, b }`).
     fn parse_body(&mut self) -> ParseResult<ParseBlock> {
-        let mut stmts = Vec::new();
-        while let Some(stmt) = self.parse_stmt()? {
-            stmts.extend(stmt);
-        }
-
+        let stmts = self.parse_stmts()?;
         let ret = self.parse_expr(None::<Bop>)?;
         let msg = match self.lexer.peek() {
             Some((Token::Assign | Token::Colon, _)) => "an assignment starts with `let`",
@@ -289,6 +285,19 @@ impl<'src> Parser<'src> {
             }
         };
         Err(Diagnostic::error(ret.span, msg))
+    }
+
+    /// ```bnf
+    /// <stmts> = <stmt>*
+    /// ```
+    ///
+    /// Stops, without consuming anything, at the first item that is not a statement.
+    fn parse_stmts(&mut self) -> ParseResult<Vec<ParseStmt>> {
+        let mut stmts = Vec::new();
+        while let Some(stmt) = self.parse_stmt()? {
+            stmts.extend(stmt);
+        }
+        Ok(stmts)
     }
 
     /// ```bnf
@@ -443,18 +452,24 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <partition> = <body> "|" (<expr> "<=")? <index> "<" <expr>
-    /// <index>     = <id> | "[" (<id> ("," <id>)*)? "]"
+    /// <partition> = <body> "|" <range>
+    /// ```
+    fn parse_partition(&mut self) -> ParseResult<ParsePartition> {
+        let body = self.parse_body()?;
+        self.expect(Token::Bar)?;
+        self.parse_range(body)
+    }
+
+    /// ```bnf
+    /// <range> = (<expr> "<=")? <index> "<" <expr>
+    /// <index> = <id> | "[" (<id> ("," <id>)*)? "]"
     /// ```
     ///
-    /// An index vector of names `[i, j]` is sugar: the index variable is a fresh `__scpN`, and
-    /// the body starts with `let i = @selVxA([0], __scpN); let j = @selVxA([1], __scpN);`, each
-    /// statement and its parts having the span of its name. A repeated name is an error.
-    fn parse_partition(&mut self) -> ParseResult<ParsePartition> {
-        let mut body = self.parse_body()?;
-
-        self.expect(Token::Bar)?;
-
+    /// Called after the separator, with the partition's already parsed `body`. An index vector
+    /// of names `[i, j]` is sugar: the index variable is a fresh `__scpN`, and the body starts
+    /// with `let i = @selVxA([0], __scpN); let j = @selVxA([1], __scpN);`, each statement and its
+    /// parts having the span of its name. A repeated name is an error.
+    fn parse_range(&mut self, mut body: ParseBlock) -> ParseResult<ParsePartition> {
         let lb = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
 
         let (token, span) = self.next()?;
