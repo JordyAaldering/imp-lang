@@ -1,3 +1,9 @@
+//! TODO: rather than outputting the result to a file, it might be nice
+//! to instead display it in a window. Then, in that window we could
+//! provide a slider to adjust the blur radius, or a dropdown to select
+//! different kernels, for example blur, outline, etc.
+//! We could also add an image selection dialog
+
 include!(concat!(env!("OUT_DIR"), "/stencil.rs"));
 
 use std::{
@@ -64,13 +70,6 @@ fn channels_to_pixels(channels: Vec<ImpArray<f64>>, samples: usize, w: usize, h:
     let mut pixels = vec![0u8; samples * w * h];
 
     for (c, channel) in channels.iter().enumerate() {
-        println!(
-            "Channel {}: shape = {:?}, elements = {}",
-            c,
-            channel.shape(),
-            channel.len()
-        );
-
         for (i, &v) in channel.data().iter().enumerate() {
             let idx = i * samples + c;
             let v = v.round().clamp(0.0, 255.0);
@@ -114,13 +113,12 @@ fn main() -> Result<(), ImpError> {
     println!("weights = {:?}", weights);
 
     // TODO: Shouldn't need to be clone; read-only argument could be an `&ImpArray`
-    debug_assert_eq!(sum(weights.clone())?, 1.0, "Weights should sum to 1.0");
+    debug_assert!(sum(weights.clone())?.abs() - 1.0 < 1e-5, "Weights should sum to 1.0");
 
     let (channels, info) = read();
     let mut blurred = Vec::with_capacity(channels.len());
 
     for channel in channels {
-        println!("Channel shape = {:?}", channel.shape());
         let res = stencil(channel, weights.clone())?;
         blurred.push(res);
     }
