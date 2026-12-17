@@ -61,3 +61,12 @@ These remain the responsibility of the host language.
 Keeping imp purely functional reduces the size of its feature set, simplifies its optimisations, and avoids many of the edge cases that arise when dealing with mutable state.
 It also gives users a smaller language to learn and reason about.
 The goal is not to replace Rust, but to complement it: use Rust for the application and imp for the array computations.
+
+# Project structure
+
+| Directory | Description |
+|-----------|-------------|
+| `imp_lang` | The _imp_ compiler. |
+| `imp_core` | The _imp_ runtime library, used by both the generated code and by the host application to provide the imp data structures. |
+| `stdlib` | The _imp_ standard library, providing common functions and types. |
+| `examples` | Example programs demonstrating the use of imp, also used as system tests. |
