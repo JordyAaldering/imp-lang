@@ -229,6 +229,13 @@ See [architecture.md](architecture.md) for how these fit together.
   a root.
 - **Prf**: a primitive function, written `@name` (such as `@addSxS`, `@selVxA`). The suffix
   names the argument kinds: `S` is a scalar, `V` a vector, `A` an array.
+- **Intrinsic**: a declaration `intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";`, a body-less
+  family member with unnamed scalar arguments and one scalar result, implemented by an LLVM
+  operation. It behaves as a UDF and is pure. Always write **LLVM intrinsic** for LLVM's own
+  `llvm.*` functions. See [design/intrinsics.md](design/intrinsics.md).
+- **LLVM operation** *(proposed)*: what an intrinsic's string names: an unmangled LLVM
+  intrinsic (`"llvm.sqrt"`, type suffix derived from the signature) or an LLVM instruction
+  whose operands and result are all IMP scalars (`"sitofp"`, `"icmp ult"`).
 
 ## Planned features
 
