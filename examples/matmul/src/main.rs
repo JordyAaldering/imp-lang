@@ -1,34 +1,36 @@
+#[cfg(test)]
+mod test_matmul;
+
 include!(concat!(env!("OUT_DIR"), "/matmul.rs"));
 
+use clap::Parser;
 use imp_core::*;
 
-fn shapes_equal(shp: &ImpArray<usize>, arr: &ImpArray<f64>) -> bool {
-    shp.data().iter().eq(arr.shape().iter())
+#[derive(Parser)]
+struct Args {
+    #[arg(default_value = "30")]
+    u: usize,
+    #[arg(default_value = "30")]
+    v: usize,
+    #[arg(default_value = "30")]
+    w: usize,
+}
+
+fn matrix(rows: usize, cols: usize) -> Result<ImpArray<f64>, ImpError> {
+    let shp = ImpArray::vec(vec![rows, cols]);
+    let data = iota(rows * cols)?;
+    reshape(shp.clone(), data)
 }
 
 fn main() -> Result<(), ImpError> {
-    let p = 20;
-    let q = 30;
-    let r = 40;
+    let Args { u, v, w } = Args::parse();
 
-    let shp_a = ImpArray::vec(vec![p, q]);
-    let shp_b = ImpArray::vec(vec![q, r]);
-    println!("Shapes {:?} and {:?}", shp_a.data(), shp_b.data());
-
-    let a = reshape(shp_a.clone(), iota(p * q)?)?;
-    debug_assert!(shapes_equal(&shp_a, &a), "Shape of a does not match shp_a");
-
-    let b = reshape(shp_b.clone(), iota(q * r)?)?;
-    debug_assert!(shapes_equal(&shp_b, &b), "Shape of b does not match shp_b");
+    let a = matrix(u, v)?;
+    let b = matrix(v, w)?;
 
     let res = matmul(a, b)?;
-    debug_assert!(
-        shapes_equal(&ImpArray::vec(vec![p, r]), &res),
-        "Shape of result does not match expected shape"
-    );
 
-    println!("Result shape: {:?}", res.shape());
-    println!("Result sum: {:?}", sum(res));
+    println!("{:?}", res);
 
     Ok(())
 }

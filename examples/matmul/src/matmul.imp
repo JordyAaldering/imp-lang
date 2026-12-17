@@ -57,12 +57,12 @@ fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
 // Matmul code
 //
 
-fn sum(f64[d:shp] arr) -> f64 {
-    fold(0f64, +, arr)
-}
-
 fn iota(usize n) -> f64[n] {
     [@tof64(i) : [i] < [n]]
+}
+
+fn sum(f64[d:shp] arr) -> f64 {
+    fold(0f64, +, arr)
 }
 
 fn reverse(usize[n] shp) -> usize[n] {
