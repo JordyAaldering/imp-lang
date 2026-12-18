@@ -31,7 +31,7 @@ fn pixels_to_channels(pixels: &[u8], samples: usize, w: usize, h: usize) -> Vec<
 }
 
 fn read() -> (Vec<ImpArray<f64>>, png::OutputInfo) {
-    let assets = Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets");
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
 
     let file = File::open(assets.join("netherrack.png")).unwrap();
     let mut decoder = png::Decoder::new(BufReader::new(file));
@@ -83,7 +83,7 @@ fn channels_to_pixels(channels: Vec<ImpArray<f64>>, samples: usize, w: usize, h:
 }
 
 fn write(channels: Vec<ImpArray<f64>>, info: png::OutputInfo) {
-    let assets = Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets");
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
 
     let w = info.width as usize;
     let h = info.height as usize;

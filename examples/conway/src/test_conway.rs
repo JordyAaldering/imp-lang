@@ -1,0 +1,79 @@
+use super::*;
+
+use std::{fs::File, path::Path};
+
+use ca_formats::rle::Rle;
+use rstest::*;
+
+mod ca {
+    pub fn step(xres: usize, yres: usize, arr: Vec<bool>) -> Vec<bool> {
+        let mut next = vec![false; yres * xres];
+
+        for y in 1..(yres - 1) {
+            for x in 1..(xres - 1) {
+                let idx = x + y * xres;
+                let alive = arr[idx];
+                let mut neighbors = 0;
+
+                for dy in 0..=2 {
+                    for dx in 0..=2 {
+                        if dx == 1 && dy == 1 {
+                            continue;
+                        }
+
+                        let nx = x + dx - 1;
+                        let ny = y + dy - 1;
+
+                        if arr[nx + ny * xres] {
+                            neighbors += 1;
+                        }
+                    }
+                }
+
+                next[idx] = match (alive, neighbors) {
+                    (true, 2) | (_, 3) => true,
+                    _ => false,
+                };
+            }
+        }
+
+        next
+    }
+}
+
+#[rstest]
+#[case::achimsp4original("achimsp4original.rle")]
+#[case::almostgun2("almostgun2.rle")]
+#[case::ambidextrousg6transceiver("ambidextrousg6transceiver.rle")]
+#[case::gosperglidergun("gosperglidergun.rle")]
+fn test_conway(#[case] filename: &str) {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let file = File::open(assets.join(filename)).unwrap();
+    let rle = Rle::new_from_file(file).unwrap();
+
+    let header = rle.header_data().unwrap();
+    let xres = header.x as usize;
+    let yres = header.y as usize;
+
+    let mut data = vec![false; yres * xres];
+
+    for cell in rle {
+        let (x, y) = cell.unwrap().position;
+        let idx = x as usize + y as usize * xres;
+        data[idx] = true;
+    }
+
+    let mut expected = data.clone();
+    let mut actual = ImpArray::new(vec![yres, xres], data);
+
+    assert_eq!(vec![yres, xres], actual.shape());
+
+    for _ in 0..20 {
+        expected = ca::step(xres, yres, expected);
+        actual = step(actual).unwrap();
+
+        assert_eq!(vec![yres, xres], actual.shape());
+        assert_eq!(expected.as_slice(), actual.data());
+    }
+
+}

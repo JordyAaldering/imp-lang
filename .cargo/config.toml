@@ -1,3 +1,2 @@
 [env]
-CARGO_WORKSPACE_DIR = { value = "", relative = true }
 LLVM_SYS_231_PREFIX = "/usr/lib64/llvm23"

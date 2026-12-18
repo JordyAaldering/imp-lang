@@ -1,6 +1,6 @@
 use super::*;
 
-use parameterized::parameterized;
+use rstest::*;
 
 mod nd {
     use ndarray::prelude::*;
@@ -108,12 +108,12 @@ fn matrix(rows: usize, cols: usize) -> Result<ImpArray<f64>, ImpError> {
     reshape(shp.clone(), data)
 }
 
-#[parameterized(
-    rows = { 1, 10, 20, 100 },
-    cols = { 1, 10, 30, 200 },
-    size = { 1, 3, 5, 3 },
-)]
-fn test_stencil(rows: usize, cols: usize, size: usize) {
+#[rstest]
+#[case::ones(1, 1, 1)]
+#[case::square(10, 10, 5)]
+#[case::small(20, 30, 7)]
+#[case::large(100, 200, 3)]
+fn test_stencil(#[case] rows: usize, #[case] cols: usize, #[case] size: usize) {
     assert!(size % 2 == 1);
     assert!(rows >= size);
     assert!(cols >= size);
@@ -149,13 +149,12 @@ fn test_stencil(rows: usize, cols: usize, size: usize) {
     assert_eq!(expected.as_slice().unwrap(), actual.data());
 }
 
-//#[ignore = "results not equal; need to debug"]
-#[parameterized(
-    rows = { 1, 10, 20, 100 },
-    cols = { 1, 10, 30, 200 },
-    size = { 1, 3, 5, 3 },
-)]
-fn test_wrapping_stencil(rows: usize, cols: usize, size: usize) {
+#[rstest]
+#[case::ones(1, 1, 1)]
+#[case::square(10, 10, 5)]
+#[case::small(20, 30, 7)]
+#[case::large(100, 200, 3)]
+fn test_wrapping_stencil(#[case] rows: usize, #[case] cols: usize, #[case] size: usize) {
     assert!(size % 2 == 1);
     assert!(rows >= size);
     assert!(cols >= size);

@@ -12,4 +12,4 @@ imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
 ndarray = "0.17"
-parameterized = "2"
+rstest = "0.29"

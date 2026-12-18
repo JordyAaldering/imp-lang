@@ -1,6 +1,6 @@
 use super::*;
 
-use parameterized::parameterized;
+use rstest::*;
 
 mod nd {
     use ndarray::prelude::*;
@@ -17,12 +17,11 @@ mod nd {
     }
 }
 
-#[parameterized(
-    u = { 0, 2, 7 },
-    v = { 0, 0, 8 },
-    w = { 0, 3, 9 },
-)]
-fn test_naive_matmul(u: usize, v: usize, w: usize) {
+#[rstest]
+#[case::empty(0, 0, 0)]
+#[case::small(2, 0, 3)]
+#[case::large(7, 8, 9)]
+fn test_naive_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
     let nd_a = nd::matrix(u, v);
     let a = matrix(u, v).unwrap();
 
@@ -42,12 +41,11 @@ fn test_naive_matmul(u: usize, v: usize, w: usize) {
     assert_eq!(expected.as_slice().unwrap(), actual.data());
 }
 
-#[parameterized(
-    u = { 0, 2, 7 },
-    v = { 0, 0, 8 },
-    w = { 0, 3, 9 },
-)]
-fn test_transpose_matmul(u: usize, v: usize, w: usize) {
+#[rstest]
+#[case::empty(0, 0, 0)]
+#[case::small(2, 0, 3)]
+#[case::large(7, 8, 9)]
+fn test_transpose_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
     let nd_a = nd::matrix(u, v);
     let a = matrix(u, v).unwrap();
 
