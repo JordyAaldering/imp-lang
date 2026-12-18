@@ -9,3 +9,7 @@ png = "0.18"
 
 [build-dependencies]
 imp_lang = { path = "../../imp_lang" }
+
+[dev-dependencies]
+ndarray = "0.17"
+parameterized = "2"

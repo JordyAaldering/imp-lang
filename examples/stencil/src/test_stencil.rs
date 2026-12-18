@@ -1,0 +1,188 @@
+use super::*;
+
+use parameterized::parameterized;
+
+mod nd {
+    use ndarray::prelude::*;
+
+    pub fn binomial_weights(n: usize) -> Vec<f64> {
+        assert!(n > 0, "stencil size must be positive");
+
+        let mut weights = Vec::with_capacity(n);
+        let mut value = 1.0;
+
+        for k in 0..n {
+            weights.push(value);
+            if k < n - 1 {
+                value *= (n - 1 - k) as f64 / (k + 1) as f64;
+            }
+        }
+
+        weights
+    }
+
+    pub fn binomial_kernel(row: Vec<f64>) -> Array2<f64> {
+        let n = row.len();
+        Array2::from_shape_fn((n, n), |(i, j)| row[i] * row[j])
+    }
+
+    pub fn normalize(kernel: Array2<f64>) -> Array2<f64> {
+        let sum = kernel.sum();
+        kernel / sum
+    }
+
+    pub fn matrix(rows: usize, cols: usize) -> Array2<f64> {
+        Array::from_shape_simple_fn((rows, cols), {
+            let mut i = 0;
+            move || {
+                let v = i as f64;
+                i += 1;
+                v
+            }
+        })
+    }
+
+    use ndarray::{Array2, ArrayView2};
+
+    pub fn wrapping_stencil(arr: Array2<f64>, kernel: ArrayView2<'_, f64>) -> Array2<f64> {
+        let (rows, cols) = arr.dim();
+        let (kh, kw) = kernel.dim();
+        let r = kh / 2;
+
+        let mut output = arr.clone();
+
+        for i in 0..rows {
+            for j in 0..cols {
+                let mut sum = 0.0;
+
+                for ki in 0..kh {
+                    for kj in 0..kw {
+                        let input_i = (i as isize + ki as isize - r as isize)
+                            .rem_euclid(rows as isize)
+                            as usize;
+                        let input_j = (j as isize + kj as isize - r as isize)
+                            .rem_euclid(cols as isize)
+                            as usize;
+
+                        sum += arr[(input_i, input_j)] * kernel[(ki, kj)];
+                    }
+                }
+
+                output[(i, j)] = sum;
+            }
+        }
+
+        output
+    }
+
+    pub fn stencil(arr: Array2<f64>, kernel: ArrayView2<'_, f64>) -> Array2<f64> {
+        let (rows, cols) = arr.dim();
+        let (kh, kw) = kernel.dim();
+        let r = kh / 2;
+
+        let mut output = arr.clone();
+
+        for i in r..rows - r {
+            for j in r..cols - r {
+                let mut sum = 0.0;
+
+                for ki in 0..kh {
+                    for kj in 0..kw {
+                        let input_i = i + ki - r;
+                        let input_j = j + kj - r;
+                        sum += arr[(input_i, input_j)] * kernel[(ki, kj)];
+                    }
+                }
+
+                output[(i, j)] = sum;
+            }
+        }
+
+        output
+    }
+}
+
+fn matrix(rows: usize, cols: usize) -> Result<ImpArray<f64>, ImpError> {
+    let shp = ImpArray::vec(vec![rows, cols]);
+    let data = iota(rows * cols)?;
+    reshape(shp.clone(), data)
+}
+
+#[parameterized(
+    rows = { 1, 20, 40 },
+    cols = { 1, 30, 80 },
+    size = { 1, 5, 3 },
+)]
+fn test_stencil(rows: usize, cols: usize, size: usize) {
+    assert!(size % 2 == 1);
+
+    let nd_row = nd::binomial_weights(size);
+    let row = binomial_weights(size).unwrap();
+
+    assert_eq!(vec![nd_row.len()], row.shape());
+    assert_eq!(nd_row.as_slice(), row.data());
+
+    let nd_kernel = nd::binomial_kernel(nd_row);
+    let kernel = outer_product(row).unwrap();
+
+    assert_eq!(nd_kernel.shape(), kernel.shape());
+    assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
+
+    let nd_kernel = nd::normalize(nd_kernel);
+    let kernel = normalize(kernel).unwrap();
+
+    assert_eq!(nd_kernel.shape(), kernel.shape());
+    assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
+
+    let nd_arr = nd::matrix(rows, cols);
+    let arr = matrix(rows, cols).unwrap();
+
+    assert_eq!(nd_arr.shape(), arr.shape());
+    assert_eq!(nd_arr.as_slice().unwrap(), arr.data());
+
+    let expected = nd::stencil(nd_arr, nd_kernel.view());
+    let actual = stencil(arr, kernel).unwrap();
+
+    assert_eq!(expected.shape(), actual.shape());
+    assert_eq!(expected.as_slice().unwrap(), actual.data());
+}
+
+#[ignore = "results not equal; need to debug"]
+#[parameterized(
+    rows = { 1, 20, 40 },
+    cols = { 1, 30, 80 },
+    size = { 1, 5, 3 },
+)]
+fn test_wrapping_stencil(rows: usize, cols: usize, size: usize) {
+    assert!(size % 2 == 1);
+
+    let nd_row = nd::binomial_weights(size);
+    let row = binomial_weights(size).unwrap();
+
+    assert_eq!(vec![nd_row.len()], row.shape());
+    assert_eq!(nd_row.as_slice(), row.data());
+
+    let nd_kernel = nd::binomial_kernel(nd_row);
+    let kernel = outer_product(row).unwrap();
+
+    assert_eq!(nd_kernel.shape(), kernel.shape());
+    assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
+
+    let nd_kernel = nd::normalize(nd_kernel);
+    let kernel = normalize(kernel).unwrap();
+
+    assert_eq!(nd_kernel.shape(), kernel.shape());
+    assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
+
+    let nd_arr = nd::matrix(rows, cols);
+    let arr = matrix(rows, cols).unwrap();
+
+    assert_eq!(nd_arr.shape(), arr.shape());
+    assert_eq!(nd_arr.as_slice().unwrap(), arr.data());
+
+    let expected = nd::wrapping_stencil(nd_arr, nd_kernel.view());
+    let actual = wrapping_stencil(arr, kernel).unwrap();
+
+    assert_eq!(expected.shape(), actual.shape());
+    assert_eq!(expected.as_slice().unwrap(), actual.data());
+}

@@ -671,6 +671,8 @@ version = "0.1.0"
 dependencies = [
  "imp_core",
  "imp_lang",
+ "ndarray",
+ "parameterized",
  "png",
 ]
 

@@ -3,6 +3,8 @@
 //! provide a slider to adjust the blur radius, or a dropdown to select
 //! different kernels, for example blur, outline, etc.
 //! We could also add an image selection dialog
+#[cfg(test)]
+mod test_stencil;
 
 include!(concat!(env!("OUT_DIR"), "/stencil.rs"));
 
@@ -105,21 +107,22 @@ fn write(channels: Vec<ImpArray<f64>>, info: png::OutputInfo) {
 }
 
 fn main() -> Result<(), ImpError> {
-    let row = ImpArray::vec(vec![1.0, 4.0, 6.0, 4.0, 1.0]);
-
+    let row = binomial_weights(5)?;
     let kernel = outer_product(row)?;
+    let kernel = normalize(kernel)?;
     println!("kernel = {:?}", kernel);
-    let weights = normalize(kernel)?;
-    println!("weights = {:?}", weights);
 
     // TODO: Shouldn't need to be clone; read-only argument could be an `&ImpArray`
-    debug_assert!(sum(weights.clone())?.abs() - 1.0 < 1e-5, "Weights should sum to 1.0");
+    debug_assert!(
+        sum(kernel.clone())?.abs() - 1.0 < 1e-5,
+        "Weights should sum to 1.0"
+    );
 
     let (channels, info) = read();
     let mut blurred = Vec::with_capacity(channels.len());
 
     for channel in channels {
-        let res = stencil(channel, weights.clone())?;
+        let res = stencil(channel, kernel.clone())?;
         blurred.push(res);
     }
 

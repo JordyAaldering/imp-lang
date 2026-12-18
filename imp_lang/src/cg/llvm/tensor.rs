@@ -735,10 +735,7 @@ mod tests {
                 let l = unsafe {
                     j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_l__usize_n__usize_m")
                 };
-                let (lo, hi) = (
-                    ImpArray::vec(vec![0usize]),
-                    ImpArray::vec(vec![1usize, 2]),
-                );
+                let (lo, hi) = (ImpArray::vec(vec![0usize]), ImpArray::vec(vec![1usize, 2]));
                 out::<usize>(|o| unsafe { l.call(o, &lo.into_raw(), &hi.into_raw()) });
             },
         );
@@ -755,10 +752,7 @@ mod tests {
                 let q = unsafe {
                     j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_q__usize_n__usize_m")
                 };
-                let (a, b) = (
-                    ImpArray::vec(vec![1usize]),
-                    ImpArray::vec(vec![1usize, 2]),
-                );
+                let (a, b) = (ImpArray::vec(vec![1usize]), ImpArray::vec(vec![1usize, 2]));
                 out::<usize>(|o| unsafe { q.call(o, &a.into_raw(), &b.into_raw()) });
             },
         );
