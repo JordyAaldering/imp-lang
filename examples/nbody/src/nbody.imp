@@ -175,17 +175,6 @@ fn advance(
     (pos, vel)
 }
 
-// fn energy(&self) -> f64 {
-//     let mut e = 0.0;
-//     let mut bodies = self.planets.iter();
-//     while let Some(bi) = bodies.next() {
-//         e +=
-//             bi.vel.squared_norm() * bi.mass / 2.0 -
-//             bi.mass *
-//             bodies.clone().map(|bj| bj.mass / (bi.pos - bj.pos).norm()).fold(0.0, |a, b| a + b);
-//     }
-//     e
-// }
 fn energy(
     f64[n,3] pos,
     f64[n,3] vel,

@@ -75,5 +75,4 @@ fn test_conway(#[case] filename: &str) {
         assert_eq!(vec![yres, xres], actual.shape());
         assert_eq!(expected.as_slice(), actual.data());
     }
-
 }
