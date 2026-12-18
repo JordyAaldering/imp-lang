@@ -28,7 +28,7 @@ fn main() -> Result<(), ImpError> {
     let a = matrix(u, v)?;
     let b = matrix(v, w)?;
 
-    let res = matmul(a, b)?;
+    let res = transpose_matmul(a, b)?;
 
     println!("{:?}", res);
 

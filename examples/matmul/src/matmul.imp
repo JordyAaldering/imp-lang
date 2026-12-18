@@ -65,6 +65,13 @@ fn sum(f64[d:shp] arr) -> f64 {
     fold(0f64, +, arr)
 }
 
+// { [i,j] -> sum({ [k] -> _mul_SxS_(_sel_VxA_([i,k], a), _sel_VxA_([k,j], b)) }) }
+fn naive_matmul(f64[u,v] a, f64[v,w] b) -> f64[u,w] {
+    [sum([
+        a[[i,k]] * b[[k,j]] : [k] < [v]
+    ]) : [i,j] < [u,w]]
+}
+
 fn reverse(usize[n] shp) -> usize[n] {
     [shp[n - i - 1] : [i] < [n]]
 }
@@ -74,7 +81,7 @@ fn transpose(f64[d:shp] arr) -> f64[d:shp_t] {
     [@selVxA(reverse(iv), arr) : iv < shp_t]
 }
 
-fn matmul(f64[p,q] a, f64[q,r] b) -> f64[p,r] {
+fn transpose_matmul(f64[u,v] a, f64[v,w] b) -> f64[u,w] {
     let bt = transpose(b);
-    [sum(a[i] * bt[j]) : [i,j] < [p,r]]
+    [sum(a[i] * bt[j]) : [i,j] < [u,w]]
 }
