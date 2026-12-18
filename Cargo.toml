@@ -6,7 +6,7 @@ members = [
     "examples/conway",
     # "examples/mandelbrot",
     "examples/matmul",
-    # "examples/nbody",
+    "examples/nbody",
     # "examples/perlin",
     "examples/stencil",
     # "examples/xoshiro",

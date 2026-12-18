@@ -25,14 +25,14 @@ const N_BODIES: usize = 5;
 const SOLAR_MASS: f64 = 4.0 * PI * PI;
 const YEAR: f64 = 365.24;
 
-fn main() {
+fn main() -> Result<(), ImpError> {
     let n = std::env::args_os()
         .nth(1)
         .and_then(|s| s.into_string().ok())
         .and_then(|n| n.parse().ok())
         .unwrap_or(1000);
 
-    let pos = ImpArray::new(
+    let mut pos = ImpArray::new(
         vec![N_BODIES, 3],
         vec![
             // Sun
@@ -56,7 +56,7 @@ fn main() {
         ],
     );
 
-    let vel = ImpArray::new(
+    let mut vel = ImpArray::new(
         vec![N_BODIES, 3],
         vec![
             // Sun
@@ -80,7 +80,7 @@ fn main() {
         ],
     );
 
-    let mass = ImpArray::vector(vec![
+    let mass = ImpArray::vec(vec![
         // Sun
         SOLAR_MASS,
         // Jupiter
@@ -95,7 +95,11 @@ fn main() {
 
     println!("{:?}", &pos);
 
-    let (pos, vel) = timestep(pos, vel, mass, 0.01);
+    for _ in 0..n {
+        (pos, vel) = timestep(pos, vel, mass.clone(), 0.01)?;
+    }
 
     println!("{:?}", &pos);
+
+    Ok(())
 }
