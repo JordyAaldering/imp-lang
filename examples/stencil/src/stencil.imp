@@ -114,7 +114,8 @@ fn sum(f64[d:shp] arr) -> f64 {
 
 fn wrapping_stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     let r = n / 2;
-    [sum([w[ov] * arr[(iv+ov-r) % shp]
+    // TODO: needs `shp+`, otherwise the modulo seemingly gives the wrong result
+    [sum([w[ov] * arr[(shp+iv+ov-r) % shp]
          : ov < [n,n]])
     : iv < shp]
 }

@@ -109,12 +109,14 @@ fn matrix(rows: usize, cols: usize) -> Result<ImpArray<f64>, ImpError> {
 }
 
 #[parameterized(
-    rows = { 1, 20, 40 },
-    cols = { 1, 30, 80 },
-    size = { 1, 5, 3 },
+    rows = { 1, 10, 20, 100 },
+    cols = { 1, 10, 30, 200 },
+    size = { 1, 3, 5, 3 },
 )]
 fn test_stencil(rows: usize, cols: usize, size: usize) {
     assert!(size % 2 == 1);
+    assert!(rows >= size);
+    assert!(cols >= size);
 
     let nd_row = nd::binomial_weights(size);
     let row = binomial_weights(size).unwrap();
@@ -147,14 +149,16 @@ fn test_stencil(rows: usize, cols: usize, size: usize) {
     assert_eq!(expected.as_slice().unwrap(), actual.data());
 }
 
-#[ignore = "results not equal; need to debug"]
+//#[ignore = "results not equal; need to debug"]
 #[parameterized(
-    rows = { 1, 20, 40 },
-    cols = { 1, 30, 80 },
-    size = { 1, 5, 3 },
+    rows = { 1, 10, 20, 100 },
+    cols = { 1, 10, 30, 200 },
+    size = { 1, 3, 5, 3 },
 )]
 fn test_wrapping_stencil(rows: usize, cols: usize, size: usize) {
     assert!(size % 2 == 1);
+    assert!(rows >= size);
+    assert!(cols >= size);
 
     let nd_row = nd::binomial_weights(size);
     let row = binomial_weights(size).unwrap();
