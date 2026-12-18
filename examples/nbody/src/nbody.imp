@@ -124,11 +124,15 @@ fn mul(f64 a, f64[n,3] b) -> f64[n,3] {
     [a * b[iv] : iv < [n]]
 }
 
-fn l2norm(f64[3] a) -> f64 {
+fn norm_sq(f64[3] a) -> f64 {
     let x = @selVxA([0], a);
     let y = @selVxA([1], a);
     let z = @selVxA([2], a);
-    sqrt(x * x + y * y + z * z)
+    x * x + y * y + z * z
+}
+
+fn norm(f64[3] a) -> f64 {
+    sqrt(norm_sq(a))
 }
 
 //
@@ -136,6 +140,14 @@ fn l2norm(f64[3] a) -> f64 {
 //
 // > Quick draft, likely incorrect
 //
+
+fn sum(f64[n] arr) -> f64 {
+    fold(0f64, +, arr)
+}
+
+fn sum(f64[n,3] arr) -> f64[3] {
+    fold([0f64, 0f64, 0f64], +, arr)
+}
 
 fn acc(
     f64[3] pos_a,
@@ -145,23 +157,43 @@ fn acc(
     let dir = pos_b - pos_a;
     //let eps = 0x1p-53;
     let eps = 0.000000001f64;
-    dir * (mass_b / pow3(eps + l2norm(dir)))
+    dir * (mass_b / pow3(eps + norm(dir)))
 }
 
-fn timestep(
+fn advance(
     f64[n,3] pos,
     f64[n,3] vel,
     f64[n] mass,
     f64 dt
 ) -> (f64[n,3], f64[n,3]) {
-    // Accelerations: f64[n,3]
-    let acc = [
-        fold([0f64, 0f64, 0f64], +, [
-            acc(pos[iv], pos[jv], mass[jv])
-        : jv < [n]])
-    : iv < [n]];
+    let acc = [sum(
+        [acc(pos[iv], pos[jv], mass[jv]) : jv < [n]]
+    ) : iv < [n]];
 
     let vel = vel + acc * dt;
     let pos = pos + vel * dt;
     (pos, vel)
+}
+
+// fn energy(&self) -> f64 {
+//     let mut e = 0.0;
+//     let mut bodies = self.planets.iter();
+//     while let Some(bi) = bodies.next() {
+//         e +=
+//             bi.vel.squared_norm() * bi.mass / 2.0 -
+//             bi.mass *
+//             bodies.clone().map(|bj| bj.mass / (bi.pos - bj.pos).norm()).fold(0.0, |a, b| a + b);
+//     }
+//     e
+// }
+fn energy(
+    f64[n,3] pos,
+    f64[n,3] vel,
+    f64[n] mass
+) -> f64 {
+    sum([
+        norm_sq(vel[iv]) * mass[iv] / 2f64 - mass[iv] * sum(
+            [mass[jv] / norm(pos[iv] - pos[jv]) : jv < [n]]
+        )
+    : iv < [n]])
 }

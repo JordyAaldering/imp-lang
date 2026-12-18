@@ -96,7 +96,7 @@ fn main() -> Result<(), ImpError> {
     println!("{:?}", &pos);
 
     for _ in 0..n {
-        (pos, vel) = timestep(pos, vel, mass.clone(), 0.01)?;
+        (pos, vel) = advance(pos, vel, mass.clone(), 0.01)?;
     }
 
     println!("{:?}", &pos);
