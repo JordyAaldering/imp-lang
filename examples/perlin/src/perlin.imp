@@ -10,7 +10,7 @@ fn mod(usize a, usize b) -> usize { @modSxS(a, b) }
 fn eq(usize a, usize b) -> bool { @eqSxS(a, b) }
 
 fn add(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
-    [@addSxS(a[iv], b) : iv < shp]
+    [@addSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
 fn add(f64 a, f64 b) -> f64 { @addSxS(a, b) }
@@ -19,35 +19,42 @@ fn mul(f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 fn div(f64 a, f64 b) -> f64 { @divSxS(a, b) }
 
 fn add(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    [@addSxS(a[iv], b[iv]) : iv < shp]
+    [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn sub(f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
-    [@subSxS(a[iv], b) : iv < shp]
+    [@subSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
 fn sub(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    [@subSxS(a[iv], b[iv]) : iv < shp]
+    [@subSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
 fn mul(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
-    [@mulSxS(a[iv], b[iv]) : iv < shp]
+    [@mulSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
-fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
-    @selVxA(idx, arr)
+/// Concatenate two vectors
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
+    [@selVxA([i], a)   : [0] <= [i] < [n];
+     @selVxA([i-n], b) : [n] <= [i] < [o]]
 }
 
-fn sel(usize idx, usize[n] arr) -> usize {
-    @selVxA([idx], arr)
+fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
 }
 
-fn sel(usize[n] idx, f64[n:shp] arr) -> f64 {
-    @selVxA(idx, arr)
+fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
-fn sel(usize idx, f64[n] arr) -> f64 {
-    @selVxA([idx], arr)
+fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
+}
+
+fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
 }
 
 //
@@ -61,38 +68,52 @@ fn hash(usize x, usize y) -> usize {
     h
 }
 
-fn gradient_x(usize h) -> f64 {
-    let h = h % 8;
+fn hash(usize[2:shp] x, usize[2:shp] y) -> usize[2:shp] {
+    [hash(x[iv], y[iv]) : iv < shp]
+}
 
-    0f64
-    // TODO: parser currently does not support this
-    // if h == 0 { 1.0 }
-    // else if h == 1 { -1.0 }
-    // else if h == 2 { 0.0 }
-    // else if h == 3 { 0.0 }
-    // else if h == 4 { 0.70710678118 }
-    // else if h == 5 { -0.70710678118 }
-    // else if h == 6 { 0.70710678118 }
-    // else { -0.70710678118 }
+//fn hash(usize[2,2:shp] cs) -> usize[2:shp] {
+//    let xs = [hash(cs[[0,i,j]]) : [i,j] < shp];
+//    let ys = [hash(cs[[0,i,j]]) : [i,j] < shp];
+//    [xs, ys]
+//}
+
+fn gradient_x(usize h) -> f64 {
+    let gradients = [
+          1f64,
+         -1f64,
+          0f64,
+          0f64,
+         0.70710678118f64,
+        -0.70710678118f64,
+         0.70710678118f64,
+        -0.70710678118f64
+    ];
+    gradients[h % 8]
 }
 
 fn gradient_y(usize h) -> f64 {
-    let h = h % 8;
-
-    0f64
-    // TODO: parser currently does not support this
-    // if h == 0 { 0.0 }
-    // else if h == 1 { 0.0 }
-    // else if h == 2 { 1.0 }
-    // else if h == 3 { -1.0 }
-    // else if h == 4 { 0.70710678118 }
-    // else if h == 5 { 0.70710678118 }
-    // else if h == 6 { -0.70710678118 }
-    // else { -0.70710678118 }
+    let gradients = [
+         0f64,
+         0f64,
+         1f64,
+        -1f64,
+         0.70710678118f64,
+         0.70710678118f64,
+        -0.70710678118f64,
+        -0.70710678118f64
+    ];
+    gradients[h % 8]
 }
 
-fn floor(f64 a) -> usize {
-    @tousize(a)
+fn gradient(usize[2:shp] hs) -> f64[2,2:shp] {
+    let gx = [gradient_x(hs[iv]) : iv < shp];
+    let gy = [gradient_y(hs[iv]) : iv < shp];
+    [gx, gy]
+}
+
+fn floor(f64[d:shp] a) -> usize[d:shp] {
+    [@tousize(@selVxA(iv, a)) : iv < shp]
 }
 
 fn fade(f64 t) -> f64 {
@@ -111,50 +132,49 @@ fn lerp(f64[d>0:shp] a, f64[d>0:shp] b, f64[d>0:shp] t) -> f64[d>0:shp] {
     [lerp(a[iv], b[iv], t[iv]) : iv < shp]
 }
 
-fn perlin_map(usize w, usize h, f64 scale) -> f64[w, h] {
-    // Coordinates in noise space.
+fn coordinates(usize w, usize h, f64 scale) -> f64[2,w,h] {
     let xs = [@tof64(x) * scale : [x,y] < [w,h]];
     let ys = [@tof64(y) * scale : [x,y] < [w,h]];
+    [xs, ys]
+}
+
+fn perlin_map(f64[2,2:shp] coordinates) -> f64[2:shp] {
+    // Coordinates in noise space.
+    let xs = coordinates[0];
+    let ys = coordinates[1];
 
     // Integer lattice coordinates.
-    let x0 = [floor(xs[iv]) : iv < [w,h]];
-    let y0 = [floor(ys[iv]) : iv < [w,h]];
+    let x0 = floor(xs);
+    let y0 = floor(ys);
 
     let x1 = x0 + 1;
     let y1 = y0 + 1;
 
     // Fractional coordinates within each lattice cell.
-    let dx = xs - [@tof64(x0[iv]) : iv < [w,h]];
-    let dy = ys - [@tof64(y0[iv]) : iv < [w,h]];
+    let dx = xs - [@tof64(@selVxA(iv, x0)) : iv < shp];
+    let dy = ys - [@tof64(@selVxA(iv, y0)) : iv < shp];
 
     // Interpolation weights.
     let u = fade(dx);
     let v = fade(dy);
 
     // Hash each of the four lattice corners.
-    let h00 = [hash(x0[iv], y0[iv]) : iv < [w,h]];
-    let h10 = [hash(x1[iv], y0[iv]) : iv < [w,h]];
-    let h01 = [hash(x0[iv], y1[iv]) : iv < [w,h]];
-    let h11 = [hash(x1[iv], y1[iv]) : iv < [w,h]];
+    let h00 = hash(x0, y0);
+    let h10 = hash(x1, y0);
+    let h01 = hash(x0, y1);
+    let h11 = hash(x1, y1);
 
     // Gradient components at each corner.
-    let gx00 = [gradient_x(h00[iv]) : iv < [w,h]];
-    let gy00 = [gradient_y(h00[iv]) : iv < [w,h]];
-
-    let gx10 = [gradient_x(h10[iv]) : iv < [w,h]];
-    let gy10 = [gradient_y(h10[iv]) : iv < [w,h]];
-
-    let gx01 = [gradient_x(h01[iv]) : iv < [w,h]];
-    let gy01 = [gradient_y(h01[iv]) : iv < [w,h]];
-
-    let gx11 = [gradient_x(h11[iv]) : iv < [w,h]];
-    let gy11 = [gradient_y(h11[iv]) : iv < [w,h]];
+    let g00 = gradient(h00);
+    let g10 = gradient(h10);
+    let g01 = gradient(h01);
+    let g11 = gradient(h11);
 
     // Gradient dot products.
-    let n00 = gx00 * dx          + gy00 * dy;
-    let n10 = gx10 * (dx - 1f64) + gy10 * dy;
-    let n01 = gx01 * dx          + gy01 * (dy - 1f64);
-    let n11 = gx11 * (dx - 1f64) + gy11 * (dy - 1f64);
+    let n00 = g00[0] * dx          + g00[1] * dy;
+    let n10 = g10[0] * (dx - 1f64) + g10[1] * dy;
+    let n01 = g01[0] * dx          + g01[1] * (dy - 1f64);
+    let n11 = g11[0] * (dx - 1f64) + g11[1] * (dy - 1f64);
 
     // Bilinear interpolation.
     let nx0 = lerp(n00, n10, u);
