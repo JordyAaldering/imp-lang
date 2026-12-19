@@ -20,8 +20,6 @@ mod test_nbody;
 
 include!(concat!(env!("OUT_DIR"), "/nbody.rs"));
 
-use std::f64::consts::PI;
-
 use imp_core::*;
 
 use crate::planet::*;

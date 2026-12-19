@@ -1,3 +1,5 @@
+use super::*;
+
 mod nb {
     use crate::planet::*;
 
@@ -9,23 +11,6 @@ mod nb {
         let (h, t) = tmp.split_at_mut(1);
         *r = t;
         Some(&mut h[0])
-    }
-
-    pub fn offset_momentum(bodies: &mut [Planet; 5]) {
-        let mut px = 0.0;
-        let mut py = 0.0;
-        let mut pz = 0.0;
-
-        for bi in bodies.iter() {
-            px += bi.vx * bi.mass;
-            py += bi.vy * bi.mass;
-            pz += bi.vz * bi.mass;
-        }
-
-        let sun = &mut bodies[0];
-        sun.vx = -px / SOLAR_MASS;
-        sun.vy = -py / SOLAR_MASS;
-        sun.vz = -pz / SOLAR_MASS;
     }
 
     pub fn advance(bodies: &mut [Planet; 5], dt: f64) {
@@ -62,6 +47,23 @@ mod nb {
         }
     }
 
+    pub fn offset_momentum(bodies: &mut [Planet; 5]) {
+        let mut px = 0.0;
+        let mut py = 0.0;
+        let mut pz = 0.0;
+
+        for bi in bodies.iter() {
+            px += bi.vx * bi.mass;
+            py += bi.vy * bi.mass;
+            pz += bi.vz * bi.mass;
+        }
+
+        let sun = &mut bodies[0];
+        sun.vx = -px / SOLAR_MASS;
+        sun.vy = -py / SOLAR_MASS;
+        sun.vz = -pz / SOLAR_MASS;
+    }
+
     pub fn energy(bodies: &[Planet; 5]) -> f64 {
         let mut bodies = bodies.iter();
         let mut e = 0.0;
@@ -85,13 +87,68 @@ mod nb {
     }
 }
 
+fn check_bodies(i: usize, expected: &[Planet; 5], pos: &ImpArray<f64>, vel: &ImpArray<f64>, mass: &ImpArray<f64>) {
+    for (((expected, pos), vel), mass) in expected
+        .iter()
+        .zip(pos.data().chunks(3))
+        .zip(vel.data().chunks(3))
+        .zip(mass.data())
+    {
+        assert_eq!(expected.x, pos[0], "Iteration {}, expected x: {}, got {}", i, expected.x, pos[0]);
+        assert_eq!(expected.y, pos[1], "Iteration {}, expected y: {}, got {}", i, expected.y, pos[1]);
+        assert_eq!(expected.z, pos[2], "Iteration {}, expected z: {}, got {}", i, expected.z, pos[2]);
+        assert_eq!(expected.vx, vel[0], "Iteration {}, expected vx: {}, got {}", i, expected.vx, vel[0]);
+        assert_eq!(expected.vy, vel[1], "Iteration {}, expected vy: {}, got {}", i, expected.vy, vel[1]);
+        assert_eq!(expected.vz, vel[2], "Iteration {}, expected vz: {}, got {}", i, expected.vz, vel[2]);
+        assert_eq!(expected.mass, *mass, "Iteration {}, expected mass: {}, got {}", i, expected.mass, *mass);
+    }
+}
+
 #[test]
 fn test_nbody() {
-    // let mut bodies = BODIES;
-    // offset_momentum(&mut bodies);
-    // println!("{:.9}", energy(&bodies));
-    // for _ in 0..1000 {
-    //     advance(&mut bodies, 0.01);
-    // }
-    // println!("{:.9}", energy(&bodies));
+    let mut expected = [
+        SUN,
+        JUPITER,
+        SATURN,
+        URANUS,
+        NEPTUNE,
+    ];
+
+    let mut pos = ImpArray::new(
+        vec![5, 3],
+        vec![
+            SUN.x, SUN.y, SUN.z, JUPITER.x, JUPITER.y, JUPITER.z, SATURN.x, SATURN.y, SATURN.z,
+            URANUS.x, URANUS.y, URANUS.z, NEPTUNE.x, NEPTUNE.y, NEPTUNE.z,
+        ],
+    );
+
+    let mut vel = ImpArray::new(
+        vec![5, 3],
+        vec![
+            SUN.vx, SUN.vy, SUN.vz, JUPITER.vx, JUPITER.vy, JUPITER.vz, SATURN.vx, SATURN.vy,
+            SATURN.vz, URANUS.vx, URANUS.vy, URANUS.vz, NEPTUNE.vx, NEPTUNE.vy, NEPTUNE.vz,
+        ],
+    );
+
+    let mass = ImpArray::vec(vec![
+        SUN.mass,
+        JUPITER.mass,
+        SATURN.mass,
+        URANUS.mass,
+        NEPTUNE.mass,
+    ]);
+
+    check_bodies(0, &expected, &pos, &vel, &mass);
+
+    for i in 1..=10 {
+        nb::advance(&mut expected, 0.01);
+        (pos, vel) = advance(pos, vel, mass.clone(), 0.01).unwrap();
+
+        // We need sqrt in imp first
+        // check_bodies(i, &expected, &pos, &vel, &mass);
+    }
+
+    let nb_e = nb::energy(&expected);
+    let e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
+    // assert_eq!(nb_e, e, "Expected energy: {}, actual energy: {}", nb_e, e);
 }
