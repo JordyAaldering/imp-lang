@@ -13,15 +13,10 @@ fn add(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
     [@addSxS(a[iv], b) : iv < shp]
 }
 
-// fn neg(f64 a) -> f64 { @negS(a) }
 fn add(f64 a, f64 b) -> f64 { @addSxS(a, b) }
 fn sub(f64 a, f64 b) -> f64 { @subSxS(a, b) }
 fn mul(f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 fn div(f64 a, f64 b) -> f64 { @divSxS(a, b) }
-
-//fn add(f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
-//    [@addSxS(a[iv], b) : iv < shp]
-//}
 
 fn add(f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
     [@addSxS(a[iv], b[iv]) : iv < shp]
@@ -116,48 +111,44 @@ fn lerp(f64[d>0:shp] a, f64[d>0:shp] b, f64[d>0:shp] t) -> f64[d>0:shp] {
     [lerp(a[iv], b[iv], t[iv]) : iv < shp]
 }
 
-fn perlin_map(
-    usize width,
-    usize height,
-    f64 scale
-) -> f64[width, height] {
+fn perlin_map(usize w, usize h, f64 scale) -> f64[w, h] {
     // Coordinates in noise space.
-    let xs = [@tof64(x) * scale : [x,y] < [width,height]];
-    let ys = [@tof64(y) * scale : [x,y] < [width,height]];
+    let xs = [@tof64(x) * scale : [x,y] < [w,h]];
+    let ys = [@tof64(y) * scale : [x,y] < [w,h]];
 
     // Integer lattice coordinates.
-    let x0 = [floor(xs[iv]) : iv < [width,height]];
-    let y0 = [floor(ys[iv]) : iv < [width,height]];
+    let x0 = [floor(xs[iv]) : iv < [w,h]];
+    let y0 = [floor(ys[iv]) : iv < [w,h]];
 
     let x1 = x0 + 1;
     let y1 = y0 + 1;
 
     // Fractional coordinates within each lattice cell.
-    let dx = xs - [@tof64(x0[iv]) : iv < [width,height]];
-    let dy = ys - [@tof64(y0[iv]) : iv < [width,height]];
+    let dx = xs - [@tof64(x0[iv]) : iv < [w,h]];
+    let dy = ys - [@tof64(y0[iv]) : iv < [w,h]];
 
     // Interpolation weights.
     let u = fade(dx);
     let v = fade(dy);
 
     // Hash each of the four lattice corners.
-    let h00 = [hash(x0[iv], y0[iv]) : iv < [width,height]];
-    let h10 = [hash(x1[iv], y0[iv]) : iv < [width,height]];
-    let h01 = [hash(x0[iv], y1[iv]) : iv < [width,height]];
-    let h11 = [hash(x1[iv], y1[iv]) : iv < [width,height]];
+    let h00 = [hash(x0[iv], y0[iv]) : iv < [w,h]];
+    let h10 = [hash(x1[iv], y0[iv]) : iv < [w,h]];
+    let h01 = [hash(x0[iv], y1[iv]) : iv < [w,h]];
+    let h11 = [hash(x1[iv], y1[iv]) : iv < [w,h]];
 
     // Gradient components at each corner.
-    let gx00 = [gradient_x(h00[iv]) : iv < [width,height]];
-    let gy00 = [gradient_y(h00[iv]) : iv < [width,height]];
+    let gx00 = [gradient_x(h00[iv]) : iv < [w,h]];
+    let gy00 = [gradient_y(h00[iv]) : iv < [w,h]];
 
-    let gx10 = [gradient_x(h10[iv]) : iv < [width,height]];
-    let gy10 = [gradient_y(h10[iv]) : iv < [width,height]];
+    let gx10 = [gradient_x(h10[iv]) : iv < [w,h]];
+    let gy10 = [gradient_y(h10[iv]) : iv < [w,h]];
 
-    let gx01 = [gradient_x(h01[iv]) : iv < [width,height]];
-    let gy01 = [gradient_y(h01[iv]) : iv < [width,height]];
+    let gx01 = [gradient_x(h01[iv]) : iv < [w,h]];
+    let gy01 = [gradient_y(h01[iv]) : iv < [w,h]];
 
-    let gx11 = [gradient_x(h11[iv]) : iv < [width,height]];
-    let gy11 = [gradient_y(h11[iv]) : iv < [width,height]];
+    let gx11 = [gradient_x(h11[iv]) : iv < [w,h]];
+    let gy11 = [gradient_y(h11[iv]) : iv < [w,h]];
 
     // Gradient dot products.
     let n00 = gx00 * dx          + gy00 * dy;
