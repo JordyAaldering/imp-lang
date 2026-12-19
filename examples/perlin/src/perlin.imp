@@ -72,12 +72,6 @@ fn hash(usize[2:shp] x, usize[2:shp] y) -> usize[2:shp] {
     [hash(x[iv], y[iv]) : iv < shp]
 }
 
-//fn hash(usize[2,2:shp] cs) -> usize[2:shp] {
-//    let xs = [hash(cs[[0,i,j]]) : [i,j] < shp];
-//    let ys = [hash(cs[[0,i,j]]) : [i,j] < shp];
-//    [xs, ys]
-//}
-
 fn gradient_x(usize h) -> f64 {
     let gradients = [
           1f64,
@@ -116,11 +110,15 @@ fn floor(f64[d:shp] a) -> usize[d:shp] {
     [@tousize(@selVxA(iv, a)) : iv < shp]
 }
 
+fn tof64(usize[d:shp] a) -> f64[d:shp] {
+    [@tof64(@selVxA(iv, a)) : iv < shp]
+}
+
 fn fade(f64 t) -> f64 {
     t * t * t * (t * (t * 6f64 - 15f64) + 10f64)
 }
 
-fn fade(f64[d>0:shp] t) -> f64[d>0:shp] {
+fn fade(f64[2:shp] t) -> f64[2:shp] {
     [fade(t[iv]) : iv < shp]
 }
 
@@ -128,55 +126,54 @@ fn lerp(f64 a, f64 b, f64 t) -> f64 {
     a + t * (b - a)
 }
 
-fn lerp(f64[d>0:shp] a, f64[d>0:shp] b, f64[d>0:shp] t) -> f64[d>0:shp] {
+fn lerp(f64[2:shp] a, f64[2:shp] b, f64[2:shp] t) -> f64[2:shp] {
     [lerp(a[iv], b[iv], t[iv]) : iv < shp]
 }
 
+/// Coordinates in noise space.
 fn coordinates(usize w, usize h, f64 scale) -> f64[2,w,h] {
     let xs = [@tof64(x) * scale : [x,y] < [w,h]];
     let ys = [@tof64(y) * scale : [x,y] < [w,h]];
     [xs, ys]
 }
 
-fn perlin_map(f64[2,2:shp] coordinates) -> f64[2:shp] {
-    // Coordinates in noise space.
-    let xs = coordinates[0];
-    let ys = coordinates[1];
+fn perlin_map(f64[2,2:shp] coords) -> f64[2:shp] {
+    let xs = coords[0];
+    let ys = coords[1];
 
-    // Integer lattice coordinates.
+    // Integer lattice coordinates
     let x0 = floor(xs);
     let y0 = floor(ys);
-
     let x1 = x0 + 1;
     let y1 = y0 + 1;
 
-    // Fractional coordinates within each lattice cell.
-    let dx = xs - [@tof64(@selVxA(iv, x0)) : iv < shp];
-    let dy = ys - [@tof64(@selVxA(iv, y0)) : iv < shp];
+    // Fractional coordinates within each lattice cell
+    let dx = xs - tof64(x0);
+    let dy = ys - tof64(y0);
 
-    // Interpolation weights.
+    // Interpolation weights
     let u = fade(dx);
     let v = fade(dy);
 
-    // Hash each of the four lattice corners.
+    // Hash each of the four lattice corners
     let h00 = hash(x0, y0);
     let h10 = hash(x1, y0);
     let h01 = hash(x0, y1);
     let h11 = hash(x1, y1);
 
-    // Gradient components at each corner.
+    // Gradient components at each corner
     let g00 = gradient(h00);
     let g10 = gradient(h10);
     let g01 = gradient(h01);
     let g11 = gradient(h11);
 
-    // Gradient dot products.
+    // Gradient dot products
     let n00 = g00[0] * dx          + g00[1] * dy;
     let n10 = g10[0] * (dx - 1f64) + g10[1] * dy;
     let n01 = g01[0] * dx          + g01[1] * (dy - 1f64);
     let n11 = g11[0] * (dx - 1f64) + g11[1] * (dy - 1f64);
 
-    // Bilinear interpolation.
+    // Bilinear interpolation
     let nx0 = lerp(n00, n10, u);
     let nx1 = lerp(n01, n11, u);
 
