@@ -196,7 +196,10 @@ mod tests {
     #[test]
     fn debug_uses_debug_print_layout() {
         assert_eq!(format!("{:?}", ImpArray::scalar(7i32)), "7");
-        assert_eq!(format!("{:?}", ImpArray::vec(vec![0.5f64, 2.0])), "[0.5, 2.0]");
+        assert_eq!(
+            format!("{:?}", ImpArray::vec(vec![0.5f64, 2.0])),
+            "[0.5, 2.0]"
+        );
         assert_eq!(
             format!("{:?}", ImpArray::new(vec![2, 2], vec![1, 2, 3, 4])),
             "[[1, 2],\n [3, 4]]"
@@ -206,7 +209,10 @@ mod tests {
             "[[], []]"
         );
         assert_eq!(
-            format!("{:.2?}", ImpArray::new(vec![2, 2], vec![1.0f64, 0.125, 2.5, 3.0])),
+            format!(
+                "{:.2?}",
+                ImpArray::new(vec![2, 2], vec![1.0f64, 0.125, 2.5, 3.0])
+            ),
             "[[1.00, 0.12],\n [2.50, 3.00]]"
         );
     }

@@ -1,4 +1,4 @@
-use super::{WIDTH, HEIGHT};
+use super::{HEIGHT, WIDTH};
 
 #[derive(Clone, Copy)]
 pub struct View {

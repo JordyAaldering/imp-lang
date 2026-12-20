@@ -139,9 +139,9 @@ mod fold;
 mod fundef;
 mod rt;
 mod tensor;
-mod while_;
 #[cfg(test)]
 pub(crate) mod test_jit;
+mod while_;
 
 pub fn codegen_llvm(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let machine = target_machine(ctx);

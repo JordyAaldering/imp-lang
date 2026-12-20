@@ -27,18 +27,14 @@ fn render(view: &View, buffer: &mut [u32]) {
     // Colors is a 2D array of RGB (usize,usize,usize) values.
     // Convert to a 1D array of u32 values for the framebuffer.
     for (i, rgb) in colors.data().chunks(3).enumerate() {
-        let r= rgb[0] as u32;
+        let r = rgb[0] as u32;
         let g = rgb[1] as u32;
         let b = rgb[2] as u32;
         buffer[i] = (r << 16) | (g << 8) | b;
     }
 }
 
-fn draw_selection(
-    buffer: &mut [u32],
-    start: (f32, f32),
-    end: (f32, f32),
-) {
+fn draw_selection(buffer: &mut [u32], start: (f32, f32), end: (f32, f32)) {
     let x0 = (start.0.min(end.0) as usize).min(WIDTH - 1);
     let x1 = (start.0.max(end.0) as usize).min(WIDTH - 1);
     let y0 = (start.1.min(end.1) as usize).min(HEIGHT - 1);
@@ -136,18 +132,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Draw the selection rectangle on top of the image.
         if dragging {
-            draw_selection(
-                &mut display_buffer,
-                drag_start,
-                drag_end,
-            );
+            draw_selection(&mut display_buffer, drag_start, drag_end);
         }
 
-        window.update_with_buffer(
-            &display_buffer,
-            WIDTH,
-            HEIGHT,
-        )?;
+        window.update_with_buffer(&display_buffer, WIDTH, HEIGHT)?;
     }
 
     Ok(())
