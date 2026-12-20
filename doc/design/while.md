@@ -738,7 +738,7 @@ unused `while` is removed like any dead `Let` (Q20).
   report STUCK instead. Files: `cg/llvm/while_.rs`, `examples/mandelbrot/*`. Done when:
   `scripts/test.sh` passes, the new JIT test passes, and `cargo build -p mandelbrot`
   succeeds.
-- [ ] S9: `doc/while.md` (a language-note section above your motivation), `doc/closure.md` (tuple
+- [x] S9: `doc/while.md` (a language-note section above your motivation), `doc/closure.md` (tuple
   parameters, `_`). Done when: `doc/while.md` describes the construct as implemented.
 
 ## Reviews
@@ -915,6 +915,10 @@ Deviations: in `mandelbrot.imp`, the array `escape_time_and_value` returns a tup
 ### S8
 Files: `cg/llvm/while_.rs` (new, with JIT tests of examples 1 to 5, zero iterations and a `while` in a comprehension), `cg/llvm.rs` (`mod`, header), `cg/llvm/fundef.rs` (arm), `opt/dead_code_removal.rs` (header), `examples/mandelbrot/src/mandelbrot.imp`, `examples/basics/src/basics.imp`, `examples/basics/src/main.rs`. Tests: 761 passed, 0 failed; basics ok, cells ok.
 Deviations: `cargo build -p mandelbrot` cannot run: `examples/mandelbrot` is commented out of the workspace. Compiling it with `scripts/run.sh` shows no `while` error, but two unrelated errors remain (a tuple-valued comprehension body at line 170, and `f64[2:shp,2]` at line 176). The basics `gcd` and `double_until` use `@neSxS` and `@ltSxS`, since the stdlib has no `!=` or `<` for `i32`.
+
+### S9
+Files: `doc/while.md` (language note above the motivation, retitled `while`), `doc/closure.md` (outcome: `while` closures, tuple patterns, `_`). Tests: not run (docs only).
+Deviations: none. `doc/glossary.md` has no "proposed" labels on the new entries, so it is unchanged.
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage

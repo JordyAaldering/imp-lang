@@ -1,4 +1,28 @@
-# **foldfix**
+# **while**
+
+## **Language note**
+
+`while(init, cond, update)` is a built-in construct for repeated computation. It replaced the `foldfix` proposed below. The full design is [design/while.md](design/while.md).
+
+```
+fn gcd(usize a, usize b) -> usize {
+    let (g, _) = while((a, b), |(_, b)| b != 0, |(a, b)| (b, a % b));
+    g
+}
+```
+
+- Starting from the state `init`, it evaluates `cond` on the state. While that gives `true`, the state becomes `update(state)`. The result is the first state for which `cond` gives `false`. With zero iterations the result is `init`.
+- The state is one array or a flat tuple of arrays. Its type is exactly the static type of `init`, so `(0, c)` and `(0usize, c)` give the same state.
+- `cond` and `update` are closures with exactly one parameter, or bare function names (not operators). The parameter is a name that binds the whole state, or a tuple pattern `|(t, v)|` with one element per component. An element may be annotated (`|(usize t, f64[2] v)|`) or be `_`, which binds nothing.
+- `cond` must give a `bool` of rank 0. `update` must provably give the state's type: a result may be more precise than the state only where the state has a wildcard. A loop that changes the shape of its state cannot be written with `while`; use recursion.
+- Values that do not change between iterations are captured by the closures and are not part of the state.
+- There is no `break`, no `continue` and no iteration limit. If `cond` never gives `false`, the program does not terminate.
+- Whether a run-time abort inside `cond` or `update` happens is unspecified, as for `fold`. This allows hoisting work out of the loop.
+- To iterate per element, put a tensor comprehension around a `while` on one element: `[escape_time_and_value(cs[iv], depth).0 : iv < [n]]`.
+- Tuple patterns also work in `let`: `let (a, b) = e;` and `let (a, _) = e;`. A body annotation is now written `let T y = e;`.
+
+The rest of this note is the original motivation. It uses the name `foldfix` and is kept for history.
+
 
 ## **Motivation**
 

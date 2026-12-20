@@ -65,6 +65,7 @@ Trampolines?
 ## Outcome
 
 This note is superseded by [design/closures.md](design/closures.md).
-Closures are second-class: they may appear only as the function argument of a built-in construct (`fold` now, `foldfix` later), and they are always inlined where the construct calls them.
+Closures are second-class: they may appear only as the function argument of a built-in construct (`fold` and `while`), and they are always inlined where the construct calls them.
 There is no function pointer and no environment, so no trampolines are needed.
-Captured arrays are not copied, and tuple parameters are left to the `foldfix` design.
+Captured arrays are not copied.
+A closure takes exactly one parameter in a `while`: a name, or a tuple pattern `|(t, v)|` whose elements may be annotated or be `_`, which binds nothing. See [design/while.md](design/while.md). A `fold` closure cannot use a tuple pattern.
