@@ -13,7 +13,9 @@
 //!
 //! Later, we could have three variants.
 //! That provides us with more tests, and a good way to check if all compute
-//! the same result
+//! the same result. The cleanest way to do this is with three separate binaries.
+//!
+//! It would also be nice if we could visualize the bodies in a flattened 2d view.
 mod planet;
 #[cfg(test)]
 mod test_nbody;
