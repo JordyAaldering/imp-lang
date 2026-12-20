@@ -69,8 +69,8 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
   tuple result (below).
 - **Tuple** *(proposed)*: a flat tuple of arrays, built by `(x, y)`
-  and taken apart by a projection `t.0` or by `let a, b = e;` (which the parser expands into
-  projections). Used for the result of a function or conditional with several results. Not
+  and taken apart by a projection `t.0` or by a tuple pattern `let (a, b) = e;` (which the
+  parser expands into projections; `_` binds nothing). Used for the result of a function or conditional with several results. Not
   nested, not an array element, not an argument (rejected by `TI`, not the parser). The host
   sees a Rust tuple of `ImpArray`s.
 - **Rank** (also **dimensionality**, written `d`): the number of axes of an array. `@dimA`
@@ -205,12 +205,13 @@ See [architecture.md](architecture.md) for how these fit together.
   tensor comprehension. See [fold.md](fold.md) and [design/fold-array.md](design/fold-array.md).
 - **While** *(proposed)*: `while(init, cond, update)`, a built-in construct that replaces the
   state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
-  it is `false`. `cond` and `update` are one-parameter closures or bare names. Formerly
-  called foldfix or fixpoint. See [design/foldfix.md](design/foldfix.md).
+  it is `false`. `cond` and `update` are one-parameter closures or bare function names. Formerly
+  called foldfix or fixpoint. See [design/while.md](design/while.md).
 - **State** *(proposed)*: the value that a `while` carries from one iteration to the next: one
   array or a flat tuple of arrays, with exactly `init`'s static type.
-- **Tuple pattern** *(proposed)*: a closure parameter `(t, v)` that binds each component of a
-  tuple state, optionally annotated (`usize t`) or ignored (`_`). Only in `while` closures.
+- **Tuple pattern** *(proposed)*: `(t, v)`, which binds each component of a tuple, in a `while`
+  closure parameter or a `let` (`let (a, b) = e;`). Each element is optionally annotated
+  (`usize t`) or `_`, which binds nothing. See [design/while.md](design/while.md).
 - **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
   `fold(neutral, f, arr)`. The fold iterates over the frame. Usual APL/J/SaC term.
 - **Cell**: one sub-array over the trailing axes of an array, below its frame. In
@@ -227,10 +228,10 @@ See [architecture.md](architecture.md) for how these fit together.
   unspecified, because the compiler may compute the cell shape another way. See
   [design/llvm-codegen.md](design/llvm-codegen.md) (Q6, Q14, Q18).
 - **Body annotation** *(proposed)*: a type on an assignment in a
-  body, `let y: T = e;`. It is a static assertion that the compiler proves or rejects with a compile
+  body, `let T y = e;` (formerly `let y: T = e;`, see [design/while.md](design/while.md) Q14). It is a static assertion that the compiler proves or rejects with a compile
   error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its
   extents are constants and wildcards only. Introducing new pattern variables
-  (`let y: i32[n] = x;`) is a planned follow-up.
+  (`let i32[n] y = x;`) is a planned follow-up.
 - **debug_print** *(code: `DebugPrint`)*: a debug-only statement that prints a variable. It is not
   part of IMP's semantics: release builds drop it, and when it runs is unspecified (it may be
   moved, and inside a comprehension the order is unspecified). Dead code removal treats it as

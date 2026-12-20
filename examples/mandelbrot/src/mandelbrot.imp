@@ -2,6 +2,8 @@
 // Mini-stdlib
 //
 
+intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+
 fn add(usize a, usize b) -> usize {
     @addSxS(a, b)
 }
@@ -50,6 +52,10 @@ fn lt(usize a, usize b) -> bool {
     @ltSxS(a, b)
 }
 
+fn ge(usize a, usize b) -> bool {
+    @geSxS(a, b)
+}
+
 fn le(f64 a, f64 b) -> bool {
     @leSxS(a, b)
 }
@@ -77,6 +83,14 @@ fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
 
 fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
     [@selVxA(cat([idx], iv), arr) : iv < ishp]
+}
+
+fn min(usize a, usize b) -> usize {
+    if @ltSxS(a, b) {
+        a
+    } else {
+        b
+    }
 }
 
 //
@@ -136,17 +150,19 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
 }
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    while(
-        (0, c), // Initial value
-        |(t, v)| { // Continue condition
-            (t < depth) && (norm_sq(v) <= 4f64)
-        },
-        |(t, v)| { // Update function
-            let t = t + 1;
-            let v = v * v + c;
-            (t, v)
-        }
-    )
+    (0, c)
+    // TODO: enable when `while` is implemented
+    // while(
+    //     (0, c), // Initial value
+    //     |(t, v)| { // Continue condition
+    //         (t < depth) && (norm_sq(v) <= 4f64)
+    //     },
+    //     |(t, v)| { // Update function
+    //         let t = t + 1;
+    //         let v = v * v + c;
+    //         (t, v)
+    //     }
+    // )
 }
 
 fn escape_time_and_value(
@@ -171,17 +187,17 @@ fn normalize_values(
     : iv < shp]
 }
 
-fn gradient(usize[2:shp] ts, usize depth) -> u8[2:shp,3] {
+fn gradient(usize[2:shp] ts, usize depth) -> usize[2:shp,3] {
     [
         let t = ts[iv];
         if t >= depth {
-            [0u8, 0u8, 0u8]
+            [0usize, 0usize, 0usize]
         } else {
-            let tn = tof64(iterations) / tof64(depth);
+            let tn = tof64(t) / tof64(depth);
 
-            let r = tou8((9.0 * (1.0 - tn) * tn * tn * tn * 255.0));
-            let g = tou8((15.0 * (1.0 - tn) * (1.0 - tn) * tn * tn * 255.0));
-            let b = tou8((8.5 * (1.0 - tn) * (1.0 - tn) * (1.0 - tn) * tn * 255.0));
+            let r = tousize((9f64 * (1f64 - tn) * tn * tn * tn * 255f64));
+            let g = tousize((15f64 * (1f64 - tn) * (1f64 - tn) * tn * tn * 255f64));
+            let b = tousize((8.5f64 * (1f64 - tn) * (1f64 - tn) * (1f64 - tn) * tn * 255f64));
 
             [min(r, 255), min(g, 255), min(b, 255)]
         }

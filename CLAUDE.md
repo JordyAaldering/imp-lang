@@ -15,9 +15,8 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 - **Push back.** Challenge the user's ideas when you see problems in semantics, usability,
   AST/traversal design, or implementation, and also in how we work together (stages, docs,
   scripts). Say so plainly, give the reason, and then accept the user's decision.
-- Keep context small: use `tutorial/` for the idea of something, and `scripts/phase-docs.sh`,
-  `scripts/fn-doc.sh` and `scripts/section.sh` instead of reading whole files. Read a phase's
-  full source only when you are changing or reviewing it.
+- Keep context small: use `scripts/phase-docs.sh`, `scripts/fn-doc.sh` and `scripts/section.sh` instead of reading
+  whole files. Read a phase's full source only when you are changing or reviewing it.
 - The project is not stable: broken examples and failing builds outside your change are
   expected. Do not fix unrelated problems. Add them to [TODO.md](TODO.md) instead.
 - Type-pattern terminology is still settling. Suggest better terms when you see them.
@@ -40,7 +39,6 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
   `examples/basics` and `examples/cells`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.
-- `tutorial/`: human-readable explanations, less detailed than `doc/`.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
 - [TODO.md](TODO.md): known problems we chose not to fix yet.
 
