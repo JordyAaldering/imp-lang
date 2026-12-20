@@ -641,8 +641,8 @@ fn f(bool c, i32[5] x, i32[n] y) -> i32[_] {
     res
 }";
         let text = typed(src);
-        assert!(text.contains("__scp1: (i32[_], i32[_]) = if c"), "{text}");
-        assert!(text.contains("res: i32[_] = __scp1.0;"), "{text}");
+        assert!(text.contains("_9: (i32[_], i32[_]) = if c"), "{text}");
+        assert!(text.contains("res: i32[_] = _9.0;"), "{text}");
     }
 
     #[test]

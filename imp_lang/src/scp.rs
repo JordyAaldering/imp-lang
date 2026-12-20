@@ -7,7 +7,8 @@
 //! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
 //! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
-//! every `ParseLet` has one name: `let a, b = e;` is expanded (Q76). Every partition has one
+//! every `ParseLet` has a pattern: `let a, b = e;` is one `ParseLet` with a tuple pattern,
+//! which `LOWER` expands (Q76). Every partition has one
 //! index variable: an index vector `[i, j] < ub` is expanded. An intrinsic declaration becomes
 //! a fundef with parameters `arg0`, `arg1`, ... whose body is a single `Intrinsic`, with a
 //! rank-0 scalar type on every parameter and on the result.
@@ -22,7 +23,7 @@
 //! fn f(i32[d>0:shp] a)         // Rank::Var { name: d, min: 1 }: at least one axis
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
-//! let a: i32, b = g(x);        // let __scp1 = g(x); let a: i32 = __scp1.0; let b = __scp1.1; (Q76)
+//! let a: i32, b = g(x);        // ParseLet { pat: Tuple [i32 a, b], rhs: g(x) } (Q76)
 //! intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";  // fn sqrt(f64 arg0) -> f64 { intrinsic "llvm.sqrt"(arg0) -> f64 }
 //! [e : [i, j] < ub]            // [let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e : __scp1 < ub]
 //! ```
@@ -56,10 +57,8 @@
 //!   `y: i32 = x;`) is reported as a missing `let` at the result; before `,` the message adds
 //!   that a tuple result needs parentheses, since `{ a, b }` is likelier a missing `(`. `let` is
 //!   a keyword.
-//! - `let a, b = e;` with two or more names expands into a `let` of a fresh tuple variable
-//!   (`__scp1`, `__scp2`, ... from a `PhaseId`, one counter per parse) and one projection per name,
-//!   carrying its annotation. All its statements have the span of the whole `let`, and each
-//!   projection the span of its name. A fresh name may clash with a user's `__scp1` (Q76).
+//! - `let a, b = e;` with two or more names is one `ParseLet` with a tuple pattern, each binder
+//!   carrying its annotation and the span of its name. `LOWER` expands it (Q76).
 //! - A partition's index vector of names, `[i, j] < ub` or `lb <= [i, j] < ub`, expands into a
 //!   fresh index variable (from the same counter) and one `let` per name at the start of the
 //!   body, selecting that axis with `@selVxA`; each `let` has the span of its name. `[] < ub`
@@ -105,7 +104,10 @@ mod tests {
     };
     use crate::{
         Phase,
-        ast::{Const, ParseArray, ParseCall, ParseExpr, ParseExprKind, ParseStmt, ParseTuple},
+        ast::{
+            Const, ParseArray, ParseCall, ParseExpr, ParseExprKind, ParsePattern, ParseStmt,
+            ParseTuple,
+        },
         common::{
             span::Span,
             symbol::Symbol,
@@ -267,19 +269,14 @@ mod tests {
         assert_eq!(&src[parse(&src).fundefs[0].body.ret.span.range()], body);
     }
 
-    /// `let a, b = e;` expands into a fresh tuple variable and one projection per name, with
-    /// each annotation on its projection; the fresh names count up within one parse.
+    /// `let a, b = e;` is one `let` with a tuple pattern, each annotation on its name.
     #[test]
-    fn let_with_several_names_expands() {
+    fn let_with_several_names_is_a_tuple_pattern() {
         let src = "fn f(i32 x) -> i32 {\n    let a, b = f(x);\n    let c: i32, d: i32[_] = f(x);\n    a\n}\n";
         let expected = "\
 fn f(i32 x) -> i32 {
-    let __scp1 = f(x);
-    let a = __scp1.0;
-    let b = __scp1.1;
-    let __scp2 = f(x);
-    let c: i32 = __scp2.0;
-    let d: i32[_] = __scp2.1;
+    let a, b = f(x);
+    let c: i32, d: i32[_] = f(x);
     a
 }
 ";
@@ -288,20 +285,24 @@ fn f(i32 x) -> i32 {
         assert_eq!(run_to(&text, Phase::SCP).unwrap(), expected);
     }
 
-    /// Every statement of an expansion has the span of the whole `let`; a projection that of
-    /// its name.
+    /// The `let` has the span of the whole statement; each binder that of its name (with its
+    /// type, if any).
     #[test]
-    fn let_expansion_spans() {
+    fn tuple_pattern_spans() {
         let src = "fn f(i32 x) -> i32 { let a, bb: i32 = f(x); a }";
         let stmts = &parse(src).fundefs[0].body.stmts;
-        assert_eq!(stmts.len(), 3);
-        for (stmt, name) in stmts.iter().zip(["f(x)", "a", "bb"]) {
-            let ParseStmt::Let(l) = stmt else {
-                panic!("expected an assignment, got {stmt:?}")
-            };
-            assert_eq!(&src[l.span.range()], "let a, bb: i32 = f(x);");
-            assert_eq!(&src[l.rhs.span.range()], name);
-        }
+        assert_eq!(stmts.len(), 1);
+        let ParseStmt::Let(l) = &stmts[0] else {
+            panic!("expected an assignment, got {:?}", stmts[0])
+        };
+        assert_eq!(&src[l.span.range()], "let a, bb: i32 = f(x);");
+        assert_eq!(&src[l.rhs.span.range()], "f(x)");
+        let ParsePattern::Tuple { elems, span } = &l.pat else {
+            panic!("expected a tuple pattern, got {:?}", l.pat)
+        };
+        assert_eq!(&src[span.range()], "a, bb");
+        assert_eq!(&src[elems[0].span.range()], "a");
+        assert_eq!(&src[elems[1].span.range()], "bb");
     }
 
     /// Partitions in source order, each with its own index variable name and optional `lb`.

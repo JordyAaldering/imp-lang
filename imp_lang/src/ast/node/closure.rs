@@ -3,7 +3,7 @@
 //! construct, and `CGL` inlines its body. A use of an outer variable inside the body is a plain
 //! use (no capture list).
 
-use super::{Block, Node, ParseBlock, ParseNode, ParseType, RebuildNode};
+use super::{Block, Node, ParseBlock, ParseNode, ParsePattern, RebuildNode};
 use crate::{
     ast::{
         Inv, Rebuild, Visit, VisitMut,
@@ -11,22 +11,14 @@ use crate::{
         show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::{index_vec::VarId, span::Span, symbol::Symbol},
+    common::{index_vec::VarId, span::Span},
 };
 
-/// `|a, i32 b| body`: the parse form. An expression body is a block without statements.
+/// `|a, i32 b| body`: the parse form. A parameter is a binder with an optional annotation (Q3). An expression body is a block without statements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseClosure {
-    pub params: Vec<ParseClosureParam>,
+    pub params: Vec<ParsePattern>,
     pub body: ParseBlock,
-    pub span: Span,
-}
-
-/// A closure parameter with its optional type annotation (`i32 a`, Q3).
-#[derive(Clone, Debug, PartialEq)]
-pub struct ParseClosureParam {
-    pub name: Symbol,
-    pub ty: Option<ParseType>,
     pub span: Span,
 }
 
@@ -48,9 +40,12 @@ impl ParseNode for ParseClosure {
         } = self;
         let params: Vec<String> = params
             .iter()
-            .map(|param| match &param.ty {
-                Some(ty) => format!("{ty} {}", param.name),
-                None => param.name.to_string(),
+            .map(|param| match param {
+                ParsePattern::Binder(b) => match &b.ty {
+                    Some(ty) => format!("{ty} {}", b.name),
+                    None => b.name.to_string(),
+                },
+                ParsePattern::Tuple { .. } => unreachable!("the parser rejects tuple parameters"),
             })
             .collect();
         p.write(&format!("|{}|", params.join(", ")));

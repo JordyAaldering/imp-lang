@@ -1,6 +1,6 @@
 //! `let a = e;`: binds one variable to the value of an expression.
 
-use super::{Block, Expr, Node, ParseExpr, ParseNode, ParseType, RebuildNode};
+use super::{Block, Expr, Node, ParseBinder, ParseExpr, ParseNode, ParsePattern, RebuildNode};
 use crate::{
     ast::{
         Inv, Rebuild, Visit, VisitMut,
@@ -8,15 +8,14 @@ use crate::{
         show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::{index_vec::VarId, span::Span, symbol::Symbol},
+    common::{index_vec::VarId, span::Span},
 };
 
-/// `let a: i32[_] = e;`: one name with an optional annotation. The parser expands
-/// `let a, b = e;` into single-name assignments (Q76).
+/// `let a: i32[_] = e;` or `let a, b = e;`: a pattern and the expression it binds. `LOWER`
+/// expands a tuple pattern into one `Let` per name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseLet {
-    pub lhs: Symbol,
-    pub ty: Option<ParseType>,
+    pub pat: ParsePattern,
     pub rhs: ParseExpr,
     pub span: Span,
 }
@@ -30,19 +29,21 @@ pub struct Let<I: Inv> {
 }
 
 impl ParseNode for ParseLet {
-    /// `let a: i32[_] = e;` on its own line.
+    /// `let a: i32[_] = e;` or `let a, b: i32 = e;` on its own line.
     fn show(&self, p: &mut ParsePrinter) {
-        let ParseLet {
-            lhs,
-            ty,
-            rhs,
-            span: _,
-        } = self;
+        let ParseLet { pat, rhs, span: _ } = self;
+        let binder = |b: &ParseBinder| match &b.ty {
+            Some(ty) => format!("{}: {ty}", b.name),
+            None => b.name.to_string(),
+        };
+        let pat = match pat {
+            ParsePattern::Binder(b) => binder(b),
+            ParsePattern::Tuple { elems, span: _ } => {
+                elems.iter().map(binder).collect::<Vec<_>>().join(", ")
+            }
+        };
         p.indent();
-        match ty {
-            Some(ty) => p.write(&format!("let {lhs}: {ty} = ")),
-            None => p.write(&format!("let {lhs} = ")),
-        }
+        p.write(&format!("let {pat} = "));
         rhs.show(p);
         p.write(";\n");
     }

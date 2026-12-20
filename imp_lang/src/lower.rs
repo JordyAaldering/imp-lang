@@ -19,7 +19,7 @@
 //! _3 = mul(b, c);      // after: one Let per nested expression
 //! y = add(a, _3);
 //! let x = y;           // binds `x` to y's VarId: no statement
-//! let a, b = f(v);     // t = f(v); a = Proj(t, 0); b = Proj(t, 1)
+//! let a, b = f(v);     // t = f(v); a = Proj(t, 0); b = Proj(t, 1) (`bind_pattern`)
 //! ```
 //!
 //! ## Edge cases
@@ -133,7 +133,10 @@ impl Lower<'_> {
 
         let mut stmts = Vec::new();
         for l in f.shape_prelude {
-            let name = l.lhs;
+            let ast::ParsePattern::Binder(ast::ParseBinder { name, .. }) = &l.pat else {
+                unreachable!("a prelude `let` binds one name")
+            };
+            let name = *name;
             let v = self.let_(l, &mut stmts);
             self.pattern_vars.insert(name, v);
         }
@@ -233,22 +236,57 @@ impl Lower<'_> {
         self.lower_expr(*b.ret, out)
     }
 
-    /// `let y = x;` binds `y` to `x`'s variable. Otherwise the rhs's fresh temporary takes the
-    /// name `y`, so no copy is made. An annotation is recorded for `TI` (Q32).
+    /// Lowers the rhs, then binds the pattern to its variable (`bind_pattern`), which is
+    /// returned.
     fn let_(&mut self, a: ast::ParseLet, out: &mut Vec<Stmt<Untyped>>) -> VarId {
-        let var = match a.rhs.kind {
-            ast::ParseExprKind::Var(name) => self.lookup(name, a.rhs.span),
-            _ => {
-                let v = self.lower_expr(a.rhs, out);
-                self.vars[v].name = Some(a.lhs);
-                v
-            }
+        let (var, is_fresh) = match a.rhs.kind {
+            ast::ParseExprKind::Var(name) => (self.lookup(name, a.rhs.span), false),
+            _ => (self.lower_expr(a.rhs, out), true),
         };
-        if let Some(ty) = &a.ty {
-            self.annotate(var, ty, a.span, "body annotation");
-        }
-        self.bind(a.lhs, var);
+        self.bind_pattern(a.pat, var, is_fresh, a.span, out);
         var
+    }
+
+    /// Binds the names of `pat` to the value in `value`, which `span` (the whole `let`) defines.
+    /// A binder `y` binds `y` to `value`: if `value` is a fresh temporary (`is_fresh`) it takes
+    /// the name `y`, so no copy is made. A tuple pattern binds each name to a new `Let` of
+    /// `Proj(value, i)`, with the span of the name. An annotation is recorded for `TI` (Q32).
+    fn bind_pattern(
+        &mut self,
+        pat: ast::ParsePattern,
+        value: VarId,
+        is_fresh: bool,
+        span: Span,
+        out: &mut Vec<Stmt<Untyped>>,
+    ) {
+        match pat {
+            ast::ParsePattern::Binder(b) => {
+                if is_fresh {
+                    self.vars[value].name = Some(b.name);
+                }
+                if let Some(ty) = &b.ty {
+                    self.annotate(value, ty, span, "body annotation");
+                }
+                self.bind(b.name, value);
+            }
+            ast::ParsePattern::Tuple { elems, span: _ } => {
+                for (index, b) in elems.into_iter().enumerate() {
+                    let var = self.vars.fresh(Some(b.name), VarKind::Local, b.span);
+                    out.push(Stmt::Let(Let {
+                        lhs: var,
+                        rhs: Expr::Proj(Proj {
+                            tuple: value,
+                            index,
+                        }),
+                        span: b.span,
+                    }));
+                    if let Some(ty) = &b.ty {
+                        self.annotate(var, ty, span, "body annotation");
+                    }
+                    self.bind(b.name, var);
+                }
+            }
+        }
     }
 
     /// Records the annotation `ty` on `var`, or reports the first name in it (Q35, Q43), as
@@ -328,6 +366,9 @@ impl Lower<'_> {
         self.env.push(IndexMap::new());
         let params = (c.params.into_iter())
             .map(|p| {
+                let ast::ParsePattern::Binder(p) = p else {
+                    unreachable!("the parser rejects tuple parameters")
+                };
                 if self
                     .env
                     .last()
@@ -707,9 +748,9 @@ fn f@0(i32 x) -> (i32, i32) {
 
 fn h@1(i32 y) -> i32 {
     _1 = 1i32;
-    __scp1 = f?(_1);
-    a = __scp1.0;
-    b = __scp1.1;
+    _2 = f?(_1);
+    a = _2.0;
+    b = _2.1;
     t = (a, b);
     _6 = t.0;
     _6

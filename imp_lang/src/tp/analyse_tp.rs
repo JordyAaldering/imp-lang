@@ -51,8 +51,8 @@ use std::collections::HashSet;
 
 use crate::{
     ast::{
-        Const, ParseArray, ParseExpr, ParseExprKind, ParseFundef, ParseLet, ParseParam,
-        ParseProgram, Prf,
+        Const, ParseArray, ParseBinder, ParseExpr, ParseExprKind, ParseFundef, ParseLet,
+        ParseParam, ParsePattern, ParseProgram, Prf,
     },
     common::{
         derivation::{AxisRef, Len, Measure, derive},
@@ -103,8 +103,11 @@ fn analyse_fundef(fundef: &mut ParseFundef) {
             rhs
         };
         lets.push(ParseLet {
-            lhs: name,
-            ty: None,
+            pat: ParsePattern::Binder(ParseBinder {
+                name,
+                ty: None,
+                span,
+            }),
             rhs,
             span,
         });

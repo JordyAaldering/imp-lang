@@ -1009,9 +1009,9 @@ mod parse_tests {
     use super::*;
     use crate::{
         ast::{
-            Const, ParseArray, ParseCall, ParseClosure, ParseClosureParam, ParseCond,
-            ParseDebugPrint, ParseExprKind, ParseFold, ParseFundef, ParseLet, ParseParam,
-            ParsePartition, ParseProj, ParseStmt, ParseTensor, ParseTuple, Prf,
+            Const, ParseArray, ParseBinder, ParseCall, ParseClosure, ParseCond, ParseDebugPrint,
+            ParseExprKind, ParseFold, ParseFundef, ParseLet, ParseParam, ParsePartition,
+            ParsePattern, ParseProj, ParseStmt, ParseTensor, ParseTuple, Prf,
         },
         common::{
             span::Span,
@@ -1044,9 +1044,16 @@ mod parse_tests {
 
     fn let_(lhs: &str, ty: Option<ParseType>, rhs: ParseExpr) -> ParseLet {
         ParseLet {
-            lhs: sym(lhs),
-            ty,
+            pat: ParsePattern::Binder(binder(lhs, ty)),
             rhs,
+            span: Span::default(),
+        }
+    }
+
+    fn binder(name: &str, ty: Option<ParseType>) -> ParseBinder {
+        ParseBinder {
+            name: sym(name),
+            ty,
             span: Span::default(),
         }
     }
@@ -1084,16 +1091,17 @@ mod parse_tests {
                 Box::new(e(ParseExprKind::Prf(Prf::ShapeA(Box::new(var("v")))))),
             ))),
         );
-        let tuple_let = [
-            let_("__scp1", None, call("g", vec![var("v")])),
-            let_(
-                "w",
-                Some(ty(BaseType::I32, vec![Extent::Any])),
-                proj(var("__scp1"), 0),
-            ),
-            let_("b", None, proj(var("__scp1"), 1)),
-        ]
-        .map(ParseStmt::Let);
+        let tuple_let = ParseStmt::Let(ParseLet {
+            pat: ParsePattern::Tuple {
+                elems: vec![
+                    binder("w", Some(ty(BaseType::I32, vec![Extent::Any]))),
+                    binder("b", None),
+                ],
+                span: Span::default(),
+            },
+            rhs: call("g", vec![var("v")]),
+            span: Span::default(),
+        });
         let upto_n = || {
             Box::new(e(ParseExprKind::Array(ParseArray {
                 elems: vec![var("n")],
@@ -1103,11 +1111,7 @@ mod parse_tests {
             neutral: Box::new(e(ParseExprKind::Const(Const::I32(0)))),
             fun: ParseClosure {
                 params: ["a", "b"]
-                    .map(|n| ParseClosureParam {
-                        name: sym(n),
-                        ty: None,
-                        span: Span::default(),
-                    })
+                    .map(|n| ParsePattern::Binder(binder(n, None)))
                     .into(),
                 body: block(vec![], call("add", vec![var("a"), var("b")])),
                 span: Span::default(),
@@ -1174,7 +1178,7 @@ mod parse_tests {
                         var: sym("v"),
                         span: Span::default(),
                     })],
-                    tuple_let.to_vec(),
+                    vec![tuple_let],
                     vec![
                         ParseStmt::Let(let_("s", None, fold)),
                         ParseStmt::Let(let_("t", None, tensor)),
@@ -1213,9 +1217,7 @@ fn f(i32[n] v) -> (i32, i32[_]) {
     let n = @selVxA([0], @shapeA(v));
     // body
     debug_print(v);
-    let __scp1 = g(v);
-    let w: i32[_] = __scp1.0;
-    let b = __scp1.1;
+    let w: i32[_], b = g(v);
     let s = fold(0i32, |a, b| add(a, b), [@selVxA(iv, w) : iv < [n]]);
     let t = [
         let x = add(iv, 1u32);
@@ -1308,7 +1310,7 @@ fn g(i32[_] a) -> i32[_] {
     #[should_panic(expected = "a tuple has at least two elements")]
     fn validate_one_element_tuple_in_a_tensor_body() {
         let mut program = sample();
-        let ParseStmt::Let(t) = &mut program.fundefs[0].body.stmts[5] else {
+        let ParseStmt::Let(t) = &mut program.fundefs[0].body.stmts[3] else {
             unreachable!()
         };
         let ParseExprKind::Tensor(tensor) = &mut t.rhs.kind else {

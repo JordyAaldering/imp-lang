@@ -19,7 +19,7 @@ pub struct Parser<'src> {
     lexer: Peekable<Lexer<'src>>,
     /// The empty span at the end of the source, for errors at the end of the input.
     eof: Span,
-    /// Names for the tuple variables of expanded `let a, b = e;` statements.
+    /// Names for the parameters of bare `fold` functions.
     fresh: PhaseId,
 }
 
@@ -57,8 +57,11 @@ fn index_lets(iv: Symbol, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> 
             Box::new(expr(ParseExprKind::Var(iv), span)),
         );
         stmts.push(ParseStmt::Let(ParseLet {
-            lhs,
-            ty: None,
+            pat: ParsePattern::Binder(ParseBinder {
+                name: lhs,
+                ty: None,
+                span,
+            }),
             rhs: expr(ParseExprKind::Prf(sel), span),
             span,
         }));
@@ -415,9 +418,7 @@ impl<'src> Parser<'src> {
     /// ```
     ///
     /// Returns `None`, without consuming anything, if the input does not start with a statement.
-    /// `let a, b = e;` with two or more names expands to `let __scp1 = e; let a = __scp1.0;
-    /// let b = __scp1.1;` (Q76), each annotation on its projection; every statement has the span
-    /// of the whole `let`, and each projection the span of its name.
+    /// `let a, b = e;` with two or more names is one `ParseLet` with a tuple pattern.
     fn parse_stmt(&mut self) -> ParseResult<Option<Vec<ParseStmt>>> {
         if let Some(span_from) = self.matches(&Token::DebugPrint) {
             self.expect(Token::LParen)?;
@@ -435,35 +436,26 @@ impl<'src> Parser<'src> {
             return Ok(None);
         };
 
-        let mut lhs = self.parse_items(Token::Comma, Self::parse_lhs)?;
+        let mut elems: Vec<ParseBinder> = self
+            .parse_items(Token::Comma, Self::parse_lhs)?
+            .into_iter()
+            .map(|(name, ty, span)| ParseBinder { name, ty, span })
+            .collect();
         self.expect(Token::Assign)?;
         let rhs = self.parse_expr(None::<Bop>)?;
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
 
-        if lhs.len() == 1 {
-            let (lhs, ty, _) = lhs.remove(0);
-            return Ok(Some(vec![ParseStmt::Let(ParseLet { lhs, ty, rhs, span })]));
-        }
-
-        let tuple = Symbol::intern(&self.fresh.next());
-        let mut stmts = vec![ParseStmt::Let(ParseLet {
-            lhs: tuple,
-            ty: None,
-            rhs,
-            span,
-        })];
-        for (index, (name, ty, name_span)) in lhs.into_iter().enumerate() {
-            let tuple = Box::new(expr(ParseExprKind::Var(tuple), name_span));
-            let rhs = expr(ParseExprKind::Proj(ParseProj { tuple, index }), name_span);
-            stmts.push(ParseStmt::Let(ParseLet {
-                lhs: name,
-                ty,
-                rhs,
-                span,
-            }));
-        }
-        Ok(Some(stmts))
+        let pat = if elems.len() == 1 {
+            ParsePattern::Binder(elems.remove(0))
+        } else {
+            let pat_span = elems[0].span.to(elems[elems.len() - 1].span);
+            ParsePattern::Tuple {
+                elems,
+                span: pat_span,
+            }
+        };
+        Ok(Some(vec![ParseStmt::Let(ParseLet { pat, rhs, span })]))
     }
 
     /// ```bnf
@@ -913,10 +905,12 @@ impl<'src> Parser<'src> {
 
         let a = Symbol::intern(&self.fresh.next());
         let b = Symbol::intern(&self.fresh.next());
-        let params = [a, b].map(|name| ParseClosureParam {
-            name,
-            ty: None,
-            span,
+        let params = [a, b].map(|name| {
+            ParsePattern::Binder(ParseBinder {
+                name,
+                ty: None,
+                span,
+            })
         });
         let args: Vec<ParseExpr> = [a, b]
             .map(|name| expr(ParseExprKind::Var(name), span))
@@ -974,24 +968,24 @@ impl<'src> Parser<'src> {
         })
     }
 
-    fn parse_closure_param(&mut self) -> ParseResult<ParseClosureParam> {
+    fn parse_closure_param(&mut self) -> ParseResult<ParsePattern> {
         let ty = match self.lexer.peek() {
             Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),
             _ => None,
         };
         let (name, name_span) = self.parse_id()?;
-        Ok(match ty {
-            Some((ty, ty_span)) => ParseClosureParam {
+        Ok(ParsePattern::Binder(match ty {
+            Some((ty, ty_span)) => ParseBinder {
                 name,
                 ty: Some(ty),
                 span: ty_span.to(name_span),
             },
-            None => ParseClosureParam {
+            None => ParseBinder {
                 name,
                 ty: None,
                 span: name_span,
             },
-        })
+        }))
     }
 
     /// ```bnf

@@ -90,7 +90,8 @@ start at a `Block`. `ast/` holds what spans all nodes:
 ParseProgram { fundefs: Vec<ParseFundef> }
 ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Symbol>, shape_prelude: Vec<ParseLet>, body: ParseBlock, span, .. }
 ParseBlock  { stmts: Vec<ParseStmt>, ret: Box<ParseExpr> }
-ParseStmt   = Let(ParseLet { lhs: Symbol, ty: Option<ParseType>, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
+ParseStmt   = Let(ParseLet { pat: ParsePattern, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
+ParsePattern = Binder(ParseBinder { name: Symbol, ty: Option<ParseType>, span }) | Tuple { elems: Vec<ParseBinder>, span }   (also the parameters of a ParseClosure)
 ParseExpr   { kind: ParseExprKind, span }    nested; a tuple is ParseExprKind::Tuple, taken apart by ParseExprKind::Proj
 ```
 

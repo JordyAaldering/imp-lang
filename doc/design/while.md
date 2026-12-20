@@ -604,7 +604,7 @@ unused `while` is removed like any dead `Let` (Q20).
 
 ### Steps
 
-- [ ] S1: Refactor: parse-form patterns. Add `ParseBinder` (with `name: Symbol` for now) and
+- [x] S1: Refactor: parse-form patterns. Add `ParseBinder` (with `name: Symbol` for now) and
   `ParsePattern` in `ast/node/pattern.rs`. Use them in `ParseLet` and `ParseClosure`, drop
   `ParseClosureParam`, and move the `let a, b` expansion from the parser to `LOWER`'s
   `bind_pattern` (D2, D3, without `_` or the arity check). The old syntax is unchanged, and
@@ -785,9 +785,33 @@ Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
 
+### S1
+Files: `ast/node/pattern.rs` (new), `ast/node.rs`, `ast/node/let_.rs`, `ast/node/closure.rs`, `ast/show.rs` (tests), `scp/parser.rs`, `scp.rs`, `lower.rs`, `tp/analyse_tp.rs` (builds a `ParseLet`), `tc/type_infer.rs` (one test), `doc/architecture.md`. Tests: 705 passed, 0 failed; basics ok, cells ok.
+Deviations: the tuple variable of `let a, b = f(x);` is now an unnamed temporary, where the parser used to name it `__scp1`, so printed `LOWER` output shows `_2` instead of `__scp1` (two tests updated). Its names, structure and order are unchanged. The `ParseLet` printer still prints the old syntax (`let a, b: T = e;`).
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+### S1 2026-12-20
+Verdict: changes needed (small: one deviation needs the user's sign-off, plus a lost test)
+Tests: scripts/test.sh: 705 unit tests passed, 0 failed. basics ok, cells ok. No build warnings. `cargo fmt --check` fails on two touched files (finding 4).
+
+Findings (most severe first):
+1. [design] imp_lang/src/lower.rs:279 (`bind_pattern`), and Questions in doc/design/while.md: S1 does not fully meet its Done-when criterion "LOWER output for `let a, b = f(x);` is unchanged". The tuple temporary used to be named `__scp1` and is now an unnamed `_N`, so two expected outputs were edited (lower.rs:751, tc/type_infer.rs:644). The log lists this deviation, but no answered question covers it, and the log template says the user must approve deviations. The change itself is an improvement: a user variable named `__scp1` no longer clashes with it. I checked that var numbering, statement order and spans are otherwise unchanged. Fix: add a Q entry and get the user's answer. If approved, add a line to LOWER's Edge cases ("a tuple pattern's value is an unnamed temporary").
+2. [test] imp_lang/src/scp.rs:272 and lower.rs tests: the old parser test checked that each element's annotation goes on its own projection. That logic now lives in `bind_pattern`, and no LOWER or TI test covers it. No test covers `let a, b = t;` with a variable on the right (`is_fresh == false`, no new Let for the tuple) either. Both behave correctly when run by hand: `let a: i32, b: i32[2] = g(x);` gives `// annotation: b: i32[2]` on the projection, and `let c, d = t;` gives `c = t.0`. Fix: add a LOWER test that prints both cases, annotations included.
+3. [docs] imp_lang/src/scp/parser.rs:22: the doc on the `fresh` field now says "Names for the parameters of bare `fold` functions". The partition index-vector expansion also uses it (parser.rs:604, the `__scpN` index variable). Fix: name both uses.
+4. [nit] imp_lang/src/tp/analyse_tp.rs:54 and imp_lang/src/ast/show.rs:1012: the `use` lists are not rustfmt-formatted. analyse_tp.rs was rustfmt-clean in HEAD, so the format hook should have handled it, but it did not. analyse_tp.rs is also not in S1's planned file list. The log does explain why it changed (it builds a `ParseLet`), and that change is fine. Fix: run rustfmt on both files.
+5. [nit] imp_lang/src/scp.rs:9 and imp_lang/src/ast/node/let_.rs:50: SCP's "Establishes" now says only "every `ParseLet` has a pattern", which is always true. The parse validator checks "a tuple has at least two elements" for `Tuple`, but `ParseLet::validate` and the closure parameters check nothing about a tuple pattern's size. Fix: state "every tuple pattern has at least two elements" and check it in `ParseLet::validate`. S2 adds the `(t)` error, so that step is also a good place for this.
+6. [nit] imp_lang/src/ast/node/closure.rs:17: the new `///` line is about 150 characters and says "a binder", though the field type is `ParsePattern`. Fix: wrap the line, and note that tuple patterns are rejected until S6.
+
+Everything else matches D2/D3 as scoped for S1:
+- Lowering of a tuple pattern: one `Let` per name, each with its name's span. The annotation keeps the span of the whole `let`, as before.
+- The prelude's `unreachable!` is safe, because ATP builds every prelude `let` as a binder.
+- The old syntax still prints and parses.
+- architecture.md is updated.
+
+The deviation the log lists for the printer (it still prints the old syntax) is what S1 planned, so it needs no question.
