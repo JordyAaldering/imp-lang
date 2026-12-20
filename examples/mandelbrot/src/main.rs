@@ -17,7 +17,7 @@ fn main() {
     let (ts, vs) = escape_time_and_value(arr, depth).unwrap();
     let vs = normalize_values(ts, vs).unwrap();
 
-    println!("Normalized values: {:?}", vs);
+    println!("Normalized values:\n{:.3?}", vs);
 }
 
 // DRAFT

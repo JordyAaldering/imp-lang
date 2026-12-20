@@ -1,7 +1,12 @@
-use std::{ffi::c_void, mem, ptr, slice};
+use std::{
+    ffi::c_void,
+    fmt::{self, Debug, Write as _},
+    mem, ptr, slice,
+};
 
-/// TODO: use the printer from rs insteaf of deriving debug.
-#[derive(Clone, Debug)]
+use crate::rt::print;
+
+#[derive(Clone)]
 pub struct ImpArray<T>
 where
     T: Copy,
@@ -139,6 +144,25 @@ fn leak_or_null<U>(v: Vec<U>) -> *mut U {
     }
 }
 
+impl<T> Debug for ImpArray<T>
+where
+    T: Copy + Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = String::new();
+        print::write_array(
+            &self.shp,
+            0,
+            &|i, out| match f.precision() {
+                Some(p) => write!(out, "{:.*?}", p, self.data[i]).unwrap(),
+                None => write!(out, "{:?}", self.data[i]).unwrap(),
+            },
+            &mut out,
+        );
+        f.write_str(&out)
+    }
+}
+
 impl<T> FromIterator<T> for ImpArray<T>
 where
     T: Copy,
@@ -167,5 +191,23 @@ mod tests {
         assert!(raw.shp_ptr.is_null());
         let a = unsafe { ImpArray::<i32>::from_raw(raw) };
         assert_eq!((a.shape(), a.data()), (&[][..], &[7][..]));
+    }
+
+    #[test]
+    fn debug_uses_debug_print_layout() {
+        assert_eq!(format!("{:?}", ImpArray::scalar(7i32)), "7");
+        assert_eq!(format!("{:?}", ImpArray::vec(vec![0.5f64, 2.0])), "[0.5, 2.0]");
+        assert_eq!(
+            format!("{:?}", ImpArray::new(vec![2, 2], vec![1, 2, 3, 4])),
+            "[[1, 2],\n [3, 4]]"
+        );
+        assert_eq!(
+            format!("{:?}", ImpArray::<i32>::new(vec![2, 0], vec![])),
+            "[[], []]"
+        );
+        assert_eq!(
+            format!("{:.2?}", ImpArray::new(vec![2, 2], vec![1.0f64, 0.125, 2.5, 3.0])),
+            "[[1.00, 0.12],\n [2.50, 3.00]]"
+        );
     }
 }

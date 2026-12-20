@@ -1,6 +1,6 @@
 # while
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -1222,3 +1222,49 @@ Other checks:
 - Dry-mode code (while_.rs:34-41) matches Q25: it evaluates `init`, stores it through `represent_as`, and runs no closure. It was already in HEAD, so this step's diff only adds the header text and the test.
 - Header and `///` docs match the code.
 - The host changes in examples/mandelbrot/src/main.rs (`ImpArray::vec`, `.unwrap()`) are fine.
+
+### Feature 2026-12-20
+
+Verdict: changes needed
+
+Tests: `scripts/test.sh` gave 762 unit tests passed and 0 failed, and basics and cells were ok. `cargo build -p mandelbrot` succeeded, and `cargo run -p mandelbrot` gave plausible normalized values. I also tried things by hand with `scripts/run.sh`:
+- A nested `while` and a `while` inside a fold closure typed correctly and built to OBJ.
+- A scalar `update` on an `i32[_:_]` state typed correctly.
+- A dead `while` is removed by `DCR` (Q20).
+- `|_|` closure parameters work.
+- A scalar `update` on a named segment `i32[d:s]` is rejected, as D7 says.
+
+The parser, LOWER, TI (D4, D6, D7) and CGL (D8) match the Design and Plan. The open problems below are follow-ups from earlier checks that were never fixed. The last check (F4) had the verdict "changes needed", and no fix step came after it.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/while_.rs:238-242 (`dry_run_does_not_loop`): this is F4 finding 1, still not fixed. `let x = while(...)` in `step` is dead, so `DCR` removes it before CGL. The test passes even if the `if self.dry { return; }` guard is deleted, so nothing guards Q25 (no non-termination from dry runs). Fix: use the repro from F4 finding 1, where the `while`'s result is live in a cell that is not closed (`addv(a, x)`). Expected: `f([],[1,2]) = []` and `f([5],[1,2]) = [129,130]`. Also fix the doc comment.
+2. [design] doc/design/while.md, Implementation log F4: this is F4 finding 2, still not fixed. Two mandelbrot deviations have no answered Q:
+   - `escape_time_and_value` over the array now runs the scalar `while` twice per pixel, once per tuple element.
+   - `normalize_values` changed its return type from `f64[2:shp,2]` to `f64[2:shp]`, with a scalar `0f64` arm.
+
+   Two known gaps are also missing from TODO.md: tuple-valued comprehension bodies (only the `// TODO:` in mandelbrot.imp tracks it), and Q25's approximation of `init`'s shape for states with `_` extents. Ask the user, add Q26/Q27, and add the TODO entries.
+3. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/opt/dead_code_removal.rs:17-25: this is S8 finding 3, still not fixed. The Plan's header draft adds the edge case "an unused `while` is removed like any dead `Let` (Q20)", but it is not in the header, and no `DCR` test removes a dead `while`. Add both.
+4. [test] while_.rs tests: this is S8 finding 4, still not fixed. No JIT test covers:
+   - an `update` result more precise than `S` (a scalar into an `i32[_:_]` state), which is the reason for the `represent_as` path in D8;
+   - an empty-array state (a Design edge case);
+   - a nested `while`;
+   - a `while` in an `if` branch.
+
+   The S8 checker ran all four by hand, so they are known to work. Add them as tests.
+5. [docs] while_.rs:12-13: the claim "The dry run only needs the shape … exact when the state type's shape is fixed" is too strong. In a `.dry` clone, a `while`'s value can decide a shape. Example: `fn cnt(i32 x) -> usize { while(0usize, |i| i < 5, |i| i+1) }` used as `[[0i32 : jv < [cnt(v[iv])]] : iv < [m]]`. For m = 0 the dry run gives the cell shape `[0]`, not `[5]`. This matches D11, since dry-run values are already made up (selections give zeros), so it is not a new bug. Change the wording to say the shape is exact only when no shape depends on the `while`'s value.
+6. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:317: an annotated tuple element is checked at the span of the whole `let` or pattern, not the element. For example, `|(i32[2] x, y)|` underlines the whole pattern, but `|i32[2] x|` underlines only the binder. Pass `b.span` instead.
+7. [nit] Q11 (`|(usize, i32) s|`) gives the generic "expected an identifier, found Comma", and no test covers it. A specific message would help users moving from tuple types.
+8. [nit] Doc lines over 100 characters that this feature added:
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/closure.rs:17
+   - /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs:28
+   - /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:981
+9. [nit] /home/jordy/Documents/imp-lang/examples/mandelbrot/src/test_mandelbrot.rs is an empty file behind `#[cfg(test)] mod test_mandelbrot;`. The resolution and depth in main.rs were lowered from 1280x720 at depth 1024 to 200x100 at depth 512. Neither change is logged.
+10. [design] Several logged deviations have no answered Q:
+   - S3: `VarMap<Vec<usize>>` instead of `Option`.
+   - S6: the "a while closure takes exactly one parameter" message is new.
+   - S6: a duplicate across a binder and a tuple pattern is not reported. This is unreachable today, since only `fold` takes two parameters and it rejects tuple patterns.
+   - S1: the temporary is unnamed (`_2` instead of `__scp1`).
+
+   Get these signed off, or record them as answered Qs.
+
+`DCR` removes a dead `fold` or `if` that contains `debug_print`, which looks like it contradicts its Q12 header. That is older code, not part of this feature.

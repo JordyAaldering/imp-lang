@@ -1,7 +1,8 @@
 //! # `debug_print` formatting
 //!
 //! Formats one `debug_print` entry, `<header> <type> = <value>`, from safe slices.
-//! `imp_rt_debug_print` turns its raw arguments into `Value`s and calls `entry`.
+//! `imp_rt_debug_print` turns its raw arguments into `Value`s and calls `entry`. `write_array`
+//! lays out just the value of any element type; `ImpArray`'s `Debug` uses it.
 //!
 //! ## Layout
 //!
@@ -131,15 +132,28 @@ fn write_type(v: &Value, out: &mut String) {
 
 /// The value starting at column `col` (relative to where the whole value starts).
 fn write_value(v: &Value, col: usize, out: &mut String) {
-    let mut strides = vec![1usize; v.shp.len()];
-    for a in (0..v.shp.len().saturating_sub(1)).rev() {
-        strides[a] = strides[a + 1].wrapping_mul(v.shp[a + 1]);
+    write_array(v.shp, col, &|i, out| v.elems.write(i, out), out);
+}
+
+/// An array of shape `shp` (empty for a scalar) starting at column `col`, laid out as
+/// `debug_print` does. `elem` writes the element at a row-major index. Also used by
+/// `ImpArray`'s `Debug`.
+pub(crate) fn write_array(
+    shp: &[usize],
+    col: usize,
+    elem: &dyn Fn(usize, &mut String),
+    out: &mut String,
+) {
+    let mut strides = vec![1usize; shp.len()];
+    for a in (0..shp.len().saturating_sub(1)).rev() {
+        strides[a] = strides[a + 1].wrapping_mul(shp[a + 1]);
     }
 
     // Saturates, and is 0 as soon as any extent is 0.
-    let count = v.shp.iter().fold(1usize, |n, &x| n.saturating_mul(x));
+    let count = shp.iter().fold(1usize, |n, &x| n.saturating_mul(x));
     let printer = Printer {
-        v,
+        shp,
+        elem,
         strides,
         truncate: count > THRESHOLD,
     };
@@ -147,7 +161,9 @@ fn write_value(v: &Value, col: usize, out: &mut String) {
 }
 
 struct Printer<'a> {
-    v: &'a Value<'a>,
+    shp: &'a [usize],
+    /// Writes the element at a row-major index.
+    elem: &'a dyn Fn(usize, &mut String),
     /// Row-major strides, in elements.
     strides: Vec<usize>,
     truncate: bool,
@@ -157,9 +173,9 @@ impl Printer<'_> {
     /// Writes the sub-array at `axis` whose first element is `start`. `indent` is the column
     /// of its opening bracket.
     fn level(&self, axis: usize, start: usize, indent: usize, out: &mut String) {
-        let shp = self.v.shp;
+        let shp = self.shp;
         if axis == shp.len() {
-            self.v.elems.write(start, out);
+            (self.elem)(start, out);
             return;
         }
 

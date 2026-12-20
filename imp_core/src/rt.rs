@@ -17,7 +17,7 @@
 //! - So does a value whose `len` is not the product of its extents (also a compiler bug); an
 //!   overflowing product counts as a mismatch. No element is read then.
 
-mod print;
+pub(crate) mod print;
 
 use std::{fmt::Write as _, io::Write, slice};
 
