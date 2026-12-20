@@ -40,10 +40,12 @@
 //!   no capture list.
 //! - A duplicate parameter name (`fn f(i32 x, i32 x)`, `|x, x|`) is reported at the second
 //!   parameter. A duplicate name in a tuple pattern is reported at the second occurrence.
-//! - `_` binds nothing wherever a name is bound (`let`, closure and fundef parameters, tuple
-//!   pattern elements, comprehension index names): the variable keeps no name, and a `_`
-//!   element emits no `Proj`. `let _ = e;` still lowers `e`. `_` may repeat. A use of `_` as
-//!   a value is an error.
+//! - `_` binds nothing wherever a name is bound (`let`, closure parameters, tuple pattern
+//!   elements, comprehension index names): the variable keeps no name, and an untyped `_`
+//!   element emits no `Proj`. A typed one (`let (u32 _, b) = e;`) keeps its `Proj` and
+//!   annotation, so `TI` checks it, and `DCR` removes the `Proj`. `let _ = e;` still lowers
+//!   `e`. `_` may repeat. A use of `_` as a value is an error. `_` as a fundef parameter is
+//!   an error.
 //!
 //! ## Implementation
 //!
@@ -123,7 +125,12 @@ impl Lower<'_> {
         self.env.push(IndexMap::new());
         let param_vars: Vec<VarId> = (f.params.iter().enumerate())
             .map(|(i, p)| {
-                if self.find(p.name).is_some() {
+                if p.name.is_wildcard() {
+                    self.diags.push(Diagnostic::error(
+                        p.span,
+                        "`_` is not allowed as a function parameter",
+                    ));
+                } else if self.find(p.name).is_some() {
                     self.diags.push(Diagnostic::error(
                         p.span,
                         format!("duplicate parameter `{}`", p.name),
@@ -255,6 +262,8 @@ impl Lower<'_> {
     /// A binder `y` binds `y` to `value`: if `value` is a fresh temporary (`is_fresh`) it takes
     /// the name `y`, so no copy is made. A tuple pattern binds each name to a new `Let` of
     /// `Proj(value, i)`, with the span of the name. An annotation is recorded for `TI` (Q32).
+    /// An element `_` emits nothing unless it has a type, which `TI` then checks. Duplicate
+    /// names in a tuple pattern are reported.
     fn bind_pattern(
         &mut self,
         pat: ast::ParsePattern,
@@ -276,16 +285,16 @@ impl Lower<'_> {
             ast::ParsePattern::Tuple { elems, span: _ } => {
                 let mut seen = HashSet::new();
                 for (index, b) in elems.into_iter().enumerate() {
-                    if b.name.is_wildcard() {
+                    if b.name.is_wildcard() && b.ty.is_none() {
                         continue;
                     }
-                    if !seen.insert(b.name) {
+                    if !b.name.is_wildcard() && !seen.insert(b.name) {
                         self.diags.push(Diagnostic::error(
                             b.span,
                             format!("duplicate name `{}` in a tuple pattern", b.name),
                         ));
                     }
-                    let var = self.vars.fresh(Some(b.name), VarKind::Local, b.span);
+                    let var = self.vars.fresh(var_name(b.name), VarKind::Local, b.span);
                     out.push(Stmt::Let(Let {
                         lhs: var,
                         rhs: Expr::Proj(Proj {
@@ -770,7 +779,7 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  /
     fn wildcards_bind_nothing() {
         let src = "\
 fn f(i32 x) -> (i32, i32) { (x, x) }
-fn g(i32 _, i32 y) -> i32 {
+fn g(i32 x, i32 y) -> i32 {
     let _ = add(y, y);
     let (a, _) = f(y);
     let fold_ = fold(0i32, |_, b| b, [y : _ < [3]]);
@@ -780,14 +789,13 @@ fn g(i32 _, i32 y) -> i32 {
         assert!(text.contains("a = "), "{text}");
         assert_eq!(text.matches(".0;").count(), 1, "{text}");
         assert_eq!(text.matches(".1;").count(), 0, "{text}");
-        assert!(text.contains("fn g@1(i32 _0, i32 y)"), "{text}");
         assert!(text.contains("add?(y, y)"), "{text}");
     }
 
     #[test]
     fn wildcard_may_repeat_but_names_may_not() {
         let src = "\
-fn f(i32 _, i32 _) -> i32 { let (_, _) = (1i32, 2i32); 1i32 }";
+fn f(i32 x) -> i32 { let (_, _) = (1i32, 2i32); x }";
         lowered(src);
         let src = "\
 fn f(i32 x) -> (i32, i32) { (x, x) }
@@ -796,6 +804,40 @@ fn g(i32 x) -> i32 { let (a, a) = f(x); a }";
             errors(src, Phase::LOWER),
             ["duplicate name `a` in a tuple pattern"]
         );
+    }
+
+    /// Q22: `_` is not a fundef parameter, and is reported at the parameter.
+    #[test]
+    fn wildcard_fundef_parameter_is_an_error() {
+        let src = "fn f(i32 x, i32 _) -> i32 { x }";
+        assert_eq!(
+            errors(src, Phase::LOWER),
+            ["`_` is not allowed as a function parameter"]
+        );
+    }
+
+    /// Q22: a typed `_` element keeps its `Proj` and annotation, so `TI` checks it. The
+    /// annotation `u32` contradicts the element's `i32`.
+    #[test]
+    fn typed_wildcard_element_is_checked() {
+        let src = "\
+fn p(i32 x) -> (i32, i32) { (x, x) }
+fn f(i32 x) -> i32 { let (u32 _, b) = p(x); b }";
+        let text = lowered(src);
+        assert!(text.contains(".0;"), "{text}");
+        assert!(text.contains("// annotation:"), "{text}");
+        let msgs = errors(src, Phase::TI);
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+    }
+
+    /// Past `LOWER`: a fold closure with a `_` parameter and a `_` comprehension index.
+    #[test]
+    fn wildcards_pass_type_inference() {
+        let src = "\
+fn f(usize n) -> (i32, i32[_]) {
+    (fold(0i32, |_, b| b, [1i32 : _ < [3]]), [0i32 : _ < [n]])
+}";
+        run_to(src, Phase::TI).unwrap_or_else(|diags| panic!("{diags:?}"));
     }
 
     #[test]

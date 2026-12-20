@@ -88,6 +88,13 @@ was renamed to `while.md` when the construct became `while` (Q1, Q12).
 - Q21 [answered] (plan review, finding 1) Does `_` also bind nothing in fundef parameters and
   comprehension index names, and what is `_` used as a value? (asked in: refine) → It binds
   nothing there too, as Q16 says. Using `_` as a value is an error.
+- Q22 [answered] (S2 check, findings 1-3) May a fundef parameter be `_`, and is the type on a
+  `_` tuple pattern element (`let (u32 _, b) = e;`) checked? (asked in: implement) → `_` is
+  not allowed as a fundef parameter (overrides Q21 for fundefs; closure parameters keep `_`).
+  A type on `_` is still checked statically when possible, as for `let T _ = e;`.
+- Q23 [answered] (S2 check, finding 6) A typed binder's span now covers the type and the name
+  (it was the name only), so one `parse_binder` serves `let` and closures. (asked in: implement)
+  → Accepted as a deviation of S2 (closure parameters already did this).
 
 ## Design
 
@@ -437,12 +444,13 @@ fn halve_while_big(f64[2] v) -> f64[2] {
     name `x` in a tuple pattern". `_` may repeat.
   - `_` binds nothing anywhere a name is bound (Q16, Q21): one rule in `LOWER`, not in the
     parse form. `bind` ignores the name `_`, and the variable keeps no name. This covers
-    `let`, closure parameters, tuple pattern elements, fundef parameters (`fn f(i32 _)`) and
-    comprehension index names (`[e : _ < n]`, `[i, _] < shp`). The duplicate-parameter check
-    skips `_`. A use of `_` as a value (`_ + 1`, `debug_print(_)`) is an error: "`_` binds
+    `let`, closure parameters, tuple pattern elements, comprehension index
+    names (`[e : _ < n]`, `[i, _] < shp`). The duplicate-parameter check
+    skips `_` in closures. A use of `_` as a value (`_ + 1`, `debug_print(_)`) is an error: "`_` binds
     nothing and cannot be used". `_` in a type pattern is still the wildcard (the parser's
-    `pattern_var`), so `CTP`/`ATP` are unaffected. `CGRS` names parameters `arg{i}`, so an
-    unnamed parameter needs nothing there.
+    `pattern_var`), so `CTP`/`ATP` are unaffected. A fundef parameter may not be `_` (Q22):
+    "`_` is not allowed as a function parameter", at the parameter. A tuple element `_` with
+    a type keeps its `Proj` and annotation, so `TI` checks it (`DCR` removes the `Proj`).
 - **D4. Arity check: an annotation (Q19).** `ast/inv.rs`: `Annotation { var, kind:
   AnnotationKind, span }` with `enum AnnotationKind { Type(Type<Never>), TupleArity(usize) }`.
   `TI` proves `TupleArity(k)` together with the type annotations, after the body: "the tuple
@@ -580,7 +588,7 @@ unused `while` is removed like any dead `Let` (Q20).
 - S1: the existing tests pass. The parse-print tests of `let a, b` now show the pattern
   instead of the expansion. `LOWER`'s output is unchanged.
 - S2: parse-print tests of every new form. Parser errors for both migration cases and `(t)`.
-  `LOWER` tests: `let _ = e;`, `let (a, _) = e;`, `|_, b|` in a fold, `fn f(i32 _, i32 _)`,
+  `LOWER` tests: `let _ = e;`, `let (a, _) = e;`, `|_, b|` in a fold, `fn f(i32 _)` (an error),
   `[0i32 : _ < [n]]`, `_ + 1` and `debug_print(_)` (errors), duplicates. All IMP text in tests
   migrated.
 - S3: `TI` tests: `let (a, b) = triple();`, `let (a, b, c) = pair();`, `let (a, b) = 5i32;`,
@@ -623,6 +631,20 @@ unused `while` is removed like any dead `Let` (Q20).
   they use the old forms). Done when: `scripts/test.sh` passes, and
   `grep -rnE '(//!.*|"[^"]*)let [a-z_0-9]+(: [a-z]|, [a-z_0-9]+ =)' imp_lang/src` finds nothing
   (IMP text sits in strings and `//!` headers, not in Rust code).
+- [x] F1: Fix S2 check findings (Q22). (1, 2) `LOWER` rejects `_` as a fundef parameter:
+  "`_` is not allowed as a function parameter", at the parameter. Closure parameters and
+  comprehension index names keep `_`. Update D3 in the Plan Decisions (drop `fn f(i32 _)`,
+  mention the error), the `LOWER` header and the S2 tests (`fn f(i32 _, i32 _)` now expects the
+  error). (3) A `_` tuple pattern element with a type emits its `Proj` and annotation, so
+  `let (u32 _, b) = p(x);` with `p: (i32, i32)` is rejected like `let u32 _ = c;`; `DCR`
+  removes the unused `Proj`. An untyped `_` element still emits nothing. (4) Add tests that
+  run past `LOWER` (to `TI`, and a JIT test if one fits): a fold closure with a `_`
+  parameter, `[0i32 : _ < [n]]`, and the rejected `let (u32 _, b)`. (5) `bind_pattern` doc:
+  `_` emits nothing unless typed, duplicate names are reported; re-wrap the long `//!` line in
+  `ast/show.rs`. (6) Add the binder span change (a typed binder's span covers type and name)
+  as an answered Q line. Files: `lower.rs`, `ast/show.rs`, `doc/design/while.md`, tests in
+  `tc/type_infer.rs` or `cg/llvm/*` as needed. Done when: `scripts/test.sh` passes and the
+  new tests cover each finding.
 - [ ] S3: Tuple arity annotation (D4) for `let` patterns. Files: `ast/inv.rs`, `lower.rs`,
   `tc/type_infer.rs`, `ast/node/fundef.rs` (printing), `ast/validate.rs` (field rename),
   `ast/show.rs` (test that builds an `Annotation`). Done when: the S3 tests give one diagnostic each, and `scripts/test.sh` passes.
@@ -793,6 +815,10 @@ Deviations: the tuple variable of `let a, b = f(x);` is now an unnamed temporary
 Files: `common/symbol.rs` (`is_wildcard`), `ast/node/pattern.rs` (`Display`), `ast/node/let_.rs`, `ast/node/closure.rs` (printing, `ParseLet::validate`), `scp/parser.rs` (`parse_pattern`, `parse_binder`), `scp.rs` (header, tests), `lower.rs` (`_` handling, tuple duplicates, tests, header), `ast/show.rs` (header, sample), `tc/type_infer.rs`, `tc/resolve_dispatch.rs`, `opt/dead_code_removal.rs`, `cg/llvm/dispatch.rs`, `cg/llvm/fundef.rs` (migrated IMP text). Tests: 711 passed, 0 failed; basics ok, cells ok.
 Deviations: the Done-when grep still matches 3 lines in `scp.rs` (the migration-error tests and their header line), which must contain the old syntax. A typed binder's span now covers the type and the name (it was the name only), so the shared `parse_binder` serves `let` and closures. `lookup` reports `_` as a value, so `_` in `debug_print(_)` is covered too. `tc/rules.rs` needed no change. Also did S1 check finding 5 (`ParseLet::validate` checks tuple pattern size; SCP header).
 
+### F1
+Files: `lower.rs` (fundef `_` error, typed `_` element, doc, header, tests), `ast/show.rs` (re-wrapped long lines), `doc/design/while.md`. Tests: 714 passed, 0 failed; basics ok, cells ok.
+Deviations: no JIT test (the new tests run to `TI`). The S2 test `wildcards_bind_nothing` no longer has a `_` fundef parameter. Q23 records the binder span change.
+
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
@@ -837,3 +863,25 @@ Findings (most severe first):
 6. [nit] Implementation log deviation: the binder span change (a typed binder's span now covers the type and the name) has no matching answered question. It is harmless, and the closure parameters already did this, but add a Q line per the workflow.
 
 Checked and fine: both migration errors and the `(a)` error. `let (a, b): T` gets the type-order message. A duplicate `_` is skipped in index vectors and in fundef/closure parameter checks. `_` used as a value is reported once. `_` in a comprehension index and in fold closure parameters goes through CGL. A duplicate tuple name is reported at each extra occurrence. The printer shows the new forms, and the parse-print round-trip tests are updated.
+
+### F1 2026-12-20
+
+Verdict: pass
+Tests: scripts/test.sh: 714 unit tests passed, 0 failed. basics ok, cells ok. No failures, pre-existing or new.
+
+I checked by hand in $TMPDIR with scripts/run.sh:
+- `let (u32 _, b) = p(x);` and `let u32 _ = x;` give the same message, "cannot prove the annotation `u32`: the value has type `i32`", each exactly once.
+- `let (i32 _, b) = p(x);` keeps `_2 = _1.0` and its annotation after LOWER, and DCR removes that `Proj`.
+- `fn f(i32 _, i32 _)` reports one error at each parameter.
+- `fn k(i32 _) -> i32 { _ }` reports the parameter error and the "`_` binds nothing" error.
+- Duplicate fundef parameters are still reported.
+
+All six findings are addressed. D3, the S2 test plan line and the LOWER `//!` header agree with the code. Q22 and Q23 are recorded. The log's deviations are covered: dropping the JIT test is allowed by the Plan ("if one fits"), and the change to `wildcards_bind_nothing` is what the Plan asked for.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs (`typed_wildcard_element_is_checked`): the test only checks that `TI` gives one diagnostic, not which one. Any unrelated `TI` error would also pass, so it does not show the case is "rejected like `let u32 _ = c;`". Fix: assert the message "cannot prove the annotation `u32`: the value has type `i32`".
+2. [test] Same area: no test checks that `DCR` removes the unused typed `_` `Proj`, which the Plan's F1 item (3) states. It does work (checked by hand). Fix: add a short run to `Phase::DCR` that asserts no `.0;` remains for `let (i32 _, b) = p(x); b`.
+3. [docs/nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs:28: the re-wrap of the `//!` header (finding 5) is incomplete. Line 28 is still 110 characters ("...which lexes `0.1` as a real). A block without"). Fix: re-wrap lines 28-29 to 100 columns.
+4. [nit] lower.rs `wildcard_fundef_parameter_is_an_error` covers only one `_` parameter. The Plan said `fn f(i32 _, i32 _)` should now expect the error. A two-parameter case would also show there is one diagnostic per parameter and no spurious "duplicate parameter".
+
+No design-level problems in this step.
