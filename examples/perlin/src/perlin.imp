@@ -61,11 +61,16 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 // Perlin code
 //
 
+/// Shift right (>>)
+intrinsic fn shr(usize, usize) -> usize = "lshr";
+
+/// XoR (^)
+intrinsic fn xor(usize, usize) -> usize = "xor";
+
 fn hash(usize x, usize y) -> usize {
     let h = x * 374761393 + y * 668265263;
-    // let h = (h ^ (h >> 13)) * 1274126177;
-    // h ^ (h >> 16)
-    h
+    let h = xor(h, shr(h, 13)) * 1274126177;
+    xor(h, shr(h, 16))
 }
 
 fn hash(usize[2:shp] x, usize[2:shp] y) -> usize[2:shp] {
@@ -106,12 +111,16 @@ fn gradient(usize[2:shp] hs) -> f64[2,2:shp] {
     [gx, gy]
 }
 
+intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+
 fn floor(f64[d:shp] a) -> usize[d:shp] {
-    [@tousize(@selVxA(iv, a)) : iv < shp]
+    [tousize(@selVxA(iv, a)) : iv < shp]
 }
 
-fn tof64(usize[d:shp] a) -> f64[d:shp] {
-    [@tof64(@selVxA(iv, a)) : iv < shp]
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+
+fn tof64(usize[d>0:shp] a) -> f64[d:shp] {
+    [tof64(@selVxA(iv, a)) : iv < shp]
 }
 
 fn fade(f64 t) -> f64 {
@@ -132,8 +141,8 @@ fn lerp(f64[2:shp] a, f64[2:shp] b, f64[2:shp] t) -> f64[2:shp] {
 
 /// Coordinates in noise space.
 fn coordinates(usize w, usize h, f64 scale) -> f64[2,w,h] {
-    let xs = [@tof64(x) * scale : [x,y] < [w,h]];
-    let ys = [@tof64(y) * scale : [x,y] < [w,h]];
+    let xs = [tof64(x) * scale : [x,y] < [w,h]];
+    let ys = [tof64(y) * scale : [x,y] < [w,h]];
     [xs, ys]
 }
 

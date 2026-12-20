@@ -61,21 +61,21 @@ fn sel(usize idx, {{ typ }}[n,i:ishp] arr) -> {{ typ }}[i:ishp] {
 //
 // ==================================================
 
-{% macro arithmetic(typ, name, intrinsic) %}
+{% macro arithmetic(typ, name, prf) %}
 fn {{ name }}({{ typ }} a, {{ typ }} b) -> {{ typ }} {
-    @{{ intrinsic }}(a, b)
+    @{{ prf }}(a, b)
 }
 
 fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }} b) -> {{ typ }}[d>0:shp] {
-    [@{{ intrinsic }}(@selVxA(iv, a), b) : iv < shp]
+    [@{{ prf }}(@selVxA(iv, a), b) : iv < shp]
 }
 
 fn {{ name }}({{ typ }} a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
-    [@{{ intrinsic }}(a, @selVxA(iv, a)) : iv < shp]
+    [@{{ prf }}(a, @selVxA(iv, a)) : iv < shp]
 }
 
 fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
-    [@{{ intrinsic }}(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
+    [@{{ prf }}(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 {% endmacro %}
 
@@ -95,21 +95,21 @@ fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] 
 //
 // ==================================================
 
-{% macro equality(typ, name, intrinsic) %}
+{% macro equality(typ, name, prf) %}
 fn {{ name }}({{ typ }} a, {{ typ }} b) -> bool {
-    @{{ intrinsic }}(a, b)
+    @{{ prf }}(a, b)
 }
 
 fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }} b) -> bool[d>0:shp] {
-    [@{{ intrinsic }}(@selVxA(iv, a), b) : iv < shp]
+    [@{{ prf }}(@selVxA(iv, a), b) : iv < shp]
 }
 
 fn {{ name }}({{ typ }} a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
-    [@{{ intrinsic }}(a, @selVxA(iv, a)) : iv < shp]
+    [@{{ prf }}(a, @selVxA(iv, a)) : iv < shp]
 }
 
 fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
-    [@{{ intrinsic }}(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
+    [@{{ prf }}(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 {% endmacro %}
 
@@ -123,13 +123,59 @@ fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
 {% endfor %}
 
 // ==================================================
+//
+// Conversions
+//
+// ==================================================
+
+// `to<T>(x)` converts a scalar to base type `T`, for every pair of base types. Conversions
+// are scalar-only. The float to int rows are saturating (NaN gives 0), so they never
+// produce poison. `usize` is assumed to be 64 bits wide (see TODO.md).
+{% set width = {"bool": 1, "u32": 32, "i32": 32, "f32": 32, "usize": 64, "u64": 64, "i64": 64, "f64": 64} %}
+{% set zero = {"bool": "false", "u32": "0u32", "i32": "0i32", "f32": "0f32", "usize": "0usize", "u64": "0u64", "i64": "0i64", "f64": "0f64"} %}
+{% set one = {"bool": "true", "u32": "1u32", "i32": "1i32", "f32": "1f32", "usize": "1usize", "u64": "1u64", "i64": "1i64", "f64": "1f64"} %}
+
+{% macro convert(from, to) %}
+{% if from == to %}
+fn to{{ to }}({{ from }} x) -> {{ to }} {
+    x
+}
+{% elif to == "bool" %}
+fn to{{ to }}({{ from }} x) -> {{ to }} {
+    x != {{ zero[from] }}
+}
+{% else %}
+intrinsic fn to{{ to }}({{ from }}) -> {{ to }} = "{{
+    "uitofp" if from == "bool" and to in real
+    else "zext" if from == "bool"
+    else "llvm.fptoui.sat" if from in real and to in unsigned
+    else "llvm.fptosi.sat" if from in real and to in signed
+    else "fpext" if from in real and to in real and width[to] > width[from]
+    else "fptrunc" if from in real and to in real
+    else "sitofp" if from in signed and to in real
+    else "uitofp" if from in unsigned and to in real
+    else "bitcast" if width[to] == width[from]
+    else "trunc" if width[to] < width[from]
+    else "sext" if from in signed
+    else "zext"
+}}";
+{% endif %}
+{% endmacro %}
+
+{% for from in basetype %}
+    {% for to in basetype %}
+        {{ convert(from, to) }}
+    {% endfor %}
+{% endfor %}
+
+// ==================================================
 
 //
 // Array constructors
 //
 
 fn iota(usize n) -> usize[n] {
-    [iv[[0]] : iv < [n]]
+    [i : [i] < [n]]
 }
 
 // fn iota(usize[n] shp) -> usize[n:shp,n] {

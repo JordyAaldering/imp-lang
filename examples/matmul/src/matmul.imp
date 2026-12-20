@@ -57,15 +57,16 @@ fn reshape(usize[n] shp, f64[d:ashp] arr) -> f64[n:shp] {
 // Matmul code
 //
 
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+
 fn iota(usize n) -> f64[n] {
-    [@tof64(i) : [i] < [n]]
+    [tof64(i) : [i] < [n]]
 }
 
 fn sum(f64[d:shp] arr) -> f64 {
     fold(0f64, +, arr)
 }
 
-// { [i,j] -> sum({ [k] -> _mul_SxS_(_sel_VxA_([i,k], a), _sel_VxA_([k,j], b)) }) }
 fn naive_matmul(f64[u,v] a, f64[v,w] b) -> f64[u,w] {
     [sum([
         a[[i,k]] * b[[k,j]] : [k] < [v]

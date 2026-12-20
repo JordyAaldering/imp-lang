@@ -83,15 +83,15 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 // Math
 //
 
-/// TODO: not sure if the llvm string is correct
-intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
 
 fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
     [sqrt(arr[iv]) : iv < shp]
 }
 
-/// TODO: not sure if the llvm string is correct
-intrinsic fn sqrt(f64) -> f64 = "llvm.log2.f64";
+intrinsic fn log2(f64) -> f64 = "llvm.log2";
+
+intrinsic fn tof64(usize) -> f64 = "uitofp";
 
 fn log2(f64[d>0:shp] arr) -> f64[d>0:shp] {
     [log2(arr[iv]) : iv < shp]
@@ -130,8 +130,8 @@ fn norm(f64[2] c) -> f64 {
 fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yres,xres,2] {
     let dr = real(cmax) - real(cmin);
     let di = imag(cmax) - imag(cmin);
-    [cmin + [(@tof64(x) / @tof64(xres)) * dr,
-             (@tof64(y) / @tof64(yres)) * di]
+    [cmin + [(tof64(x) / tof64(xres)) * dr,
+             (tof64(y) / tof64(yres)) * di]
     : [y,x] < [yres,xres]]
 }
 
@@ -166,7 +166,7 @@ fn normalize_values(
         if norm_sq(v) <= 4f64 {
             [0f64, 0f64]
         } else {
-            @tof64(t + 1) - log2(log2(norm(v)))
+            tof64(t + 1) - log2(log2(norm(v)))
         }
     : iv < shp]
 }

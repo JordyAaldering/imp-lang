@@ -4,6 +4,10 @@ sum = 10
 sum2d = 21
 sum2d = 21
 sum3d = 300
+sum_mod = 1, 0
+shadow = 101
+farthest = [2.0, 3.0]
+sum2 = sum3 = 6
 sumlast = [5, 7, 9]
 sumlast3d = [22, 26, 30]
 sel([1], m) = [3, 4]
@@ -38,3 +42,6 @@ arr2.data = [1, 3, 1, 4, 1]
 sel = 3
 scalar_add_demo = 5
 add_dyn = ImpArray { shp: [4], data: [0, 2, 4, 6] }
+sqrt = 4, [2.0, 3.0]
+sqrt (host) = 4, [2.0, 3.0]
+tou32(1e20) = 4294967295, tou32(NaN) = 0

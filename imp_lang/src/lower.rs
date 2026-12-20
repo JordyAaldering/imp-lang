@@ -6,7 +6,7 @@
 //! overload families, turns the shape prelude into ordinary statements, and records the body
 //! annotations for `TI` to prove.
 //!
-//! **Runs:** after `ATP`, before `VO`. **Input:** `ast::ParseProgram`.
+//! **Runs:** after `ATP`, before `VI`. **Input:** `ast::ParseProgram`.
 //! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
 //! **Establishes:** the AST validator's rules; `pattern_vars` holds every pattern variable of
 //! the signature, including the parameters named in it; types name only `pattern_vars`; no

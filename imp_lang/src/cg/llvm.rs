@@ -23,6 +23,10 @@
 //!
 //! ## Edge cases
 //!
+//! - Intrinsic bodies: an intrinsic declaration's `.body` is one `Expr::Intrinsic`: a `call` of
+//!   the resolved LLVM intrinsic (`call double @llvm.sqrt.f64`) or one instruction
+//!   (`cg::llvm_op::build_instr`), on its scalar parameters. `VI` has validated it, so
+//!   `resolve` cannot fail here.
 //! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
 //!   body; arrays by pointer; an array result (also one that may be a scalar, `T[d:s]`)
 //!   through an out-pointer, the first parameter (Q24). A tuple result goes through an
@@ -50,8 +54,8 @@
 //! - `@reshapeVxA` copies its operand's data, so the result never shares a buffer with it;
 //!   `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
-//!   float to integer saturates; float comparisons with NaN are `false` except `!=`, and
-//!   `@tobool(NaN)` is `true` (Q10, Q15, Q16, Q19).
+//!   float comparisons with NaN are `false` except `!=`, so `x != 0.0` is `true` for NaN (Q10,
+//!   Q15, Q19). Conversions are intrinsics (`sitofp`, `llvm.fptosi.sat`, ...), not primitives.
 //! - `TI` does not yet reject some ill-typed scalar primitives; each panics as an invariant
 //!   violation (`fundef.rs`, `check_operands`): an operand that is not surely a scalar, a
 //!   binary primitive whose operands differ in base type, `@andSxS`/`@orSxS`/`@notS` on a

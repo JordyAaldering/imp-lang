@@ -79,8 +79,6 @@
 //!   is an error (Q26); a count or length not known here is checked by `CGL` at run time
 //!   under `--checks`. An operand of unknown rank is accepted, and `CGL` takes its length
 //!   from its element count, so one that is not a vector at run time is not caught (Q27).
-//! - The conversions `@tobool` .. `@tof64` give a scalar of their target base type; like the
-//!   arithmetic primitives, a non-scalar operand is not rejected.
 
 use indexmap::IndexMap;
 
@@ -300,20 +298,6 @@ fn prf_type<'a>(
     let a = ops[0];
     use Prf::*;
     Ok(match prf {
-        ToBool(_) | ToUsize(_) | ToU32(_) | ToU64(_) | ToI32(_) | ToI64(_) | ToF32(_)
-        | ToF64(_) => {
-            let to = match prf {
-                ToBool(_) => BaseType::Bool,
-                ToUsize(_) => BaseType::Usize,
-                ToU32(_) => BaseType::U32,
-                ToU64(_) => BaseType::U64,
-                ToI32(_) => BaseType::I32,
-                ToI64(_) => BaseType::I64,
-                ToF32(_) => BaseType::F32,
-                _ => BaseType::F64,
-            };
-            Type::scalar(to)
-        }
         DimA(_) => {
             if a.is_definitely_scalar() {
                 return Err(invalid("`@dimA` expects an array, not a scalar"));
@@ -1544,14 +1528,6 @@ mod tests {
             arr(Bool, &[]),
         ];
         let prf = |p: Prf<usize>| type_in(Expr::Prf(p.map(var)), &env);
-        assert_eq!(prf(Prf::ToBool(0)).unwrap(), "bool");
-        assert_eq!(prf(Prf::ToUsize(5)).unwrap(), "usize");
-        assert_eq!(prf(Prf::ToU32(0)).unwrap(), "u32");
-        assert_eq!(prf(Prf::ToU64(0)).unwrap(), "u64");
-        assert_eq!(prf(Prf::ToI32(5)).unwrap(), "i32");
-        assert_eq!(prf(Prf::ToI64(0)).unwrap(), "i64");
-        assert_eq!(prf(Prf::ToF32(0)).unwrap(), "f32");
-        assert_eq!(prf(Prf::ToF64(0)).unwrap(), "f64");
         assert_eq!(prf(Prf::DimA(1)).unwrap(), "usize");
         assert_eq!(
             message(prf(Prf::DimA(0))),

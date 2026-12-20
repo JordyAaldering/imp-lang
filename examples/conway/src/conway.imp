@@ -2,12 +2,14 @@
 // Mini-stdlib
 //
 
+intrinsic fn tousize(bool) -> usize = "zext";
+
 fn add(bool a, bool b) -> usize {
-    @addSxS(@tousize(a), @tousize(b))
+    @addSxS(tousize(a), tousize(b))
 }
 
 fn add(usize a, bool b) -> usize {
-    @addSxS(a, @tousize(b))
+    @addSxS(a, tousize(b))
 }
 
 fn add(usize a, usize b) -> usize {

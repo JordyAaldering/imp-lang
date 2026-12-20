@@ -110,10 +110,7 @@ mod tests {
             show::tests::sample,
             visit::tests::{intrinsic_stmt, record},
         },
-        common::{
-            index_vec::{FundefId, Idx},
-            ty::BaseType,
-        },
+        common::index_vec::{FundefId, Idx},
     };
 
     /// Deletes every `DebugPrint` and inserts `debug_print(lhs)` after every `Let` of a `Prf`.

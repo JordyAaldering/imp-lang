@@ -1,6 +1,10 @@
 # llvm-codegen
 
 **Stage:** done
+
+> Note: the conversion primitives `@tobool` .. `@tof64` mentioned below were removed by the
+> intrinsics feature (`doc/design/intrinsics.md`). Conversions are now intrinsic declarations in
+> the stdlib (`tobool` is `x != 0`).
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary

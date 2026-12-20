@@ -241,3 +241,18 @@ fn w(usize n, i32[_:_, n:s, m] a) -> usize {
 fn q(usize n, usize k, i32[n:s, k:t] a) -> usize {
     k
 }
+
+// Intrinsics (doc/design/intrinsics.md, Examples). Declared here because modules have no
+// imports yet.
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+
+fn sqrt(f64[d>0:shp] a) -> f64[d>0:shp] {
+    [sqrt(@selVxA(iv, a)) : iv < shp]
+}
+
+// Dispatches to the intrinsic on a rank-0 argument, and to the array overload otherwise.
+fn sqrt_dyn(f64[d:shp] a) -> f64[d:shp] {
+    sqrt(a)
+}
+
+intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";

@@ -53,12 +53,7 @@ fn pow3(f64 x) -> f64 {
     @mulSxS(@mulSxS(x, x), x)
 }
 
-/// TODO: not sure if the llvm string is correct
-// intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt.f64";
-
-fn sqrt(f64 x) -> f64 {
-    x
-}
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
 
 fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
     [sqrt(@selVxA(iv, arr)) : iv < shp]
@@ -137,8 +132,6 @@ fn norm(f64[3] a) -> f64 {
 
 //
 // Implementation 1: one argument for positions, velocities, and masses.
-//
-// > Quick draft, likely incorrect
 //
 
 fn sum(f64[n] arr) -> f64 {

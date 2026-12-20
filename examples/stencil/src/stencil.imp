@@ -87,8 +87,8 @@ fn factorial(usize n) -> usize {
 }
 
 fn binomial_weights(usize n) -> f64[n] {
-    [ @tof64(factorial(n - 1))
-        / @tof64(factorial(i) * factorial(n-i-1))
+    [ tof64(factorial(n - 1))
+        / tof64(factorial(i) * factorial(n-i-1))
     : [i] < [n]]
 }
 
@@ -104,8 +104,10 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
 // Stencil code
 //
 
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+
 fn iota(usize n) -> f64[n] {
-    [@tof64(i) : [i] < [n]]
+    [tof64(i) : [i] < [n]]
 }
 
 fn sum(f64[d:shp] arr) -> f64 {

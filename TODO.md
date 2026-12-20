@@ -204,3 +204,10 @@ Use `quote` (and `prettyplease`) for generating the Rust code, rather than using
 - [ ] Parse errors print a keyword token by its `Debug` name, e.g. "expected an identifier,
       found Intrinsic" instead of "found `intrinsic`". Probably affects every keyword, so it
       predates intrinsics (intrinsics F8 check, finding 3).
+- [ ] Intrinsics: `freeze` is not supported, because inkwell 0.11 has no `build_freeze`. Call
+      `LLVMBuildFreeze` unsafely if it is needed (intrinsics Q14).
+- [ ] Intrinsics: the stdlib conversion table assumes a 64-bit `usize` (`usize`↔`u64`/`i64` are
+      `bitcast`, and `usize` is 64 bits wide in the `width` table). Make it target-dependent
+      (intrinsics P11).
+- [ ] The compiler does not reject two members of one function family with the same signature,
+      whether or not one is an intrinsic (intrinsics plan review, finding 3).

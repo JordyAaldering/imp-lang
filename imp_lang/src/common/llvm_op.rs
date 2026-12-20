@@ -118,7 +118,7 @@ pub enum ScalarTy {
     F64,
 }
 
-const BIN_OPS: [(&str, BinOp); 18] = [
+pub(crate) const BIN_OPS: [(&str, BinOp); 18] = [
     ("add", BinOp::Add),
     ("sub", BinOp::Sub),
     ("mul", BinOp::Mul),
@@ -139,7 +139,7 @@ const BIN_OPS: [(&str, BinOp); 18] = [
     ("xor", BinOp::Xor),
 ];
 
-const CAST_OPS: [(&str, CastOp); 10] = [
+pub(crate) const CAST_OPS: [(&str, CastOp); 10] = [
     ("trunc", CastOp::Trunc),
     ("zext", CastOp::ZExt),
     ("sext", CastOp::SExt),
@@ -152,7 +152,7 @@ const CAST_OPS: [(&str, CastOp); 10] = [
     ("bitcast", CastOp::BitCast),
 ];
 
-const INT_PREDS: [(&str, IntPred); 10] = [
+pub(crate) const INT_PREDS: [(&str, IntPred); 10] = [
     ("eq", IntPred::Eq),
     ("ne", IntPred::Ne),
     ("ugt", IntPred::Ugt),
@@ -165,7 +165,7 @@ const INT_PREDS: [(&str, IntPred); 10] = [
     ("sle", IntPred::Sle),
 ];
 
-const FLOAT_PREDS: [(&str, FloatPred); 16] = [
+pub(crate) const FLOAT_PREDS: [(&str, FloatPred); 16] = [
     ("false", FloatPred::False),
     ("oeq", FloatPred::Oeq),
     ("ogt", FloatPred::Ogt),

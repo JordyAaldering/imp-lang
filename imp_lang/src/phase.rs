@@ -14,6 +14,8 @@ pub enum Phase {
     ATP,
     /// Lower the parse form to the flat form
     LOWER,
+    /// Validate intrinsic declarations
+    VI,
     /// Validate overloads
     VO,
     /// Sort overloads
@@ -45,6 +47,7 @@ impl Phase {
             Self::CTP => "ctp",
             Self::ATP => "atp",
             Self::LOWER => "lower",
+            Self::VI => "vi",
             Self::VO => "vo",
             Self::SO => "so",
             Self::TI => "ti",
@@ -65,6 +68,7 @@ impl Phase {
             Self::CTP => "imp_lang::phase::ctp",
             Self::ATP => "imp_lang::phase::atp",
             Self::LOWER => "imp_lang::phase::lower",
+            Self::VI => "imp_lang::phase::vi",
             Self::VO => "imp_lang::phase::vo",
             Self::SO => "imp_lang::phase::so",
             Self::TI => "imp_lang::phase::ti",

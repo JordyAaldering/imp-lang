@@ -20,42 +20,6 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prf<Op> {
     //
-    // Type conversions
-    //
-    /// @tobool
-    ///
-    /// Convert the operand to a boolean.
-    ToBool(Op),
-    /// @tousize
-    ///
-    /// Convert the operand to a usize.
-    ToUsize(Op),
-    /// @tou32
-    ///
-    /// Convert the operand to an u32.
-    ToU32(Op),
-    /// @tou64
-    ///
-    /// Convert the operand to an u64.
-    ToU64(Op),
-    /// @toi32
-    ///
-    /// Convert the operand to an i32.
-    ToI32(Op),
-    /// @toi64
-    ///
-    /// Convert the operand to an i64.
-    ToI64(Op),
-    /// @tof32
-    ///
-    /// Convert the operand to an f32.
-    ToF32(Op),
-    /// @tof64
-    ///
-    /// Convert the operand to an f64.
-    ToF64(Op),
-
-    //
     // Array operations
     //
     /// @dimA
@@ -191,17 +155,6 @@ impl<Op> Prf<Op> {
         use Prf::*;
         match self {
             //
-            // Type conversions
-            //
-            ToBool(_) => "@tobool",
-            ToUsize(_) => "@tousize",
-            ToU32(_) => "@tou32",
-            ToU64(_) => "@tou64",
-            ToI32(_) => "@toi32",
-            ToI64(_) => "@toi64",
-            ToF32(_) => "@tof32",
-            ToF64(_) => "@tof64",
-            //
             // Array operations
             //
             DimA(_) => "@dimA",
@@ -251,17 +204,6 @@ impl<Op> Prf<Op> {
         use Prf::*;
         Ok(match self {
             //
-            // Type conversions
-            //
-            ToBool(a) => ToBool(f(a)?),
-            ToUsize(a) => ToUsize(f(a)?),
-            ToU32(a) => ToU32(f(a)?),
-            ToU64(a) => ToU64(f(a)?),
-            ToI32(a) => ToI32(f(a)?),
-            ToI64(a) => ToI64(f(a)?),
-            ToF32(a) => ToF32(f(a)?),
-            ToF64(a) => ToF64(f(a)?),
-            //
             // Array operations
             //
             DimA(a) => DimA(f(a)?),
@@ -307,8 +249,7 @@ impl<Op> Prf<Op> {
     pub fn operands_mut(&mut self) -> impl Iterator<Item = &mut Op> {
         use Prf::*;
         let (a, b) = match self {
-            ToBool(a) | ToUsize(a) | ToU32(a) | ToU64(a) | ToI32(a) | ToI64(a) | ToF32(a)
-            | ToF64(a) | DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
+            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
             SelVxA(a, b)
             | ReshapeVxA(a, b)
             | TakeSxV(a, b)
@@ -334,8 +275,7 @@ impl<Op> Prf<Op> {
     fn split(&self) -> (&Op, Option<&Op>) {
         use Prf::*;
         match self {
-            ToBool(a) | ToUsize(a) | ToU32(a) | ToU64(a) | ToI32(a) | ToI64(a) | ToF32(a)
-            | ToF64(a) | DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
+            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
             SelVxA(a, b)
             | ReshapeVxA(a, b)
             | TakeSxV(a, b)

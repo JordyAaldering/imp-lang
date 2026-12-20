@@ -180,4 +180,20 @@ fn main() {
 
     let dyn_sum = add_dyn(iota(4).unwrap(), iota(4).unwrap()).unwrap();
     println!("add_dyn = {:?}", dyn_sum);
+
+    // Intrinsics: `sqrt` on a rank-0 array, then on a vector, and a saturating conversion.
+    let sq = sqrt_dyn(ImpArray::scalar(16f64)).unwrap();
+    assert_eq!(sq.unwrap_scalar(), 4.0);
+    let sqv = sqrt_dyn(ImpArray::vec(vec![4f64, 9.])).unwrap();
+    assert_eq!(sqv.data(), vec![2., 3.]);
+    println!("sqrt = {}, {:?}", sq.unwrap_scalar(), sqv.data());
+    let sq = sqrt(ImpArray::scalar(16f64)).unwrap();
+    assert_eq!(sq.unwrap_scalar(), 4.0);
+    let sqv = sqrt(ImpArray::vec(vec![4f64, 9.])).unwrap();
+    assert_eq!(sqv.data(), vec![2., 3.]);
+    println!("sqrt (host) = {}, {:?}", sq.unwrap_scalar(), sqv.data());
+    let big = tou32(1e20f64).unwrap();
+    let nan = tou32(f64::NAN).unwrap();
+    assert_eq!((big, nan), (u32::MAX, 0));
+    println!("tou32(1e20) = {}, tou32(NaN) = {}", big, nan);
 }

@@ -1,6 +1,7 @@
 //! UDFs in `CGL`: every UDF's internal `.body` and its exported thunk (D4), and the
 //! statements and expressions of a body (D5), including the scalar primitives (D8), the array
-//! primitives, array literals, tuples and projections.
+//! primitives, array literals, tuples and projections, and an intrinsic declaration's body (an
+//! LLVM call or instruction on scalars, P9).
 //!
 //! `FunGen` emits one `.body`, or one dry-run clone of it in dry mode (`clone.rs`). Every
 //! variable gets an entry-block `alloca` (its slot); a `Let` stores into its lhs's slot and a
@@ -39,10 +40,14 @@ use super::{
     rt::{self, Slice},
 };
 use crate::{
-    ast::{Block, Call, Callee, Cond, Const, Expr, Fundef, Prf, Proj, Stmt, Typed, Vars},
-    cg::TupleStruct,
+    ast::{
+        Block, Call, Callee, Cond, Const, Expr, Fundef, Intrinsic as IntrinsicExpr, Prf, Proj,
+        Stmt, Typed, Vars,
+    },
+    cg::{TupleStruct, llvm_op},
     common::{
         index_vec::{FamilyId, FundefId, IndexVec, VarId},
+        llvm_op::{LlvmOp, ScalarTy},
         span::Span,
         ty::{BaseType, Type, ValueType},
     },
@@ -438,8 +443,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             Expr::Prf(
                 p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..)),
             ) => self.array_prf(lhs, p, span),
-            Expr::Prf(p) => self.store(lhs, self.prf(lhs, p)),
-            Expr::Intrinsic(_) => unimplemented!("intrinsic codegen: S6"),
+            Expr::Prf(p) => self.store(lhs, self.prf(p)),
+            Expr::Intrinsic(i) => self.store(lhs, self.intrinsic(i)),
             Expr::Array(a) => self.array(lhs, &a.elems, span),
             Expr::Tensor(t) => self.tensor(lhs, t, span),
             Expr::Fold(f) => self.fold(lhs, f, span),
@@ -650,16 +655,14 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         }
     }
 
-    /// The value of a scalar primitive whose result is `lhs` (D8). The first operand's base
+    /// The value of a scalar primitive (D8). The first operand's base
     /// type picks the signed, unsigned or float instruction; `bool` is unsigned. Panics when
     /// the operands break `check_operands`'s invariant.
-    fn prf(&self, lhs: VarId, prf: &Prf<VarId>) -> BasicValueEnum<'ctx> {
+    fn prf(&self, prf: &Prf<VarId>) -> BasicValueEnum<'ctx> {
         use Prf::*;
         self.check_operands(prf);
         let b = &self.builder;
         match *prf {
-            ToBool(a) | ToUsize(a) | ToU32(a) | ToU64(a) | ToI32(a) | ToI64(a) | ToF32(a)
-            | ToF64(a) => self.convert(a, lhs, matches!(prf, ToBool(_))),
             DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..) => {
                 unreachable!("`let_` emits the array primitives through `array_prf`")
             }
@@ -773,61 +776,29 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         b.build_int_compare(pred, x, y, "").unwrap().into()
     }
 
-    /// `@toX(a)`, converted to `lhs`'s type. `@tobool` is `a != 0` (`une`, so NaN is `true`).
-    /// Integers truncate, or extend by their source's signedness (`bool` zero-extends); floats
-    /// to integers saturate like Rust's `as` (Q16).
-    fn convert(&self, a: VarId, lhs: VarId, to_bool: bool) -> BasicValueEnum<'ctx> {
-        let b = &self.builder;
-        let x = self.load(a);
-        let to = self.slots[lhs.index()].0;
-        let (from_kind, to_kind) = (self.kind(a), self.kind(lhs));
-        match (from_kind, to_kind) {
-            (Kind::Float, _) if to_bool => {
-                let x = x.into_float_value();
-                let zero = x.get_type().const_zero();
-                b.build_float_compare(FloatPredicate::UNE, x, zero, "")
-                    .unwrap()
-                    .into()
+    /// An intrinsic declaration's body (P9). Its arguments are the fundef's parameters, which
+    /// are scalars (P3). An LLVM intrinsic was resolved by `VI`, so resolving it again cannot
+    /// fail.
+    fn intrinsic(&self, i: &IntrinsicExpr<VarId>) -> BasicValueEnum<'ctx> {
+        let args: Vec<_> = i.args.iter().map(|&a| self.load(a)).collect();
+        match i.op {
+            LlvmOp::Instr(instr) => {
+                let ret = self.cx.scalar_type(&i.ret);
+                llvm_op::build_instr(&self.builder, instr, &args, ret)
             }
-            (_, _) if to_bool => {
-                let x = x.into_int_value();
-                let zero = x.get_type().const_zero();
-                b.build_int_compare(IntPredicate::NE, x, zero, "")
-                    .unwrap()
-                    .into()
-            }
-            (Kind::Float, Kind::Float) => b
-                .build_float_cast(x.into_float_value(), to.into_float_type(), "")
-                .unwrap()
-                .into(),
-            (Kind::Float, _) => {
-                let name = match to_kind {
-                    Kind::Signed => "llvm.fptosi.sat",
-                    _ => "llvm.fptoui.sat",
-                };
-                let sat = Intrinsic::find(name)
-                    .and_then(|i| i.get_declaration(self.cx.module, &[to, x.get_type()]))
-                    .unwrap_or_else(|| panic!("LLVM has no `{name}`"));
-                let call = b.build_call(sat, &[x.into()], "").unwrap();
+            LlvmOp::Intrinsic(name) => {
+                let bits = self.cx.usize_t.get_bit_width();
+                let tys: Vec<_> = (i.args.iter())
+                    .map(|&a| ScalarTy::of(self.base(a), bits))
+                    .collect();
+                let ret = ScalarTy::of(&i.ret, bits);
+                let r = llvm_op::resolve(name.as_str(), &tys, ret)
+                    .expect("`VI` validated the intrinsic");
+                let callee = llvm_op::declare(self.cx.module, &r);
+                let args: Vec<BasicMetadataValueEnum> = args.into_iter().map(Into::into).collect();
+                let call = self.builder.build_call(callee, &args, "").unwrap();
                 call.try_as_basic_value().unwrap_basic()
             }
-            (Kind::Signed, Kind::Float) => b
-                .build_signed_int_to_float(x.into_int_value(), to.into_float_type(), "")
-                .unwrap()
-                .into(),
-            (_, Kind::Float) => b
-                .build_unsigned_int_to_float(x.into_int_value(), to.into_float_type(), "")
-                .unwrap()
-                .into(),
-            (_, _) => b
-                .build_int_cast_sign_flag(
-                    x.into_int_value(),
-                    to.into_int_type(),
-                    from_kind == Kind::Signed,
-                    "",
-                )
-                .unwrap()
-                .into(),
         }
     }
 }
@@ -1914,11 +1885,11 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// Float to integer saturates like Rust's `as` (Q16).
     #[test]
     fn float_to_integer_saturates() {
-        let j = jit("
-            fn i(f64 x) -> i32 { @toi32(x) }
-            fn u(f64 x) -> u32 { @tou32(x) }
-            fn l(f32 x) -> i64 { @toi64(x) }
-        ");
+        let j = jit(r#"
+            intrinsic fn i(f64) -> i32 = "llvm.fptosi.sat";
+            intrinsic fn u(f64) -> u32 = "llvm.fptoui.sat";
+            intrinsic fn l(f32) -> i64 = "llvm.fptosi.sat";
+        "#);
         unsafe {
             let i = j.get::<unsafe extern "C" fn(f64) -> i32>("IMP_i__f64_0");
             let u = j.get::<unsafe extern "C" fn(f64) -> u32>("IMP_u__f64_0");
@@ -1942,18 +1913,18 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// Integers truncate or extend by the source's signedness; `bool` is 0 or 1.
     #[test]
     fn integer_and_float_conversions() {
-        let j = jit("
-            fn sext(i32 x) -> i64 { @toi64(x) }
-            fn zext(u32 x) -> i64 { @toi64(x) }
-            fn trunc(i64 x) -> u32 { @tou32(x) }
-            fn bool_int(bool b) -> i32 { @toi32(b) }
-            fn sitofp(i32 x) -> f64 { @tof64(x) }
-            fn uitofp(u32 x) -> f64 { @tof64(x) }
-            fn bool_float(bool b) -> f32 { @tof32(b) }
-            fn narrow(f64 x) -> f32 { @tof32(x) }
-            fn widen(f32 x) -> f64 { @tof64(x) }
-            fn size(i32 x) -> usize { @tousize(x) }
-        ");
+        let j = jit(r#"
+            intrinsic fn sext(i32) -> i64 = "sext";
+            intrinsic fn zext(u32) -> i64 = "zext";
+            intrinsic fn trunc(i64) -> u32 = "trunc";
+            intrinsic fn bool_int(bool) -> i32 = "zext";
+            intrinsic fn sitofp(i32) -> f64 = "sitofp";
+            intrinsic fn uitofp(u32) -> f64 = "uitofp";
+            intrinsic fn bool_float(bool) -> f32 = "uitofp";
+            intrinsic fn narrow(f64) -> f32 = "fptrunc";
+            intrinsic fn widen(f32) -> f64 = "fpext";
+            intrinsic fn size(i32) -> usize = "sext";
+        "#);
         unsafe {
             let sext = j.get::<unsafe extern "C" fn(i32) -> i64>("IMP_sext__i32_0");
             assert_eq!(sext.call(-1), -1);
@@ -1983,14 +1954,14 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// the bits.
     #[test]
     fn usize_and_same_width_conversions() {
-        let j = jit("
-            fn sat(f64 x) -> usize { @tousize(x) }
-            fn float(usize x) -> f32 { @tof32(x) }
-            fn to_size(u64 x) -> usize { @tousize(x) }
-            fn to_u64(usize x) -> u64 { @tou64(x) }
-            fn to_u32(i32 x) -> u32 { @tou32(x) }
-            fn to_i32(u32 x) -> i32 { @toi32(x) }
-        ");
+        let j = jit(r#"
+            intrinsic fn sat(f64) -> usize = "llvm.fptoui.sat";
+            intrinsic fn float(usize) -> f32 = "uitofp";
+            intrinsic fn to_size(u64) -> usize = "bitcast";
+            intrinsic fn to_u64(usize) -> u64 = "bitcast";
+            intrinsic fn to_u32(i32) -> u32 = "bitcast";
+            intrinsic fn to_i32(u32) -> i32 = "bitcast";
+        "#);
         unsafe {
             let sat = j.get::<unsafe extern "C" fn(f64) -> usize>("IMP_sat__f64_0");
             for x in [f64::NAN, f64::INFINITY, -1.0, 1e30, 2.9] {
@@ -2060,13 +2031,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         ir("fn f(i32 x, i32[d:s] a) -> i32 { @addSxS(x, a) }");
     }
 
-    /// Conversions take scalars as well.
-    #[test]
-    #[should_panic(expected = "invariant violated: `@toi64` takes scalar operands")]
-    fn conversion_of_an_array_panics() {
-        ir("fn f(i32[3] a) -> i64 { @toi64(a) }");
-    }
-
     /// Mixed signedness of one width would silently use the first operand's signedness.
     #[test]
     #[should_panic(
@@ -2076,12 +2040,12 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         ir("fn f(i32 a, u32 b) -> bool { @ltSxS(a, b) }");
     }
 
-    /// `@tobool` is `x != 0`; NaN is `true`.
+    /// `tobool` is `x != 0`; NaN is `true`.
     #[test]
     fn to_bool() {
         let j = jit("
-            fn f(f64 x) -> bool { @tobool(x) }
-            fn i(i32 x) -> bool { @tobool(x) }
+            fn f(f64 x) -> bool { @neSxS(x, 0f64) }
+            fn i(i32 x) -> bool { @neSxS(x, 0i32) }
         ");
         unsafe {
             let f = j.get::<unsafe extern "C" fn(f64) -> bool>("IMP_f__f64_0");
@@ -2643,5 +2607,123 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             "allocation of 4611686018427387904 elements of 8 bytes overflows usize",
             || shape_of_rank(1 << 62),
         );
+    }
+
+    /// Intrinsic declarations for the tests below: one per row of the call table and per
+    /// instruction group.
+    const INTRINSICS: &str = r#"
+        intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+        intrinsic fn pow(f64, f64) -> f64 = "llvm.pow";
+        intrinsic fn max(u32, u32) -> u32 = "llvm.umax";
+        intrinsic fn choose(bool, f64, f64) -> f64 = "select";
+        intrinsic fn lt(i32, i32) -> bool = "icmp slt";
+        intrinsic fn ult(i32, i32) -> bool = "icmp ult";
+        intrinsic fn olt(f64, f64) -> bool = "fcmp olt";
+        intrinsic fn une(f64, f64) -> bool = "fcmp une";
+        intrinsic fn tof64(i32) -> f64 = "sitofp";
+        intrinsic fn utof64(u32) -> f64 = "uitofp";
+        intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
+        intrinsic fn neg(f64) -> f64 = "fneg";
+        intrinsic fn sub(i32, i32) -> i32 = "sub";
+        intrinsic fn shl(u32, u32) -> u32 = "shl";
+        intrinsic fn widen(u32) -> u64 = "zext";
+        intrinsic fn bits(f32) -> u32 = "bitcast";
+        fn tobool(f64 x) -> bool { @neSxS(x, 0f64) }
+        fn sqrt16() -> f64 { sqrt(16f64) }
+        fn pow_lit() -> f64 { pow(2f64, 10f64) }
+        fn max_lit() -> u32 { max(3u32, 7u32) }
+        fn choose_lit() -> f64 { choose(true, 1f64, 2f64) }
+        fn lt_lit() -> bool { lt(-1i32, 0i32) }
+        fn tof64_lit() -> f64 { tof64(-3i32) }
+        fn utof64_lit() -> f64 { utof64(4000000000u32) }
+        fn tou32_lit() -> u32 { tou32(-1.5f64) }
+        fn sqrt_neg() -> f64 { sqrt(-1f64) }
+    "#;
+
+    /// Every row of the Design's call table that IMP literals can express.
+    #[test]
+    fn intrinsic_call_table() {
+        let j = jit(INTRINSICS);
+        unsafe {
+            macro_rules! call {
+                ($name:literal, $ty:ty) => {
+                    j.get::<unsafe extern "C" fn() -> $ty>($name).call()
+                };
+            }
+            assert_eq!(call!("IMP_sqrt16__void", f64), 4.0);
+            assert_eq!(call!("IMP_pow_lit__void", f64), 1024.0);
+            assert_eq!(call!("IMP_max_lit__void", u32), 7);
+            assert_eq!(call!("IMP_choose_lit__void", f64), 1.0);
+            assert!(call!("IMP_lt_lit__void", bool));
+            assert_eq!(call!("IMP_tof64_lit__void", f64), -3.0);
+            assert_eq!(call!("IMP_utof64_lit__void", f64), 4000000000.0);
+            assert_eq!(call!("IMP_tou32_lit__void", u32), 0);
+            assert!(call!("IMP_sqrt_neg__void", f64).is_nan());
+            let tobool = j.get::<unsafe extern "C" fn(f64) -> bool>("IMP_tobool__f64_0");
+            assert!(!tobool.call(0.0));
+            assert!(tobool.call(5.0));
+            // `x != 0.0` is `fcmp une`, so NaN is true.
+            assert!(tobool.call(f64::NAN));
+        }
+    }
+
+    /// One test per instruction group, called with run-time arguments.
+    #[test]
+    fn intrinsic_instruction_groups() {
+        let j = jit(INTRINSICS);
+        unsafe {
+            let sub = j.get::<unsafe extern "C" fn(i32, i32) -> i32>("IMP_sub__i32_0__i32_0");
+            assert_eq!(sub.call(3, 5), -2);
+            let shl = j.get::<unsafe extern "C" fn(u32, u32) -> u32>("IMP_shl__u32_0__u32_0");
+            assert_eq!(shl.call(3, 4), 48);
+            let neg = j.get::<unsafe extern "C" fn(f64) -> f64>("IMP_neg__f64_0");
+            assert_eq!(neg.call(2.5), -2.5);
+            let widen = j.get::<unsafe extern "C" fn(u32) -> u64>("IMP_widen__u32_0");
+            assert_eq!(widen.call(u32::MAX), u32::MAX as u64);
+            let bits = j.get::<unsafe extern "C" fn(f32) -> u32>("IMP_bits__f32_0");
+            assert_eq!(bits.call(1.0), 1.0f32.to_bits());
+            let ult = j.get::<unsafe extern "C" fn(i32, i32) -> bool>("IMP_ult__i32_0__i32_0");
+            assert!(!ult.call(-1, 0));
+            assert!(ult.call(0, -1));
+            let olt = j.get::<unsafe extern "C" fn(f64, f64) -> bool>("IMP_olt__f64_0__f64_0");
+            assert!(olt.call(1.0, 2.0));
+            assert!(!olt.call(f64::NAN, 2.0));
+            let une = j.get::<unsafe extern "C" fn(f64, f64) -> bool>("IMP_une__f64_0__f64_0");
+            assert!(une.call(f64::NAN, 2.0));
+            let choose = j.get::<unsafe extern "C" fn(bool, f64, f64) -> f64>(
+                "IMP_choose__bool_0__f64_0__f64_0",
+            );
+            assert_eq!(choose.call(false, 1.0, 2.0), 2.0);
+            let tou32 = j.get::<unsafe extern "C" fn(f64) -> u32>("IMP_tou32__f64_0");
+            assert_eq!(tou32.call(1e20), u32::MAX);
+            assert_eq!(tou32.call(f64::NAN), 0);
+        }
+    }
+
+    /// The `.body` of an intrinsic is a call of the LLVM intrinsic, with the mangled name.
+    #[test]
+    fn intrinsic_ir_calls_the_mangled_intrinsic() {
+        let ir = ir("intrinsic fn sqrt(f64) -> f64 = \"llvm.sqrt\";");
+        assert!(ir.contains("call double @llvm.sqrt.f64("), "{ir}");
+    }
+
+    /// A call on an AUD argument goes through the dispatch wrapper, which selects the
+    /// intrinsic instance on a rank-0 argument and the array overload otherwise.
+    #[test]
+    fn intrinsic_dispatch_on_an_aud_argument() {
+        let j = jit("
+            intrinsic fn sqrt(f64) -> f64 = \"llvm.sqrt\";
+            fn sqrt(f64[d>0:shp] a) -> f64[d>0:shp] { [sqrt(@selVxA(iv, a)) : iv < shp] }
+            fn g(f64[d:shp] a) -> f64[d:shp] { sqrt(a) }
+        ");
+        unsafe {
+            let g = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>(
+                "IMP_g__f64_d0_shp",
+            );
+            let scalar = ImpArray::new(vec![], vec![4.0f64]).into_raw();
+            assert_eq!(out::<f64>(|o| g.call(o, &scalar)).data(), &[2.0]);
+            let vector = ImpArray::vec(vec![4.0f64, 9.0]).into_raw();
+            assert_eq!(out::<f64>(|o| g.call(o, &vector)).data(), &[2.0, 3.0]);
+        }
     }
 }

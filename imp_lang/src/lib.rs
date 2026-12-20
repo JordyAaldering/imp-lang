@@ -27,6 +27,7 @@ pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     d.run(Phase::CTP, &mut ast, tp::validate_tp)?;
     d.run(Phase::ATP, &mut ast, tp::analyse_tp)?;
     let mut ir = d.run_into(Phase::LOWER, ast, lower::lower)?;
+    d.run(Phase::VI, &mut ir, cg::validate_intrinsics)?;
     d.run(Phase::VO, &mut ir, tc::validate_overloads)?;
     d.run(Phase::SO, &mut ir, tc::sort_overloads)?;
     d.run(Phase::TI, &mut ir, tc::type_infer)?;

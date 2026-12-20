@@ -4,8 +4,9 @@
 //! family's dispatch wrapper and every tuple struct, and `dispatch_plan` lists the tests that
 //! select a UDF of a family at runtime (Q38). `Reached` finds the families that need a dispatch
 //! wrapper, and `scalar_positions` says where a family's values are plain scalars across UDFs.
-//! `llvm_op` resolves an intrinsic declaration against LLVM. `llvm` (`CGL`) emits the LLVM IR,
-//! `object` (`OBJ`) the native object, and `codegen_ffi` (`CGRS`) the Rust wrapper.
+//! `llvm_op` resolves an intrinsic declaration against LLVM, and `validate_intrinsics` (`VI`)
+//! checks every declaration with it. `llvm` (`CGL`) emits the LLVM IR, `object` (`OBJ`) the
+//! native object, and `codegen_ffi` (`CGRS`) the Rust wrapper.
 
 mod codegen_ffi;
 mod dispatch_plan;
@@ -13,10 +14,12 @@ pub mod llvm;
 pub mod llvm_op;
 mod names;
 pub mod object;
+mod validate_intrinsics;
 
 pub use codegen_ffi::codegen_ffi;
 pub use dispatch_plan::{DispatchPlan, dispatch_plan};
 pub use names::{LinkNames, TupleField, TupleStruct, link_names};
+pub use validate_intrinsics::validate_intrinsics;
 
 use crate::{
     ast::{Call, Callee, Expr, Node, Program, Typed, Visit},

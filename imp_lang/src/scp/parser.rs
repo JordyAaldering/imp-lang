@@ -837,14 +837,6 @@ impl<'src> Parser<'src> {
 
         use Prf::*;
         let prf = match (name, arity) {
-            ("tobool", 1) => ToBool(arg()),
-            ("tousize", 1) => ToUsize(arg()),
-            ("tou32", 1) => ToU32(arg()),
-            ("tou64", 1) => ToU64(arg()),
-            ("toi32", 1) => ToI32(arg()),
-            ("toi64", 1) => ToI64(arg()),
-            ("tof32", 1) => ToF32(arg()),
-            ("tof64", 1) => ToF64(arg()),
             ("dimA", 1) => DimA(arg()),
             ("shapeA", 1) => ShapeA(arg()),
             ("selVxA", 2) => SelVxA(arg(), arg()),

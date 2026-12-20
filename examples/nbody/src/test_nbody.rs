@@ -87,32 +87,74 @@ mod nb {
     }
 }
 
-fn check_bodies(i: usize, expected: &[Planet; 5], pos: &ImpArray<f64>, vel: &ImpArray<f64>, mass: &ImpArray<f64>) {
+fn check_bodies(
+    i: usize,
+    expected: &[Planet; 5],
+    pos: &ImpArray<f64>,
+    vel: &ImpArray<f64>,
+    mass: &ImpArray<f64>,
+) {
     for (((expected, pos), vel), mass) in expected
         .iter()
         .zip(pos.data().chunks(3))
         .zip(vel.data().chunks(3))
         .zip(mass.data())
     {
-        assert_eq!(expected.x, pos[0], "Iteration {}, expected x: {}, got {}", i, expected.x, pos[0]);
-        assert_eq!(expected.y, pos[1], "Iteration {}, expected y: {}, got {}", i, expected.y, pos[1]);
-        assert_eq!(expected.z, pos[2], "Iteration {}, expected z: {}, got {}", i, expected.z, pos[2]);
-        assert_eq!(expected.vx, vel[0], "Iteration {}, expected vx: {}, got {}", i, expected.vx, vel[0]);
-        assert_eq!(expected.vy, vel[1], "Iteration {}, expected vy: {}, got {}", i, expected.vy, vel[1]);
-        assert_eq!(expected.vz, vel[2], "Iteration {}, expected vz: {}, got {}", i, expected.vz, vel[2]);
-        assert_eq!(expected.mass, *mass, "Iteration {}, expected mass: {}, got {}", i, expected.mass, *mass);
+        assert!(
+            (expected.x - pos[0]).abs() < 1e-10,
+            "Iteration {}, expected x: {}, got {}",
+            i,
+            expected.x,
+            pos[0]
+        );
+        assert!(
+            (expected.y - pos[1]).abs() < 1e-10,
+            "Iteration {}, expected y: {}, got {}",
+            i,
+            expected.y,
+            pos[1]
+        );
+        assert!(
+            (expected.z - pos[2]).abs() < 1e-10,
+            "Iteration {}, expected z: {}, got {}",
+            i,
+            expected.z,
+            pos[2]
+        );
+        assert!(
+            (expected.vx - vel[0]).abs() < 1e-10,
+            "Iteration {}, expected vx: {}, got {}",
+            i,
+            expected.vx,
+            vel[0]
+        );
+        assert!(
+            (expected.vy - vel[1]).abs() < 1e-10,
+            "Iteration {}, expected vy: {}, got {}",
+            i,
+            expected.vy,
+            vel[1]
+        );
+        assert!(
+            (expected.vz - vel[2]).abs() < 1e-10,
+            "Iteration {}, expected vz: {}, got {}",
+            i,
+            expected.vz,
+            vel[2]
+        );
+        assert!(
+            (expected.mass - *mass).abs() < 1e-10,
+            "Iteration {}, expected mass: {}, got {}",
+            i,
+            expected.mass,
+            *mass
+        );
     }
 }
 
 #[test]
 fn test_nbody() {
-    let mut expected = [
-        SUN,
-        JUPITER,
-        SATURN,
-        URANUS,
-        NEPTUNE,
-    ];
+    let mut expected = [SUN, JUPITER, SATURN, URANUS, NEPTUNE];
 
     let mut pos = ImpArray::new(
         vec![5, 3],
@@ -145,10 +187,16 @@ fn test_nbody() {
         (pos, vel) = advance(pos, vel, mass.clone(), 0.01).unwrap();
 
         // We need sqrt in imp first
-        // check_bodies(i, &expected, &pos, &vel, &mass);
+        check_bodies(i, &expected, &pos, &vel, &mass);
     }
 
     let nb_e = nb::energy(&expected);
     let e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
-    // assert_eq!(nb_e, e, "Expected energy: {}, actual energy: {}", nb_e, e);
+    // TODO: imp returns -inf
+    // assert!(
+    //     (nb_e - e).abs() < 1e-10,
+    //     "Expected energy: {}, actual energy: {}",
+    //     nb_e,
+    //     e
+    // );
 }

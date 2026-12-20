@@ -9,7 +9,7 @@ The decisions behind it, and the alternatives that were rejected, are in
 `lib.rs::compile` names every phase once, in order (`scripts/phases.sh` lists them):
 
 ```
-source ─RD→ String ─SCP→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VO, SO, TI→
+source ─RD→ String ─SCP→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VI, VO, SO, TI→
        ─DR→ Program<Typed> ─CF, DCR→ ─CGL→ IR text ─OBJ→ object; ─CGRS→ .rs
 ```
 
