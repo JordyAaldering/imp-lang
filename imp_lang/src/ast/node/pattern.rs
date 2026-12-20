@@ -3,6 +3,7 @@
 //! `Let` defines one variable.
 
 use super::ParseType;
+use std::fmt;
 use crate::common::{span::Span, symbol::Symbol};
 
 /// One name with an optional type annotation.
@@ -18,4 +19,27 @@ pub struct ParseBinder {
 pub enum ParsePattern {
     Binder(ParseBinder),
     Tuple { elems: Vec<ParseBinder>, span: Span },
+}
+
+impl fmt::Display for ParseBinder {
+    /// `name`, or `type name` with an annotation.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.ty {
+            Some(ty) => write!(f, "{ty} {}", self.name),
+            None => write!(f, "{}", self.name),
+        }
+    }
+}
+
+impl fmt::Display for ParsePattern {
+    /// `a`, `usize t`, or `(a, _)`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ParsePattern::Binder(b) => write!(f, "{b}"),
+            ParsePattern::Tuple { elems, span: _ } => {
+                let elems: Vec<String> = elems.iter().map(ToString::to_string).collect();
+                write!(f, "({})", elems.join(", "))
+            }
+        }
+    }
 }

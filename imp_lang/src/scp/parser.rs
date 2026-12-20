@@ -42,7 +42,7 @@ fn index_lets(iv: Symbol, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> 
         let ParseExprKind::Var(lhs) = name.kind else {
             return Err(Diagnostic::error(name.span, "expected an index variable"));
         };
-        if seen.contains(&lhs) {
+        if !lhs.is_wildcard() && seen.contains(&lhs) {
             let msg = format!("index variable `{lhs}` appears twice in the index vector");
             return Err(Diagnostic::error(name.span, msg));
         }
@@ -414,11 +414,12 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <stmt> = "let" <lhs> ("," <lhs>)* "=" <expr> ";" | "debug_print" "(" <id> ")" ";"
+    /// <stmt> = "let" <pattern> "=" <expr> ";" | "debug_print" "(" <id> ")" ";"
     /// ```
     ///
     /// Returns `None`, without consuming anything, if the input does not start with a statement.
-    /// `let a, b = e;` with two or more names is one `ParseLet` with a tuple pattern.
+    /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern. The old forms `let a, b = e;`
+    /// and `let y: T = e;` are errors that name the new form.
     fn parse_stmt(&mut self) -> ParseResult<Option<Vec<ParseStmt>>> {
         if let Some(span_from) = self.matches(&Token::DebugPrint) {
             self.expect(Token::LParen)?;
@@ -436,41 +437,73 @@ impl<'src> Parser<'src> {
             return Ok(None);
         };
 
-        let mut elems: Vec<ParseBinder> = self
-            .parse_items(Token::Comma, Self::parse_lhs)?
-            .into_iter()
-            .map(|(name, ty, span)| ParseBinder { name, ty, span })
-            .collect();
+        let pat = self.parse_pattern()?;
+        match self.lexer.peek() {
+            Some((Token::Comma, span)) => {
+                return Err(Diagnostic::error(
+                    *span,
+                    "write `let (a, b) = e;`: a tuple pattern needs parentheses",
+                ));
+            }
+            Some((Token::Colon, span)) => {
+                return Err(Diagnostic::error(
+                    *span,
+                    "write `let T y = e;`: the type comes before the name",
+                ));
+            }
+            _ => {}
+        }
         self.expect(Token::Assign)?;
         let rhs = self.parse_expr(None::<Bop>)?;
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
-
-        let pat = if elems.len() == 1 {
-            ParsePattern::Binder(elems.remove(0))
-        } else {
-            let pat_span = elems[0].span.to(elems[elems.len() - 1].span);
-            ParsePattern::Tuple {
-                elems,
-                span: pat_span,
-            }
-        };
         Ok(Some(vec![ParseStmt::Let(ParseLet { pat, rhs, span })]))
     }
 
     /// ```bnf
-    /// <lhs> = <id> (":" <type>)?
+    /// <pattern> = <binder> | "(" <binder> ("," <binder>)+ ")"
     /// ```
     ///
-    /// Returns the name, its annotation, and the span of the name.
-    fn parse_lhs(&mut self) -> ParseResult<(Symbol, Option<ParseType>, Span)> {
-        let (name, span) = self.parse_id()?;
-        let ty = if self.matches(&Token::Colon).is_some() {
-            Some(self.parse_type()?.0)
-        } else {
-            None
+    /// A tuple pattern has at least two elements.
+    fn parse_pattern(&mut self) -> ParseResult<ParsePattern> {
+        let Some(span_from) = self.matches(&Token::LParen) else {
+            return Ok(ParsePattern::Binder(self.parse_binder()?));
         };
-        Ok((name, ty, span))
+        let elems = self.parse_items(Token::Comma, Self::parse_binder)?;
+        let span = span_from.to(self.expect(Token::RParen)?);
+        if elems.len() < 2 {
+            return Err(Diagnostic::error(
+                span,
+                "a tuple pattern needs at least two elements",
+            ));
+        }
+        Ok(ParsePattern::Tuple { elems, span })
+    }
+
+    /// ```bnf
+    /// <binder> = <type>? <id>
+    /// ```
+    ///
+    /// A binder has a type iff it starts with a base type keyword. The name may be `_`, which
+    /// `LOWER` treats as binding nothing. The span covers the type and the name.
+    fn parse_binder(&mut self) -> ParseResult<ParseBinder> {
+        let ty = match self.lexer.peek() {
+            Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),
+            _ => None,
+        };
+        let (name, name_span) = self.parse_id()?;
+        Ok(match ty {
+            Some((ty, ty_span)) => ParseBinder {
+                name,
+                ty: Some(ty),
+                span: ty_span.to(name_span),
+            },
+            None => ParseBinder {
+                name,
+                ty: None,
+                span: name_span,
+            },
+        })
     }
 
     fn parse_expr(&mut self, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
@@ -930,8 +963,7 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <closure> = "|" <cparam> ("," <cparam>)* "|" (<expr> | "{" <body> "}")
-    /// <cparam>  = <type>? <id>
+    /// <closure> = "|" <binder> ("," <binder>)* "|" (<expr> | "{" <body> "}")
     /// ```
     ///
     /// Called after the opening `|`, whose span is `span_from`. A parameter has a type iff it
@@ -945,7 +977,11 @@ impl<'src> Parser<'src> {
                 "tuple parameters are not supported yet",
             ));
         }
-        let params = self.parse_items(Token::Comma, Self::parse_closure_param)?;
+        let params = self
+            .parse_items(Token::Comma, Self::parse_binder)?
+            .into_iter()
+            .map(ParsePattern::Binder)
+            .collect();
         self.expect(Token::Bar)?;
 
         let (body, span_to) = if self.matches(&Token::LBrace).is_some() {
@@ -966,26 +1002,6 @@ impl<'src> Parser<'src> {
             body,
             span: span_from.to(span_to),
         })
-    }
-
-    fn parse_closure_param(&mut self) -> ParseResult<ParsePattern> {
-        let ty = match self.lexer.peek() {
-            Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),
-            _ => None,
-        };
-        let (name, name_span) = self.parse_id()?;
-        Ok(ParsePattern::Binder(match ty {
-            Some((ty, ty_span)) => ParseBinder {
-                name,
-                ty: Some(ty),
-                span: ty_span.to(name_span),
-            },
-            None => ParseBinder {
-                name,
-                ty: None,
-                span: name_span,
-            },
-        }))
     }
 
     /// ```bnf

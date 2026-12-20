@@ -15,7 +15,7 @@
 //! let r = foo(x);     // Wrapper(foo), r: i32[_]  (join of i32[5] and i32[n], Q45)
 //! // only foo(i32[n] a, i32[n] b); a: i32[_]
 //! let s = foo(a, a);  // Udf(foo#0), s: as foo's return with n := a's extent
-//! let y: i32[5] = x;  // error: annotation not proven
+//! let i32[5] y = x;  // error: annotation not proven
 //! ```
 //!
 //! ## Edge cases
@@ -480,22 +480,22 @@ mod tests {
     fn annotations_are_proven() {
         let src = "\
 fn f(i32[_] x, i32[_:_] v) -> i32 {
-    let y: i32[_] = x;
-    let z: i32[_:_] = v;
-    let w: i32[2:_] = [x, x];
+    let i32[_] y = x;
+    let i32[_:_] z = v;
+    let i32[2:_] w = [x, x];
     0i32
 }";
         typed(src);
         assert_eq!(
             errors(
-                "fn f(i32[_] x) -> i32 { let a: i32[5] = x; 0i32 }",
+                "fn f(i32[_] x) -> i32 { let i32[5] a = x; 0i32 }",
                 Phase::TI
             ),
             ["cannot prove the annotation `i32[5]`: the value has type `i32[_]`"]
         );
         assert_eq!(
             errors(
-                "fn f(i32[_:_] v) -> i32 { let b: i32[_] = v; 0i32 }",
+                "fn f(i32[_:_] v) -> i32 { let i32[_] b = v; 0i32 }",
                 Phase::TI
             ),
             ["cannot prove the annotation `i32[_]`: the value has type `i32[_:_]`"]
@@ -637,7 +637,7 @@ fn g(i32 x) -> i32 {
     fn tuple_conditional_is_typed_as_one_tuple() {
         let src = "\
 fn f(bool c, i32[5] x, i32[n] y) -> i32[_] {
-    let res, b = if c { (x, y) } else { (y, x) };
+    let (res, b) = if c { (x, y) } else { (y, x) };
     res
 }";
         let text = typed(src);
@@ -650,7 +650,7 @@ fn f(bool c, i32[5] x, i32[n] y) -> i32[_] {
         let src = "\
 fn f(i32 x) -> (i32, i32) { (x, x) }
 fn g() -> i32 {
-    let a, b, c = f(1i32);
+    let (a, b, c) = f(1i32);
     a
 }";
         let diags = run_to(src, Phase::TI).unwrap_err();
@@ -925,11 +925,11 @@ fn f(i32[n] x, i32[m] y) -> i32[n] { fold(x, same, [y : iv < [3]]) }";
     #[test]
     fn annotation_on_a_tuple_or_a_failed_variable() {
         assert_eq!(
-            errors("fn f(i32 x) -> i32 { let t: i32 = (x, x); x }", Phase::TI),
+            errors("fn f(i32 x) -> i32 { let i32 t = (x, x); x }", Phase::TI),
             ["cannot prove the annotation `i32`: the value is a tuple"]
         );
         assert_eq!(
-            errors("fn f(i32 x) -> i32 { let a: i32 = h(x); x }", Phase::TI),
+            errors("fn f(i32 x) -> i32 { let i32 a = h(x); x }", Phase::TI),
             ["no function `h` for (i32)"]
         );
     }

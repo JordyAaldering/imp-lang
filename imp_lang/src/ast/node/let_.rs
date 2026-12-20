@@ -1,6 +1,6 @@
 //! `let a = e;`: binds one variable to the value of an expression.
 
-use super::{Block, Expr, Node, ParseBinder, ParseExpr, ParseNode, ParsePattern, RebuildNode};
+use super::{Block, Expr, Node, ParseExpr, ParseNode, ParsePattern, RebuildNode};
 use crate::{
     ast::{
         Inv, Rebuild, Visit, VisitMut,
@@ -11,7 +11,7 @@ use crate::{
     common::{index_vec::VarId, span::Span},
 };
 
-/// `let a: i32[_] = e;` or `let a, b = e;`: a pattern and the expression it binds. `LOWER`
+/// `let i32[_] a = e;` or `let (a, _) = e;`: a pattern and the expression it binds. `LOWER`
 /// expands a tuple pattern into one `Let` per name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseLet {
@@ -29,27 +29,20 @@ pub struct Let<I: Inv> {
 }
 
 impl ParseNode for ParseLet {
-    /// `let a: i32[_] = e;` or `let a, b: i32 = e;` on its own line.
+    /// `let i32[_] a = e;` or `let (a, i32 b) = e;` on its own line.
     fn show(&self, p: &mut ParsePrinter) {
         let ParseLet { pat, rhs, span: _ } = self;
-        let binder = |b: &ParseBinder| match &b.ty {
-            Some(ty) => format!("{}: {ty}", b.name),
-            None => b.name.to_string(),
-        };
-        let pat = match pat {
-            ParsePattern::Binder(b) => binder(b),
-            ParsePattern::Tuple { elems, span: _ } => {
-                elems.iter().map(binder).collect::<Vec<_>>().join(", ")
-            }
-        };
         p.indent();
         p.write(&format!("let {pat} = "));
         rhs.show(p);
         p.write(";\n");
     }
 
-    /// None of its own: `rhs`.
+    /// A tuple pattern has at least two elements, then `rhs`.
     fn validate(&self) {
+        if let ParsePattern::Tuple { elems, span: _ } = &self.pat {
+            assert!(elems.len() >= 2, "a tuple pattern has at least two elements");
+        }
         self.rhs.validate();
     }
 }

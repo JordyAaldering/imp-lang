@@ -7,8 +7,8 @@
 //! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
 //! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
-//! every `ParseLet` has a pattern: `let a, b = e;` is one `ParseLet` with a tuple pattern,
-//! which `LOWER` expands (Q76). Every partition has one
+//! every tuple pattern has at least two elements: `let (a, b) = e;` is one `ParseLet` with a
+//! tuple pattern, which `LOWER` expands (Q76). Every partition has one
 //! index variable: an index vector `[i, j] < ub` is expanded. An intrinsic declaration becomes
 //! a fundef with parameters `arg0`, `arg1`, ... whose body is a single `Intrinsic`, with a
 //! rank-0 scalar type on every parameter and on the result.
@@ -23,7 +23,8 @@
 //! fn f(i32[d>0:shp] a)         // Rank::Var { name: d, min: 1 }: at least one axis
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
-//! let a: i32, b = g(x);        // ParseLet { pat: Tuple [i32 a, b], rhs: g(x) } (Q76)
+//! let (i32 a, _) = g(x);       // ParseLet { pat: Tuple [i32 a, _], rhs: g(x) } (Q76)
+//! let usize t = n;             // ParseLet { pat: Binder usize t, rhs: n }
 //! intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";  // fn sqrt(f64 arg0) -> f64 { intrinsic "llvm.sqrt"(arg0) -> f64 }
 //! [e : [i, j] < ub]            // [let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e : __scp1 < ub]
 //! ```
@@ -37,8 +38,8 @@
 //! - `intrinsic` is a keyword. Every type of an intrinsic declaration is a rank-0 scalar of a
 //!   base type, and the string goes through `LlvmOp::parse`; each error is at the offending
 //!   type or string. A string has no escapes and ends on its line.
-//! - `_` is a wildcard in a type pattern; elsewhere it is an ordinary name (for example an
-//!   unused index variable).
+//! - `_` is a wildcard in a type pattern; elsewhere it is an ordinary name to the parser, which
+//!   `LOWER` treats as binding nothing.
 //! - A closure `|params| body` is parsed only as the function argument of `fold`; `|` elsewhere
 //!   is an error. A fold closure has exactly two parameters, each `name` or `type name`. An
 //!   expression body ends at the `,` or `)` that ends the argument; a body starting with `{` is
@@ -52,13 +53,16 @@
 //! - `t.N` with an unsuffixed integer `N` is a projection, binding as tightly as selection.
 //!   `t.0.1` is an error, because the lexer reads `0.1` as a real; `(t.0).1` is not. An index
 //!   with a leading zero (`t.01`) is an error, as in Rust.
-//! - Every assignment starts with `let` (Q74); a type annotation follows the name
-//!   (`let y: i32[_] = x;`). A result followed by `=`, `,` or `:` (`y = x;`, `a, b = g(x);`,
+//! - Every assignment starts with `let` (Q74); a type annotation precedes the
+//!   name (`let i32[_] y = x;`). A result followed by `=`, `,` or `:` (`y = x;`, `a, b = g(x);`,
 //!   `y: i32 = x;`) is reported as a missing `let` at the result; before `,` the message adds
 //!   that a tuple result needs parentheses, since `{ a, b }` is likelier a missing `(`. `let` is
 //!   a keyword.
-//! - `let a, b = e;` with two or more names is one `ParseLet` with a tuple pattern, each binder
-//!   carrying its annotation and the span of its name. `LOWER` expands it (Q76).
+//! - `let (a, b) = e;` with two or more binders is one `ParseLet` with a tuple pattern, each
+//!   binder carrying its annotation (`let (i32 a, b) = e;`); its span covers the type and the
+//!   name. `LOWER` expands it (Q76). A binder's name may be `_`, which `LOWER` treats as
+//!   binding nothing. `(a)` is an error. The old forms `let a, b = e;` and `let y: T = e;` are
+//!   errors that name the new form.
 //! - A partition's index vector of names, `[i, j] < ub` or `lb <= [i, j] < ub`, expands into a
 //!   fresh index variable (from the same counter) and one `let` per name at the start of the
 //!   body, selecting that axis with `@selVxA`; each `let` has the span of its name. `[] < ub`
@@ -138,9 +142,9 @@ mod tests {
         "fn f(i32[n] x) -> i32 {\n    fold(0i32, |a, b| {\n        let c = add(a, b);\n        c\n    }, f(x))\n}\n",
         "fn f(i32 x, i32[_] y) -> (i32, i32[_]) {\n    (x, y)\n}\n",
         "fn f(bool c, i32 x, i32 y) -> (i32, i32) {\n    if c { (x, y) } else { (y, x) }\n}\n",
-        "fn f(i32[_] x) -> i32[_] {\n    let y: i32[_] = x;\n    y\n}\n",
-        "fn f(i32 x) -> i32 {\n    let y: i32 = x;\n    let z: i32[_] = y;\n    z\n}\n",
-        "fn f(usize n) -> usize[n] {\n    [\n        let j: usize[1] = add(iv, 1);\n        j : iv < [n]\n    ]\n}\n",
+        "fn f(i32[_] x) -> i32[_] {\n    let i32[_] y = x;\n    y\n}\n",
+        "fn f(i32 x) -> i32 {\n    let i32 y = x;\n    let i32[_] z = y;\n    z\n}\n",
+        "fn f(usize n) -> usize[n] {\n    [\n        let usize[1] j = add(iv, 1);\n        j : iv < [n]\n    ]\n}\n",
         "fn f(usize n) -> usize[n] {\n    [(iv, iv) : iv < [n]]\n}\n",
         "fn f(i32 x) -> i32 {\n    let t = (x, [x]);\n    add(t.0, g((x, x)).1)\n}\n",
         "fn f(i32 x) -> i32 {\n    sel(0, add((x, x), 1)).0\n}\n",
@@ -269,14 +273,16 @@ mod tests {
         assert_eq!(&src[parse(&src).fundefs[0].body.ret.span.range()], body);
     }
 
-    /// `let a, b = e;` is one `let` with a tuple pattern, each annotation on its name.
+    /// `let (a, b) = e;` is one `let` with a tuple pattern, each annotation before its name.
     #[test]
     fn let_with_several_names_is_a_tuple_pattern() {
-        let src = "fn f(i32 x) -> i32 {\n    let a, b = f(x);\n    let c: i32, d: i32[_] = f(x);\n    a\n}\n";
+        let src = "fn f(i32 x) -> i32 {\n    let (a, b) = f(x);\n    let (i32 c, i32[_] d) = f(x);\n    let (_, e) = f(x);\n    let usize _ = c;\n    a\n}\n";
         let expected = "\
 fn f(i32 x) -> i32 {
-    let a, b = f(x);
-    let c: i32, d: i32[_] = f(x);
+    let (a, b) = f(x);
+    let (i32 c, i32[_] d) = f(x);
+    let (_, e) = f(x);
+    let usize _ = c;
     a
 }
 ";
@@ -285,24 +291,23 @@ fn f(i32 x) -> i32 {
         assert_eq!(run_to(&text, Phase::SCP).unwrap(), expected);
     }
 
-    /// The `let` has the span of the whole statement; each binder that of its name (with its
-    /// type, if any).
+    /// The `let` has the span of the whole statement; each binder that of its type and name.
     #[test]
     fn tuple_pattern_spans() {
-        let src = "fn f(i32 x) -> i32 { let a, bb: i32 = f(x); a }";
+        let src = "fn f(i32 x) -> i32 { let (a, i32 bb) = f(x); a }";
         let stmts = &parse(src).fundefs[0].body.stmts;
         assert_eq!(stmts.len(), 1);
         let ParseStmt::Let(l) = &stmts[0] else {
             panic!("expected an assignment, got {:?}", stmts[0])
         };
-        assert_eq!(&src[l.span.range()], "let a, bb: i32 = f(x);");
+        assert_eq!(&src[l.span.range()], "let (a, i32 bb) = f(x);");
         assert_eq!(&src[l.rhs.span.range()], "f(x)");
         let ParsePattern::Tuple { elems, span } = &l.pat else {
             panic!("expected a tuple pattern, got {:?}", l.pat)
         };
-        assert_eq!(&src[span.range()], "a, bb");
+        assert_eq!(&src[span.range()], "(a, i32 bb)");
         assert_eq!(&src[elems[0].span.range()], "a");
-        assert_eq!(&src[elems[1].span.range()], "bb");
+        assert_eq!(&src[elems[1].span.range()], "i32 bb");
     }
 
     /// Partitions in source order, each with its own index variable name and optional `lb`.
@@ -548,11 +553,14 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
         ("fn f() -> i32 { t.0.1 }", "expected a tuple index, found RealValue(0.1)"),
         ("fn f() -> i32 { t.0u32 }", "expected a tuple index, found U32Value(0)"),
         ("fn f() -> i32 { t.x }", "expected a tuple index, found Identifier(\"x\")"),
-        ("fn f() -> i32 { let a: i32[>] = x; a }", "expected an axis pattern, found Gt"),
+        ("fn f() -> i32 { let i32[>] a = x; a }", "expected an axis pattern, found Gt"),
         ("fn f(myty x) -> i32 { x }", "expected a base type, found Identifier(\"myty\")"),
         // Lexed word-wise: `boolean` is an identifier, not `bool` followed by `ean`.
         ("fn f(boolean b) -> i32 { b }", "expected a base type, found Identifier(\"boolean\")"),
-        ("fn f() -> i32 { let i32 a = x; a }", "expected an identifier, found I32Type"),
+        ("fn f() -> i32 { let a, b = x; a }", "write `let (a, b) = e;`: a tuple pattern needs parentheses"),
+        ("fn f() -> i32 { let a: i32 = x; a }", "write `let T y = e;`: the type comes before the name"),
+        ("fn f() -> i32 { let (a) = x; a }", "a tuple pattern needs at least two elements"),
+        ("fn f() -> i32 { let () = x; 1 }", "expected an identifier, found RParen"),
         ("fn f() -> i32 { let let = x; x }", "expected an identifier, found Let"),
         ("fn f() -> i32 { [1 : i < [2];] }", "expected an expression, found RSquare"),
         // `[`: the choice between array literal and comprehension is made once.

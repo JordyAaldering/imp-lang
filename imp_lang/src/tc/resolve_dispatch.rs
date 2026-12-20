@@ -16,7 +16,7 @@
 //!
 //! ```imp
 //! fn bar(i32[3] a) -> i32[_] {
-//!     let y: i32[_] = id(a);  // source
+//!     let i32[_] y = id(a);  // source
 //!     y
 //! }
 //! // after TI and after DR, printed alike:
@@ -94,7 +94,7 @@ fn foo(i32[n] a) -> i32[n] { a }
 fn foo(i32[d:s] a) -> i32[d:s] { a }
 fn bar(i32[n] a, i32[n] b) -> i32[n] { a }
 fn g(i32[_] x) -> i32[_] {
-    let y: i32[_] = foo(x);
+    let i32[_] y = foo(x);
     bar(x, x)
 }";
         let ti = run(src, Phase::TI);

@@ -613,7 +613,7 @@ unused `while` is removed like any dead `Let` (Q20).
   `ast/show.rs`, `scp/parser.rs`, `scp.rs` (tests), `lower.rs`, `doc/architecture.md`.
   Done when: `scripts/test.sh` passes, and `LOWER` output for `let a, b = f(x);` is
   unchanged.
-- [ ] S2: New `let` syntax and `_` (Q13, Q14, Q16). The parser accepts `let (a, _) = e;`,
+- [x] S2: New `let` syntax and `_` (Q13, Q14, Q16). The parser accepts `let (a, _) = e;`,
   `let T y = e;` and `let _ = e;`, and gives the two migration errors and the `(t)` error
   (D5). The printer prints the new forms. `LOWER` makes `_` bind nothing everywhere, rejects
   `_` as a value, and reports duplicate names (D3). Migrate all IMP text in
@@ -789,7 +789,9 @@ Deviations: <none | what and why; the user must approve them before check>.
 Files: `ast/node/pattern.rs` (new), `ast/node.rs`, `ast/node/let_.rs`, `ast/node/closure.rs`, `ast/show.rs` (tests), `scp/parser.rs`, `scp.rs`, `lower.rs`, `tp/analyse_tp.rs` (builds a `ParseLet`), `tc/type_infer.rs` (one test), `doc/architecture.md`. Tests: 705 passed, 0 failed; basics ok, cells ok.
 Deviations: the tuple variable of `let a, b = f(x);` is now an unnamed temporary, where the parser used to name it `__scp1`, so printed `LOWER` output shows `_2` instead of `__scp1` (two tests updated). Its names, structure and order are unchanged. The `ParseLet` printer still prints the old syntax (`let a, b: T = e;`).
 
-## Check report
+### S2
+Files: `common/symbol.rs` (`is_wildcard`), `ast/node/pattern.rs` (`Display`), `ast/node/let_.rs`, `ast/node/closure.rs` (printing, `ParseLet::validate`), `scp/parser.rs` (`parse_pattern`, `parse_binder`), `scp.rs` (header, tests), `lower.rs` (`_` handling, tuple duplicates, tests, header), `ast/show.rs` (header, sample), `tc/type_infer.rs`, `tc/resolve_dispatch.rs`, `opt/dead_code_removal.rs`, `cg/llvm/dispatch.rs`, `cg/llvm/fundef.rs` (migrated IMP text). Tests: 711 passed, 0 failed; basics ok, cells ok.
+Deviations: the Done-when grep still matches 3 lines in `scp.rs` (the migration-error tests and their header line), which must contain the old syntax. A typed binder's span now covers the type and the name (it was the name only), so the shared `parse_binder` serves `let` and closures. `lookup` reports `_` as a value, so `_` in `debug_print(_)` is covered too. `tc/rules.rs` needed no change. Also did S1 check finding 5 (`ParseLet::validate` checks tuple pattern size; SCP header).
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
@@ -815,3 +817,23 @@ Everything else matches D2/D3 as scoped for S1:
 - architecture.md is updated.
 
 The deviation the log lists for the printer (it still prints the old syntax) is what S1 planned, so it needs no question.
+
+### S2 2026-12-20
+Verdict: changes needed
+Tests: scripts/test.sh: 711 unit tests passed, 0 failed. basics ok, cells ok. No failures, pre-existing or new. The Done-when grep matches only the 3 lines in /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (the migration-error tests and the header line that names the old forms). The log lists these, and they are expected.
+
+Findings (most severe first):
+
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:235: any fundef with a `_` parameter panics in TI with "a parameter has a name". `fn g(i32 _, i32 y) -> i32 { y }` crashes the compiler at `scripts/run.sh ... TI`. D3 and Q21 promise that `fn f(i32 _)` works. They checked CGRS for named parameters but missed `UdfText::of`, which calls `.expect` on the parameter's name. The test `wildcards_bind_nothing` only lowers, so it does not catch this. Fix: print a nameless parameter as `_` in `UdfText`. Also extend a test to run TI (better, JIT) on a fundef with a `_` parameter.
+
+2. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs (shape prelude, about lines 139-150) together with the CTP/ATP prelude. `fn f(i32[n] _) -> usize { n }` and `fn g(i32[n] _, i32[n] y) -> i32[n] { y }` both fail with "`_` binds nothing and cannot be used", reported on the parameter. The cause is that the generated prelude `let n = @selVxA([0], @shapeA(_))` refers to the parameter by the name `_`. So a `_` parameter with a pattern variable in its type is rejected, even when the pattern variable is never used. That contradicts D3 ("`CTP`/`ATP` are unaffected"). Fix: lower the prelude against the parameter's VarId, not a name lookup, or give a `_` parameter a hidden name. Add a test.
+
+3. [bug/design] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:279: in a tuple pattern, a `_` element hits `continue` before its annotation is handled, so the annotation is silently dropped. `let (u32 _, b) = p(x);` with `p: (i32, i32)` is accepted. But `let usize _ = c;` (a binder) still checks its annotation, and the Design says an annotation is a static assertion that is either proved or rejected. Either emit the `Proj` plus the annotation for an annotated `_` element and let DCR remove it, or reject `T _` inside tuple patterns. Record the choice as a question.
+
+4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs `wildcards_bind_nothing`: it uses substring checks on the printed text and stops at LOWER. It would not catch findings 1 or 2. The S2 test plan asked for `fn f(i32 _, i32 _)` and `[0i32 : _ < [n]]`. These exist, but no test runs them past LOWER.
+
+5. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs `bind_pattern` doc: it does not mention that `_` emits nothing or that duplicate names are reported, although both are now in this method. In /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs, the edited `//!` line (the tuple pattern line) runs past 100 columns and was not re-wrapped.
+
+6. [nit] Implementation log deviation: the binder span change (a typed binder's span now covers the type and the name) has no matching answered question. It is harmless, and the closure parameters already did this, but add a Q line per the workflow.
+
+Checked and fine: both migration errors and the `(a)` error. `let (a, b): T` gets the type-order message. A duplicate `_` is skipped in index vectors and in fundef/closure parameter checks. `_` used as a value is reported once. `_` in a comprehension index and in fold closure parameters goes through CGL. A duplicate tuple name is reported at each extra occurrence. The printer shows the new forms, and the parse-print round-trip tests are updated.

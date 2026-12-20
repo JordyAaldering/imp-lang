@@ -1610,9 +1610,9 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let q = @divSxS(a, b);
             (q, @subSxS(a, @mulSxS(q, b)))
         }
-        fn digits(u32 x) -> u32 { let q, r = divmod(x, 10u32); @addSxS(@mulSxS(r, 10u32), q) }";
+        fn digits(u32 x) -> u32 { let (q, r) = divmod(x, 10u32); @addSxS(@mulSxS(r, 10u32), q) }";
 
-    /// `let q, r = divmod(..)` projects the call's tuple; the thunk of a tuple of scalars
+    /// `let (q, r) = divmod(..)` projects the call's tuple; the thunk of a tuple of scalars
     /// fills a struct of scalars.
     #[test]
     fn tuple_result_and_projections() {

@@ -223,7 +223,7 @@ fn f(u32 x, usize n) -> u32 {
     fn tuple_is_live_if_one_projection_is() {
         let src = "\
 fn f(i32 y) -> (i32, i32) { (y, y) }
-fn g(i32 y) -> i32 { let a, b = f(y); a }";
+fn g(i32 y) -> i32 { let (a, b) = f(y); a }";
         let out = run(src, false);
         assert!(out.contains("= f@0(y);"), "{out}");
         assert!(out.contains(".0;"), "{out}");

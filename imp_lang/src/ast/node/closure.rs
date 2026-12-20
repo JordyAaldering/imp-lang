@@ -38,16 +38,7 @@ impl ParseNode for ParseClosure {
             body,
             span: _,
         } = self;
-        let params: Vec<String> = params
-            .iter()
-            .map(|param| match param {
-                ParsePattern::Binder(b) => match &b.ty {
-                    Some(ty) => format!("{ty} {}", b.name),
-                    None => b.name.to_string(),
-                },
-                ParsePattern::Tuple { .. } => unreachable!("the parser rejects tuple parameters"),
-            })
-            .collect();
+        let params: Vec<String> = params.iter().map(ToString::to_string).collect();
         p.write(&format!("|{}|", params.join(", ")));
         if body.stmts.is_empty() {
             body.show(p);

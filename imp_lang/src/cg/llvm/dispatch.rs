@@ -738,7 +738,7 @@ mod tests {
         let src = "
             fn f(i32[5] a) -> (i32, i32[5]) { (1i32, a) }
             fn f(i32[n] a) -> (i32[n], i32) { (a, 2i32) }
-            fn g(i32[n] a) -> (i32[d:s], i32[e:t]) { let x, y = f(a); (x, y) }";
+            fn g(i32[n] a) -> (i32[d:s], i32[e:t]) { let (x, y) = f(a); (x, y) }";
         assert_g_calls_the_wrapper_of_f(src);
         let j = jit(src);
         let g = unsafe {
@@ -782,7 +782,7 @@ mod tests {
         let src = "
             fn f(i32[5] a) -> (i32, bool) { (1i32, true) }
             fn f(i32[n] a) -> (i32, bool) { (2i32, false) }
-            fn g(i32[n] a) -> (i32, bool) { let x, y = f(a); (x, y) }";
+            fn g(i32[n] a) -> (i32, bool) { let (x, y) = f(a); (x, y) }";
         assert_g_calls_the_wrapper_of_f(src);
         let j = jit(src);
         let g = unsafe {

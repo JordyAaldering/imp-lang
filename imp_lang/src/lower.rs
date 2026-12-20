@@ -19,7 +19,7 @@
 //! _3 = mul(b, c);      // after: one Let per nested expression
 //! y = add(a, _3);
 //! let x = y;           // binds `x` to y's VarId: no statement
-//! let a, b = f(v);     // t = f(v); a = Proj(t, 0); b = Proj(t, 1) (`bind_pattern`)
+//! let (a, b) = f(v);   // t = f(v); a = Proj(t, 0); b = Proj(t, 1) (`bind_pattern`)
 //! ```
 //!
 //! ## Edge cases
@@ -39,7 +39,11 @@
 //!   recorded like a body annotation (Q9). A use of an outer variable is a plain use: there is
 //!   no capture list.
 //! - A duplicate parameter name (`fn f(i32 x, i32 x)`, `|x, x|`) is reported at the second
-//!   parameter.
+//!   parameter. A duplicate name in a tuple pattern is reported at the second occurrence.
+//! - `_` binds nothing wherever a name is bound (`let`, closure and fundef parameters, tuple
+//!   pattern elements, comprehension index names): the variable keeps no name, and a `_`
+//!   element emits no `Proj`. `let _ = e;` still lowers `e`. `_` may repeat. A use of `_` as
+//!   a value is an error.
 //!
 //! ## Implementation
 //!
@@ -125,7 +129,7 @@ impl Lower<'_> {
                         format!("duplicate parameter `{}`", p.name),
                     ));
                 }
-                let v = self.vars.fresh(Some(p.name), VarKind::Param(i), p.span);
+                let v = self.vars.fresh(var_name(p.name), VarKind::Param(i), p.span);
                 self.bind(p.name, v);
                 v
             })
@@ -262,7 +266,7 @@ impl Lower<'_> {
         match pat {
             ast::ParsePattern::Binder(b) => {
                 if is_fresh {
-                    self.vars[value].name = Some(b.name);
+                    self.vars[value].name = var_name(b.name);
                 }
                 if let Some(ty) = &b.ty {
                     self.annotate(value, ty, span, "body annotation");
@@ -270,7 +274,17 @@ impl Lower<'_> {
                 self.bind(b.name, value);
             }
             ast::ParsePattern::Tuple { elems, span: _ } => {
+                let mut seen = HashSet::new();
                 for (index, b) in elems.into_iter().enumerate() {
+                    if b.name.is_wildcard() {
+                        continue;
+                    }
+                    if !seen.insert(b.name) {
+                        self.diags.push(Diagnostic::error(
+                            b.span,
+                            format!("duplicate name `{}` in a tuple pattern", b.name),
+                        ));
+                    }
                     let var = self.vars.fresh(Some(b.name), VarKind::Local, b.span);
                     out.push(Stmt::Let(Let {
                         lhs: var,
@@ -379,7 +393,7 @@ impl Lower<'_> {
                         format!("duplicate parameter `{}`", p.name),
                     ));
                 }
-                let v = self.vars.fresh(Some(p.name), VarKind::ClosureParam, p.span);
+                let v = self.vars.fresh(var_name(p.name), VarKind::ClosureParam, p.span);
                 self.bind(p.name, v);
                 if let Some(ty) = &p.ty {
                     self.annotate(v, ty, p.span, "closure parameter annotation");
@@ -426,7 +440,7 @@ impl Lower<'_> {
         let lb = p.lb.map(|lb| self.lower_expr(*lb, out));
         let ub = self.lower_expr(*p.ub, out);
         self.env.push(IndexMap::new());
-        let iv = self.vars.fresh(Some(p.iv), VarKind::IndexVar, span);
+        let iv = self.vars.fresh(var_name(p.iv), VarKind::IndexVar, span);
         self.bind(p.iv, iv);
         let mut stmts = Vec::new();
         let ret = self.block_items(p.body, &mut stmts);
@@ -439,7 +453,11 @@ impl Lower<'_> {
         }
     }
 
+    /// Binds `name` to `v` in the innermost scope. `_` binds nothing (D3).
     fn bind(&mut self, name: Symbol, v: VarId) {
+        if name.is_wildcard() {
+            return;
+        }
         self.env
             .last_mut()
             .expect("a scope is open")
@@ -453,15 +471,27 @@ impl Lower<'_> {
             .find_map(|scope| scope.get(&name).copied())
     }
 
-    /// The variable bound to `name`. An unbound name is reported and gets a fresh variable, so
-    /// lowering can continue.
+    /// The variable bound to `name`. An unbound name, and `_`, is reported and gets a fresh
+    /// variable, so lowering can continue.
     fn lookup(&mut self, name: Symbol, span: Span) -> VarId {
+        if name.is_wildcard() {
+            self.diags.push(Diagnostic::error(
+                span,
+                "`_` binds nothing and cannot be used",
+            ));
+            return self.vars.fresh(None, VarKind::Local, span);
+        }
         self.find(name).unwrap_or_else(|| {
             self.diags
                 .push(Diagnostic::error(span, format!("`{name}` is not defined")));
             self.vars.fresh(Some(name), VarKind::Local, span)
         })
     }
+}
+
+/// The name a variable keeps: `_` binds nothing, so it has none (D3).
+fn var_name(name: Symbol) -> Option<Symbol> {
+    (!name.is_wildcard()).then_some(name)
 }
 
 fn unresolved(name: Symbol) -> CallTarget {
@@ -735,11 +765,53 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  /
         assert_eq!(lower.signature_type(&ty), expected);
     }
 
+    /// `_` binds nothing: no name, no `Proj` for a `_` element, and `let _ = e;` still lowers `e`.
+    #[test]
+    fn wildcards_bind_nothing() {
+        let src = "\
+fn f(i32 x) -> (i32, i32) { (x, x) }
+fn g(i32 _, i32 y) -> i32 {
+    let _ = add(y, y);
+    let (a, _) = f(y);
+    let fold_ = fold(0i32, |_, b| b, [y : _ < [3]]);
+    a
+}";
+        let text = lowered(src);
+        assert!(text.contains("a = "), "{text}");
+        assert_eq!(text.matches(".0;").count(), 1, "{text}");
+        assert_eq!(text.matches(".1;").count(), 0, "{text}");
+        assert!(text.contains("fn g@1(i32 _0, i32 y)"), "{text}");
+        assert!(text.contains("add?(y, y)"), "{text}");
+    }
+
+    #[test]
+    fn wildcard_may_repeat_but_names_may_not() {
+        let src = "\
+fn f(i32 _, i32 _) -> i32 { let (_, _) = (1i32, 2i32); 1i32 }";
+        lowered(src);
+        let src = "\
+fn f(i32 x) -> (i32, i32) { (x, x) }
+fn g(i32 x) -> i32 { let (a, a) = f(x); a }";
+        assert_eq!(
+            errors(src, Phase::LOWER),
+            ["duplicate name `a` in a tuple pattern"]
+        );
+    }
+
+    #[test]
+    fn wildcard_as_a_value_is_an_error() {
+        for body in ["_ + 1i32", "debug_print(_); x"] {
+            let src = format!("fn f(i32 x) -> i32 {{ {body} }}");
+            let msgs = errors(&src, Phase::LOWER);
+            assert_eq!(msgs, ["`_` binds nothing and cannot be used"], "{body}");
+        }
+    }
+
     #[test]
     fn tuples_and_projections_lower_one_to_one() {
         let src = "\
 fn f(i32 x) -> (i32, i32) { (x, x) }
-fn h(i32 y) -> i32 { let a, b = f(1i32); let t = (a, b); t.0 }";
+fn h(i32 y) -> i32 { let (a, b) = f(1i32); let t = (a, b); t.0 }";
         let expected = "\
 fn f@0(i32 x) -> (i32, i32) {
     _1 = (x, x);
@@ -763,7 +835,7 @@ fn h@1(i32 y) -> i32 {
     /// (for a copy, the copied one), and any name is reported.
     #[test]
     fn wildcard_annotations_are_recorded() {
-        let src = "fn f(i32[_] x) -> i32[_] { let y: i32[_] = x; let z: i32[_:_] = add(x, x); y }";
+        let src = "fn f(i32[_] x) -> i32[_] { let i32[_] y = x; let i32[_:_] z = add(x, x); y }";
         let expected = "\
 fn f@0(i32[_] x) -> i32[_] {
     z = add?(x, x);
@@ -780,9 +852,9 @@ fn f@0(i32[_] x) -> i32[_] {
         let src = "\
 fn f(i32[m] x) -> i32[m] {
     let k = 1;
-    let c: i32[m] = x;
-    let e: i32[k] = x;
-    let g: i32[nope] = x;
+    let i32[m] c = x;
+    let i32[k] e = x;
+    let i32[nope] g = x;
     x
 }";
         assert_eq!(
@@ -798,7 +870,7 @@ fn f(i32[m] x) -> i32[m] {
     /// `m` is a local copy of the pattern variable `n`, so it is reported as a local.
     #[test]
     fn copy_of_a_pattern_variable_is_a_local_in_annotations() {
-        let src = "fn f(i32[n] a) -> i32[n] { let m = n; let z: i32[m] = a; a }";
+        let src = "fn f(i32[n] a) -> i32[n] { let m = n; let i32[m] z = a; a }";
         assert_eq!(
             errors(src, Phase::LOWER),
             ["`m` in a body annotation: extents must be constants or wildcards"]

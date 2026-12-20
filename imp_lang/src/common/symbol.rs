@@ -40,6 +40,11 @@ impl Symbol {
     pub fn as_str(self) -> &'static str {
         INTERNER.lock().unwrap().strings[self.0 as usize]
     }
+
+    /// Whether this is `_`, which binds nothing (D3).
+    pub fn is_wildcard(self) -> bool {
+        self.as_str() == "_"
+    }
 }
 
 impl fmt::Display for Symbol {

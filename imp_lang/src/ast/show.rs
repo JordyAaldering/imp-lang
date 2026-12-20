@@ -21,10 +21,9 @@
 //!
 //! `show_parse` prints an AST as IMP-like source, for `-b` on the phases that produce one.
 //! Calls are printed by name (`add(a, b)`, not `a + b`), constants with their type suffix
-//! except `usize` and `bool` (`0i32`, `0`), annotations in the Q74 syntax (`let a: i32 = x;`),
+//! except `usize` and `bool` (`0i32`, `0`), annotations in the `let` syntax (`let i32 a = x;`),
 //! a tuple as `(x, y)` and a projection as `t.0` (Q76), and a non-empty shape prelude as a
-//! `// prelude` block before a `// body` block. An expanded `let a, b = e;` prints as its three
-//! `let`s. A projection's operand is parenthesised unless it is a name, a call or a tuple, so
+//! `// prelude` block before a `// body` block. A tuple pattern prints as written (`let (a, i32 b) = e;`). A projection's operand is parenthesised unless it is a name, a call or a tuple, so
 //! the text parses back (`(t.0).1`, not `t.0.1`, which lexes `0.1` as a real). A block without
 //! statements stays on one line. Otherwise the statements are indented and the closing `}` gets its
 //! own line. A comprehension prints as `[e : iv < n]` when it has one partition without
@@ -1077,8 +1076,8 @@ mod parse_tests {
         ParseType { base, shape }
     }
 
-    /// `fn f(i32[n] v) -> (i32, i32[_])`, with a prelude, a debug print, an expanded
-    /// `let w: i32[_], b = g(v);`, a fold, a comprehension with statements, and a tuple result holding a
+    /// `fn f(i32[n] v) -> (i32, i32[_])`, with a prelude, a debug print, a
+    /// `let (i32[_] w, b) = g(v);`, a fold, a comprehension with statements, and a tuple result holding a
     /// conditional; plus a second, minimal fundef.
     fn sample() -> ParseProgram {
         let prelude = let_(
@@ -1217,7 +1216,7 @@ fn f(i32[n] v) -> (i32, i32[_]) {
     let n = @selVxA([0], @shapeA(v));
     // body
     debug_print(v);
-    let w: i32[_], b = g(v);
+    let (i32[_] w, b) = g(v);
     let s = fold(0i32, |a, b| add(a, b), [@selVxA(iv, w) : iv < [n]]);
     let t = [
         let x = add(iv, 1u32);
