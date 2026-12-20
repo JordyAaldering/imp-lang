@@ -24,18 +24,18 @@ The recursive implementation works, but it introduces several inconveniences:
 - The recursive call makes the actual iteration less apparent.
 - Recursion is not necessarily the most natural way to express repeated computations in an array language.
 
-Rather than introducing general-purpose loops, we could provide a more restricted construct: `fixpoint`.
+Rather than introducing general-purpose loops, we could provide a more restricted construct: `foldfix`.
 
 The idea is to express an iterative computation in terms of an initial value, a condition that determines whether iteration should continue, and an update function that produces the next value.
 
 This might be sufficient for many iterative computations in an array language without introducing more generic loop constructs.
 
-## **The&#x20;**`fixpoint`**&#x20;function**
+## **The foldfix function**
 
 The proposed interface is:
 
 ```
-fixpoint(
+foldfix(
     initial,
     condition,
     update
@@ -51,7 +51,7 @@ It takes three arguments:
 Conceptually, its implementation behaves as follows:
 
 ```
-fn fixpoint(initial, condition, update) {
+fn foldfix(initial, condition, update) {
     let mut value = initial;
 
     while condition(value) {
@@ -70,11 +70,11 @@ Both the condition and update functions receive the same type of value as the in
 
 ## **Example: Mandelbrot escape time**
 
-The previous recursive implementation can be rewritten using `fixpoint`:
+The previous recursive implementation can be rewritten using `foldfix`:
 
 ```
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    fixpoint(
+    foldfix(
         // Initial value
         (0, c),
         // Continue condition
@@ -117,17 +117,17 @@ fold(init, |a, b| {
 
 This makes the arguments and their relationship to the surrounding function explicit.
 
-The same approach works naturally for `fixpoint`, where the condition and update functions are defined locally and can capture values from the surrounding scope. In the Mandelbrot example, both lambdas capture `c` and `depth` as needed.
+The same approach works naturally for `foldfix`, where the condition and update functions are defined locally and can capture values from the surrounding scope. In the Mandelbrot example, both lambdas capture `c` and `depth` as needed.
 
-## **Comparing consecutive values:&#x20;**`fixpoint2`
+## **Comparing consecutive values:&#x20;**`foldfix2`
 
-One possible extension would be to introduce a second function, `fixpoint2`, which allows the condition to compare the previous and current values.
+One possible extension would be to introduce a second function, `foldfix2`, which allows the condition to compare the previous and current values.
 
 For example, consider an iterative computation that should stop once consecutive values are sufficiently close:
 
 ```
 let step = 9.9;
-fixpoint2(
+foldfix2(
     100.0,
     |prev, cur| {
         abs(prev - cur) < 0.01
@@ -140,16 +140,16 @@ fixpoint2(
 
 The motivation is that some iterative algorithms converge towards a solution rather than terminating based on a property of the current value alone. Comparing consecutive values is a common way of detecting convergence.
 
-However, this introduces an additional question: what should happen during the first iteration, when there is no previous value? We could skip the condition until the second iteration, but this would make the semantics different from `fixpoint`.
+However, this introduces an additional question: what should happen during the first iteration, when there is no previous value? We could skip the condition until the second iteration, but this would make the semantics different from `foldfix`.
 
-More importantly, **a separate&#x20;**`fixpoint2`**&#x20;is not necessary**.
+More importantly, **a separate&#x20;**`foldfix2`**&#x20;is not necessary**.
 
 The update function can simply return additional state alongside the value being iterated. The condition can then inspect that state on the next iteration.
 
 For example, the delta can be stored in a tuple:
 
 ```
-fixpoint(
+foldfix(
     (100.0, 0.0),
     |(value, delta)| {
         abs(delta) >= 0.01
@@ -166,18 +166,18 @@ The first tuple element stores the previous value, while the second stores the c
 
 This provides the same functionality without introducing another primitive or different initialization semantics.
 
-Therefore, `fixpoint2` should not be implemented. The ordinary `fixpoint` function, together with tuple-based state, is sufficient.
+Therefore, `foldfix2` should not be implemented. The ordinary `foldfix` function, together with tuple-based state, is sufficient.
 
 ## **Design considerations and future work**
 
-A few aspects are worth considering when implementing `fixpoint`:
+A few aspects are worth considering when implementing `foldfix`:
 
 - **Type constraints:** The initial value, condition argument, and update argument must have compatible types. The condition must return a boolean, and the update must return the same type as the initial value.
-- **Tuple state:** Tuples allow multiple pieces of iteration state to be maintained and updated together. This avoids needing special variants of `fixpoint` for different numbers of state variables.
+- **Tuple state:** Tuples allow multiple pieces of iteration state to be maintained and updated together. This avoids needing special variants of `foldfix` for different numbers of state variables.
 - **Captured values:** Lambda functions should be able to capture values from their surrounding scope. These values do not need to be included in the iteration state unless they change between iterations.
 - **Code generation:** The construct should ultimately compile to an iterative implementation rather than recursive function calls. This avoids relying on recursion for potentially large iteration counts.
-- **Array execution:** Since `imp` is an array language, it is worth considering how `fixpoint` behaves when its initial value contains arrays. In particular, different elements might reach their termination conditions at different iterations. This could have implications for execution efficiency and the eventual implementation of parallel execution.
+- **Array execution:** Since `imp` is an array language, it is worth considering how `foldfix` behaves when its initial value contains arrays. In particular, different elements might reach their termination conditions at different iterations. This could have implications for execution efficiency and the eventual implementation of parallel execution.
 
-The central design decision is to keep `fixpoint` deliberately small. It provides a general mechanism for repeated computation, but does not expose arbitrary loop control, mutable iteration variables, or separate termination mechanisms.
+The central design decision is to keep `foldfix` deliberately small. It provides a general mechanism for repeated computation, but does not expose arbitrary loop control, mutable iteration variables, or separate termination mechanisms.
 
 Whether this is sufficient for all intended use cases remains to be seen. However, it seems like a reasonable starting point before introducing more general loop constructs.

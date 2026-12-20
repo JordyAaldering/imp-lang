@@ -136,7 +136,7 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
 }
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    foldfix(
+    while(
         (0, c), // Initial value
         |(t, v)| { // Continue condition
             (t < depth) && (norm_sq(v) <= 4f64)

@@ -196,13 +196,21 @@ See [architecture.md](architecture.md) for how these fit together.
   is empty.
 - **Closure**: an anonymous function `|a, b| body`, where `body` is an
   expression or a block. Closures are second-class: a closure may appear only directly as the
-  function argument of a built-in construct (`fold`, later `foldfix`). It is always inlined
+  function argument of a built-in construct (`fold`, later `while`). It is always inlined
   where the construct calls it, so no closure value exists at run time. It may use every
   variable in scope (captures). See [design/closures.md](design/closures.md).
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `foldfun` is a
   closure or a bare function name or operator. `arr` may be any array expression, including a
   tensor comprehension. See [fold.md](fold.md) and [design/fold-array.md](design/fold-array.md).
+- **While** *(proposed)*: `while(init, cond, update)`, a built-in construct that replaces the
+  state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
+  it is `false`. `cond` and `update` are one-parameter closures or bare names. Formerly
+  called foldfix or fixpoint. See [design/foldfix.md](design/foldfix.md).
+- **State** *(proposed)*: the value that a `while` carries from one iteration to the next: one
+  array or a flat tuple of arrays, with exactly `init`'s static type.
+- **Tuple pattern** *(proposed)*: a closure parameter `(t, v)` that binds each component of a
+  tuple state, optionally annotated (`usize t`) or ignored (`_`). Only in `while` closures.
 - **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
   `fold(neutral, f, arr)`. The fold iterates over the frame. Usual APL/J/SaC term.
 - **Cell**: one sub-array over the trailing axes of an array, below its frame. In

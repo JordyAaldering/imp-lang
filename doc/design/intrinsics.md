@@ -1,6 +1,6 @@
 # intrinsics
 
-**Stage:** check
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -781,6 +781,13 @@ Changes to existing headers:
   intrinsics). Done when:
   `grep -rn '@to' --include=*.imp --include=*.rs` finds nothing, `scripts/test.sh` passes,
   and `cargo run -p conway` and `cargo run -p matmul` succeed.
+- [x] F17: Fixes from the feature check. (1) In `stdlib/src/stdlib.imp`, in both the
+  `arithmetic` and `equality` macros, the (scalar `a`, array `b`) overload must index `b`:
+  `[@{{ prf }}(a, @selVxA(iv, b)) : iv < shp]` (now `@selVxA(iv, a)`, lines 74 and 108).
+  (2) Remove the unused `{% set one = {...} %}` table from `stdlib/src/stdlib.imp`. Files:
+  `stdlib/src/stdlib.imp`. Done when: the rendered stdlib's (scalar, array) overloads index
+  `b`, `cargo build -p stdlib` succeeds, `scripts/test.sh` passes and `cargo test -p nbody`
+  passes.
 
 ## Reviews
 
@@ -971,6 +978,10 @@ Deviations: none. The `one` table is unused for now, as planned. I did not diff 
 ### S8
 Files: ast/node/prf.rs, scp/parser.rs, tc/rules.rs (arms, tests, `//!` header), cg/llvm/fundef.rs (`convert` removed, `prf` no longer takes `lhs`, conversion JIT tests migrated to intrinsic declarations; the array-conversion panic test removed; `to_bool` test now uses `@neSxS(x, 0f64)`), cg/llvm.rs (`//!` header), examples/{conway,matmul,mandelbrot,stencil,perlin}/src/*.imp, TODO.md, doc/design/llvm-codegen.md. Tests: scripts/test.sh: 705 unit passed, basics ok, cells ok; `cargo run -p matmul` prints a matrix, `cargo build -p conway` and `cargo run -p conway <rle>` start (killed after starting, it does not exit). `grep -rn '@to'` over .imp and .rs finds nothing.
 Deviations: stencil and perlin also used `@to*`, so they are migrated too (not in the step's file list); perlin's array `tof64` overload is now `d>0` so it does not overlap the scalar intrinsic. mandelbrot fails earlier at a closure in `fold` (foldfix not implemented, pre-existing), so its conversions are only parse-checked up to that error. The `tobool(NaN)` test uses the primitive form `x != 0f64`, as the stdlib definition does, since the stdlib is not available to the JIT tests.
+
+### F17
+Files: stdlib/src/stdlib.imp (scalar-array overloads of `arithmetic` and `equality` index `b`; unused `one` table removed). Tests: scripts/test.sh: 705 unit passed, basics ok, cells ok; `cargo build -p stdlib` and `cargo test -p nbody` pass.
+Deviations: none.
 
 ## Check report
 
@@ -1434,3 +1445,87 @@ Findings (most severe first):
 3. [nit] /home/jordy/Documents/imp-lang/doc/design/llvm-codegen.md:4-7: the note sits between `**Stage:** done` and the `<!-- One of: design, refine, ... -->` comment that explains that line, which separates the comment from it. Suggested fix: move the note below the comment.
 4. [nit] /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp:92-94: `intrinsic fn tof64(usize)` sits between `intrinsic fn log2` and the array overload of `log2`, which splits the `log2` family visually. Suggested fix: put `tof64` after the `log2` overload, or in its own section.
 5. [test, minor] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs: `to_bool` and `intrinsic_call_table` both check `x != 0f64` on NaN, so one copy is redundant. `conversion_of_an_array_panics` was deleted, not migrated. Deleting it is justified, because the prf no longer exists and P3 rejects array parameters at parse time.
+
+### Feature 2026-12-20
+
+Verdict: pass. Nothing I found blocks the feature. Two items need the user: the unlogged example edits (finding 1) and the unapproved deviations (finding 2).
+
+Tests: `scripts/test.sh` gives 705 unit tests passed, basics ok, cells ok. `cargo build -p stdlib` succeeds, `cargo run -p matmul` succeeds, `cargo test -p nbody` passes, and perlin and stencil build. `grep '@to'` over the `.imp` and `.rs` files finds nothing.
+Pre-existing failures, not caused by this feature:
+- `mandelbrot` stops at "a closure is only allowed as the function argument of `fold`". It is also not a workspace member, so its migration is only parse-checked.
+- Two family members with the same signature panic in `SO` (`tc/sort_overloads.rs:75`). This is already in TODO.md.
+
+I ran these by hand:
+- Design examples f, g, h and the tuple result are rejected at the parser.
+- The mangled name `llvm.sqrt.f32` is rejected.
+- `llvm.get.rounding`, `llvm.coro.size` and `llvm.experimental.widenable.condition` are rejected as impure.
+- `llvm.fma`, `llvm.vscale`, `and` on bool, and an AUD call that reaches the intrinsic-only family all emit correct IR. The last one gets a runtime rank check.
+
+Findings (most severe first):
+
+1. [plan] Changes outside the plan and the Implementation log. They look like the user's perlin/nbody work in progress, but nothing records them, so please confirm they are meant to ship with this feature:
+   - `examples/nbody/src/nbody.imp`: the identity `sqrt` became `llvm.sqrt`.
+   - `examples/nbody/src/test_nbody.rs`: `check_bodies` is enabled with a 1e-10 tolerance, and the energy assertion is commented out with "imp returns -inf".
+   - `examples/perlin/src/perlin.imp`: `hash` now uses new `shr`/`xor` intrinsics.
+   - `examples/perlin/src/test_perlin.rs`: a blank line was added.
+   - `stdlib/src/stdlib.imp`: `iota` body rewritten.
+   - `examples/matmul/src/matmul.imp`: a comment was removed.
+
+2. [plan] `doc/design/intrinsics.md`, Implementation log: several deviations have no matching answered question, although the log template says the user must approve deviations:
+   - S2 (3) and (4) are marked "accepted", but by whom is not recorded.
+   - The three S3 deviations.
+   - S8 migrated stencil and perlin, and changed perlin's array `tof64` to `d>0`. That is a small change to perlin's semantics.
+   Record them as answered questions, or have the user approve them.
+
+3. [bug, pre-existing, on touched lines] `stdlib/src/stdlib.imp`, in the `arithmetic` and `equality` macros: the (scalar `a`, array `b`) overload computes `[@{{ prf }}(a, @selVxA(iv, a)) : iv < shp]`. It indexes the scalar `a` where it should index `b`. The lines were only touched by the `intrinsic`→`prf` rename. Fix it now, or add it to TODO.md.
+
+4. [design] The desugaring (P1) leaks into user diagnostics. Calling `sqrt(a)` with `a: f64[n]`, when the family has only the intrinsic, reports "`sqrt(f64 arg0)` needs `dim(arg0) == 0`". The user never wrote `arg0`. This is acceptable given Q8, but worth a sentence in the Design or a TODO.
+
+5. [design] The likeliest mistake with an intrinsic now hits the `SO` panic from the pre-existing failures. Writing `intrinsic fn s(f64) -> f64 = "llvm.sqrt"; fn s(f64 x) -> f64 { x }` (nbody had exactly this shape) gives "No clear ordering", not a diagnostic. The Design says overload rules "apply unchanged". The TODO entry exists, but its priority should go up.
+
+6. [nit] `imp_lang/src/cg/llvm/fundef.rs`, `FunGen::intrinsic`: `CGL` calls `resolve` again for every intrinsic body. Each call probes up to 2^(n+1) candidates, each in a fresh `Context`, after `VI` already did the same work. With about 50 stdlib conversions this is cheap today. Caching the `Resolved` from `VI` (for example in a side table) would remove the duplication.
+
+7. [nit] `stdlib/src/stdlib.imp`: the `one` table is defined but unused (F16 asked for it). Remove it or use it.
+
+8. [nit] The Design accepts `llvm.is.constant` and `llvm.vscale` (pure by LLVM's attributes), but their results depend on optimisation or on the target. The Design should mention them next to Q12, since "pure" here does not mean "same value everywhere".
+
+### F17 2026-12-20
+
+Verdict: pass
+Tests: scripts/test.sh: 705 unit passed, basics ok, cells ok. `cargo build -p stdlib` succeeds and `cargo test -p nbody` passes (1 test). I saw no failures, pre-existing or new.
+
+The diff in /home/jordy/Documents/imp-lang/stdlib/src/stdlib.imp is exactly what the plan asked for:
+- Lines 74 and 108: the (scalar `a`, array `b`) overloads now compute `[@{{ prf }}(a, @selVxA(iv, b)) : iv < shp]`.
+- The unused `one` table is gone, and nothing else in the file referenced it.
+- In the newest rendered stdlib (target/debug/build/stdlib/bb51586e7f1a875d/out/stdlib.imp), 81 overloads index `b` and none still index `a`. For example, `fn add(u32 a, u32[d>0:shp] b)` computes `@addSxS(a, @selVxA(iv, b))`.
+- The F17 log entry matches the diff and lists no deviations.
+- Nothing else unplanned changed for this step. `doc/foldfix.md` and `doc/design/foldfix.md` belong to the separate foldfix feature. The Stage line in `doc/design/intrinsics.md` going from check back to implement fits the feature being reopened for F17.
+
+Findings (most severe first):
+1. [test] stdlib/src/stdlib.imp:74,108: no test runs the stdlib's (scalar, array) overloads. The stdlib is only compiled, and no example or test calls it. That is why the original bug went unnoticed, and nothing would catch it if it came back. Suggested fix: add a TODO.md entry, or later an example that calls the stdlib, checking for instance that `sub(10u32, [1u32, 2u32])` gives `[9, 8]`.
+2. [design, pre-existing] The original bug type-checked because `TI` accepts `@selVxA(iv, a)` with `iv: usize[1]` and `a: u32` (rank 0). I confirmed this with `scripts/run.sh <tmp> ti`: it infers `u32` with no diagnostic. TODO.md:146-149 records a related gap (the number of index names is not checked against the bounds length), but not this one: the index length is not checked against the rank of the array. Suggested fix: extend that TODO entry so the `@selVxA` typing rule requires the index length to be at most the array's rank.
+
+### Feature 2026-12-20 (after F17)
+
+Verdict: pass
+Tests: scripts/test.sh: 705 unit tests passed, basics ok, cells ok. I also ran these, and all pass: `cargo test -p nbody` (F17's "Done when"), `-p stdlib` (18), `-p conway`, `-p matmul`, `-p perlin`, `-p stencil`. There are no failures, so none are pre-existing either.
+
+How I reviewed it: the feature spans commits 69ab58c..816f9f2 plus the uncommitted F17 change to stdlib.imp, so I diffed against 728d64e. Every Plan step and fix step is checked off, and every deviation in the Implementation log is either accepted in the log or backed by an answered question (Q14–Q18). The new code is rustfmt-clean, and no line in it is over 100 columns. The two long lines in cg/llvm/fundef.rs (651 and 2037) predate the feature.
+
+What I ran:
+- Every accepted example from the Design, up to `DCR`. Note that the Design's `a[iv]` needs a user-defined `sel`; this is an existing convention, not a defect.
+- The rejected cases from the Design.
+- Extra probes, which all resolve or reject as the Design says:
+  - `llvm.fma`, `llvm.lround` (`.i64.f64`), `llvm.ldexp` (`.f64.i32`), `llvm.bswap`, `llvm.ctpop` and `llvm.usub.sat` all resolve, and the IR calls the mangled names.
+  - `llvm.is.fpclass` and `llvm.abs` are rejected for `immarg`.
+  - `llvm.experimental.constrained.sqrt` is rejected, and `"llvm.sqrt.foo"` is rejected as mangled.
+  - With an AUD argument, a family holding only the intrinsic is called through `sqrt@wrapper`.
+- The flat-form validator (P3) and `Fundef::intrinsic()` agree. Intrinsic bodies stay SSA, CF leaves them alone, and `clone_fresh`/rebuild are trivial and correct.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/stdlib/src/stdlib.imp:131-165: none of the 64 stdlib conversions is executed by any test; `cargo build -p stdlib` only shows that they compile. VI catches a direction error such as `zext` narrowing. It cannot catch a wrong signedness choice, because LLVM integers are signless. So if the Jinja chain swapped `sitofp`↔`uitofp`, `sext`↔`zext` or `fptosi.sat`↔`fptoui.sat`, every test would still pass. The JIT tests declare their own intrinsics and never touch these rows. Suggested fix: add a parameterized test in /home/jordy/Documents/imp-lang/stdlib/src/lib.rs over the Design's call-table rows: `tof64(-3i32)`, `tof64(4000000000u32)`, `tou32(-1.5)`, `tobool(0i32)`/`tobool(5i32)`, `tobool(NaN)`. Add one widening row each for signed and unsigned, such as `toi64(-1i32)` and `tou64(u32::MAX)`.
+2. [test, nit] /home/jordy/Documents/imp-lang/stdlib/stdlib.imp:74,108: F17 fixes a real bug in the (scalar, array) overloads of `arithmetic`/`equality`. The bug predates this feature: 728d64e already has `@selVxA(iv, a)`. The fix comes with no regression test; it is covered only by nbody happening to use it. One stdlib test, for example `2 - [1, 2, 3]`, would pin it.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:241: a named parameter, `intrinsic fn f(i32 x) -> i32 = "add";`, gets `expected RParen, found Identifier("x")`. Under Q8, parameters are unnamed by design, so this is a likely user mistake. A targeted message such as "an intrinsic's parameters are unnamed" would help. This is close to the existing TODO about tokens printed by their `Debug` name.
+4. [nit, perf] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:789-796: `CGL` calls `resolve` again for every intrinsic fundef. Each call builds a fresh `Context`, runs a verify for each candidate, and then builds another module for `check_pure`. That work is already done in `VI`, and it repeats on every build for the roughly 50 stdlib conversions. It is acceptable for now. If build time matters, `VI` could cache `Resolved` per fundef, or `CGL` could skip `check_pure`.
+
+There are no design-level problems. The probing approach in P8 meets the hard requirement in "Notes for refine": only a type list that has verified ever reaches `get_declaration`.
