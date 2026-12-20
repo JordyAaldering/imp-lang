@@ -150,19 +150,17 @@ fn gen_complex_array(usize xres, usize yres, f64[2] cmin, f64[2] cmax) -> f64[yr
 }
 
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
-    (0, c)
-    // TODO: enable when `while` is implemented
-    // while(
-    //     (0, c), // Initial value
-    //     |(t, v)| { // Continue condition
-    //         (t < depth) && (norm_sq(v) <= 4f64)
-    //     },
-    //     |(t, v)| { // Update function
-    //         let t = t + 1;
-    //         let v = v * v + c;
-    //         (t, v)
-    //     }
-    // )
+    while(
+        (0, c), // Initial value
+        |(t, v)| { // Continue condition
+            (t < depth) && (norm_sq(v) <= 4f64)
+        },
+        |(t, v)| { // Update function
+            let t = t + 1;
+            let v = v * v + c;
+            (t, v)
+        }
+    )
 }
 
 fn escape_time_and_value(

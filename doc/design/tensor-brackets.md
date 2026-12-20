@@ -1,6 +1,11 @@
 # tensor-brackets
 
 **Stage:** done
+
+> Note: the `let` syntax changed in the while feature (`doc/design/while.md`, Q13, Q14). A tuple
+> pattern needs parentheses (`let (a, b) = e;`) and a type comes before the name (`let T y = e;`).
+> `let` examples in this historical design may still use the old forms `let a, b = e;` and
+> `let y: T = e;`.
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary

@@ -23,6 +23,7 @@ mod proj;
 mod stmt;
 mod tensor;
 mod tuple;
+mod while_;
 
 pub use array::{Array, ParseArray};
 pub use block::{Block, ParseBlock};
@@ -45,6 +46,7 @@ pub use proj::{ParseProj, Proj};
 pub use stmt::{ParseStmt, Stmt};
 pub use tensor::{ParsePartition, ParseTensor, Partition, Tensor};
 pub use tuple::{ParseTuple, Tuple};
+pub use while_::{ParseWhile, While};
 
 use super::{
     clone::CloneFresh,

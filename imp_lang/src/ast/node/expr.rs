@@ -2,8 +2,8 @@
 
 use super::{
     Array, Block, Call, Cond, Const, Fold, Intrinsic, Node, ParseArray, ParseCall, ParseCond,
-    ParseFold, ParseNode, ParseProj, ParseTensor, ParseTuple, Prf, Proj, RebuildExprNode, Tensor,
-    Tuple,
+    ParseFold, ParseNode, ParseProj, ParseTensor, ParseTuple, ParseWhile, Prf, Proj,
+    RebuildExprNode, Tensor, Tuple, While,
 };
 use crate::{
     ast::{
@@ -29,6 +29,7 @@ pub enum ParseExprKind {
     Intrinsic(Intrinsic<ParseExpr>),
     Tensor(ParseTensor),
     Fold(ParseFold),
+    While(ParseWhile),
     Array(ParseArray),
     Tuple(ParseTuple),
     Proj(ParseProj),
@@ -47,6 +48,7 @@ impl ParseExpr {
                 | ParseExprKind::Call(_)
                 | ParseExprKind::Prf(_)
                 | ParseExprKind::Fold(_)
+                | ParseExprKind::While(_)
                 | ParseExprKind::Tuple(_)
         )
     }
@@ -62,6 +64,7 @@ impl ParseNode for ParseExpr {
             ParseExprKind::Intrinsic(n) => n.show(p),
             ParseExprKind::Tensor(n) => n.show(p),
             ParseExprKind::Fold(n) => n.show(p),
+            ParseExprKind::While(n) => n.show(p),
             ParseExprKind::Array(n) => n.show(p),
             ParseExprKind::Tuple(n) => n.show(p),
             ParseExprKind::Proj(n) => n.show(p),
@@ -79,6 +82,7 @@ impl ParseNode for ParseExpr {
             ParseExprKind::Intrinsic(n) => n.validate(),
             ParseExprKind::Tensor(n) => n.validate(),
             ParseExprKind::Fold(n) => n.validate(),
+            ParseExprKind::While(n) => n.validate(),
             ParseExprKind::Array(n) => n.validate(),
             ParseExprKind::Tuple(n) => n.validate(),
             ParseExprKind::Proj(n) => n.validate(),
@@ -96,6 +100,7 @@ pub enum Expr<I: Inv> {
     Intrinsic(Intrinsic<VarId>),
     Tensor(Tensor<I>),
     Fold(Fold<I>),
+    While(While<I>),
     Array(Array),
     Const(Const),
     Tuple(Tuple),
@@ -112,6 +117,7 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Intrinsic(n) => v.visit_intrinsic(n),
             Expr::Tensor(n) => v.visit_tensor(n),
             Expr::Fold(n) => v.visit_fold(n),
+            Expr::While(n) => v.visit_while(n),
             Expr::Array(n) => v.visit_array(n),
             Expr::Const(n) => v.visit_const(n),
             Expr::Tuple(n) => v.visit_tuple(n),
@@ -128,6 +134,7 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Intrinsic(n) => v.visit_intrinsic_mut(n),
             Expr::Tensor(n) => v.visit_tensor_mut(n),
             Expr::Fold(n) => v.visit_fold_mut(n),
+            Expr::While(n) => v.visit_while_mut(n),
             Expr::Array(n) => v.visit_array_mut(n),
             Expr::Const(n) => v.visit_const_mut(n),
             Expr::Tuple(n) => v.visit_tuple_mut(n),
@@ -143,6 +150,7 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Intrinsic(n) => Expr::Intrinsic(n.clone_fresh(c)),
             Expr::Tensor(n) => Expr::Tensor(n.clone_fresh(c)),
             Expr::Fold(n) => Expr::Fold(n.clone_fresh(c)),
+            Expr::While(n) => Expr::While(n.clone_fresh(c)),
             Expr::Array(n) => Expr::Array(n.clone_fresh(c)),
             Expr::Const(n) => Expr::Const(n.clone_fresh(c)),
             Expr::Tuple(n) => Expr::Tuple(n.clone_fresh(c)),
@@ -162,6 +170,7 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Intrinsic(n) => n.show(p),
             Expr::Tensor(n) => n.show(p),
             Expr::Fold(n) => n.show(p),
+            Expr::While(n) => n.show(p),
             Expr::Array(n) => n.show(p),
             Expr::Const(n) => Node::<I>::show(n, p),
             Expr::Tuple(n) => n.show(p),
@@ -181,6 +190,7 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Intrinsic(n) => n.validate(v),
             Expr::Tensor(n) => n.validate(v),
             Expr::Fold(n) => n.validate(v),
+            Expr::While(n) => n.validate(v),
             Expr::Array(n) => n.validate(v),
             Expr::Const(n) => Node::<I>::validate(n, v),
             Expr::Tuple(n) => n.validate(v),
@@ -197,6 +207,7 @@ impl<I: Inv> Node<I> for Expr<I> {
             Expr::Intrinsic(n) => n.blocks(),
             Expr::Tensor(n) => n.blocks(),
             Expr::Fold(n) => n.blocks(),
+            Expr::While(n) => n.blocks(),
             Expr::Array(n) => n.blocks(),
             Expr::Const(n) => n.blocks(),
             Expr::Tuple(n) => n.blocks(),
@@ -217,6 +228,7 @@ impl<F: Inv, T: Inv> RebuildExprNode<F, T> for Expr<F> {
             Expr::Intrinsic(n) => Expr::Intrinsic(r.rebuild_intrinsic(site, n)),
             Expr::Tensor(n) => Expr::Tensor(r.rebuild_tensor(site, n)),
             Expr::Fold(n) => Expr::Fold(r.rebuild_fold(site, n)),
+            Expr::While(n) => Expr::While(r.rebuild_while(site, n)),
             Expr::Array(n) => Expr::Array(r.rebuild_array(site, n)),
             Expr::Const(n) => Expr::Const(r.rebuild_const(site, n)),
             Expr::Tuple(n) => Expr::Tuple(r.rebuild_tuple(site, n)),

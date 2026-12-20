@@ -13,7 +13,7 @@ let res = if cond {
 ```
 
 ```imp
-let x, y = if cond {
+let (x, y) = if cond {
     let b = a + a;
     let c = b - 1;
     (c, c)
@@ -42,7 +42,7 @@ In the future, it is possible to allow this with relatively simply rewrite rules
 Say `b` would be a variable in the outer scope of the first example, then we can rewrite the conditional internally as:
 
 ```imp
-let res, b = if cond {
+let (res, b) = if cond {
     let b2 = a + a;
     let c = b2 - 1;
     (c, b2)

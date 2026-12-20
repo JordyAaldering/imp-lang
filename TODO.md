@@ -111,20 +111,22 @@ Use `quote` (and `prettyplease`) for generating the Rust code, rather than using
 - [ ] Dependent return extents (`fn iota(usize n) -> usize[n]`) are accepted by `CTP` but
       lowered to `_`, so the dependency on the argument's value is lost (ast-refactor Q28, Q81).
 - [ ] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
-- [ ] Fresh names from `let a, b = e;` (`__scp1`, `__scp2`, ...) can clash with user names, and a
-      clash silently changes the program: `let __scp1 = x; let a, b = g(x); __scp1` returns the
+- [ ] Fresh names from `let (a, b) = e;` (`__scp1`, `__scp2`, ...) can clash with user names, and a
+      clash silently changes the program: `let __scp1 = x; let (a, b) = g(x); __scp1` returns the
       tuple, not `x` (deferred, ast-refactor Q76; F10 check, finding 1).
 - [ ] Nothing can follow an array literal, conditional or comprehension: `[x].0` and `[x][0]`
       give "expected RBrace, found Dot" (`parse_expr` does not call `parse_operators` after
       them; F10 check). This covers binary operators too: `parse_expr` returns right after
       `parse_bracket`, so `[a : i < n][k]` and `[n] + 1` do not parse, while `shp - [1, 1]`
       does (tensor-brackets S2 check).
-- [ ] `LOWER`: an unbound name in a body annotation (`let z: i32[nn] = a;`) gets "pattern
+- [ ] `LOWER`: an unbound name in a body annotation (`let i32[nn] z = a;`) gets "pattern
       variable `nn` in a body annotation: not supported yet" instead of the unbound-name
       diagnostic used everywhere else (`lower.rs`, `annotate`; ast-refactor F24 check).
 - [ ] `TI`: return-type and annotation checks ignore pattern variables (ast-refactor Q92):
       `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` is accepted. Revisit with pattern-variable
-      resolution (Q32, Q52).
+      resolution (Q32, Q52). The same erasure drops minimum ranks, so
+      `fn f() -> i32[_>0:_] { 5i32 }` is accepted (while F3, Q24); fix together with symbolic
+      segments (Q52), then `type_infer.rs`'s `return_type_check_drops_its_minimum_rank` flips.
 - [ ] `TI` folds: the cells are checked against the neutral's type (`rules::fold_cells`), but
       each call result only against the current (possibly widened) accumulator. So neutral
       `i32[5]`, a first result `i32[_]`, then a result `i32[6]` is accepted: sound for dispatch,

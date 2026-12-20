@@ -20,7 +20,7 @@ use super::{
     inv::Inv,
     node::{
         Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Intrinsic, Let, Prf,
-        Program, Proj, RebuildExprNode, RebuildNode, Stmt, Tensor, Tuple,
+        Program, Proj, RebuildExprNode, RebuildNode, Stmt, Tensor, Tuple, While,
     },
 };
 use crate::common::index_vec::VarId;
@@ -87,6 +87,10 @@ pub trait Rebuild<F: Inv, T: Inv> {
     }
 
     fn rebuild_fold(&mut self, site: VarId, n: Fold<F>) -> Fold<T> {
+        RebuildExprNode::<F, T>::rebuild(n, self, site)
+    }
+
+    fn rebuild_while(&mut self, site: VarId, n: While<F>) -> While<T> {
         RebuildExprNode::<F, T>::rebuild(n, self, site)
     }
 

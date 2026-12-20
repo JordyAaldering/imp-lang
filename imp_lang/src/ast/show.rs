@@ -276,8 +276,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         ast::{
-            Array, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, FundefMut, Let, Param,
-            Partition, Prf, Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
+            AnnotationKind, Array, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, FundefMut,
+            Let, Param, Partition, Prf, Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
         },
         common::{
             index_vec::{FamilyId, IndexVec},
@@ -396,7 +396,7 @@ pub(crate) mod tests {
             pattern_vars: IndexMap::from([(sym("n"), n)]),
             annotations: vec![Annotation {
                 var: w,
-                ty: vector(Extent::Any),
+                kind: AnnotationKind::Type(vector(Extent::Any)),
                 span: Span::default(),
             }],
             body: b.block(t),
@@ -1011,7 +1011,7 @@ mod parse_tests {
         ast::{
             Const, ParseArray, ParseBinder, ParseCall, ParseClosure, ParseCond, ParseDebugPrint,
             ParseExprKind, ParseFold, ParseFundef, ParseLet, ParseParam, ParsePartition,
-            ParsePattern, ParseProj, ParseStmt, ParseTensor, ParseTuple, Prf,
+            ParsePattern, ParseProj, ParseStmt, ParseTensor, ParseTuple, ParseWhile, Prf,
         },
         common::{
             span::Span,
@@ -1282,6 +1282,24 @@ fn g(i32[_] a) -> i32[_] {
             expr.show(&mut p);
             assert_eq!(p.out, text);
         }
+    }
+
+    /// `while` prints its three arguments, the closures as in a `fold`.
+    #[test]
+    fn show_while() {
+        let closure = |n: &str| ParseClosure {
+            params: vec![ParsePattern::Binder(binder(n, None))],
+            body: block(vec![], var(n)),
+            span: Span::default(),
+        };
+        let w = ParseWhile {
+            init: Box::new(var("x")),
+            cond: closure("a"),
+            update: closure("b"),
+        };
+        let mut p = ParsePrinter::default();
+        w.show(&mut p);
+        assert_eq!(p.out, "while(x, |a| a, |b| b)");
     }
 
     #[test]

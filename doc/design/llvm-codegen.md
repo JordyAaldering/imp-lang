@@ -2,6 +2,11 @@
 
 **Stage:** done
 
+> Note: the `let` syntax changed in the while feature (`doc/design/while.md`, Q13, Q14). A tuple
+> pattern needs parentheses (`let (a, b) = e;`) and a type comes before the name (`let T y = e;`).
+> `let` examples in this historical design may still use the old forms `let a, b = e;` and
+> `let y: T = e;`.
+
 > Note: the conversion primitives `@tobool` .. `@tof64` mentioned below were removed by the
 > intrinsics feature (`doc/design/intrinsics.md`). Conversions are now intrinsic declarations in
 > the stdlib (`tobool` is `x != 0`).

@@ -3,8 +3,8 @@
 //! `Let` defines one variable.
 
 use super::ParseType;
-use std::fmt;
 use crate::common::{span::Span, symbol::Symbol};
+use std::fmt;
 
 /// One name with an optional type annotation.
 #[derive(Clone, Debug, PartialEq)]

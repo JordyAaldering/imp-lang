@@ -95,6 +95,28 @@ was renamed to `while.md` when the construct became `while` (Q1, Q12).
 - Q23 [answered] (S2 check, finding 6) A typed binder's span now covers the type and the name
   (it was the name only), so one `parse_binder` serves `let` and closures. (asked in: implement)
   → Accepted as a deviation of S2 (closure parameters already did this).
+- Q24 [answered] (F3 finding 1) Keeping the segment minimum in `erase_pattern_vars` makes the stdlib
+  and examples fail: `fn add(i32[d>0:shp] a, i32 b) -> i32[d>0:shp] { [... : iv < shp] }` has
+  body type `i32[_:_]` (`tensor_type` gives `_:_` when `ub`'s length is not a constant), which
+  no longer proves `i32[_>0:_]`. Options: (a) make `tensor_type` precise when `ub` has type
+  `usize[d]` with `d` a pattern variable (result `T[d:..]`, needs the shape variable of `ub` and
+  a minimum rank for `d`, which `usize[d]` does not carry); (b) keep `erase_pattern_vars` as it
+  was for the return check and fix it only in `refines` (the return check stays unsound);
+  (c) something else. (asked in: implement)
+  → (b), chosen by the user on the fixer's advice. Revert `erase_pattern_vars` to Q92's behaviour
+  (minimum dropped). In `refines_array`, after the `satisfies` guard, also require
+  `ArgView::of(&Arg::unknown(&r)).min_rank() >= s.shape.min_rank()`. Keep the `refines` unit
+  test and the Done-when repro. Drop the return-check test, and optionally pin the gap with a test
+  that `-> i32[_>0:_] { 5i32 }` is still accepted. Add the return-check gap to the Q92 entry in
+  TODO.md, to be fixed together with symbolic segments (Q52). (a) is out of scope because it
+  needs Q52's tracking.
+- Q25 [answered] (S8 check, finding 1) A dry run in `CGL` executes a `while` on made-up values
+  and can loop forever, which breaks Q15. What should a dry run do with a `while`? (asked in:
+  implement) → Emit no loop and take `init` as the result. The dry run only needs the shape,
+  and `shape(while(init, c, u)) == shape(init)`. Note (orchestrator): this holds when `S`'s
+  shape is fixed (AKS or pattern variables). For a state with `_` extents, `update` may change
+  the shape (a scalar update on `i32[_:_]` gives rank 0), so the dry run then uses `init`'s
+  shape as an approximation.
 
 ## Design
 
@@ -360,8 +382,8 @@ fn halve_while_big(f64[2] v) -> f64[2] {
 - `update`'s body is not provably of `init`'s type: a different base type, a different or
   less precise shape (Q8), an array where a tuple is expected, or the reverse.
 - An annotation that cannot be proved (closures Q9 rules).
-- A bare name whose call `g(s)` has no matching instance, including any bare name on a tuple
-  state.
+- A bare name whose call `g(s)` has no matching instance. On a tuple state, any bare name is
+  an error: "a tuple cannot be an operand; take it apart first (`t.0`)", at the name.
 
 ### Alternatives considered
 
@@ -645,40 +667,79 @@ unused `while` is removed like any dead `Let` (Q20).
   as an answered Q line. Files: `lower.rs`, `ast/show.rs`, `doc/design/while.md`, tests in
   `tc/type_infer.rs` or `cg/llvm/*` as needed. Done when: `scripts/test.sh` passes and the
   new tests cover each finding.
-- [ ] S3: Tuple arity annotation (D4) for `let` patterns. Files: `ast/inv.rs`, `lower.rs`,
+- [x] S3: Tuple arity annotation (D4) for `let` patterns. Files: `ast/inv.rs`, `lower.rs`,
   `tc/type_infer.rs`, `ast/node/fundef.rs` (printing), `ast/validate.rs` (field rename),
   `ast/show.rs` (test that builds an `Annotation`). Done when: the S3 tests give one diagnostic each, and `scripts/test.sh` passes.
-- [ ] S4: Migrate docs to the new `let` (Design "Migration of `let`"): `TODO.md`,
+- [x] S4: Migrate docs to the new `let` (Design "Migration of `let`"): `TODO.md`,
   `doc/cond.md`, `doc/design/closures.md`, `doc/design/tensor-brackets.md`,
   `doc/design/llvm-codegen.md` and `doc/design/ast-refactor.md` (a note on the finished
   designs where their examples are historical), and `doc/glossary.md` (Tuple pattern now in
   `let`). Done when: no doc outside the finished designs' notes uses `let x: T` or
   `let a, b =`.
-- [ ] S5: The `While` node (D1) in both forms: `ast/node/while_.rs`, the `Expr` and
+- [x] S5: The `While` node (D1) in both forms: `ast/node/while_.rs`, the `Expr` and
   `ParseExprKind` arms in `ast/node/expr.rs`, hooks in `visit.rs`, `visit_mut.rs` and
   `rebuild.rs`, `node.rs` re-exports, `lower.rs` arm, `ast/clone.rs` if it needs one,
   `rules::type_of` panic arm, and the temporary `TI`/`CGL` arms (D10). The closure-arity
   check lives in `While::validate` ("while closure arity", as in `fold.rs`), and is added to
   `ast/validate.rs`'s `//!` rule list. Update architecture.md's `Expr` list. No parser yet. Done when: the S5 node unit tests pass, and
   `scripts/test.sh` passes.
-- [ ] S6: Parse `while` (D5): `Token::While`, `parse_while`, `parse_while_fun`, closure tuple
+- [x] F2: Fix S5 check findings. (1) The temporary `TI` arm for `Expr::While` walks the
+  closures before it rejects: as D6 does when `init` fails, set both closures' parameters to
+  `TypeState::Error`, walk both bodies with `visit_block_mut`, then return the "`while` is not
+  supported yet" error, so annotated closure parameters, tuple arities and `let T y` in the
+  bodies no longer hit "an annotated variable is typed with its body". Add a unit test that
+  builds a flat `While` with an annotated closure parameter and checks TI gives exactly the
+  "not supported" diagnostic, with no panic. (2) Test `ParseWhile::show` with `ParsePrinter`
+  (e.g. `while(x, |a| e, |b| b)`). (3) `clone_fresh_renames_both_closures` also asserts that
+  `init` is kept. (4) Add a test that `rebuild_while` reaches both closures' bodies through
+  `rebuild_block`. The `hooks!` lists stay as they are (ast-refactor Q5). (5) Re-wrap the
+  103-character `//!` line in `ast/validate.rs` to 100. Files: `tc/type_infer.rs`,
+  `ast/node/while_.rs`, `ast/validate.rs`. Done when: the new tests pass and
+  `scripts/test.sh` passes.
+- [x] S6: Parse `while` (D5): `Token::While`, `parse_while`, `parse_while_fun`, closure tuple
   patterns, and fold's rejection of tuple patterns. `LOWER`'s closure tuple-pattern parameter
   (D3). Update the `SCP` and `LOWER` headers. Files: `scp/lexer.rs`, `scp/parser.rs`,
   `scp.rs`, `lower.rs`. Done when: the S6 tests pass, and the Design's examples reach `TI`,
   which reports "`while` is not supported yet".
-- [ ] S7: Type `while` (D6, D7). Files: `tc/type_infer.rs` (`while_`, the `TI` header),
+- [x] S7: Type `while` (D6, D7). Files: `tc/type_infer.rs` (`while_`, the `TI` header),
   `tc/rules.rs` (`refines`). Done when: the S7 tests pass, including the printed `TI`
   output of example 1 (`scripts/run.sh` has no stdlib, so it is not used here).
-- [ ] S8: Generate code (D8): `cg/llvm/while_.rs`, its `mod` line, and the `Expr::While` arm
+- [x] F3: Fix S7 check findings. (1) Soundness: `erase_pattern_vars` (`tc/rules.rs`) sets
+  every `Rank::Var` minimum to 0, so `refines` accepts a scalar update for a state
+  `i32[_>0:_]`, and the declared-return check accepts `-> i32[_>0:_] { 5i32 }`. Fix at the
+  root: keep the segment minimum in `erase_pattern_vars`. Add unit tests: a scalar against
+  `i32[_>0:_]` is rejected by `refines`, and by the return check. (2) Keep the actual message
+  for a bare name on a tuple state ("a tuple cannot be an operand; take it apart first
+  (`t.0`)"), update the Design's Errors list to match, and have
+  `while_bare_name_on_a_tuple_state` assert the exact text and span. (3) Add TI tests for the
+  two Q18 cases (`while(a ++ a, c, |x| x + x)` and `while(a ++ a, c, |x| a)`, using a local
+  `cat` helper returning `i32[o]`), and make `while_has_the_state_type` the full example 1
+  with local `and`/`norm_sq`/`mul` helpers and the block-body update. (4) rustfmt
+  `tc/type_infer.rs` and `tc/rules.rs`. (5) In `while_`, bind the `bool` scalar type to a
+  local instead of building `Type::new(Bool, [])` inline. Done when: `scripts/test.sh`
+  passes, and the checker's repro `fn f(i32[_>0:_] b, bool c) -> i32[_>0:_] { while(b, |x|
+  c, |x| 5i32) }` gives the D6 refine error.
+- [x] S8: Generate code (D8): `cg/llvm/while_.rs`, its `mod` line, and the `Expr::While` arm
   in `cg/llvm/fundef.rs`. Remove D10's `CGL` arm. Re-enable the `while` in
   `examples/mandelbrot/src/mandelbrot.imp` (this file has your uncommitted edits: only the
   commented-out block changes). Add basics examples. Update the `DCR` header. Done when: the
   S8 JIT tests give the Design's expected results, `scripts/test.sh` passes, and
   `cargo build -p mandelbrot` succeeds.
-- [ ] S9: Docs: `doc/glossary.md` (While, State and Tuple pattern no longer "proposed"),
-  `doc/while.md` (a language-note section above your motivation), `doc/closure.md` (tuple
-  parameters, `_`). Done when: the glossary has no "proposed" entry for this feature, and
-  `doc/while.md` describes the construct as implemented.
+- [ ] F4: Fix S8 check finding 1 and mandelbrot. (1) Dry run (Q25): in dry mode `while_`
+  emits no loop, evaluates only `init` and returns it (through `represent_as` to `S`), so
+  neither closure runs. Update the `while_.rs` `//!` header (edge case: dry mode) and add a JIT
+  test from the checker's repro: `step` runs a `while` with `@ltSxS(x, 100i32)` and doubling
+  `x`, `f(i32[m] v, i32[d:s] a) = [step(@selVxA(iv, v), id(a)) : iv < [m]]`; `f([], [1,2])`
+  returns an empty result and does not hang, `f([5], [1,2])` returns `[1, 2]`. (2) The user
+  re-enabled `examples/mandelbrot` in the workspace. Make it build: fix the remaining errors
+  in `examples/mandelbrot/src/mandelbrot.imp` (a tuple-valued comprehension body at line 170,
+  "cannot prove the return type `f64[2:shp,2]`" at line 176) and in its Rust host code if
+  needed. Fix these in the example, not the compiler. If a fix needs a compiler change,
+  report STUCK instead. Files: `cg/llvm/while_.rs`, `examples/mandelbrot/*`. Done when:
+  `scripts/test.sh` passes, the new JIT test passes, and `cargo build -p mandelbrot`
+  succeeds.
+- [ ] S9: `doc/while.md` (a language-note section above your motivation), `doc/closure.md` (tuple
+  parameters, `_`). Done when: `doc/while.md` describes the construct as implemented.
 
 ## Reviews
 
@@ -819,10 +880,44 @@ Deviations: the Done-when grep still matches 3 lines in `scp.rs` (the migration-
 Files: `lower.rs` (fundef `_` error, typed `_` element, doc, header, tests), `ast/show.rs` (re-wrapped long lines), `doc/design/while.md`. Tests: 714 passed, 0 failed; basics ok, cells ok.
 Deviations: no JIT test (the new tests run to `TI`). The S2 test `wildcards_bind_nothing` no longer has a `_` fundef parameter. Q23 records the binder span change.
 
+### S3
+Files: `ast/inv.rs` (`AnnotationKind`), `ast.rs`, `lower.rs` (arity annotation, header-free), `tc/type_infer.rs` (arity check, silent `Proj`, header, tests), `ast/node/fundef.rs` (printing), `ast/show.rs` (test). Tests: 715 passed, 0 failed; basics ok, cells ok.
+Deviations: the per-variable arity table is `VarMap<Vec<usize>>`, not `VarMap<Option<usize>>`, so several arity annotations on one variable all silence the `Proj`. `validate.rs` needed no change (it reads only `var`). Two tests updated for the new single diagnostic and the new `// annotation: _2: tuple of 2` line (`wrong_name_count_...` now reports at the pattern, not at the name).
+
+### S4
+Files: `TODO.md`, `doc/cond.md` (examples migrated), a note under the stage line in `doc/design/closures.md`, `tensor-brackets.md`, `llvm-codegen.md`, `ast-refactor.md`. Tests: not run (docs only).
+Deviations: `doc/glossary.md` already described the new `let` (Tuple pattern, annotations), so it is unchanged; its "proposed" labels are S9's. The finished designs got a note instead of edited examples.
+
+### S5
+Files: `ast/node/while_.rs` (new, with unit tests), `ast/node.rs`, `ast/node/expr.rs`, `ast/visit.rs`, `ast/visit_mut.rs`, `ast/rebuild.rs`, `ast/validate.rs` (header), `lower.rs`, `tc/rules.rs`, `tc/type_infer.rs` (temporary arm), `cg/llvm/fundef.rs` (temporary arm), `doc/architecture.md`. Tests: 721 passed, 0 failed; basics ok, cells ok.
+Deviations: the `visit_while`, `visit_while_mut` and `rebuild_while` hooks are not added to the traversal tests' `hooks!` lists, since the `sample` program has no `while` (the gap accepted in Q5). `ast/clone.rs` needed no change. A `dead_code` warning for `ParseExprKind::While` remains until S6 adds the parser.
+
+### F2
+Files: `tc/type_infer.rs` (temporary `While` arm walks the bodies), `ast/node/while_.rs` (tests), `ast/show.rs` (parse-form test and import), `ast/validate.rs` (re-wrapped line). Tests: 724 passed, 0 failed; basics ok, cells ok.
+Deviations: the `ParseWhile::show` test lives in `ast/show.rs`, because `ParsePrinter`'s output is private to it.
+
+### S6
+Files: `scp/lexer.rs`, `scp/parser.rs`, `scp.rs` (header, tests), `lower.rs` (`closure`, header, tests). Tests: 741 passed, 0 failed; basics ok, cells ok.
+Deviations: the closure-outside-fold error now reads "...argument of `fold` or `while`". A `while` closure with the wrong parameter count gets "a while closure takes exactly one parameter, found N" (Plan gave no text). A duplicate name across a binder and a tuple pattern in one closure (`|a, (a, b)|`) is not reported; only duplicates inside one pattern and among plain binders are. Re-wrapped one long `bind_pattern` doc line.
+
+### S7
+Files: `tc/type_infer.rs` (`while_`, `show_value_type`, `infer` takes the span, header, tests), `tc/rules.rs` (`refines`, `item_ranks` and `axis_pos` extracted from `satisfies`, header, tests), `lower.rs` and `ast/node/while_.rs` (one test each, updated: `TI` now types a `while`). Tests: 753 passed, 0 failed; basics ok, cells ok.
+Deviations: `satisfies` was refactored lightly (position logic moved to `axis_pos`) so `refines` shares it. The printed `TI` output of example 1 is checked as a `while` typed `(usize, f64[2])` with local helpers. The bare-name-on-a-tuple-state test asserts one diagnostic, not its text.
+
+### F3
+Files: `tc/rules.rs` (`refines_array` requires `s`'s minimum rank; `erase_pattern_vars` back to Q92's behaviour), `tc/type_infer.rs` (tests, rustfmt, `bool` local, Q18 cases, full example 1, exact bare-name text), `TODO.md`. Tests: 756 passed, 0 failed; basics ok, cells ok.
+Deviations: the soundness fix is in `refines`, not in `erase_pattern_vars` (see Q24). The return check still drops minimum ranks: pinned by `return_type_check_drops_its_minimum_rank`, listed in TODO.md under Q92. The Design's Errors list already had the bare-name text.
+
+### S8
+Files: `cg/llvm/while_.rs` (new, with JIT tests of examples 1 to 5, zero iterations and a `while` in a comprehension), `cg/llvm.rs` (`mod`, header), `cg/llvm/fundef.rs` (arm), `opt/dead_code_removal.rs` (header), `examples/mandelbrot/src/mandelbrot.imp`, `examples/basics/src/basics.imp`, `examples/basics/src/main.rs`. Tests: 761 passed, 0 failed; basics ok, cells ok.
+Deviations: `cargo build -p mandelbrot` cannot run: `examples/mandelbrot` is commented out of the workspace. Compiling it with `scripts/run.sh` shows no `while` error, but two unrelated errors remain (a tuple-valued comprehension body at line 170, and `f64[2:shp,2]` at line 176). The basics `gcd` and `double_until` use `@neSxS` and `@ltSxS`, since the stdlib has no `!=` or `<` for `i32`.
+
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+
 
 ### S1 2026-12-20
 Verdict: changes needed (small: one deviation needs the user's sign-off, plus a lost test)
@@ -885,3 +980,206 @@ Findings (most severe first):
 4. [nit] lower.rs `wildcard_fundef_parameter_is_an_error` covers only one `_` parameter. The Plan said `fn f(i32 _, i32 _)` should now expect the error. A two-parameter case would also show there is one diagnostic per parameter and no spurious "duplicate parameter".
 
 No design-level problems in this step.
+
+### S3 2026-12-20
+Verdict: pass
+
+Tests: 715 unit tests pass, 0 fail. basics ok, cells ok. No pre-existing failures.
+
+I also ran some programs to TI myself:
+- `let (c, d, e) = pair(x)` after `let (a, b) = pair(x)` gives one diagnostic, reported at the pattern.
+- `let (a, b) = x` where `x` is an `i32` parameter gives one "is not a tuple" diagnostic.
+- A `let` pattern inside a fold closure, applied to an array accumulator, gives one diagnostic.
+- When the fold's `init` fails, the pattern inside the closure adds nothing.
+- When the right-hand side failed earlier (`s[0]` after a failed comprehension), the pattern adds nothing.
+- With a typed `_` element (`let (u32 _, b)`) and a wrong arity, there is still one diagnostic: the silenced `Proj` makes the type annotation skip.
+
+The plan's four S3 cases are covered in `tuple_pattern_arity_is_proven`. Each assertion compares against a one-element list, so each case is checked to give exactly one diagnostic. The test also has a positive case.
+
+Findings (most severe first):
+1. [docs] imp_lang/src/tc/type_infer.rs:88-89: the Implementation paragraph still says "each annotation is checked with `rules::satisfies`". `TupleArity` annotations are checked by comparing arity. The debug assertion now runs after the annotation and return checks, and the paragraph doesn't say that either. Suggested fix: say "each type annotation is checked with `satisfies`, each arity annotation against the tuple's arity", and say the `Error` assertion runs after those checks.
+2. [docs] imp_lang/src/lower.rs:264-266: the reworded `bind_pattern` doc has a line of about 150 characters (more than 100). The long line was re-wrapped in `ast/show.rs` in F1, but not here. Suggested fix: re-wrap it.
+3. [docs] imp_lang/src/lower.rs:22: the `//!` example still shows `let (a, b) = f(v); // t = f(v); a = Proj(t, 0); b = Proj(t, 1)` without "TupleArity(2) on t". LOWER now emits that annotation for every `let` tuple pattern. The plan puts the LOWER header update in S6, so this is allowed. But the header is wrong from S3 until S6. Suggested fix: add the annotation to the example now.
+4. [nit] imp_lang/src/ast/node/let_.rs:44, imp_lang/src/ast/node/pattern.rs:6, and the `fresh(...)` split in lower.rs:417: these are rustfmt-only changes. `let_.rs` and `pattern.rs` are not among S3's planned files. They are harmless, but the log should say so (or they could be left out).
+5. [nit] doc/design/while.md:824: the `VarMap<Vec<usize>>` deviation has no answered Q line. It behaves the same as D4's "keep the first failing one". Any failing annotation silences the `Proj` either way, and every failing annotation still reports. Plan review finding 6 left this choice open, so a single sentence in D4 is enough.
+
+Nothing else: the AST change is minimal (`AnnotationKind` with two variants, and `Typed::Annotations` stays `()`). The arity table is rebuilt for each fundef, and `validate.rs` needed no change.
+
+### S4 2026-12-20
+
+Verdict: pass
+Tests: scripts/test.sh: 715 unit tests passed, 0 failed. basics ok, cells ok. S4 changes only docs, so the tests say nothing about this step.
+
+The "Done when" criterion holds. I grepped every `.md` and `.imp` file outside `target/` and `.git/` for `let x: T` and `let a, b =` (spacing allowed to vary). Outside the four noted finished designs and while.md itself, the only match is doc/glossary.md:231, which mentions the old form on purpose ("formerly `let y: T = e;`"). Those four designs (ast-refactor, closures, llvm-codegen, tensor-brackets) are the only ones that still use the old forms, and each now has the note. No other finished design in doc/design/ needs one. The TODO.md and doc/cond.md examples are migrated correctly, including `let i32[nn] z = a;`. The log says doc/glossary.md was left unchanged because HEAD already describes tuple patterns in `let` (lines 72 and 212-213) and the new annotation order (line 231). That is correct, and dropping its "proposed" labels is S9's job. Using a note rather than editing the examples is what the Plan says, so it is not really a deviation.
+
+Findings (most severe first):
+1. [nit] doc/design/closures.md:5 and doc/design/tensor-brackets.md:5: the note sits between `**Stage:** done` and the `<!-- One of: design, refine, implement, check, done. ... -->` comment that explains that line, so the comment now reads as if it were about the note. Move the note below the comment, as in llvm-codegen.md and ast-refactor.md.
+2. [nit] b.imp: an untracked scratch file in the repo root (tuple-pattern `let` cases, probably from S3 testing). It is not part of any step. Delete it or move it to $TMPDIR before the feature is checked, unless the user keeps it on purpose.
+3. [nit] doc/glossary.md:231 is longer than the other wrapped lines. This dates from before S4 (the file has no diff), so only re-wrap it if S9 touches the entry.
+
+### S5 2026-12-20
+
+Verdict: changes needed (one small fix. Without it, S6's Done-when cannot pass.)
+Tests: scripts/test.sh: 721 unit tests passed, 0 failed. basics ok, cells ok. No pre-existing failures.
+
+Findings (most severe first):
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:315: the temporary arm `Expr::While(_) => Err(Invalid("`while` is not supported yet"))` never walks the closures, so their parameters and body variables stay `TypeState::Unknown`. The annotation loop after the walk (type_infer.rs:159-162) then hits `panic!("TI: an annotated variable is typed with its body")` for every annotation on such a variable:
+   - closure parameter annotations (`|f64[2] v|`), which `Lower::closure` records with `annotate`;
+   - every `TupleArity` that S6 will put on a closure's tuple-pattern parameter (D3);
+   - `let T y` inside a closure body.
+   S6's Done-when says the Design's examples reach TI and get "`while` is not supported yet". Examples 1, 2, 4 and 5 all use tuple-pattern parameters, so they will panic in TI instead. This cannot happen today, because there is no parser yet. Fix: do what D6 does when `init` fails. Set both closures' parameters to `TypeState::Error`, walk both bodies with `visit_block_mut`, then return the Invalid error. The debug assertion still holds, because the "not supported" diagnostic is pushed.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/while_.rs (tests): the S5 test plan asks for "both printers". Only the flat `While::show` is tested. `ParseWhile::show` (while_.rs:38-47) has no test anywhere, and S6's parse-print tests come later. Fix: build a `ParseWhile` in a test and assert its `ParsePrinter` output, for example `while(x, |a| e, |b| b)`.
+3. [test] while_.rs `clone_fresh_renames_both_closures`: the doc says "`init` is only renamed (here: kept)", but `skip(1)` means `init` is never checked. Add `assert_eq!(new[0], old[0])`.
+4. [test] The `visit_while`, `visit_while_mut` and `rebuild_while` hooks are missing from the `hooks!` lists. There is also no test that `rebuild_while` reaches both closures' bodies through `rebuild_block`. The log lists this as a deviation and points to ast-refactor Q5, which covers the macro gap generally. Acceptable, but a one-line rebuild test in while_.rs would cover what that gap leaves out.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs:37: the reworded `//!` line is 103 characters. Re-wrap it to 100.
+
+Checked and fine:
+- D1: node shape, walk order (init, cond, update, each through `visit_closure`), `blocks()`, and the "while closure arity" rule with the exact messages.
+- Both the `Expr` and `ParseExprKind` arms, `is_bare_operand`, the default hooks, the LOWER arm (init lowered before the closures), the `type_of` panic arm, the CGL `unreachable!`, and the `validate.rs` rule list.
+- architecture.md is updated. `clone.rs` needs no change.
+- The `///` docs match the code. Nothing outside the plan was changed.
+- The implementation log's deviations (hook lists, `dead_code` warning) need no Q line: they are covered by Q5 or are temporary.
+
+### F2 2026-12-20
+
+Verdict: pass
+Tests: scripts/test.sh: 724 unit tests passed, 0 failed. basics ok, cells ok. No pre-existing failures.
+
+I checked all five S5 findings and each one is fixed:
+- (1) The temporary `Expr::While` arm in /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:315 now sets both closure parameters to `TypeState::Error`. It walks both bodies with `visit_block_mut` and then returns the "`while` is not supported yet" error. This is the same as `fold`'s `Err` path (type_infer.rs:401-406).
+  - The new test `ti_rejects_an_annotated_while_once` in /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/while_.rs:165 checks for exactly that one diagnostic.
+  - Without the fix, the test would hit the "annotated variable is typed with its body" panic, so it does guard the fix.
+  - The debug assertion still holds, because the diagnostic is always pushed.
+- (2) The `ParseWhile::show` test is in /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs:1289 and expects `while(x, |a| a, |b| b)`. It sits in show.rs, not in a planned file. The log lists this as a deviation: `ParsePrinter.out` is private to show.rs. That is a file placement, not a semantic change, so it needs no Q line.
+- (3) `clone_fresh_renames_both_closures` now asserts `new[0] == old[0]`, so `init` is checked.
+- (4) `rebuild_reaches_both_closure_bodies` counts 2 `rebuild_block` calls and checks that `init` is kept.
+- (5) The `//!` lines in /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs are now at most 100 characters. The remaining long lines there are test strings.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/while_.rs:165: the TI test sits in an `ast/node` module and imports `tc::type_infer`, so AST node tests now depend on a phase. A test of `TI` behaviour fits better in the tests of tc/type_infer.rs, where the plan listed it. S7 will replace this arm anyway, so you could move or drop the test then.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs (`infer` doc, about line 305): the doc still says "types a `Fold`'s closure" and does not mention `While`. The arm is temporary, so update the doc in S7 when `while_` lands.
+
+Expected and acceptable for the temporary arm: if a body's own error already reported (for example, an unknown function in `update`), there is a second diagnostic, "not supported yet". S7 must meet the one-diagnostic rule of D6.
+
+### S6 2026-12-20
+Verdict: pass. Only small test and doc follow-ups are left.
+Tests: scripts/test.sh gives 741 unit tests passed, 0 failed; basics ok, cells ok. There are no pre-existing failures. rustfmt --check is clean on parser.rs and lower.rs.
+
+I ran Design examples 1 to 5 by hand (files in /tmp/claude-1000/s/042522069057/scratchpad/w/ex1.imp to ex5.imp). All of them parse and lower, and TI reports "`while` is not supported yet" for each, with no panic. In ex5 TI also reports `norm_sq` and `div` as missing, because run.sh has no stdlib. That part is expected. The LOWER output of example 1 matches D3: a fresh unnamed `ClosureParam` per closure, its `.0`/`.1` `Proj`s at the start of the body, and `// annotation: _N: tuple of 2`. These cases give the expected errors: `let while`, `fn while`, `fold(0, while, a)`, `|(x, x)|`, `|s| _`, a trailing comma, an operator or primitive as cond/update, and a wrong argument count. A nested `while` and `|_|` parameters work too.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:173-176 and /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:839: the S6 test plan asks for parse-print tests of the Design's examples 1 to 5. The Done-when says those examples reach TI. Neither has a test. The new parse tests are small made-up cases, and `while_reaches_type_inference` uses a scalar state with no tuple patterns. So nothing tests that the multi-line block-body closure (ex1/ex4), the annotated tuple pattern (ex5 `count_up`) or `let (g, _) = while(...)` (ex2) reach TI. Fix: add the five examples as parse-print cases, and add a TI test (local helper fns, no stdlib) that expects only the "not supported" diagnostic, at least for ex1 and ex5.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:827-836: `closure_tuple_pattern_expands_to_projections` only counts the substrings ".0;", ".1;" and "tuple of 2". It does not check that the `Proj`s read the closure parameter, or that the annotation is on that parameter, which is the point of D3. If the `Proj`s read some other variable, the test would still pass. Fix: compare the full expected text, as the neighbouring test at about line 920 does.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:980: the reworded `///` line of `parse_closure` is 141 characters. Wrap it to 100.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs (`parse_while`, the `comma` closure): `while(a, g(1), h)` has three arguments but gets "`while` takes three arguments", pointing at `(`. `parse_fold_fun` gives a specific error for `g(` (hole syntax). Suggested fix: in `parse_while_fun`, if a bare name is followed by `(`, report "a `while` function must be a closure or a function name" (or suggest `|s| g(s, ..)`).
+5. [nit] Design Q11: `|(usize, f64[2]) s|` gets the generic "expected an identifier, found Comma". The Design only asks that this be an error, and it is. A targeted message like "annotate the elements of a tuple pattern instead" would help users, but it is optional.
+
+Implementation log: the deviations listed are new message texts the Plan did not give, and the undetected duplicate across a binder and a tuple pattern (`|a, (a, b)|`). None of them needs a Q line. Users cannot write the duplicate case today: fold rejects tuple patterns and a while closure has exactly one parameter. If a later feature allows several pattern parameters, it should go into TODO.md.
+
+### S7 2026-12-20
+Verdict: changes needed. There is one soundness bug in `refines`. Everything else is small.
+
+Tests: `scripts/test.sh` passes: 753 unit tests, 0 failed, basics ok, cells ok. No pre-existing failures.
+
+Findings (most severe first):
+
+1. [bug] `/home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs` (`refines_array`): the rank minimum of an unnamed segment is lost.
+   - Cause: `erase_pattern_vars` turns every `Rank::Var` into `min: 0`. So for `S = i32[_>0:_]` (at least one axis, no names) the `named` guard does not fire, and the check becomes `satisfies(r, i32[*])`.
+   - I checked this one by running it: `fn f(i32[_>0:_] b, bool c) -> i32[_>0:_] { while(b, |x| c, |x| 5i32) }` passes TI, and the `while` is typed `i32[_>0:_]` with a rank-0 update result.
+   - Why it matters: the next iteration sees a scalar as rank ≥ 1, so TI's proof is wrong. This breaks Q8 ("provably S"), and CGL in S8 will trust it.
+   - Pre-existing in Q92: the declared-return check has the same gap. `fn f(i32[_>0:_] b) -> i32[_>0:_] { 5i32 }` passes TI in HEAD's code path too.
+   - Fix: make `refines_array` also require `r.min_rank() >=` the sum of `s`'s fixed ranks and segment minimums. Or keep `min` in `erase_pattern_vars`, which also fixes the return check; add the return-check gap to TODO.md if it is not fixed here. Add a unit test: scalar against `i32[_>0:_]` must be rejected.
+2. [test] `/home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs` (`while_bare_name_on_a_tuple_state`): the diagnostic text is not checked.
+   - The Plan's test plan asks for "no matching instance". The real message is "a tuple cannot be an operand; take it apart first (`t.0`)", at `g`. That message is fine, arguably better, but it differs from the Design's Errors list and the Plan.
+   - The log notes that the test only checks the count, but no Q line covers it.
+   - Fix: assert the exact text and span, and add a one-line Q, or update the Design's Errors list.
+3. [test] `/home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs` (`while_update_must_refine_the_state_type`): coverage is thinner than the six State-and-typing examples.
+   - The two Q18 cases (`while(a ++ a, c, |x| x + x)` and `while(a ++ a, c, |x| a)`) have no test, not even in a helper-based form. The second one is the reason Q18 exists. An `i32[_]` init made by a computation, e.g. a local `cat` helper returning `i32[o]`, would cover it.
+   - `while_has_the_state_type` is a reduced example 1: no `&&`, no `norm_sq`, no block-body update. The log calls this a deviation, but the Plan asked for example 1 with local helpers. Add `and`/`norm_sq`/`mul` helpers and the real body.
+4. [nit] `type_infer.rs` and `rules.rs` are not rustfmt-clean.
+   - Spots: the `use super::rules::{...}` line (101 chars, line 116), three test asserts in `type_infer.rs`, and one in `rules.rs` (~2308).
+   - Fix: run rustfmt on both files.
+5. [nit] `/home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs:382`: the `cond` check line is 101 chars and builds `Type::new(Bool, [])` inline. Bind the type to a local first.
+
+Checked and fine:
+- `while_` follows D6: `S` comes from `init`; a failed `init` types both params `Error` and walks both bodies; a body result that is `Error` makes its check silent; it always returns `Ok(S)`. The exact D6 messages are reported at the `Let` span.
+- I ran these by hand and each gives one diagnostic or the expected typing:
+  - a nested `while` inside a `cond`
+  - a `while` inside a fold closure (fold's `diags.truncate` on widening covers re-walks)
+  - `|_|` params
+  - `i32[3,n]` identity
+  - an `i32[_:_]` state with a scalar update
+  - a tuple update on an array state, and the reverse
+- The `refines` tests cover the named segment and the AUD state.
+- `infer`'s doc is updated (S5 finding 2). The `TI` header and Limitations match the Plan drafts.
+
+Scratch files I ran: `/tmp/claude-1000/s/780344164056/scratchpad/a.imp`, `b.imp`, `c.imp`, `d.imp` in the same directory.
+
+### F3 2026-12-20
+
+Verdict: pass
+Tests: scripts/test.sh gives 756 unit tests passed, 0 failed, basics ok, cells ok. `rustfmt --check` is clean on `tc/rules.rs` and `tc/type_infer.rs`. No failures, so nothing pre-existing to flag.
+
+F3 does what Q24 asked for. `erase_pattern_vars` is back to how it was in HEAD (no diff), and `refines_array` now also requires `min_rank(r) >= s.shape.min_rank()` after the `satisfies` guard. The Done-when repro `fn f(i32[_>0:_] b, bool c) -> i32[_>0:_] { while(b, |x| c, |x| 5i32) }` gives the D6 refine error. The other F3 items are also done:
+- the exact bare-name message, with its span asserted;
+- the two Q18 tests with a local `cat` helper;
+- the full example 1 with a block-body update;
+- the `bool_scalar` local;
+- the TODO.md Q92 entry, which links to the test that pins the gap.
+
+I ran extra cases through `scripts/run.sh … TI`, and every result was correct:
+- Rejected: `[5i32]` for `i32[_>1:_]`, `[5,6]` for `i32[2,_>0:_]`, `[5,6,7]` for `i32[_>0:_,3]`, and an `i32[_:_]` value for `i32[_>0:_]`.
+- Accepted: `[[5i32]]` for `i32[_>0:_]` and for `i32[_>1:_]`, `[[5],[6]]` for `i32[2,_>0:_]`, and a scalar for `i32[_:_]`.
+
+The Implementation log's one deviation (the fix is in `refines`, not in `erase_pattern_vars`) matches the answered Q24.
+
+Findings (most severe first):
+1. [design] `imp_lang/src/tc/rules.rs` `erase_pattern_vars` / TODO.md Q92 entry: the declared-return check still accepts `fn f() -> i32[_>0:_] { 5i32 }`. This is a soundness gap that Q24 accepted. The host's FFI wrapper may rely on the declared minimum rank, so a rank-0 value could reach host code that expects rank ≥ 1. It is recorded in TODO.md and pinned by `return_type_check_drops_its_minimum_rank`, so this is not a step defect. Keep it on the list for the Q52 symbolic-segment work.
+2. [nit] `imp_lang/src/tc/rules.rs` `refines_array`: `ArgView::of(&Arg::unknown(&r))` is built twice, once for `min_rank` and once as `view`. Build it once before the guard. The `///` doc on `refines` also does not mention the minimum-rank rule; only an inline comment does. Add a short clause such as "and at least `s`'s minimum rank".
+3. [nit] `imp_lang/src/tc/type_infer.rs` `while_has_the_state_type` only checks the printed type `(usize, f64[2]) = while(`. It would also pass if the update's tuple type were wrongly widened in the `while`'s result. That is acceptable for TI, since S8's JIT tests will check the values.
+
+### S8 2026-12-20
+
+Verdict: changes needed
+
+Tests: scripts/test.sh gives 761 unit tests passed, 0 failed; basics ok, cells ok. `examples/mandelbrot` still fails to compile with two errors: a tuple-valued comprehension body at line 170, and `f64[2:shp,2]` at line 176. HEAD's version gives the same two errors, so they were there before this step. Neither error is about `while`.
+
+Findings (most severe first):
+
+1. [bug/design] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/while_.rs` (`while_`), together with the dry runs in `cg/llvm/clone.rs` (D11): a dry run executes a `while` on made-up values. This breaks Q15, which says a terminating program always terminates. Confirmed at run time with a scratch crate (`/tmp/claude-1000/s/435094249538/scratchpad/drycrate`):
+   ```
+   fn id(i32[d:s] a) -> i32[_:_] { a }
+   fn step(i32 x, i32[_:_] a) -> i32[_:_] {
+       let (_, y) = while((x, a), |(x, y)| @ltSxS(x, 100i32), |(x, y)| (@addSxS(x, x), y));
+       y }
+   fn f(i32[m] v, i32[d:s] a) -> i32[_:_] { [step(@selVxA(iv, v), id(a)) : iv < [m]] }
+   ```
+   - `f([5], [1,2])` returns `[1, 2]`.
+   - `f([], [1,2])` hangs. The program runs no iterations at all, but the dry run calls `step.shape(0, a)`, because a dry-run `@selVxA` gives 0. With x = 0, `0 < 100` holds forever.
+   - Neither the Plan nor the Design considers dry mode. One option: in dry mode, emit no loop and take `init` as the result (zero iterations). That fixes the hang, but for a state with `_` extents it changes the shape that an empty comprehension gets. That is a language-level choice, so add a Q and ask the user. Recursion has the same problem and had it before this step; Q15 names both cases.
+
+2. [design] Plan S8 "Done when": `cargo build -p mandelbrot succeeds` is not met. `examples/mandelbrot` is commented out of the workspace members, and the two earlier errors stop it from compiling. The log lists this as a deviation, and so is the switch from operators to `@neSxS`/`@ltSxS` in basics `gcd`. No answered question covers either one. Add Q entries and get the user's answer, or reword the criterion: for example, `imp_lang -b obj` gives no `while` error. I ran that check and it holds.
+
+3. [docs] `/home/jordy/Documents/imp-lang/imp_lang/src/opt/dead_code_removal.rs:1-25`: the Plan's `DCR` header draft has a new edge case, "an unused `while` is removed like any dead `Let` (Q20)". Only the first line changed; the edge case was not added. Add it, and add a small test that a dead `while` is gone after `DCR`.
+
+4. [test] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/while_.rs` tests have gaps:
+   - D8 calls out an update result that is more precise than `S` (a scalar where the state is `i32[_:_]`), which is why `represent_as` is on that path. No JIT test covers it.
+   - The Design edge cases also include an empty array state, and no test has one.
+   - Nor does any test have a nested `while` in a closure, or a `while` in a `Cond` branch.
+
+   I ran these four by hand and all give correct results:
+   - `while((true, a), |(go,x)| go, |(go,x)| (false, 5i32))` on `i32[_:_]` returns a rank-0 `[5]`.
+   - A nested `while` gives `h(10) == 12`.
+   - `if b { while(v, |x| false, |x| x) }` with `v = []` returns `[]`.
+   - A rank-0 `bool` state works.
+
+   Add JIT tests for them so they stay covered.
+
+Checked and fine:
+- D8 loop structure: slots are allocas in the entry block, so stack use does not grow per iteration.
+- `cond` is loaded as an `i1` through `represent`.
+- `init` and `update` results go through `represent_as`, also per tuple element.
+- The D10 `unreachable!` arm is gone. The `mod` line and the `cg/llvm.rs` header are updated; the `while_.rs` `//!` header matches the Plan draft.
+- Examples 1 to 5 and the zero-iteration cases give the Design's expected results.
+- The basics asserts pass.
+- The mandelbrot change touches only the `while` block.

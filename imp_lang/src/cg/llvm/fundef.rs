@@ -448,6 +448,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             Expr::Array(a) => self.array(lhs, &a.elems, span),
             Expr::Tensor(t) => self.tensor(lhs, t, span),
             Expr::Fold(f) => self.fold(lhs, f, span),
+            Expr::While(w) => self.while_(lhs, w),
             Expr::Tuple(t) => self.tuple(lhs, &t.elems),
             Expr::Proj(p) => self.proj(lhs, p),
         }

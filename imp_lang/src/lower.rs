@@ -37,7 +37,8 @@
 //! - A closure is its own scope: each parameter is a fresh `ClosureParam` variable, which may
 //!   shadow an outer name and be shadowed by a `let` in the body (Q7). Its annotation is
 //!   recorded like a body annotation (Q9). A use of an outer variable is a plain use: there is
-//!   no capture list.
+//!   no capture list. A tuple pattern parameter `|(t, v)|` is a fresh unnamed `ClosureParam`
+//!   whose `Proj`s start the body, with `TupleArity` on it; `|_|` is an unnamed parameter.
 //! - A duplicate parameter name (`fn f(i32 x, i32 x)`, `|x, x|`) is reported at the second
 //!   parameter. A duplicate name in a tuple pattern is reported at the second occurrence.
 //! - `_` binds nothing wherever a name is bound (`let`, closure parameters, tuple pattern
@@ -63,9 +64,9 @@ use indexmap::IndexMap;
 use crate::{
     ast,
     ast::{
-        Annotation, Array, BaseSignature, Block, Call, CallTarget, Closure, Cond, DebugPrint, Expr,
-        Fold, Fundef, Let, Param, Partition, Program, Proj, Stmt, Tensor, Tuple, Untyped, VarKind,
-        Vars,
+        Annotation, AnnotationKind, Array, BaseSignature, Block, Call, CallTarget, Closure, Cond,
+        DebugPrint, Expr, Fold, Fundef, Let, Param, Partition, Program, Proj, Stmt, Tensor, Tuple,
+        Untyped, VarKind, Vars, While,
     },
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
@@ -261,9 +262,10 @@ impl Lower<'_> {
     /// Binds the names of `pat` to the value in `value`, which `span` (the whole `let`) defines.
     /// A binder `y` binds `y` to `value`: if `value` is a fresh temporary (`is_fresh`) it takes
     /// the name `y`, so no copy is made. A tuple pattern binds each name to a new `Let` of
-    /// `Proj(value, i)`, with the span of the name. An annotation is recorded for `TI` (Q32).
-    /// An element `_` emits nothing unless it has a type, which `TI` then checks. Duplicate
-    /// names in a tuple pattern are reported.
+    /// `Proj(value, i)`, with the span of the name. Annotations are recorded for `TI` (Q32): a
+    /// `TupleArity` on `value` for the pattern, and a type for each typed element. An element
+    /// `_` emits nothing unless it has a type, which `TI` then checks. Duplicate names in a tuple
+    /// pattern are reported.
     fn bind_pattern(
         &mut self,
         pat: ast::ParsePattern,
@@ -282,7 +284,15 @@ impl Lower<'_> {
                 }
                 self.bind(b.name, value);
             }
-            ast::ParsePattern::Tuple { elems, span: _ } => {
+            ast::ParsePattern::Tuple {
+                elems,
+                span: pat_span,
+            } => {
+                self.annotations.push(Annotation {
+                    var: value,
+                    kind: AnnotationKind::TupleArity(elems.len()),
+                    span: pat_span,
+                });
                 let mut seen = HashSet::new();
                 for (index, b) in elems.into_iter().enumerate() {
                     if b.name.is_wildcard() && b.ty.is_none() {
@@ -317,7 +327,11 @@ impl Lower<'_> {
     /// pattern variable.
     fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &str) {
         match ty.try_map_vars(|name| Err::<Never, Symbol>(*name)) {
-            Ok(ty) => self.annotations.push(Annotation { var, ty, span }),
+            Ok(ty) => self.annotations.push(Annotation {
+                var,
+                kind: AnnotationKind::Type(ty),
+                span,
+            }),
             Err(name) => {
                 let is_local = self
                     .find(name)
@@ -372,6 +386,12 @@ impl Lower<'_> {
                 let arr = self.lower_expr(*f.arr, out);
                 Expr::Fold(Fold { neutral, fun, arr })
             }
+            ast::ParseExprKind::While(w) => {
+                let init = self.lower_expr(*w.init, out);
+                let cond = self.closure(w.cond);
+                let update = self.closure(w.update);
+                Expr::While(While { init, cond, update })
+            }
         };
         let lhs = self.vars.fresh(None, VarKind::Local, e.span);
         out.push(Stmt::Let(Let {
@@ -385,32 +405,41 @@ impl Lower<'_> {
     /// A closure is its own scope: each parameter is a fresh `ClosureParam` variable, bound
     /// before the next parameter's annotation is recorded, and the body is lowered in the same
     /// scope, so a `let` in it may shadow a parameter. A use of an outer variable is a plain use.
+    /// A tuple pattern parameter is a fresh unnamed `ClosureParam`, whose `Proj`s start the body
+    /// (`bind_pattern`). `|_|` is an unnamed `ClosureParam`.
     fn closure(&mut self, c: ast::ParseClosure) -> Closure<Untyped> {
         self.env.push(IndexMap::new());
-        let params = (c.params.into_iter())
-            .map(|p| {
-                let ast::ParsePattern::Binder(p) = p else {
-                    unreachable!("the parser rejects tuple parameters")
-                };
-                if self
-                    .env
-                    .last()
-                    .is_some_and(|scope| scope.contains_key(&p.name))
-                {
-                    self.diags.push(Diagnostic::error(
-                        p.span,
-                        format!("duplicate parameter `{}`", p.name),
-                    ));
-                }
-                let v = self.vars.fresh(var_name(p.name), VarKind::ClosureParam, p.span);
-                self.bind(p.name, v);
-                if let Some(ty) = &p.ty {
-                    self.annotate(v, ty, p.span, "closure parameter annotation");
-                }
-                v
-            })
-            .collect();
         let mut stmts = Vec::new();
+        let mut params = Vec::with_capacity(c.params.len());
+        for p in c.params {
+            match p {
+                ast::ParsePattern::Binder(p) => {
+                    if self
+                        .env
+                        .last()
+                        .is_some_and(|scope| scope.contains_key(&p.name))
+                    {
+                        self.diags.push(Diagnostic::error(
+                            p.span,
+                            format!("duplicate parameter `{}`", p.name),
+                        ));
+                    }
+                    let v = self
+                        .vars
+                        .fresh(var_name(p.name), VarKind::ClosureParam, p.span);
+                    self.bind(p.name, v);
+                    if let Some(ty) = &p.ty {
+                        self.annotate(v, ty, p.span, "closure parameter annotation");
+                    }
+                    params.push(v);
+                }
+                pat @ ast::ParsePattern::Tuple { span, .. } => {
+                    let v = self.vars.fresh(None, VarKind::ClosureParam, span);
+                    self.bind_pattern(pat, v, false, span, &mut stmts);
+                    params.push(v);
+                }
+            }
+        }
         let ret = self.block_items(c.body, &mut stmts);
         self.env.pop();
         Closure {
@@ -792,6 +821,31 @@ fn g(i32 x, i32 y) -> i32 {
         assert!(text.contains("add?(y, y)"), "{text}");
     }
 
+    /// A tuple pattern closure parameter is a fresh unnamed parameter `p`, and the `Proj`s start
+    /// the body (D3). The `TupleArity` annotation is on `p`.
+    #[test]
+    fn closure_tuple_pattern_expands_to_projections() {
+        let src = "\
+fn p(i32 x) -> (usize, i32) { (0, x) }
+fn g(usize n, i32 x) -> (usize, i32) {
+    while(p(x), |(t, v)| t < n, |(t, v)| (t + 1, v))
+}";
+        let text = lowered(src);
+        assert_eq!(text.matches(".0;").count(), 2, "{text}");
+        assert_eq!(text.matches(".1;").count(), 2, "{text}");
+        assert_eq!(text.matches("tuple of 2").count(), 2, "{text}");
+    }
+
+    /// A `while` reaches `TI`, which types it.
+    #[test]
+    fn while_reaches_type_inference() {
+        let src = "\
+fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn g(usize n) -> usize { while(0, |i| lt(i, n), |i| add(i, 1)) }";
+        run_to(src, Phase::TI).unwrap_or_else(|diags| panic!("{diags:?}"));
+    }
+
     #[test]
     fn wildcard_may_repeat_but_names_may_not() {
         let src = "\
@@ -869,6 +923,7 @@ fn h@1(i32 y) -> i32 {
     _6 = t.0;
     _6
 }
+// annotation: _2: tuple of 2
 ";
         assert_eq!(lowered(src), expected);
     }

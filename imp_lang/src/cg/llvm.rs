@@ -92,6 +92,9 @@
 //!   escape. Unless the neutral is surely a scalar, the split is checked before the loop, also
 //!   for an empty frame, and fails with `FoldSplit`. A frame or cell length that overflows
 //!   fails with `ShapeOverflow`.
+//! - Whiles (`while_.rs`): one loop over the lhs slot, which holds the state; `cond` and
+//!   `update` are inlined, not called. The `update` result is converted to the state's
+//!   representation. A `while` that never stops hangs (Q7).
 //!
 //! ## Implementation
 //!
@@ -102,8 +105,8 @@
 //! and queued; `clone::emit_pending` then drains the queue, which emitting a clone may grow.
 //! Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond, Call, Const, array literals,
 //! the scalar and array primitives), `tensor.rs` (comprehensions), `fold.rs` (folds),
-//! `dispatch.rs` (dispatch wrappers), `clone.rs` (dry runs and clones), `rt.rs` (the runtime
-//! declarations, `%ImpArrayRaw` and `imp.alloc`).
+//! `while_.rs` (whiles), `dispatch.rs` (dispatch wrappers), `clone.rs` (dry runs and clones),
+//! `rt.rs` (the runtime declarations, `%ImpArrayRaw` and `imp.alloc`).
 //!
 //! `target_machine` is shared with `OBJ`, so both agree on the target. It initialises every
 //! LLVM target once, so cross targets work. The machine uses the generic CPU without extra
@@ -136,6 +139,7 @@ mod fold;
 mod fundef;
 mod rt;
 mod tensor;
+mod while_;
 #[cfg(test)]
 pub(crate) mod test_jit;
 

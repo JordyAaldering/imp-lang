@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     ast::{
-        Inv, Rebuild, Vars,
+        AnnotationKind, Inv, Rebuild, Vars,
         show::{ParsePrinter, Printer, ShowInv},
     },
     common::{
@@ -211,8 +211,14 @@ impl<I: Inv> Fundef<I> {
         });
         p.write("}\n");
         for annotation in I::annotations(&self.annotations) {
-            let ty = annotation.ty.to_string();
-            p.write(&format!("// annotation: {}: {ty}\n", p.var(annotation.var)));
+            let claim = match &annotation.kind {
+                AnnotationKind::Type(ty) => ty.to_string(),
+                AnnotationKind::TupleArity(k) => format!("tuple of {k}"),
+            };
+            p.write(&format!(
+                "// annotation: {}: {claim}\n",
+                p.var(annotation.var)
+            ));
         }
     }
 }

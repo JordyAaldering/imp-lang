@@ -18,7 +18,7 @@ use super::{
     inv::Inv,
     node::{
         Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Intrinsic, Let, Node,
-        Partition, Prf, Proj, Stmt, Tensor, Tuple,
+        Partition, Prf, Proj, Stmt, Tensor, Tuple, While,
     },
 };
 use crate::common::index_vec::VarId;
@@ -71,6 +71,10 @@ pub trait Visit<I: Inv> {
     }
 
     fn visit_fold(&mut self, n: &Fold<I>) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_while(&mut self, n: &While<I>) {
         Node::<I>::walk(n, self)
     }
 

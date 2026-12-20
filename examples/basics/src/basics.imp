@@ -256,3 +256,13 @@ fn sqrt_dyn(f64[d:shp] a) -> f64[d:shp] {
 }
 
 intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
+
+// While (doc/design/while.md, Examples).
+fn gcd(i32 a, i32 b) -> i32 {
+    let (g, _) = while((a, b), |(x, y)| @neSxS(y, 0i32), |(x, y)| (y, @modSxS(x, y)));
+    g
+}
+
+fn double_until(i32[n] v, i32 limit) -> i32[n] {
+    while(v, |w| @ltSxS(sum(w), limit), |w| w + w)
+}

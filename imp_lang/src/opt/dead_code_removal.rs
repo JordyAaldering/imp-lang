@@ -1,7 +1,7 @@
 //! # Dead code removal (`DCR`)
 //!
 //! Removes `Let`s whose variable is never used, in function bodies and in every nested block
-//! (conditionals, comprehensions and fold closure bodies).
+//! (conditionals, comprehensions and closure bodies of `fold` and `while`).
 //!
 //! **Runs:** after `CF`. **Input:** `Program<Typed>`.
 //! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a

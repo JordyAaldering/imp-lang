@@ -109,7 +109,7 @@ Fundef<I> { name, params: Vec<Param>, ret: ValueType, vars: Vars<I>,
 Vars<I>   = VarInfo<I> per VarId, owned by one fundef    VarInfo { name: Option<Symbol>, ty: I::VarType, kind, span }
 Block<I>  { stmts: Vec<Stmt<I>>, ret: VarId }
 Stmt<I>   = Let(Let { lhs: VarId, rhs: Expr<I>, span }) | DebugPrint(DebugPrint { var, span })
-Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | Array(Array) | Const(Const)
+Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | While(While) | Array(Array) | Const(Const)
           | Tuple(Tuple) | Proj(Proj)    (operands are VarIds)
 ```
 

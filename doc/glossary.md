@@ -34,7 +34,7 @@ See [architecture.md](architecture.md) for how these fit together.
   variants, `Expr` and its variants, `Tensor`). It has its own file in `ast/node/`, holding
   every form. Its flat form has a hook in each traversal. `Program` and `Fundef` have files
   but are not nodes. The parse form's `Var(Symbol)` is an inline variant, not a node.
-- **Codegen representation** *(proposed)*: a planned third representation, lowered from
+- **Codegen representation**: a planned third representation, lowered from
   the flat form (`Program<Typed>`), with fewer structural rules, made for code generation
   (explicit memory operations, loop nests). Not designed yet.
 - **Lowering**: a translation from one representation to the next. `LOWER` translates the
@@ -68,7 +68,7 @@ See [architecture.md](architecture.md) for how these fit together.
   wrapper.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
   tuple result (below).
-- **Tuple** *(proposed)*: a flat tuple of arrays, built by `(x, y)`
+- **Tuple**: a flat tuple of arrays, built by `(x, y)`
   and taken apart by a projection `t.0` or by a tuple pattern `let (a, b) = e;` (which the
   parser expands into projections; `_` binds nothing). Used for the result of a function or conditional with several results. Not
   nested, not an array element, not an argument (rejected by `TI`, not the parser). The host
@@ -102,7 +102,7 @@ See [architecture.md](architecture.md) for how these fit together.
     where `d` is the segment's rank (fixed, such as `3:shp`, or a variable with an optional
     lower bound, such as `d>0:shp`), and `shp` is the segment's shape. The bound is strict and
     only `>` exists: `d>k:shp` has at least k+1 axes, so a bounded segment is never a scalar.
-    Either name may be `_` *(proposed)*: `_:_` is any number of axes, `_>0:_` at least one.
+    Either name may be `_`: `_:_` is any number of axes, `_>0:_` at least one.
 
   *Planned:* the `_` wildcard will be removed. An extent wildcard `i32[_]` becomes `i32[.]`,
   and a segment wildcard `i32[_:_]` becomes `i32[*]`.
@@ -140,14 +140,14 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Return-only variable**: a pattern variable that occurs only in return types,
   such as `o` in `cat(usize[n] a, usize[m] b) -> usize[o]`. It has no value and is not in
   scope in the body. A caller sees it as `_` (or `_:_`).
-- **Ambiguous split** *(proposed)*: a signature whose pattern variables the derivation rules
+- **Ambiguous split**: a signature whose pattern variables the derivation rules
   cannot all derive, such as `foo(int[d1:shp1,d2:shp2] a)` alone, or `foo(int[d:s,d:t] a)`
   (unique, but it needs division). Such a signature is rejected by `CTP`, which names the
   rank variables that could not be derived. *(code: `DeriveError::Underived`.)*
 
 ## Overloading and dispatch
 
-- **Overload set** *(proposed)*: all functions with the same name. They may differ in argument
+- **Overload set**: all functions with the same name. They may differ in argument
   count, base types, and type patterns, as long as no two instances are ambiguous (see
   below).
 - **Family** *(code: `Program::families`, keyed by name and `BaseSignature`, indexed by
@@ -203,13 +203,13 @@ See [architecture.md](architecture.md) for how these fit together.
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `foldfun` is a
   closure or a bare function name or operator. `arr` may be any array expression, including a
   tensor comprehension. See [fold.md](fold.md) and [design/fold-array.md](design/fold-array.md).
-- **While** *(proposed)*: `while(init, cond, update)`, a built-in construct that replaces the
+- **While**: `while(init, cond, update)`, a built-in construct that replaces the
   state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
   it is `false`. `cond` and `update` are one-parameter closures or bare function names. Formerly
   called foldfix or fixpoint. See [design/while.md](design/while.md).
-- **State** *(proposed)*: the value that a `while` carries from one iteration to the next: one
+- **State**: the value that a `while` carries from one iteration to the next: one
   array or a flat tuple of arrays, with exactly `init`'s static type.
-- **Tuple pattern** *(proposed)*: `(t, v)`, which binds each component of a tuple, in a `while`
+- **Tuple pattern**: `(t, v)`, which binds each component of a tuple, in a `while`
   closure parameter or a `let` (`let (a, b) = e;`). Each element is optionally annotated
   (`usize t`) or `_`, which binds nothing. See [design/while.md](design/while.md).
 - **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
@@ -221,13 +221,13 @@ See [architecture.md](architecture.md) for how these fit together.
   a cell is the value of one body or element: the result's shape is the frame shape
   (`max(ub...)`, or the element count) followed by the cell shape, and all cells must have the
   same shape (see [design/llvm-codegen.md](design/llvm-codegen.md)).
-- **Dry run** *(proposed)*: one evaluation of a comprehension's first partition body at
+- **Dry run**: one evaluation of a comprehension's first partition body at
   `iv = 0 * ub`, done only to learn the cell shape when no body runs and `TI` does not know
   the cell shape statically. Its value is discarded and it never prints. Every out-of-range
   selection in it yields zeros without touching memory. Whether it is performed at all is
   unspecified, because the compiler may compute the cell shape another way. See
   [design/llvm-codegen.md](design/llvm-codegen.md) (Q6, Q14, Q18).
-- **Body annotation** *(proposed)*: a type on an assignment in a
+- **Body annotation**: a type on an assignment in a
   body, `let T y = e;` (formerly `let y: T = e;`, see [design/while.md](design/while.md) Q14). It is a static assertion that the compiler proves or rejects with a compile
   error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its
   extents are constants and wildcards only. Introducing new pattern variables
@@ -242,7 +242,7 @@ See [architecture.md](architecture.md) for how these fit together.
   family member with unnamed scalar arguments and one scalar result, implemented by an LLVM
   operation. It behaves as a UDF and is pure. Always write **LLVM intrinsic** for LLVM's own
   `llvm.*` functions. See [design/intrinsics.md](design/intrinsics.md).
-- **LLVM operation** *(proposed)*: what an intrinsic's string names: an unmangled LLVM
+- **LLVM operation**: what an intrinsic's string names: an unmangled LLVM
   intrinsic (`"llvm.sqrt"`, type suffix derived from the signature) or an LLVM instruction
   whose operands and result are all IMP scalars (`"sitofp"`, `"icmp ult"`).
 

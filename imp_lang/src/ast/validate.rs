@@ -32,9 +32,10 @@
 //!   inliner must skip intrinsic fundefs or relax P3, since inlining one into a caller breaks
 //!   "the whole body".
 //! - **fold closure arity**: a `Fold`'s closure has exactly two parameters.
+//! - **while closure arity**: each of a `While`'s closures has exactly one parameter.
 //!
-//! "Every `Call` and `Fold` is the rhs of exactly one `Let`" needs no check: an `Expr` occurs
-//! only as a `Let`'s rhs.
+//! "Every `Call`, `Fold` and `While` is the rhs of exactly one `Let`" needs no check: an `Expr`
+//! occurs only as a `Let`'s rhs.
 //!
 //! The `Validator` is a `Visit`. Checks of one node alone live in the node's `Node::validate`
 //! (the callee rules in `Call`), which `visit_block`, `visit_stmt` and `visit_expr`

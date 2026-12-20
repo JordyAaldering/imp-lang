@@ -30,7 +30,7 @@ mod vars;
 mod visit;
 mod visit_mut;
 
-pub use inv::{Annotation, CallTarget, Callee, Inv, TypeState, Typed, Untyped};
+pub use inv::{Annotation, AnnotationKind, CallTarget, Callee, Inv, TypeState, Typed, Untyped};
 pub use node::*;
 pub use rebuild::Rebuild;
 pub use vars::{VarKind, Vars};

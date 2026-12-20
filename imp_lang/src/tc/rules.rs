@@ -1,7 +1,7 @@
 //! The typing and dispatch rules, independent of the invariant, so a later phase can apply
 //! them again on `Program<Typed>` (Q23).
 //!
-//! - `type_of` types every expression except `Call` and `Fold`, from its operands' types.
+//! - `type_of` types every expression except `Call`, `Fold` and `While`, from its operands' types.
 //! - `bind` evaluates a UDF's `derive` tests on the argument types (static matching, D8).
 //!   `can_match` and `surely_matches` read the result, and `failure` names the first test
 //!   proven false (Q13, D9). `resolve` picks a `Callee` from a family with them, and
@@ -13,7 +13,8 @@
 //! - `fold_cells` splits a folded array into cells of the neutral element's rank, typing a cell
 //!   and telling whether the split is proven, for `TI` and again for `CGL`'s cells.
 //! - `satisfies` proves a body annotation (Q32), and a declared return type after
-//!   `erase_pattern_vars` (Q92).
+//!   `erase_pattern_vars` (Q92). `refines` proves a `while`'s `update` keeps its state type
+//!   (Q8, Q18).
 //!
 //! ## Binding
 //!
@@ -217,8 +218,8 @@ impl Defs<'_> {
 
 /// The type of `e`, given its operands' types. `ty` returns `Err(())` for an operand whose
 /// typing already failed. `defs` refines a comprehension's leading axes (see `tensor_type`).
-/// Panics on `Call` and `Fold`: a `Call`'s callee is opaque here, so it is typed by
-/// `type_of_call` once resolved, and a `Fold` is typed by `TI` through its closure.
+/// Panics on `Call`, `Fold` and `While`: a `Call`'s callee is opaque here, so it is typed by
+/// `type_of_call` once resolved, and a `Fold` or `While` is typed by `TI` through its closures.
 pub fn type_of<'a, I: Inv>(
     e: &Expr<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
@@ -237,8 +238,8 @@ pub fn type_of<'a, I: Inv>(
                 invalid("the branches of a conditional differ in base type or tuple arity")
             });
         }
-        Expr::Call(_) | Expr::Fold(_) => {
-            panic!("type_of: a Call is typed by type_of_call, a Fold by TI")
+        Expr::Call(_) | Expr::Fold(_) | Expr::While(_) => {
+            panic!("type_of: a Call is typed by type_of_call, a Fold or While by TI")
         }
         Expr::Prf(prf) => prf_type(prf, arr, defs)?,
         Expr::Intrinsic(i) => Type::scalar(i.ret.clone()),
@@ -782,20 +783,7 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
     }
     let ty = ArgView::of(&Arg::unknown(ty));
     let items = &ann.shape.0;
-    // Each item's rank, `None` for a segment of variable rank.
-    let ranks: Vec<Option<usize>> = (items.iter())
-        .map(|item| match item {
-            AxisPattern::Extent(_) => Some(1),
-            AxisPattern::Segment {
-                rank: Rank::Const(k),
-                ..
-            } => Some(*k),
-            AxisPattern::Segment {
-                rank: Rank::Var { .. },
-                ..
-            } => None,
-        })
-        .collect();
+    let ranks = item_ranks(items);
     let fixed: usize = ranks.iter().flatten().sum();
     let fits = if ranks.contains(&None) {
         let mins: usize = (items.iter())
@@ -815,14 +803,79 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
         let AxisPattern::Extent(Extent::Const(k)) = item else {
             return true;
         };
-        let front: Option<usize> = ranks[..i].iter().copied().sum();
-        let back: Option<usize> = ranks[i + 1..].iter().copied().sum();
-        let pos = match (front, back) {
-            (Some(front), _) => Pos::Front(front),
-            (None, Some(back)) => Pos::Back(back + 1),
-            (None, None) => return false,
-        };
-        ty.extent(pos) == Extent::Const(*k)
+        axis_pos(&ranks, i).is_some_and(|pos| ty.extent(pos) == Extent::Const(*k))
+    })
+}
+
+/// Each item's rank, `None` for a segment of variable rank.
+fn item_ranks<N>(items: &[AxisPattern<N>]) -> Vec<Option<usize>> {
+    (items.iter())
+        .map(|item| match item {
+            AxisPattern::Extent(_) => Some(1),
+            AxisPattern::Segment {
+                rank: Rank::Const(k),
+                ..
+            } => Some(*k),
+            AxisPattern::Segment {
+                rank: Rank::Var { .. },
+                ..
+            } => None,
+        })
+        .collect()
+}
+
+/// Where item `i` starts: from the front while the ranks before it are constant, else from the
+/// back. `None` if both are unknown.
+fn axis_pos(ranks: &[Option<usize>], i: usize) -> Option<Pos> {
+    let front: Option<usize> = ranks[..i].iter().copied().sum();
+    let back: Option<usize> = ranks[i + 1..].iter().copied().sum();
+    match (front, back) {
+        (Some(front), _) => Some(Pos::Front(front)),
+        (None, Some(back)) => Some(Pos::Back(back + 1)),
+        (None, None) => None,
+    }
+}
+
+/// Whether a value of type `r` is proven to have the state type `s` of a `while` (D7), after
+/// `update`: tuples component-wise, arrays when `r` keeps every constant and pattern variable
+/// that `s` shows, so only `_` is refined. A segment of `s` that names a rank or shape variable
+/// is proven only by an identical type.
+pub fn refines(r: &ValueType, s: &ValueType) -> bool {
+    match (r, s) {
+        (ValueType::Tuple(rs), ValueType::Tuple(ss)) => {
+            rs.len() == ss.len() && rs.iter().zip(ss).all(|(r, s)| refines_array(r, s))
+        }
+        (ValueType::Array(r), ValueType::Array(s)) => refines_array(r, s),
+        _ => false,
+    }
+}
+
+fn refines_array(r: &Type<VarId>, s: &Type<VarId>) -> bool {
+    let (r, s) = (normal_form(r), normal_form(s));
+    if r == s {
+        return true;
+    }
+    let named = s.shape.0.iter().any(|axis| {
+        matches!(
+            axis,
+            AxisPattern::Segment {
+                rank: Rank::Var { name: Some(_), .. },
+                ..
+            } | AxisPattern::Segment { shp: Some(_), .. }
+        )
+    });
+    // `erase_pattern_vars` drops minimum ranks (Q92), so `s`'s is proven here.
+    let min_rank = ArgView::of(&Arg::unknown(&r)).min_rank();
+    if named || !satisfies(&r, &erase_pattern_vars(&s)) || min_rank < s.shape.min_rank() {
+        return false;
+    }
+    let ranks = item_ranks(&s.shape.0);
+    let view = ArgView::of(&Arg::unknown(&r));
+    s.shape.0.iter().enumerate().all(|(i, axis)| match axis {
+        AxisPattern::Extent(Extent::Var(n)) => {
+            axis_pos(&ranks, i).is_some_and(|pos| view.extent(pos) == Extent::Var(*n))
+        }
+        _ => true,
     })
 }
 
@@ -2206,6 +2259,69 @@ mod tests {
         // An extent between two segments of variable rank is not proven.
         let between = Type::new(I32, vec![any(0), five, any(0)]);
         assert!(!satisfies(&ty, &between));
+    }
+
+    #[test]
+    fn refines_keeps_what_the_state_shows() {
+        let arr = |ty: Type<VarId>| ValueType::Array(ty);
+        let (n, m) = (var(1), var(2));
+        let vec = |axis: AxisPattern<VarId>| arr(Type::new(I32, vec![axis]));
+        let ext = |e: Extent<VarId>| vec(AxisPattern::Extent(e));
+        // Only `_` is refined.
+        assert!(refines(&ext(Extent::Const(2)), &ext(Extent::Any)));
+        assert!(refines(&ext(Extent::Var(n)), &ext(Extent::Any)));
+        assert!(refines(&ext(Extent::Var(n)), &ext(Extent::Var(n))));
+        assert!(!refines(&ext(Extent::Var(m)), &ext(Extent::Var(n))));
+        assert!(!refines(&ext(Extent::Const(2)), &ext(Extent::Var(n))));
+        assert!(!refines(&ext(Extent::Any), &ext(Extent::Var(n))));
+        assert!(!refines(&ext(Extent::Any), &ext(Extent::Const(2))));
+        assert!(!refines(&arr(ty(F64, &[None])), &ext(Extent::Any)));
+        // `i32[*]` accepts anything of the base type, a named segment only itself.
+        let any = Type::new_aud(I32);
+        assert!(refines(&ext(Extent::Const(2)), &arr(any.clone())));
+        assert!(refines(&arr(ty(I32, &[])), &arr(any.clone())));
+        assert!(!refines(&arr(any.clone()), &ext(Extent::Any)));
+        let named = Type::new(
+            I32,
+            vec![AxisPattern::Segment {
+                rank: Rank::Var {
+                    name: Some(var(3)),
+                    min: 0,
+                },
+                shp: Some(var(4)),
+            }],
+        );
+        assert!(refines(&arr(named.clone()), &arr(named.clone())));
+        assert!(!refines(&ext(Extent::Const(2)), &arr(named)));
+        // A minimum rank is kept: a scalar is not `i32[_>0:_]`.
+        let at_least_one = Type::new(
+            I32,
+            vec![AxisPattern::Segment {
+                rank: Rank::Var { name: None, min: 1 },
+                shp: None,
+            }],
+        );
+        assert!(!refines(&arr(ty(I32, &[])), &arr(at_least_one.clone())));
+        assert!(refines(&ext(Extent::Const(2)), &arr(at_least_one)));
+    }
+
+    #[test]
+    fn refines_tuples_component_wise() {
+        let a = |k| ty(I32, &[k]);
+        let tuple = ValueType::Tuple;
+        assert!(refines(
+            &tuple(vec![a(Some(2)), a(None)]),
+            &tuple(vec![a(None), a(None)])
+        ));
+        assert!(!refines(
+            &tuple(vec![a(None), a(None)]),
+            &tuple(vec![a(Some(2)), a(None)])
+        ));
+        assert!(!refines(
+            &tuple(vec![a(None)]),
+            &tuple(vec![a(None), a(None)])
+        ));
+        assert!(!refines(&ValueType::Array(a(None)), &tuple(vec![a(None)])));
     }
 
     // Signatures from source, called with a caller's parameters as arguments.

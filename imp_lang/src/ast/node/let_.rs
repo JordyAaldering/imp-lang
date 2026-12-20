@@ -41,7 +41,10 @@ impl ParseNode for ParseLet {
     /// A tuple pattern has at least two elements, then `rhs`.
     fn validate(&self) {
         if let ParsePattern::Tuple { elems, span: _ } = &self.pat {
-            assert!(elems.len() >= 2, "a tuple pattern has at least two elements");
+            assert!(
+                elems.len() >= 2,
+                "a tuple pattern has at least two elements"
+            );
         }
         self.rhs.validate();
     }

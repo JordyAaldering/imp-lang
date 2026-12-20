@@ -32,6 +32,13 @@ fn main() {
     assert_eq!(fold3d_sum, 300);
     println!("sum3d = {}", fold3d_sum);
 
+    // While (doc/design/while.md, Examples).
+    assert_eq!(gcd(12, 18).unwrap(), 6);
+    assert_eq!(gcd(7, 0).unwrap(), 7);
+    let doubled = double_until(ImpArray::vec(vec![1i32, 2, 3]), 100).unwrap();
+    assert_eq!(doubled.data(), vec![32, 64, 96]);
+    println!("while = {}, {:?}", gcd(12, 18).unwrap(), doubled.data());
+
     // Closures (doc/design/closures.md, Examples).
     let sm = sum_mod(ImpArray::vec(vec![5i32, 7, 9]), 10).unwrap();
     assert_eq!(sm, 1);

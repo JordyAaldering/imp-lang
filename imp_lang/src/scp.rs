@@ -20,6 +20,7 @@
 //! let x = arr[iv];             // sel(iv, arr)
 //! let s = fold(0, +, arr);    // fold(0, |__scp1, __scp2| add(__scp1, __scp2), arr)
 //! let t = fold(0i32, |a, b| (a + b) % m, arr);  // a closure with two parameters
+//! let w = while(0, |i| i < n, |i| i + 1);  // two closures with one parameter each
 //! fn f(i32[d>0:shp] a)         // Rank::Var { name: d, min: 1 }: at least one axis
 //! fn g(i32 x) -> (i32, i32[_]) { (x, [x]) }  // a tuple result (Q49)
 //! let p = g(x).1;              // Proj { tuple: g(x), index: 1 }
@@ -40,10 +41,13 @@
 //!   type or string. A string has no escapes and ends on its line.
 //! - `_` is a wildcard in a type pattern; elsewhere it is an ordinary name to the parser, which
 //!   `LOWER` treats as binding nothing.
-//! - A closure `|params| body` is parsed only as the function argument of `fold`; `|` elsewhere
-//!   is an error. A fold closure has exactly two parameters, each `name` or `type name`. An
-//!   expression body ends at the `,` or `)` that ends the argument; a body starting with `{` is
-//!   a block. `|(` is reserved for tuple parameters (Q5).
+//! - A closure `|params| body` is parsed only as the function argument of `fold` or `while`;
+//!   `|` elsewhere is an error. A parameter is a binder (`name` or `type name`) or a tuple
+//!   pattern `(a, usize b, _)`. A fold closure has exactly two binders, a while closure
+//!   exactly one parameter. An expression body ends at the `,` or `)` that ends the argument;
+//!   a body starting with `{` is a block.
+//! - `while` takes exactly three arguments. A bare `while` function must be a name: `g`
+//!   becomes `|__scpN| g(__scpN)`; an operator or primitive is an error.
 //! - A bare fold function (a name, operator or primitive) becomes a closure with two fresh
 //!   parameters `__scpN` (Q13, Q14), all at the span of the bare name. `||` there is the
 //!   operator `or`. A `(` after it is an error: the hole syntax was removed.
@@ -166,6 +170,10 @@ mod tests {
         ("fold(false, ||, a)", "fold(false, |__scp1, __scp2| or(__scp1, __scp2), a)"),
         ("fold(0i32, @addSxS, a)", "fold(0i32, |__scp1, __scp2| @addSxS(__scp1, __scp2), a)"),
         ("fold(0i32, |a, b| a || b, x)", "fold(0i32, |a, b| or(a, b), x)"),
+        ("while(x, |s| s < n, |s| s + 1)", "while(x, |s| lt(s, n), |s| add(s, 1))"),
+        ("while(x, c, u)", "while(x, |__scp1| c(__scp1), |__scp2| u(__scp2))"),
+        ("while((0, v), |(t, v)| t < n, |(usize t, _)| (t + 1, v))", "while((0, v), |(t, v)| lt(t, n), |(usize t, _)| (add(t, 1), v))"),
+        ("while(x, |_| true, |i32[2] s| s)", "while(x, |_| true, |i32[2] s| s)"),
         ("fold(0i32, |x, y| fold(x, |u, v| u + v, y), z)", "fold(0i32, |x, y| fold(x, |u, v| add(u, v), y), z)"),
     })]
     fn operators_are_calls(body_and_expected: (&str, &str)) {
@@ -438,6 +446,8 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
         ("if", Token::If),
         ("let", Token::Let),
         ("fold", Token::Fold),
+        ("while", Token::While),
+        ("whilst", Token::Identifier(Symbol::intern("whilst"))),
         ("bool", Token::BoolType),
     })]
     fn keywords_are_whole_words(src_and_expected: (&str, Token)) {
@@ -571,11 +581,20 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
         // The old syntax gets the generic error (Q1).
         ("fn f() -> i32 { { 1 | i < [3] } }", "expected an expression, found LBrace"),
         ("fn f() -> i32 { a | b }", "expected RBrace, found Bar"),
-        ("fn f(i32 a) -> i32 { let f = |a, b| a; 1i32 }", "a closure is only allowed as the function argument of `fold`"),
-        ("fn f(i32 a) -> i32 { fold(|a, b| a, |a, b| a, a) }", "a closure is only allowed as the function argument of `fold`"),
+        ("fn f(i32 a) -> i32 { let f = |a, b| a; 1i32 }", "a closure is only allowed as the function argument of `fold` or `while`"),
+        ("fn f(i32 a) -> i32 { fold(|a, b| a, |a, b| a, a) }", "a closure is only allowed as the function argument of `fold` or `while`"),
         ("fn f(i32 a) -> i32 { fold(0, |a| a, a) }", "a fold closure takes exactly two parameters, found 1"),
         ("fn f(i32 a) -> i32 { fold(0, |a, b, c| a, a) }", "a fold closure takes exactly two parameters, found 3"),
-        ("fn f(i32 a) -> i32 { fold(0, |(t, v)| t, a) }", "tuple parameters are not supported yet"),
+        ("fn f(i32 a) -> i32 { fold(0, |(t, v)| t, a) }", "a fold closure parameter cannot be a tuple pattern"),
+        ("fn f(i32 a) -> i32 { fold(0, |(t)| t, a) }", "a tuple pattern needs at least two elements"),
+        ("fn f(i32 a) -> i32 { while(a, |s| s) }", "`while` takes three arguments: `while(init, cond, update)`"),
+        ("fn f(i32 a) -> i32 { while(a, g) }", "`while` takes three arguments: `while(init, cond, update)`"),
+        ("fn f(i32 a) -> i32 { while(a, g, h, k) }", "`while` takes three arguments: `while(init, cond, update)`"),
+        ("fn f(i32 a) -> i32 { while(a, g, h", "`while` takes three arguments: `while(init, cond, update)`"),
+        ("fn f(i32 a) -> i32 { while(a, |s, t| s, h) }", "a while closure takes exactly one parameter, found 2"),
+        ("fn f(i32 a) -> i32 { while(a, +, h) }", "a `while` function must be a closure or a function name: write `|x| -x`"),
+        ("fn f(i32 a) -> i32 { while(a, g, @negS) }", "a `while` function must be a closure or a function name: write `|x| -x`"),
+        ("fn f(i32 a) -> i32 { let while = a; a }", "expected an identifier, found While"),
         ("fn f(i32 a) -> i32 { fold(0, g(x, _, _), a) }", "the hole syntax `f(.., _, ..)` was removed: write `|a, b| f(.., a, .., b)`"),
         ("fn f(i32 a) -> i32 { fold(0, @negS, a) }", "unknown primitive `@negS` with 2 argument(s)"),
     })]

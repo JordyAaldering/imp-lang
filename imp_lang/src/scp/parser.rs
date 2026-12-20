@@ -19,7 +19,7 @@ pub struct Parser<'src> {
     lexer: Peekable<Lexer<'src>>,
     /// The empty span at the end of the source, for errors at the end of the input.
     eof: Span,
-    /// Names for the parameters of bare `fold` functions.
+    /// Names for the parameters of bare `fold` and `while` functions.
     fresh: PhaseId,
 }
 
@@ -660,6 +660,7 @@ impl<'src> Parser<'src> {
 
         let left = match token {
             Token::Fold => self.parse_fold(span_from)?,
+            Token::While => self.parse_while(span_from)?,
             Token::Prf(name) => self.parse_prf_call(&name, span_from)?,
             Token::Identifier(name) => {
                 if let Some((Token::LParen, _)) = self.lexer.peek() {
@@ -714,7 +715,7 @@ impl<'src> Parser<'src> {
             Token::Bar => {
                 return Err(Diagnostic::error(
                     span_from,
-                    "a closure is only allowed as the function argument of `fold`",
+                    "a closure is only allowed as the function argument of `fold` or `while`",
                 ));
             }
             token => {
@@ -904,6 +905,16 @@ impl<'src> Parser<'src> {
         let (token, span) = self.next()?;
         if token == Token::Bar {
             let closure = self.parse_closure(span)?;
+            if let Some(ParsePattern::Tuple { span, .. }) = closure
+                .params
+                .iter()
+                .find(|p| matches!(p, ParsePattern::Tuple { .. }))
+            {
+                return Err(Diagnostic::error(
+                    *span,
+                    "a fold closure parameter cannot be a tuple pattern",
+                ));
+            }
             if closure.params.len() != 2 {
                 let msg = format!(
                     "a fold closure takes exactly two parameters, found {}",
@@ -963,25 +974,14 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <closure> = "|" <binder> ("," <binder>)* "|" (<expr> | "{" <body> "}")
+    /// <closure> = "|" <pattern> ("," <pattern>)* "|" (<expr> | "{" <body> "}")
     /// ```
     ///
-    /// Called after the opening `|`, whose span is `span_from`. A parameter has a type iff it
-    /// starts with a base type keyword. `|(` is reserved for tuple parameters (Q5). A `{` starts
-    /// a block body, parsed like a branch of an `if`; anything else is an expression that ends
+    /// Called after the opening `|`, whose span is `span_from`. A parameter is a binder or a
+    /// tuple pattern (`parse_pattern`). A `{` starts a block body, parsed like a branch of an `if`; anything else is an expression that ends
     /// at the `,` or `)` that ends the argument.
     fn parse_closure(&mut self, span_from: Span) -> ParseResult<ParseClosure> {
-        if let Some((Token::LParen, paren)) = self.lexer.peek() {
-            return Err(Diagnostic::error(
-                span_from.to(*paren),
-                "tuple parameters are not supported yet",
-            ));
-        }
-        let params = self
-            .parse_items(Token::Comma, Self::parse_binder)?
-            .into_iter()
-            .map(ParsePattern::Binder)
-            .collect();
+        let params = self.parse_items(Token::Comma, Self::parse_pattern)?;
         self.expect(Token::Bar)?;
 
         let (body, span_to) = if self.matches(&Token::LBrace).is_some() {
@@ -1026,6 +1026,89 @@ impl<'src> Parser<'src> {
             arr: Box::new(arr),
         };
         Ok(expr(ParseExprKind::Fold(fold), span_from.to(span_to)))
+    }
+
+    /// ```bnf
+    /// <whilefun> = <closure> | <id>
+    /// ```
+    ///
+    /// A bare function `g` becomes the closure `|__scpN| g(__scpN)`, at the span of the name.
+    /// A closure must take exactly one parameter, a binder or a tuple pattern.
+    fn parse_while_fun(&mut self) -> ParseResult<ParseClosure> {
+        let (token, span) = self.next()?;
+        match token {
+            Token::Bar => {
+                let closure = self.parse_closure(span)?;
+                if closure.params.len() != 1 {
+                    let msg = format!(
+                        "a while closure takes exactly one parameter, found {}",
+                        closure.params.len()
+                    );
+                    return Err(Diagnostic::error(closure.span, msg));
+                }
+                Ok(closure)
+            }
+            Token::Identifier(name) => {
+                let param = Symbol::intern(&self.fresh.next());
+                let params = vec![ParsePattern::Binder(ParseBinder {
+                    name: param,
+                    ty: None,
+                    span,
+                })];
+                let call = ParseExprKind::Call(ParseCall {
+                    name,
+                    args: vec![expr(ParseExprKind::Var(param), span)],
+                });
+                Ok(ParseClosure {
+                    params,
+                    body: ParseBlock {
+                        stmts: Vec::new(),
+                        ret: Box::new(expr(call, span)),
+                    },
+                    span,
+                })
+            }
+            _ => Err(Diagnostic::error(
+                span,
+                "a `while` function must be a closure or a function name: write `|x| -x`",
+            )),
+        }
+    }
+
+    /// ```bnf
+    /// <while> = "while" "(" <expr> "," <whilefun> "," <whilefun> ")"
+    /// ```
+    ///
+    /// Exactly three arguments.
+    fn parse_while(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
+        let arity = |span| {
+            Diagnostic::error(
+                span,
+                "`while` takes three arguments: `while(init, cond, update)`",
+            )
+        };
+        self.expect(Token::LParen)?;
+        let init = self.parse_expr(None::<Bop>)?;
+        let comma = |p: &mut Self| match p.lexer.peek() {
+            Some((Token::Comma, _)) => Ok(p.next()?.1),
+            Some((_, span)) => Err(arity(*span)),
+            None => Err(arity(p.eof)),
+        };
+        comma(self)?;
+        let cond = self.parse_while_fun()?;
+        comma(self)?;
+        let update = self.parse_while_fun()?;
+        let span_to = match self.lexer.peek() {
+            Some((Token::RParen, _)) => self.next()?.1,
+            Some((_, span)) => return Err(arity(*span)),
+            None => return Err(arity(self.eof)),
+        };
+        let while_ = ParseWhile {
+            init: Box::new(init),
+            cond,
+            update,
+        };
+        Ok(expr(ParseExprKind::While(while_), span_from.to(span_to)))
     }
 
     /// `arr[idx]` is `sel(idx, arr)`.

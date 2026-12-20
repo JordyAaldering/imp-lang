@@ -86,11 +86,21 @@ pub struct CallTarget {
     pub resolved: Option<Callee>,
 }
 
-/// A body annotation, still to be proven by `TI` (Q32). `ty` cannot name a pattern variable,
-/// because `Never` is uninhabited (Q43).
+/// A body annotation, still to be proven by `TI` (Q32).
 #[derive(Clone, Debug)]
 pub struct Annotation {
     pub var: VarId,
-    pub ty: Type<Never>,
+    pub kind: AnnotationKind,
     pub span: Span,
+}
+
+/// What an `Annotation` claims about its variable.
+#[derive(Clone, Debug)]
+pub enum AnnotationKind {
+    /// The variable's type is at least as precise as this one. It cannot name a pattern
+    /// variable, because `Never` is uninhabited (Q43).
+    Type(Type<Never>),
+    /// The variable is a tuple of exactly this many components: the arity of a tuple pattern
+    /// (`let (a, b) = e;`), which the `Proj`s that `LOWER` emits cannot check (Q19).
+    TupleArity(usize),
 }
