@@ -725,7 +725,7 @@ unused `while` is removed like any dead `Let` (Q20).
   commented-out block changes). Add basics examples. Update the `DCR` header. Done when: the
   S8 JIT tests give the Design's expected results, `scripts/test.sh` passes, and
   `cargo build -p mandelbrot` succeeds.
-- [ ] F4: Fix S8 check finding 1 and mandelbrot. (1) Dry run (Q25): in dry mode `while_`
+- [x] F4: Fix S8 check finding 1 and mandelbrot. (1) Dry run (Q25): in dry mode `while_`
   emits no loop, evaluates only `init` and returns it (through `represent_as` to `S`), so
   neither closure runs. Update the `while_.rs` `//!` header (edge case: dry mode) and add a JIT
   test from the checker's repro: `step` runs a `while` with `@ltSxS(x, 100i32)` and doubling
@@ -907,6 +907,10 @@ Deviations: `satisfies` was refactored lightly (position logic moved to `axis_po
 ### F3
 Files: `tc/rules.rs` (`refines_array` requires `s`'s minimum rank; `erase_pattern_vars` back to Q92's behaviour), `tc/type_infer.rs` (tests, rustfmt, `bool` local, Q18 cases, full example 1, exact bare-name text), `TODO.md`. Tests: 756 passed, 0 failed; basics ok, cells ok.
 Deviations: the soundness fix is in `refines`, not in `erase_pattern_vars` (see Q24). The return check still drops minimum ranks: pinned by `return_type_check_drops_its_minimum_rank`, listed in TODO.md under Q92. The Design's Errors list already had the bare-name text.
+
+### F4
+Files: `cg/llvm/while_.rs` (dry mode returns `init` before the loop; header; JIT test `dry_run_does_not_loop`), `examples/mandelbrot/src/mandelbrot.imp`, `examples/mandelbrot/src/main.rs`. Tests: 762 passed, 0 failed; basics ok, cells ok; `cargo build -p mandelbrot` succeeds.
+Deviations: in `mandelbrot.imp`, the array `escape_time_and_value` returns a tuple of two comprehensions (one per element, each re-running the `while`), and `normalize_values` returns `f64[2:shp]` with a scalar `0f64` branch (its two `if` arms had different ranks). In `main.rs`, the host calls `.unwrap()` on the `Result`s and uses `ImpArray::vec`. The test uses the return type `i32[m,d:s]`.
 
 ### S8
 Files: `cg/llvm/while_.rs` (new, with JIT tests of examples 1 to 5, zero iterations and a `while` in a comprehension), `cg/llvm.rs` (`mod`, header), `cg/llvm/fundef.rs` (arm), `opt/dead_code_removal.rs` (header), `examples/mandelbrot/src/mandelbrot.imp`, `examples/basics/src/basics.imp`, `examples/basics/src/main.rs`. Tests: 761 passed, 0 failed; basics ok, cells ok.
@@ -1183,3 +1187,34 @@ Checked and fine:
 - Examples 1 to 5 and the zero-iteration cases give the Design's expected results.
 - The basics asserts pass.
 - The mandelbrot change touches only the `while` block.
+
+### F4 2026-12-20
+
+Verdict: changes needed
+
+Tests: scripts/test.sh: 762 unit tests passed, 0 failed. basics ok, cells ok. `cargo build -p mandelbrot` succeeds. I did not finish running the mandelbrot binary: my run (1280x720, depth 1024, unoptimized) was killed when the session shut down, so I have no runtime result for it.
+
+Findings (most severe first):
+1. [test] imp_lang/src/cg/llvm/while_.rs:238 (`dry_run_does_not_loop`): the test passes whether or not dry mode is handled, so it guards nothing.
+   - Why: `let x = while(...)` in `step` is dead. DCR removes it before codegen: `scripts/run.sh dry.imp dcr` shows `step` with no `while`, and its `.shape` clone has no loop at all. If someone removed the `if self.dry { return; }` at while_.rs:39, this test would still pass.
+   - Fix: make the `while`'s result live inside a cell that is not closed. This version works:
+     ```
+     fn addv(i32[d:s] a, i32 x) -> i32[d:s] { [@addSxS(@selVxA(iv, a), x) : iv < s] }
+     fn f(i32[m] v, i32[d:s] a) -> i32[m,d:s] {
+         [let x = while(@selVxA(iv, v), |x| @ltSxS(x, 100i32), |x| @addSxS(x, x)); addv(a, x) : iv < [m]]
+     }
+     ```
+     With the current code, the IR's normal path has a `while:` block and the `dry:` path has none. The dry `iv` selects 0 from the empty `v`, and 0 doubled is always below 100, so a dry run that loops would hang this test. Expected results: `f([], [1,2]) = []` and `f([5], [1,2]) = [129, 130]` (5 doubles to 160).
+   - Note on the Plan: the checker's repro the Plan quotes has this same flaw. The doc comment at while_.rs:234-236 also claims the test exercises something it does not.
+2. [design] doc/design/while.md, Implementation log F4: two deviations change the example's meaning or cost, and no answered question covers either.
+   - (a) examples/mandelbrot/src/mandelbrot.imp:166-175: the array `escape_time_and_value` now runs the scalar `while` twice per pixel, once for each tuple element. That doubles the main cost of the example.
+   - (b) mandelbrot.imp:177-189: `normalize_values` changed its return type from `f64[2:shp,2]` to `f64[2:shp]`, and its `if` arm from `[0f64, 0f64]` to `0f64`. That changes the example's interface.
+   - Both stay within "fix in the example, not the compiler", and (b) looks like a real fix of the original (the two arms had different ranks). But the user should confirm them. Record a Q entry for each.
+   - Also add the missing tuple-valued comprehension body to TODO.md. The `// TODO:` comment in the example does not track it.
+3. [nit] while_.rs:245: the repro's return type changed from `i32[d:s][m]` to `i32[m,d:s]`. The log mentions this but gives no reason. Say whether `T[..][..]` is invalid syntax or was rejected by TI.
+4. [design, noted only] Q25's answer already covers this: for a state type with `_` extents, a dry run that takes `init`'s shape can produce a cell shape the real loop would not, which could then make the shape check fail or abort a valid program. The while_.rs header (lines 10-13) states this approximation correctly. A TODO.md entry would keep it visible.
+
+Other checks:
+- Dry-mode code (while_.rs:34-41) matches Q25: it evaluates `init`, stores it through `represent_as`, and runs no closure. It was already in HEAD, so this step's diff only adds the header text and the test.
+- Header and `///` docs match the code.
+- The host changes in examples/mandelbrot/src/main.rs (`ImpArray::vec`, `.unwrap()`) are fine.

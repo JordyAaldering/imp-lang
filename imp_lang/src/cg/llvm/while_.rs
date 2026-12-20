@@ -242,9 +242,21 @@ mod tests {
                 let x = while(x0, |x| @ltSxS(x, 100i32), |x| @addSxS(x, x));
                 a
             }
-            fn f(i32[m] v, i32[d:s] a) -> i32[d:s][m] {
+            fn f(i32[m] v, i32[d:s] a) -> i32[m,d:s] {
                 [step(@selVxA(iv, v), id(a)) : iv < [m]]
             }");
-        let _ = j;
+        let f = unsafe {
+            j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw)>(
+                "IMP_f__i32_m__i32_d0_s",
+            )
+        };
+        let a = ImpArray::new(vec![2], vec![1i32, 2]).into_raw();
+        for (v, want) in [(vec![], vec![]), (vec![5], vec![1, 2])] {
+            let v = ImpArray::new(vec![v.len()], v).into_raw();
+            let mut out = MaybeUninit::uninit();
+            unsafe { f.call(out.as_mut_ptr(), &v, &a) };
+            let r = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
+            assert_eq!(r.data(), &want[..]);
+        }
     }
 }
