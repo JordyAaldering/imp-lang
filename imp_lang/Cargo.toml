@@ -20,6 +20,7 @@ imp_core = { path = "../imp_core" }
 indexmap = "2.11"
 inkwell = { version = "0.11", features = ["llvm23-1"] }
 log = "0.4"
+ustr = "1.1"
 
 [dev-dependencies]
 parameterized = "2"
