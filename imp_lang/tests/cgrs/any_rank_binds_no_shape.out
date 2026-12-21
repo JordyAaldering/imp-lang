@@ -1,0 +1,6 @@
+pub fn g(arg0: ImpArray<i32>) -> Result<usize, ImpError> {
+    if true {
+        let a0 = arg0.into_raw();
+        let r = unsafe { IMP_g__i32_X0_X(&a0) };
+
+{{!}} shp

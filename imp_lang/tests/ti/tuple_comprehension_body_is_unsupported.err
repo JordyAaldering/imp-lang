@@ -1,0 +1,2 @@
+a tuple-valued comprehension body is not supported yet
+  at 3:25 `[(x, x) : iv < [3]]`

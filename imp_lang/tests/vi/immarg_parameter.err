@@ -1,0 +1,2 @@
+invalid intrinsic: parameter 1 of `llvm.ctlz` is `immarg`, which is not supported (declared `(u32, bool) -> u32`)
+  at 3:1 `intrinsic fn e(u32, bool) -> u32 = "llvm.ctlz";`

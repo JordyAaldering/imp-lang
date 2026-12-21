@@ -1,0 +1,7 @@
+a: u32 = @addSxS(x, x);
+debug_print(a);
+
+w: u32[_] = [
+    b: u32 = @mulSxS(x, x);
+    debug_print(b);
+{{!}} @subSxS

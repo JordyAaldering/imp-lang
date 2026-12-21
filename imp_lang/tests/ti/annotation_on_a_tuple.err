@@ -1,0 +1,2 @@
+cannot prove the annotation `i32`: the value is a tuple
+  at 3:22 `let i32 t = (x, x);`

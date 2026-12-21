@@ -1,0 +1,4 @@
+fold({{_[0-9]+}}, |x: u32, y: u32| {
+    kept: u32 = @mulSxS(x, y);
+    debug_print(kept);
+{{!}} @subSxS

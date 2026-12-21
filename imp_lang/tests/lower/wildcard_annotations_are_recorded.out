@@ -1,0 +1,6 @@
+fn f@0(i32[_] x) -> i32[_] {
+    z = add?(x, x);
+    x
+}
+// annotation: x: i32[_]
+// annotation: z: i32[_:_]

@@ -1,0 +1,2 @@
+`_` is not allowed as a function parameter
+  at 3:13 `i32 _`

@@ -1,0 +1,3 @@
+//! A scalar UDF has a thunk that calls its `.body`, both taking the scalar by value.
+//! Was: fundef.rs::thunk_and_body_of_a_scalar_udf
+fn id(i32 x) -> i32 { x }

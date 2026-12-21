@@ -1,0 +1,5 @@
+// prelude
+let s = @takeSxV(d, @dropSxV(0, @shapeA(a)));
+let e = @subSxS(@dimA(a), d);
+let t = @takeSxV(e, @dropSxV(d, @shapeA(a)));
+// body

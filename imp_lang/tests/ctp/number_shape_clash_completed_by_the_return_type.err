@@ -1,0 +1,8 @@
+pattern variable `d` is used both as a number (an extent or a rank) and as a shape
+  at 3:21 `i32[d:d]`
+
+pattern variable `d` is used both as a number (an extent or a rank) and as a shape
+  at 4:19 `i32[d:d]`
+
+pattern variable `s` is used both as a number (an extent or a rank) and as a shape
+  at 5:21 `(i32[s], i32[s, s])`

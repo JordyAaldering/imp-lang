@@ -1,0 +1,11 @@
+//! A tuple pattern's arity is proven against the value. One error, at the pattern; a matching
+//! pattern passes.
+//! Was: type_infer.rs::tuple_pattern_arity_is_proven,
+//! wrong_name_count_is_reported_once_at_the_pattern
+fn pair() -> (i32, i32) { (1i32, 2i32) }
+fn triple() -> (i32, i32, i32) { (1i32, 2i32, 3i32) }
+fn f1() -> i32 { let (a, b) = triple(); 0i32 }
+fn f2() -> i32 { let (a, b, c) = pair(); 0i32 }
+fn f3() -> i32 { let (_, _) = triple(); 0i32 }
+fn f4() -> i32 { let (a, b) = 5i32; 0i32 }
+fn f5() -> i32 { let (a, b) = pair(); a }

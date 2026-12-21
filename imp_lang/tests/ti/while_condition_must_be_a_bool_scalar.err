@@ -1,0 +1,5 @@
+the `while` condition has type `bool[2]`, expected `bool`
+  at 3:50 `while(a, |x| [c, c], |x| x)`
+
+the `while` condition has type `usize`, expected `bool`
+  at 4:50 `while(a, |x| k, |x| x)`

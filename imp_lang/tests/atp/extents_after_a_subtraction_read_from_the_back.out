@@ -1,0 +1,24 @@
+// prelude
+let n = @subSxS(@dimA(a), 1);
+let shp = @takeSxV(n, @dropSxV(0, @shapeA(a)));
+// body
+
+// prelude
+let d = @subSxS(@dimA(arr), 1);
+let shp = @takeSxV(d, @dropSxV(0, @shapeA(arr)));
+let n = @selVxA([@subSxS(@dimA(arr), 1)], @shapeA(arr));
+// body
+
+// prelude
+let n = @selVxA([0], @shapeA(a));
+let d = @subSxS(@subSxS(@dimA(a), n), 1);
+let s = @takeSxV(d, @dropSxV(1, @shapeA(a)));
+let t = @takeSxV(n, @dropSxV(@subSxS(@dimA(a), n), @shapeA(a)));
+// body
+
+// prelude
+let n = @selVxA([0], @shapeA(b));
+let d = @subSxS(@dimA(a), n);
+let s = @takeSxV(d, @dropSxV(0, @shapeA(a)));
+let t = @takeSxV(n, @dropSxV(@subSxS(@dimA(a), n), @shapeA(a)));
+// body

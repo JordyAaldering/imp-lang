@@ -1,0 +1,7 @@
+//! A tuple pattern closure parameter is a fresh unnamed parameter, and the projections start the
+//! body. The `tuple of 2` annotation is on the parameter.
+//! Was: lower.rs::closure_tuple_pattern_expands_to_projections
+fn p(i32 x) -> (usize, i32) { (0, x) }
+fn g(usize n, i32 x) -> (usize, i32) {
+    while(p(x), |(t, v)| t < n, |(t, v)| (t + 1, v))
+}

@@ -1,0 +1,4 @@
+//! A call returning a tuple is kept if any projection of it is used; the unused projection goes.
+//! Was: dead_code_removal.rs::tuple_is_live_if_one_projection_is
+fn f(i32 y) -> (i32, i32) { (y, y) }
+fn g(i32 y) -> i32 { let (a, b) = f(y); a }

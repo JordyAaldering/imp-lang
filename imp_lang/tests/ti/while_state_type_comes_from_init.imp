@@ -1,0 +1,7 @@
+//! `init` is `i32`, not `usize`, so `lt` has no instance: one diagnostic, and the `while`
+//! still has its state type.
+//! Was: type_infer.rs::while_state_type_comes_from_init
+fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
+fn f(f64[2] c, usize depth) -> (i32, f64[2]) {
+    while((0i32, c), |(t, v)| lt(t, depth), |(t, v)| (t, v))
+}

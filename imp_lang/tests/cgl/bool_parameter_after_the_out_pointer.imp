@@ -1,0 +1,3 @@
+//! A `bool` scalar parameter after the out-pointer is still `zeroext`.
+//! Was: fundef.rs::bool_parameter_after_the_out_pointer
+fn f(bool b, i32[_] a) -> i32[_] { if b { a } else { a } }

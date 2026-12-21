@@ -1,0 +1,6 @@
+//! A closure parameter annotation follows the body annotation rules: wildcards and constants
+//! only, and a name is reported as a pattern variable or a local. `g3` is accepted.
+//! Was: lower.rs::closure_parameter_annotations
+fn g1(i32[n] a) -> i32 { fold(0i32, |i32[n] x, y| 1i32, a) }
+fn g2(i32[n] a) -> i32 { fold(0i32, |n, i32[n] y| 1i32, a) }
+fn g3(i32[n] a) -> i32 { fold(0i32, |i32[_] x, i32 y| add(x, y), a) }

@@ -1,0 +1,4 @@
+//! An unbound name is reported, also in a dropped `debug_print`, and an inner block's names are
+//! gone after it.
+//! Was: lower.rs::unbound_names_are_reported
+fn f(bool c) -> i32 { debug_print(p); let y = if c { let z = 1i32; z } else { 2i32 }; add(y, z) }

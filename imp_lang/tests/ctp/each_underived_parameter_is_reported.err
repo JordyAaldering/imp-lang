@@ -1,0 +1,11 @@
+ambiguous split of `a`: the rank of `d`, `e` cannot be derived
+  at 4:6 `i32[d:s, e:t] a`
+
+ambiguous split of `b`: the rank of a segment cannot be derived
+  at 4:23 `i32[_:_, _:_] b`
+
+ambiguous split of `a`: the rank of `d1`, `d2` cannot be derived
+  at 5:6 `i32[d1:s1, d2:s2] a`
+
+ambiguous split of `a`: the rank of a segment cannot be derived
+  at 6:13 `i32[_:_, _:_] a`

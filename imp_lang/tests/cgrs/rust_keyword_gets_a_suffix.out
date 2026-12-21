@@ -1,0 +1,3 @@
+pub fn mod_(arg0: i32, arg1: i32)
+
+Err(ImpError::NoMatchingUdf { function: "mod" })

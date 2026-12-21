@@ -1509,15 +1509,6 @@ mod tests {
         ctx
     }
 
-    /// Without `ctx.debug_print`, `LOWER` drops the statement, so no call is emitted.
-    #[test]
-    fn debug_print_only_with_the_flag() {
-        let src = "fn f(i32 x) -> i32 { debug_print(x); x }";
-        let call = "call void @imp_rt_debug_print(";
-        assert!(!ir(src).contains(call), "{}", ir(src));
-        assert!(ir_with(src, printing()).contains(call));
-    }
-
     /// One entry per `debug_print` on stderr: a scalar (also a `bool`, stored as one byte) and
     /// a matrix, laid out by `imp_core::rt`. The calls run in a child process.
     #[test]
@@ -1665,34 +1656,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let first = ImpArray::<i32>::from_raw(r.f0);
             assert_eq!((first.data(), r.f1), (&[1, 2][..], false));
         }
-    }
-
-    #[test]
-    fn thunk_and_body_of_a_scalar_udf() {
-        let ir = ir("fn id(i32 x) -> i32 { x }");
-        assert!(ir.contains("define i32 @IMP_id__i32_0(i32 %0)"), "{ir}");
-        assert!(
-            ir.contains("define internal fastcc i32 @IMP_id__i32_0.body(i32 %0)"),
-            "{ir}"
-        );
-        assert!(
-            ir.contains("call fastcc i32 @IMP_id__i32_0.body(i32 %0)"),
-            "{ir}"
-        );
-    }
-
-    /// Rust passes and returns `bool` as `i1 zeroext`; the body uses a plain `i1`.
-    #[test]
-    fn bool_is_zeroext_in_the_thunk_only() {
-        let ir = ir("fn b(bool x) -> bool { x }");
-        assert!(
-            ir.contains("define zeroext i1 @IMP_b__bool_0(i1 zeroext %0)"),
-            "{ir}"
-        );
-        assert!(
-            ir.contains("define internal fastcc i1 @IMP_b__bool_0.body(i1 %0)"),
-            "{ir}"
-        );
     }
 
     #[test]
@@ -2125,37 +2088,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// The thunk takes array parameters by pointer and writes an array result through the
-    /// out-pointer, its first parameter; the body passes `%ImpArrayRaw` by value.
-    #[test]
-    fn thunk_and_body_of_an_array_udf() {
-        let ir = ir("fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }");
-        assert!(
-            ir.contains("define void @IMP_s__i32_d0_t(ptr %0, ptr %1)"),
-            "{ir}"
-        );
-        assert!(
-            ir.contains(
-                "define internal fastcc %ImpArrayRaw @IMP_s__i32_d0_t.body(%ImpArrayRaw %0)"
-            ),
-            "{ir}"
-        );
-        assert!(
-            ir.contains("%ImpArrayRaw = type { i64, i64, ptr, ptr }"),
-            "{ir}"
-        );
-    }
-
-    /// A `bool` scalar parameter after the out-pointer is still `zeroext`.
-    #[test]
-    fn bool_parameter_after_the_out_pointer() {
-        let ir = ir("fn f(bool b, i32[_] a) -> i32[_] { if b { a } else { a } }");
-        assert!(
-            ir.contains("define void @IMP_f__bool_0__i32_X(ptr %0, i1 zeroext %1, ptr %2)"),
-            "{ir}"
-        );
-    }
-
     #[test]
     fn array_literals() {
         let j = jit("
@@ -2204,33 +2136,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let r = out::<i32>(|o| m.call(o, 1, &ImpArray::scalar(7i32).into_raw()));
             assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 7][..]));
         }
-    }
-
-    /// The cell-shape check of a literal is emitted only with `ctx.checks`, and not between
-    /// two AKS elements, whose shapes `TI` has proven equal.
-    #[test]
-    fn literal_cell_check_only_where_needed() {
-        let src = "fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }";
-        let kind = imp_core::rt::FailKind::CellShape as u32;
-        let fail = format!("@imp_rt_fail(i32 {kind}");
-        assert!(ir_with(src, checked()).contains(&fail));
-        assert!(!ir(src).contains(&fail));
-        let aks = "fn t(i32[2] a, i32[2] b) -> i32[2,2] { [a, b] }";
-        assert!(!ir_with(aks, checked()).contains(&fail));
-    }
-
-    /// A literal with a dynamic-rank cell computes its length as one overflow-checked
-    /// multiply, failing with `ShapeOverflow` also without `ctx.checks`, and with no loop.
-    #[test]
-    fn literal_length_overflow_checked_without_loop() {
-        let ir = ir("fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }");
-        let start = ir.find("@IMP_m__i32_0__i32_d0_s.body(").unwrap();
-        let body = &ir[start..];
-        let body = &body[..body.find("\n}\n").unwrap()];
-        let kind = imp_core::rt::FailKind::ShapeOverflow as u32;
-        assert!(body.contains("@llvm.umul.with.overflow"), "{body}");
-        assert!(body.contains(&format!("@imp_rt_fail(i32 {kind}")), "{body}");
-        assert!(!body.contains("\nloop:"), "{body}");
     }
 
     /// `[a, b]` of two vectors whose lengths `TI` does not relate, compiled with `ctx`.
@@ -2519,14 +2424,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         );
     }
 
-    /// Without `ctx.checks`, a selection emits no check: the only failures are `imp.alloc`'s.
-    #[test]
-    fn selection_is_unchecked_without_checks() {
-        let ir = ir(SEL);
-        assert!(!ir.contains("@imp_rt_fail(i32 7"), "{ir}");
-        assert!(ir_with(SEL, checked()).contains("@imp_rt_fail(i32 7"));
-    }
-
     const RESHAPE: &str = "fn r(usize[2] s, i32[d:t] a) -> i32[_,_] { @reshapeVxA(s, a) }";
 
     /// With `ctx.checks`, a reshape that changes the element count aborts.
@@ -2699,13 +2596,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             assert_eq!(tou32.call(1e20), u32::MAX);
             assert_eq!(tou32.call(f64::NAN), 0);
         }
-    }
-
-    /// The `.body` of an intrinsic is a call of the LLVM intrinsic, with the mangled name.
-    #[test]
-    fn intrinsic_ir_calls_the_mangled_intrinsic() {
-        let ir = ir("intrinsic fn sqrt(f64) -> f64 = \"llvm.sqrt\";");
-        assert!(ir.contains("call double @llvm.sqrt.f64("), "{ir}");
     }
 
     /// A call on an AUD argument goes through the dispatch wrapper, which selects the

@@ -964,14 +964,6 @@ mod tests {
         ir.contains("\ndry")
     }
 
-    /// Only a cell that is not closed gets the lazy allocation, and the dry run for a space
-    /// where no body runs.
-    #[test]
-    fn lazy_allocation_only_when_not_closed() {
-        assert!(has_dry_run(LAZY));
-        assert!(!has_dry_run(&cells()));
-    }
-
     /// A space where no body runs and whose cell is not closed gets its cell shape from a dry
     /// run: `id(a)` over the empty frame `iv < [0]`, and over a frame that no partition covers.
     #[test]

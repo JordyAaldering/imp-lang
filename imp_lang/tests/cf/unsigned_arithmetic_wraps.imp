@@ -1,0 +1,4 @@
+//! `u32` subtraction and multiplication wrap on overflow when folded.
+//! Was: constant_fold.rs::subtraction_wraps, multiplication_wraps
+fn s() -> u32 { @subSxS(2u32, 3u32) }
+fn m() -> u32 { @mulSxS(4000000000u32, 4u32) }

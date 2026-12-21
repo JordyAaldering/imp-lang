@@ -1,0 +1,5 @@
+//! A position that is a scalar in every UDF is a plain scalar;
+//! the UDF that takes a scalar unwraps it.
+//! Was: codegen_ffi.rs::scalar_and_array_positions
+fn bar(i32 a, i32[n] b) -> i32[n] { b }
+fn bar(i32 a, i32 b) -> i32 { b }

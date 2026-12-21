@@ -1,0 +1,4 @@
+//! Each partition's bounds are lowered into the enclosing block, in source order, and each body
+//! is its own scope: the second `i` is a new variable.
+//! Was: lower.rs::partitions_are_separate_scopes
+fn f(usize n) -> usize[_] { [0 : [1] <= i < [n]; i[0] : i < [n]] }

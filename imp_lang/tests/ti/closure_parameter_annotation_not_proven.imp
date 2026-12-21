@@ -1,0 +1,4 @@
+//! A closure parameter annotation is an ordinary annotation, proven against the parameter's type.
+//! Was: type_infer.rs::closure_parameter_annotations_are_proven
+fn f(i32[d:shp] x) -> i32[d:shp] { fold(x, |i32[_] a, i32[_] b| a, [x : iv < [3]]) }
+fn g(i32[5] x) -> i32[5] { fold(x, |i32[5] a, i32[5] b| a, [x : iv < [3]]) }

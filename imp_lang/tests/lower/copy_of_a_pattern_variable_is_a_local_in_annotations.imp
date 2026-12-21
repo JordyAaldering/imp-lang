@@ -1,0 +1,3 @@
+//! `m` is a local copy of the pattern variable `n`, so it is reported as a local.
+//! Was: lower.rs::copy_of_a_pattern_variable_is_a_local_in_annotations
+fn f(i32[n] a) -> i32[n] { let m = n; let i32[m] z = a; a }

@@ -1,0 +1,3 @@
+//! Only `u32` is folded: an `i32` addition of constants stays.
+//! Was: constant_fold.rs::other_base_types_are_not_folded
+fn f() -> i32 { @addSxS(4i32, 1i32) }

@@ -1,0 +1,4 @@
+//! The value of a `usize` parameter derives a split: `d` is the parameter, `s` and `e` are read
+//! with it.
+//! Was: tp.rs::ctp_accepts_value_occurrences row 1
+fn f(usize d, i32[d:s, e:t] a) -> i32 { 1i32 }

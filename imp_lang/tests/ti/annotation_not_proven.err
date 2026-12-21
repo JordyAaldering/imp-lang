@@ -1,0 +1,5 @@
+cannot prove the annotation `i32[5]`: the value has type `i32[_]`
+  at 10:25 `let i32[5] a = x;`
+
+cannot prove the annotation `i32[_]`: the value has type `i32[_:_]`
+  at 11:27 `let i32[_] b = v;`

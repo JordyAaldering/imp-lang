@@ -1,0 +1,3 @@
+//! A parameter used as a rank in the return type must be a `usize` scalar.
+//! Was: tp.rs::ctp_param_as_return_rank_must_be_usize
+fn f(i32 d) -> i32[d:s] { 1i32 }

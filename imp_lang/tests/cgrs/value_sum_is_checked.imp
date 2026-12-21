@@ -1,0 +1,3 @@
+//! A sum that holds a value is checked, in a closure: an overflow is no match (Q9).
+//! Was: codegen_ffi.rs::value_sum_is_checked
+fn w(usize n, i32[_:_, n:s, m] a) -> usize { m }

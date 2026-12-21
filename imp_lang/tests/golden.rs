@@ -2,24 +2,28 @@
 //!
 //! Every directory `tests/<phase>/` (the lowercase `-b` name) holds cases: `<case>.imp` with
 //! exactly one of `<case>.out` (compilation stops at `<phase>` without errors; the file holds
-//! fragments of the `show` text) or `<case>.err` (compilation fails at or before `<phase>`; the
-//! file holds the diagnostic summary). See `doc/testing.md` for the format.
+//! fragments of the `show` text, then optional negative lines) or `<case>.err` (compilation
+//! fails at or before `<phase>`; the file holds the diagnostic summary). Directives in the
+//! `.imp` header block (`//@ flags: checks, debug_print`) set compile flags. See
+//! `doc/testing.md` for the format.
 //!
 //! **Runs:** `cargo test -p imp_lang --test golden`; `IMP_CASE=<phase>/<substr>` limits the run.
-//! **Establishes:** every case is compiled with `validate` on; a validator failure, a panic,
-//! a wrong expected-file kind, or a mismatch fails that case only; all failures are reported
-//! before the test fails.
+//! **Establishes:** every case is compiled with `validate` on and its directive flags; a bad
+//! directive, a validator failure, a panic, a wrong expected-file kind, or a mismatch fails
+//! that case only; all failures are reported before the test fails.
 //!
 //! ## Implementation
 //!
 //! `mod pattern` compiles each expected line into a `fancy_regex` (literals escaped, `{{re}}`,
 //! `{{$N:re}}` as a named group, `{{$N}}` as `\k<N>` or the captured text) and matches `.out`
-//! fragments in order without revisiting, and `.err` line by line.
+//! fragments in order without revisiting, then every negative line (`{{!}}`) against the whole
+//! output, and `.err` line by line. `mod runner` reads the directives of the `.imp` before
+//! compiling it.
 
 mod pattern {
     //! The expected-file matcher. Every expected line is whitespace-normalised, split into
     //! literal text and `{{ }}` patterns, and compiled to a regex when it is tried, because
-    //! `{{$N}}` depends on the captures bound so far.
+    //! `{{$N}}` depends on the captures bound so far. A line starting with `{{!}}` is negative.
 
     use fancy_regex::{Regex, escape};
     use std::collections::{HashMap, HashSet};
@@ -44,6 +48,9 @@ mod pattern {
         text: String,
         segs: Vec<Seg>,
     }
+
+    /// The prefix of a negative line.
+    const NEG: &str = "{{!}}";
 
     /// Captured texts, by name.
     type Bindings = HashMap<String, String>;
@@ -80,6 +87,9 @@ mod pattern {
 
     /// Parses the trimmed text between `{{` and `}}`.
     fn parse_pattern(inner: &str) -> Result<Seg, String> {
+        if inner == "!" {
+            return Err("`{{!}}` is only allowed at the start of a line".to_string());
+        }
         let Some(body) = inner.strip_prefix('$') else {
             return Ok(Seg::Re(inner.to_string()));
         };
@@ -125,11 +135,24 @@ mod pattern {
         Regex::new(&re).map_err(|e| format!("invalid regex `{re}`: {e}"))
     }
 
-    /// Parses the expected file into fragments (maximal runs of non-blank lines), and checks
-    /// every line statically: pattern syntax, one definition per capture name, no use before
-    /// definition, and that the regex compiles.
-    fn parse_expected(expected: &str) -> Result<Vec<Vec<Line>>, String> {
-        let mut frags: Vec<Vec<Line>> = Vec::new();
+    /// The parsed expected file.
+    struct Expected {
+        /// Fragments: maximal runs of non-blank positive lines.
+        frags: Vec<Vec<Line>>,
+        /// Negative lines (`{{!}}` prefix removed), in file order.
+        negs: Vec<Line>,
+    }
+
+    /// Parses the expected file into fragments and negative lines, and checks every line
+    /// statically: pattern syntax, one definition per capture name, no use before definition,
+    /// and that the regex compiles. A negative line starts with `{{!}}`, binds no name, and
+    /// may only follow positive lines. With `allow_negs` false (`.err`), any negative line is
+    /// an error, reported before the other negative-line checks.
+    fn parse_expected(expected: &str, allow_negs: bool) -> Result<Expected, String> {
+        let mut exp = Expected {
+            frags: Vec::new(),
+            negs: Vec::new(),
+        };
         let mut open = false;
         let mut defined = Bindings::new();
         for (i, raw) in expected.lines().enumerate() {
@@ -138,27 +161,48 @@ mod pattern {
                 open = false;
                 continue;
             }
-            let text = normalise(raw);
-            let at = |e: String| format!("line {no}: {e}");
-            let segs = parse_segs(&text).map_err(at)?;
+            let mut text = normalise(raw);
+            let at = |e: &str| format!("line {no}: {e}");
+            let neg = text.starts_with(NEG);
+            if neg {
+                if !allow_negs {
+                    return Err(at("negative lines are not allowed in an .err file"));
+                }
+                text = text[NEG.len()..].trim().to_string();
+                if text.is_empty() {
+                    return Err(at("empty negative line"));
+                }
+                open = false;
+            } else if !exp.negs.is_empty() {
+                return Err(at("positive line after a negative line"));
+            }
+            let segs = parse_segs(&text).map_err(|e| at(&e))?;
             let mut names = Vec::new();
             for seg in &segs {
                 if let Seg::Cap(n, _) = seg {
+                    if neg {
+                        return Err(at("a negative line binds no name"));
+                    }
                     if defined.contains_key(n) || names.contains(n) {
-                        return Err(at(format!("`${n}` is defined twice")));
+                        return Err(at(&format!("`${n}` is defined twice")));
                     }
                     names.push(n.clone());
                 }
             }
-            build(&segs, &defined, false).map_err(at)?;
+            build(&segs, &defined, false).map_err(|e| at(&e))?;
             defined.extend(names.into_iter().map(|n| (n, String::new())));
+            let line = Line { no, text, segs };
+            if neg {
+                exp.negs.push(line);
+                continue;
+            }
             if !open {
-                frags.push(Vec::new());
+                exp.frags.push(Vec::new());
                 open = true;
             }
-            frags.last_mut().unwrap().push(Line { no, text, segs });
+            exp.frags.last_mut().unwrap().push(line);
         }
-        Ok(frags)
+        Ok(exp)
     }
 
     /// Matches `line` against `text`, leftmost, adding its captures to `bindings` on success.
@@ -193,14 +237,17 @@ mod pattern {
             .collect()
     }
 
-    /// Matches `.out` fragments against the actual text, in order, without revisiting.
+    /// Matches `.out` fragments against the actual text, in order, without revisiting, then
+    /// checks that no negative line matches any output line.
     ///
     /// Each fragment matches at the first start (from the cursor) where each of its lines
-    /// matches somewhere in the consecutive output lines.
+    /// matches somewhere in the consecutive output lines. A failed fragment is reported
+    /// alone; otherwise every failing negative line is reported.
     pub fn match_out(expected: &str, actual: &str) -> Result<(), String> {
-        let frags = parse_expected(expected).map_err(|e| format!("invalid expected file: {e}"))?;
-        if frags.is_empty() {
-            return Err("invalid expected file: no fragments, so it checks nothing".into());
+        let Expected { frags, negs } =
+            parse_expected(expected, true).map_err(|e| format!("invalid expected file: {e}"))?;
+        if frags.is_empty() && negs.is_empty() {
+            return Err("invalid expected file: no patterns, so it checks nothing".into());
         }
         let out: Vec<String> = actual.lines().map(normalise).collect();
         let mut cursor = 0;
@@ -249,14 +296,40 @@ mod pattern {
             bindings = b;
             cursor = s + k;
         }
+        let mut failed = Vec::new();
+        for neg in &negs {
+            let re = build(&neg.segs, &bindings, false)?;
+            for (m, line) in out.iter().enumerate() {
+                if re
+                    .is_match(line)
+                    .map_err(|e| format!("line {}: {e}", neg.no))?
+                {
+                    failed.push(format!(
+                        "negative line {} `{}` matches output line {} `{line}`",
+                        neg.no,
+                        neg.text,
+                        m + 1
+                    ));
+                    break;
+                }
+            }
+        }
+        if !failed.is_empty() {
+            return Err(format!(
+                "{}\nactual output:\n{}",
+                failed.join("\n"),
+                numbered(&out)
+            ));
+        }
         Ok(())
     }
 
     /// Matches a `.err` file against the diagnostic summary: blank lines are dropped on both
     /// sides, the line counts are equal, and each line matches in full.
     pub fn match_err(expected: &str, actual: &str) -> Result<(), String> {
-        let exp: Vec<Line> = parse_expected(expected)
+        let exp: Vec<Line> = parse_expected(expected, false)
             .map_err(|e| format!("invalid expected file: {e}"))?
+            .frags
             .into_iter()
             .flatten()
             .collect();
@@ -410,7 +483,7 @@ mod pattern {
         #[test]
         fn empty_out_is_a_case_error() {
             let e = err_of(match_out("\n  \n", "a"));
-            assert!(e.contains("no fragments"), "{e}");
+            assert!(e.contains("no patterns"), "{e}");
         }
 
         #[test]
@@ -421,6 +494,109 @@ mod pattern {
                 e.contains("expected line 2 `b`") && e.contains("   2 | x"),
                 "{e}"
             );
+        }
+
+        #[test]
+        fn negative_passes_when_absent_and_fails_when_present() {
+            assert!(match_out("a\n{{!}} zz", "a\nb").is_ok());
+            let e = err_of(match_out("a\n{{!}} b", "a\nxbx"));
+            assert!(
+                e.contains("negative line 2 `b` matches output line 2 `xbx`"),
+                "{e}"
+            );
+            assert!(
+                e.contains("actual output:") && e.contains("   2 | xbx"),
+                "{e}"
+            );
+        }
+
+        #[test]
+        fn only_negatives_is_valid() {
+            assert!(match_out("{{!}} z", "a").is_ok());
+            assert!(match_out("{{!}} a", "a").is_err());
+        }
+
+        #[test]
+        fn negatives_follow_a_fragment_directly_or_after_a_blank_line() {
+            assert!(match_out("a\nb\n{{!}} z", "a\nb").is_ok());
+            assert!(match_out("a\nb\n\n{{!}} z", "a\nb").is_ok());
+            let e = err_of(match_out("a\n\n{{!}} z\n\nb", "a\nb"));
+            assert!(
+                e.contains("line 5") && e.contains("positive line after"),
+                "{e}"
+            );
+        }
+
+        #[test]
+        fn positive_after_negative_is_an_error() {
+            let e = err_of(match_out("{{!}} z\na", "a"));
+            assert!(
+                e.contains("line 2") && e.contains("positive line after"),
+                "{e}"
+            );
+        }
+
+        #[test]
+        fn bad_negative_lines_are_case_errors() {
+            let e = err_of(match_out("a\n{{!}}", "a"));
+            assert!(
+                e.contains("line 2") && e.contains("empty negative line"),
+                "{e}"
+            );
+            for src in ["a {{!}} b", "{{ ! }}", "{{!}} a {{!}} b", "{{ ! }} a"] {
+                let e = err_of(match_out(src, "a"));
+                assert!(e.contains("only allowed at the start"), "{src}: {e}");
+            }
+            let e = err_of(match_out("a\n{{!}} {{$A:x}}", "a"));
+            assert!(e.contains("line 2") && e.contains("binds no name"), "{e}");
+        }
+
+        #[test]
+        fn negative_lines_use_captures_of_positive_lines() {
+            let e = "let {{$N:_t[0-9]+}}\n{{!}} drop {{$N}}";
+            assert!(match_out(e, "let _t1\ndrop _t2").is_ok());
+            assert!(match_out(e, "let _t1\ndrop _t1").is_err());
+            let e = err_of(match_out("{{!}} {{$N}}", "a"));
+            assert!(e.contains("before it is defined"), "{e}");
+        }
+
+        #[test]
+        fn every_failing_negative_is_reported() {
+            let e = err_of(match_out("a\n{{!}} a\n{{!}} b\n{{!}} z", "a\nb"));
+            assert!(
+                e.contains("negative line 2") && e.contains("negative line 3"),
+                "{e}"
+            );
+            assert!(!e.contains("negative line 4"), "{e}");
+        }
+
+        #[test]
+        fn a_positive_failure_suppresses_negative_reports() {
+            let e = err_of(match_out("x\n{{!}} a", "a"));
+            assert!(
+                e.contains("fragment 1") && !e.contains("negative line"),
+                "{e}"
+            );
+        }
+
+        #[test]
+        fn negative_lines_are_rejected_in_err() {
+            let e = err_of(match_err("a\n{{!}} b", "a"));
+            assert!(
+                e.contains("line 2") && e.contains("not allowed in an .err"),
+                "{e}"
+            );
+            let e = err_of(match_err("{{!}} b\na", "a"));
+            assert!(
+                e.contains("line 1") && e.contains("not allowed in an .err"),
+                "{e}"
+            );
+        }
+
+        #[test]
+        fn a_literal_exclamation_mark_matches() {
+            assert!(match_out("a!b", "a!b").is_ok());
+            assert!(match_out("{{!}} a!b", "a!b").is_err());
         }
 
         #[test]
@@ -603,6 +779,65 @@ mod runner {
         guarded_summary(src, &ds)
     }
 
+    /// The compile flags a case's directives set.
+    #[derive(Debug, Default, PartialEq, Eq)]
+    pub struct Flags {
+        pub checks: bool,
+        pub debug_print: bool,
+    }
+
+    /// Reads the directives of a `.imp`. They are `//@ <key>: <value>` lines in the header
+    /// block, the run of lines from line 1 that start with `//`. The only key is `flags`, a
+    /// comma-separated list of `checks` and `debug_print`. Errors are `line N: message`.
+    pub fn directives(src: &str) -> Result<Flags, String> {
+        let mut flags = Flags::default();
+        let mut seen_flags = false;
+        let mut in_header = true;
+        for (i, line) in src.lines().enumerate() {
+            let at = |m: &str| format!("line {}: {m}", i + 1);
+            in_header &= line.starts_with("//");
+            if !line.trim_start().starts_with("//@") {
+                continue;
+            }
+            if !in_header {
+                return Err(at("directive outside the header block"));
+            }
+            let malformed = || at("malformed directive (expected `//@ <key>: <value>`)");
+            let rest = line.strip_prefix("//@ ").ok_or_else(malformed)?;
+            let (key, value) = rest.split_once(':').ok_or_else(malformed)?;
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                return Err(malformed());
+            }
+            if key != "flags" {
+                return Err(at(&format!("unknown directive key `{key}`")));
+            }
+            if std::mem::replace(&mut seen_flags, true) {
+                return Err(at("directive `flags` given twice"));
+            }
+            let items: Vec<_> = value.split(',').map(str::trim).collect();
+            if items.iter().all(|x| x.is_empty()) {
+                return Err(at("empty flag list"));
+            }
+            let mut listed = Vec::new();
+            for item in items {
+                if item.is_empty() {
+                    return Err(at("empty item in the flag list"));
+                }
+                let flag = match item {
+                    "checks" => &mut flags.checks,
+                    "debug_print" => &mut flags.debug_print,
+                    _ => return Err(at(&format!("unknown flag `{item}`"))),
+                };
+                if listed.contains(&item) {
+                    return Err(at(&format!("flag `{item}` listed twice")));
+                }
+                listed.push(item);
+                *flag = true;
+            }
+        }
+        Ok(flags)
+    }
+
     /// The first `.out` or `.err` problem, as a case failure.
     fn run_case(root: &Path, phase: Phase, case: &Case) -> Result<(), String> {
         let dir = root.join(phase.name());
@@ -612,9 +847,12 @@ mod runner {
             |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
         let src = read(&imp)?;
         let expected = read(&dir.join(format!("{}.{ext}", case.stem)))?;
+        let flags = directives(&src).map_err(|e| format!("directive: {e}"))?;
 
         let mut ctx = Ctx::new("IMPtest");
         ctx.validate = true;
+        ctx.checks = flags.checks;
+        ctx.debug_print = flags.debug_print;
         ctx.file = format!("{}/{}.imp", phase.name(), case.stem);
         let mut driver = Driver::new(ctx, Some(phase));
         let result =
@@ -746,6 +984,91 @@ mod runner {
             assert_eq!(
                 summary("abc", &ds),
                 "m1\n  at 1:1 `a`\n  label at 1:2 `b`: why\n\nm2\n  at 1:3 `c`\n"
+            );
+        }
+
+        fn flags(src: &str) -> (bool, bool) {
+            let f = directives(src).unwrap();
+            (f.checks, f.debug_print)
+        }
+
+        fn bad(src: &str) -> String {
+            directives(src).expect_err("expected a directive error")
+        }
+
+        #[test]
+        fn no_header_means_no_flags() {
+            assert_eq!(flags("fn f() {}\n"), (false, false));
+            assert_eq!(flags(""), (false, false));
+        }
+
+        #[test]
+        fn flags_are_read() {
+            assert_eq!(flags("//! x\n//@ flags: checks\n"), (true, false));
+            assert_eq!(flags("//@ flags: debug_print , checks\n"), (true, true));
+        }
+
+        #[test]
+        fn directive_may_precede_the_doc_line() {
+            assert_eq!(
+                flags("//@ flags: debug_print\n//! x\nfn f() {}\n"),
+                (false, true)
+            );
+        }
+
+        #[test]
+        fn directive_after_code_is_outside_the_header() {
+            let m = bad("//! x\nfn f() {}\n//@ flags: checks\n");
+            assert_eq!(m, "line 3: directive outside the header block");
+        }
+
+        #[test]
+        fn directive_after_a_blank_line_is_outside_the_header() {
+            let m = bad("\n//@ flags: checks\n");
+            assert_eq!(m, "line 2: directive outside the header block");
+        }
+
+        #[test]
+        fn indented_directive_is_rejected() {
+            let m = bad("//! x\n  //@ flags: checks\n");
+            assert_eq!(m, "line 2: directive outside the header block");
+        }
+
+        #[test]
+        fn malformed_directives() {
+            let want = "malformed directive (expected `//@ <key>: <value>`)";
+            for src in [
+                "//@flags: checks",
+                "//@  flags: checks",
+                "//@ Flags: checks",
+                "//@ flags checks",
+            ] {
+                assert_eq!(
+                    bad(&format!("//! x\n{src}\n")),
+                    format!("line 2: {want}"),
+                    "{src}"
+                );
+            }
+        }
+
+        #[test]
+        fn unknown_key_and_repeated_key() {
+            assert_eq!(bad("//@ mode: x\n"), "line 1: unknown directive key `mode`");
+            let m = bad("//@ flags: checks\n//@ flags: debug_print\n");
+            assert_eq!(m, "line 2: directive `flags` given twice");
+        }
+
+        #[test]
+        fn bad_flag_lists() {
+            assert_eq!(bad("//@ flags:\n"), "line 1: empty flag list");
+            assert_eq!(
+                bad("//@ flags: checks,\n"),
+                "line 1: empty item in the flag list"
+            );
+            assert_eq!(bad("//@ flags: speed\n"), "line 1: unknown flag `speed`");
+            assert_eq!(
+                bad("//@ flags: checks, checks\n"),
+                "line 1: flag `checks` listed twice"
             );
         }
 

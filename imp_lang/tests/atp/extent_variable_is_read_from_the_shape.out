@@ -1,0 +1,3 @@
+// prelude
+let n = @selVxA([0], @shapeA(v));
+// body

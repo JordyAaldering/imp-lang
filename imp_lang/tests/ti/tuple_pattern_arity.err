@@ -1,0 +1,11 @@
+the tuple pattern has 2 elements, but the value has 3 components
+  at 7:22 `(a, b)`
+
+the tuple pattern has 3 elements, but the value has 2 components
+  at 8:22 `(a, b, c)`
+
+the tuple pattern has 2 elements, but the value has 3 components
+  at 9:22 `(_, _)`
+
+the tuple pattern has 2 elements, but the value is not a tuple
+  at 10:22 `(a, b)`

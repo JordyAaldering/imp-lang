@@ -1,0 +1,2 @@
+//! `i32[]` is a scalar parameter: it has no pattern, so it gets no prelude.
+fn f(i32[] a) -> i32 { 1i32 }

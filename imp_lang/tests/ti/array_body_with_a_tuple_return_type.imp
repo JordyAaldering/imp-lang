@@ -1,0 +1,3 @@
+//! An array body does not prove a tuple return type.
+//! Was: type_infer.rs::body_is_checked_against_the_return_type row 4
+fn f(i32 x) -> (i32, i32) { x }

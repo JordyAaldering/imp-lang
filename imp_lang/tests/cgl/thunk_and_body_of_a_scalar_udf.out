@@ -1,0 +1,5 @@
+define internal fastcc i32 @IMP_id__i32_0.body(i32 %0)
+
+define i32 @IMP_id__i32_0(i32 %0)
+
+call fastcc i32 @IMP_id__i32_0.body(i32 %0)

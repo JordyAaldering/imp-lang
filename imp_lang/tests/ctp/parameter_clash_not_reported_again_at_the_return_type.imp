@@ -1,0 +1,4 @@
+//! A clash within the parameters is reported only at the parameter, even when the return type
+//! repeats it.
+//! Was: tp.rs::ctp_param_clash_not_reported_again_at_return_type
+fn c(i32[n:n] a) -> i32[n:n] { a }

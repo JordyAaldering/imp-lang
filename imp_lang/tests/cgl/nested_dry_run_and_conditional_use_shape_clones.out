@@ -1,0 +1,3 @@
+call fastcc { i64, ptr } @IMP_inner__i32_d0_s.shape(
+
+call fastcc { i64, ptr } @IMP_pick__bool_0__i32_d0_s.shape(

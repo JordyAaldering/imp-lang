@@ -1,0 +1,5 @@
+//! On a tie the cell parameter keeps the neutral's pattern names (Q15): `i32[n]` met with
+//! `i32[m]` is `i32[n]`, and `same(i32[k], i32[k])` is resolved for it.
+//! Was: type_infer.rs::cell_parameter_keeps_the_neutral_names_on_a_tie
+fn same(i32[k] a, i32[k] b) -> i32[k] { a }
+fn f(i32[n] x, i32[m] y) -> i32[n] { fold(x, same, [y : iv < [3]]) }

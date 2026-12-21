@@ -1,0 +1,2 @@
+the bodies of a comprehension differ in shape or base type: `i32` and `i32[n]`
+  at 3:28 `[1i32 : i < [2]; x : j < [2]]`

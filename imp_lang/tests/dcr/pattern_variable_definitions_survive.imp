@@ -1,0 +1,3 @@
+//! The definition of a pattern variable (`n` in `i32[n]`) survives although it is unused.
+//! Was: dead_code_removal.rs::pattern_variable_definitions_survive
+fn f(i32[n] a) -> i32 { 1i32 }

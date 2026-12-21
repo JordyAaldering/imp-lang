@@ -1,0 +1,5 @@
+//! A result that may be a scalar also uses `out`;
+//! a scalar UDF parameter is unwrapped and passed by value.
+//! Was: codegen_ffi.rs::llvm_aud_result
+fn g(i32[d:s] a) -> i32[d:s] { a }
+fn g(i32 a) -> i32 { a }

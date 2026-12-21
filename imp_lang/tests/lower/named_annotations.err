@@ -1,0 +1,8 @@
+pattern variable `m` in a body annotation: not supported yet
+  at 6:5 `let i32[m] c = x;`
+
+`k` in a body annotation: extents must be constants or wildcards
+  at 7:5 `let i32[k] e = x;`
+
+pattern variable `nope` in a body annotation: not supported yet
+  at 8:5 `let i32[nope] g = x;`

@@ -1,0 +1,2 @@
+{{$R:_[0-9]+}} = intrinsic "add"(arg0, arg1) -> i32;
+{{$R}}

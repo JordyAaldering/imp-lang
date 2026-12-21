@@ -1,0 +1,5 @@
+cannot prove the annotation `i32[_]`: the value has type `i32[d:shp]`
+  at 3:45 `i32[_] a`
+
+cannot prove the annotation `i32[_]`: the value has type `i32[d:shp]`
+  at 3:55 `i32[_] b`

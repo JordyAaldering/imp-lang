@@ -1,0 +1,6 @@
+//! Extents after a subtracted segment are read from the back of the shape.
+//! Was: tp.rs::atp_prelude_from_derivation rows 3, 4; ctp_accepts_items_placed_from_the_back
+fn g(i32[n:shp, n] a) -> i32 { 1i32 }
+fn sumlast(i32[d:shp, n] arr) -> i32 { 1i32 }
+fn f(i32[n, d:s, n:t] a) -> i32 { 1i32 }
+fn h(usize[n] b, i32[d:s, n:t] a) -> i32 { 1i32 }

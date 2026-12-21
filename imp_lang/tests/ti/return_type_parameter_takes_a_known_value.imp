@@ -1,0 +1,12 @@
+//! A parameter in the return type takes the argument's value when the caller knows it as a
+//! constant or as its own pattern variable, else `_` (Q17, D8).
+//! Was: type_infer.rs::return_type_parameter_takes_a_known_value
+fn iota(usize n) -> usize[n] { [0 : iv < [n]] }
+fn first(usize[k] shp) -> i32[k:shp] { [0i32 : iv < shp] }
+fn g(usize n) -> usize {
+    let a = iota(5);
+    let b = iota(n);
+    let c = first([2, 3]);
+    0
+}
+fn h(usize m, i32[m] a) -> usize { let b = iota(m); 0 }

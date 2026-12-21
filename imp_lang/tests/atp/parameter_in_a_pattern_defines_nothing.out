@@ -1,0 +1,12 @@
+// prelude
+let k = @selVxA([0], @shapeA(shp));
+// body
+
+// prelude
+let s = @takeSxV(n, @dropSxV(0, @shapeA(a)));
+// body
+
+// prelude
+let k = @selVxA([0], @shapeA(v));
+let m = @selVxA([k], @shapeA(a));
+// body

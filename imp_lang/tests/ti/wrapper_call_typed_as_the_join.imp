@@ -1,0 +1,6 @@
+//! A call through the dispatch wrapper is typed as the join of the selectable UDFs' results.
+//! Was: type_infer.rs::wrapper_call_is_typed_as_the_join_of_the_selectable_udfs
+fn foo(i32[5] a) -> i32[5] { a }
+fn foo(i32[n] a) -> i32[n] { a }
+fn foo(i32[d:s] a) -> i32[d:s] { a }
+fn g(i32[_] x) -> i32[_] { foo(x) }

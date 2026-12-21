@@ -1,0 +1,6 @@
+//! A less precise fold result widens the accumulator. The cell parameter keeps the cell type,
+//! not the widened accumulator's.
+//! Was: type_infer.rs::a_less_precise_fold_result_widens_the_accumulator
+fn foo(i32[5] a, i32[5] b) -> i32[_] { a }
+fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
+fn f(i32[5] x) -> i32[_] { fold(x, foo, [x : iv < [3]]) }

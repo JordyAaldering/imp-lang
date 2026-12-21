@@ -1,0 +1,4 @@
+//! An array literal's elements must agree. The error names the meet of the earlier elements
+//! (`i32[2]`), not element 0's type.
+//! Was: type_infer.rs::array_literal_elements_that_differ
+fn f(i32[n] x, i32[2] y, i32[3] z) -> i32[_, _] { [x, y, z] }

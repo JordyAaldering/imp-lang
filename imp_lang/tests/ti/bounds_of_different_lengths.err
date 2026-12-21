@@ -1,0 +1,5 @@
+the lower bound has length 2, but the upper bound has length 3
+  at 5:40 `[1 : lb <= iv < [4, 4, 4]]`
+
+the lower bound has length 2, but the upper bound has length 3
+  at 6:57 `[1 : lb <= iv < ub]`

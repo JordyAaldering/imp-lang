@@ -29,11 +29,3 @@ pub fn run_to_with(src: &str, phase: Phase, mut ctx: Ctx) -> Result<String, Vec<
         Ok(_) => panic!("the pipeline did not stop at {phase:?}"),
     }
 }
-
-/// The messages of the diagnostics that running `src` to `phase` reports.
-pub fn errors(src: &str, phase: Phase) -> Vec<String> {
-    match run_to(src, phase) {
-        Ok(text) => panic!("expected errors, got:\n{text}"),
-        Err(diags) => diags.into_iter().map(|d| d.message).collect(),
-    }
-}

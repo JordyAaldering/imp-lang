@@ -1,0 +1,2 @@
+the neutral element has rank 2, but the folded array only 1
+  at 5:37 `fold([0i32 : _ < [2, 2]], +, arr)`

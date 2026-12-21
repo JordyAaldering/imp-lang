@@ -1,0 +1,6 @@
+//! A name used as a number and as a shape, in either order, is reported at the parameter where both
+//! uses have occurred.
+//! Was: tp.rs::ctp_rejects_number_shape_clash
+fn c(i32[n] a, i32[_:n] b) -> i32 { 1i32 }
+fn d(i32[_:n] a, i32[n] b) -> i32 { 1i32 }
+fn e(i32[n:n] a) -> i32 { 1i32 }

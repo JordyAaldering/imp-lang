@@ -1,0 +1,6 @@
+//! A function with no dry run (closed cells, or a body that always runs, `iv < []`) requests
+//! no clones.
+//! Was: clone.rs::clones_only_where_needed (second source, IR half)
+fn id(i32[d:s] a) -> i32[_:_] { a }
+fn rep(i32[d:shp] a) -> i32[_:_] { [a : iv < [0]] }
+fn one(i32[d:s] a) -> i32[_:_] { [id(a) : iv < []] }

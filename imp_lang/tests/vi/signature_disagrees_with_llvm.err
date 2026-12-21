@@ -1,0 +1,2 @@
+invalid intrinsic: the signature does not agree with `llvm.sqrt` (declared `(i32) -> i32`)
+  at 3:1 `intrinsic fn b(i32) -> i32 = "llvm.sqrt";`

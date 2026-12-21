@@ -1,0 +1,2 @@
+no function `foo` for (usize)
+  at 4:24 `foo(x)`

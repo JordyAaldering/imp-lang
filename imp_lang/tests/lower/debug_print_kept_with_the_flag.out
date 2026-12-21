@@ -1,0 +1,4 @@
+fn f@0(i32 x) -> i32 {
+    debug_print(x);
+    x
+}

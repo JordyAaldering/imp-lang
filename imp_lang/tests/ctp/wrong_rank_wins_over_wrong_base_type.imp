@@ -1,0 +1,3 @@
+//! A parameter of the wrong rank gets only the rank message, not also the base type message.
+//! Was: tp.rs::ctp_rejects_misused_param_in_return_type row 9
+fn f(i32[o, p] sv, i32[o:s] a) -> i32[o:sv] { a }

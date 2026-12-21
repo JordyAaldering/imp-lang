@@ -1,0 +1,3 @@
+//! A `while` whose `init` failed is reported once.
+//! Was: type_infer.rs::while_with_a_failed_init_reports_once
+fn f(i32[n] a, bool c) -> i32[n] { while(nope(a), |x| c, |x| x) }

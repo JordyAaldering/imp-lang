@@ -1,0 +1,4 @@
+//! A family with one UDF still dispatches:
+//! it tests the rank, binds the array raw and calls through `out`.
+//! Was: codegen_ffi.rs::one_udf_family
+fn inc(i32[n] a) -> i32[n] { a }

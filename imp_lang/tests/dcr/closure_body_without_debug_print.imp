@@ -1,0 +1,10 @@
+//! Without the flag, a closure body loses its `debug_print`, and the `Let`s only it used.
+//! Was: dead_code_removal.rs::closure_bodies_are_nested_blocks (without the flag)
+fn f(u32[n] a) -> u32 {
+    fold(0u32, |x, y| {
+        let dead = @subSxS(x, y);
+        let kept = @mulSxS(x, y);
+        debug_print(kept);
+        @addSxS(x, y)
+    }, a)
+}

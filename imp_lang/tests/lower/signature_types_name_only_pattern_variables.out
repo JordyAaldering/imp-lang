@@ -1,0 +1,3 @@
+fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  // pattern vars: d=d, shp=shp, n=n
+    d = @dimA(a);
+    shp = @shapeA(a);

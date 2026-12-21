@@ -1,0 +1,6 @@
+x: usize = r@0({{_[0-9]+}}, a);
+
+y: usize = t@1({{_[0-9]+}}, b);
+
+x: usize = r2@3(m, z);
+w: usize = r2@wrapper(m, y);

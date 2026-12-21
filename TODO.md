@@ -7,7 +7,7 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 The scope of the project is quickly growing out of hand due to feature creep.
 Once the mandelbrot example is working; that is, foldfix is implemented, we will pause new feature and optimisation implementation.
 At that point, considerable effort should be put in:
-1. Refactoring the testing suite (started: golden cases for `PARSE`, see doc/testing.md). `examples` and `stdlib` should serve as system tests. We should add a `tests` directory for integration tests, these should test actual code snippets. Unit tests in code sources should only test internal logic, and the amount of these tests should be significantly reduced. For example, the parser really does not need to test basic parsing behaviour; these are all captured by the integration tests and system tests anyway. What should be tested is whether internal logic and state is correct. As for logical behaviour, like the wrapping of numbers, whether selection works, etc, these can be tested in the standard library.
+1. Refactoring the testing suite (started: golden cases for every phase from `PARSE` to `CGRS`, see doc/testing.md). `examples` and `stdlib` should serve as system tests. We should add a `tests` directory for integration tests, these should test actual code snippets. Unit tests in code sources should only test internal logic, and the amount of these tests should be significantly reduced. For example, the parser really does not need to test basic parsing behaviour; these are all captured by the integration tests and system tests anyway. What should be tested is whether internal logic and state is correct. As for logical behaviour, like the wrapping of numbers, whether selection works, etc, these can be tested in the standard library.
 2. Attempt a bit of code reduction by using libraries, such as `internment` and `quote`.
 3. Remove no longer necessary claude memory.
 4. Remove the old `cells` and `basics` smoke tests from the examples, these really should be in the inttests.
@@ -232,3 +232,7 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       (intrinsics P11).
 - [ ] The compiler does not reject two members of one function family with the same signature,
       whether or not one is an intrinsic (intrinsics plan review, finding 3).
+- [ ] `scripts/run.sh` cannot open a relative file path when run from another directory
+      (integration-tests S4 check).
+- [ ] Golden `.out` fragments match in order, so an IR (`cgl`) case pins the order in which LLVM
+      emits functions. Add an unordered-fragment form (integration-tests F8 check).

@@ -1,0 +1,3 @@
+define internal fastcc i32 @IMP_f__i32_0.body(i32 %0)
+
+call void @imp_rt_debug_print(

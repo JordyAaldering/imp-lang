@@ -1,0 +1,5 @@
+//! A value sum that overflows matches no rank: `usize::MAX + 2` wraps to 1 = `dim(a)`, but like
+//! `CGL` and `CGRS` (F7) an overflowing sum matches no rank.
+//! Was: type_infer.rs::value_sum_that_overflows_does_not_match
+fn q(usize n, usize k, i32[n:s, k:t] a) -> usize { 1 }
+fn g(i32[1] a) -> usize { q(18446744073709551615, 2, a) }

@@ -1,0 +1,3 @@
+//! A bound outer variable is a plain use inside the closure body.
+//! Was: lower.rs::a_closure_uses_outer_variables
+fn f(i32 x, i32[n] a) -> i32 { fold(0i32, |u, v| g(x, u, v), a) }

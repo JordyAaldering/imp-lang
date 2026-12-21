@@ -1,0 +1,4 @@
+//! A rank variable that two segments share cannot be derived from either.
+//! Was: tp.rs::ctp_rejects_ambiguous_split_at_param rows 2, 3
+fn m(i32[d:s, d:t] a) -> i32 { 1i32 }
+fn n(i32[d>0:s, d:t] a) -> i32 { 1i32 }

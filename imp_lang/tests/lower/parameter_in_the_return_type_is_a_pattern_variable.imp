@@ -1,0 +1,3 @@
+//! A parameter name in the return type is a pattern variable, also when no parameter type names it.
+//! Was: lower.rs::parameter_in_return_type_is_a_pattern_variable
+fn iota(usize n) -> usize[n] { [0 : i < [n]] }

@@ -1,0 +1,10 @@
+//! Two constant vectors of different lengths match no `add`, although the rank-polymorphic
+//! instance accepts each operand on its own (Q53).
+//! Was: type_infer.rs::known_shape_mismatch_is_no_matching_instance
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { [@selVxA(iv, a) + @selVxA(iv, b) : iv < shp] }
+fn g() -> usize[5] {
+    let four = [0, 1, 2, 3];
+    let five = [0, 1, 2, 3, 4];
+    four + five
+}

@@ -1,0 +1,2 @@
+cannot prove the annotation `u32`: the value has type `i32`
+  at 5:22 `let (u32 _, b) = p(x);`

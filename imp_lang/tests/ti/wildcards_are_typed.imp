@@ -1,0 +1,5 @@
+//! A fold closure with a `_` parameter and a `_` comprehension index pass type inference.
+//! Was: lower.rs::wildcards_pass_type_inference
+fn f(usize n) -> (i32, i32[_]) {
+    (fold(0i32, |_, b| b, [1i32 : _ < [3]]), [0i32 : _ < [n]])
+}

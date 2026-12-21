@@ -1,0 +1,5 @@
+//! The folded array's cells must match the neutral element's type.
+//! Was: type_infer.rs::fold_split_errors, row 3
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn add(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
+fn f(i32[_,3] arr) -> i32[5] { fold([0i32 : _ < [5]], +, arr) }

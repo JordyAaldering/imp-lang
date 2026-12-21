@@ -1,0 +1,3 @@
+//! `_` is not a function parameter.
+//! Was: lower.rs::wildcard_fundef_parameter_is_an_error
+fn f(i32 x, i32 _) -> i32 { x }

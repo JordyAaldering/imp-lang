@@ -1,0 +1,6 @@
+//! A call whose result is used only for its shape goes to a `.shape` clone, any other call in
+//! a dry run to a `.dry` clone, and only those clones are requested.
+//! Was: clone.rs::clones_only_where_needed (first source, IR half)
+fn id(i32[d:s] a) -> i32[_:_] { a }
+fn twice(i32[d:s] a) -> i32[_:_] { [a, a] }
+fn f(i32[d:s] a) -> i32[_:_] { [id(twice(a)) : iv < [0]] }

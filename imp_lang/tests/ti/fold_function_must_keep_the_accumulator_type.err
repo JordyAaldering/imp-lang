@@ -1,0 +1,2 @@
+the fold function changes the accumulator's type
+  at 5:28 `fold(x, foo, [x : iv < [3]])`

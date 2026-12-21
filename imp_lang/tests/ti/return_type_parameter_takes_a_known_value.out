@@ -1,0 +1,6 @@
+a: usize[5] = iota@0({{_[0-9]+}});
+b: usize[_] = iota@0(n);
+
+c: i32[2,3] = first@1({{_[0-9]+}});
+
+b: usize[m] = iota@0(m);

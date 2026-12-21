@@ -1,0 +1,6 @@
+// prelude
+let d = @dimA(a);
+let shp = @shapeA(a);
+let n = @selVxA([1], @shapeA(b));
+let s = @takeSxV(2, @dropSxV(0, @shapeA(c)));
+// body

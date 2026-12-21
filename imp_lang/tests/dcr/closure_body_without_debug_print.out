@@ -1,0 +1,5 @@
+fold({{_[0-9]+}}, |x: u32, y: u32| {
+    {{_[0-9]+}}: u32 = @addSxS(x, y);
+{{!}} @subSxS
+{{!}} @mulSxS
+{{!}} debug_print

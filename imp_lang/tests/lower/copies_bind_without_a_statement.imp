@@ -1,0 +1,3 @@
+//! A copy `let x = a;` binds a name without a statement.
+//! Was: lower.rs::copies_bind_without_a_statement
+fn f(i32 a) -> i32 { let x = a; let y = x; y }

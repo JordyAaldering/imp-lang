@@ -1,0 +1,3 @@
+//! A parameter used as a number and as a shape gets only its misuse error, not also the clash.
+//! Was: tp.rs::ctp_misused_param_has_no_clash_error
+fn f(usize n, i32[n] a, i32[_:n] b) -> i32 { 1i32 }

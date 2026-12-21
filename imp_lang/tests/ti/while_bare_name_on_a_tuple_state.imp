@@ -1,0 +1,5 @@
+//! A bare name on a tuple state is a call with a tuple argument, which is not an operand.
+//! Was: type_infer.rs::while_bare_name_on_a_tuple_state
+fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
+fn g(usize a) -> bool { lt(a, 1) }
+fn f(usize k) -> (usize, usize) { while((k, k), g, |s| s) }

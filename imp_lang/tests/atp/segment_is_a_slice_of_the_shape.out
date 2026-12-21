@@ -1,0 +1,6 @@
+// prelude
+let o = @selVxA([0], @shapeA(idx));
+let oshp = @takeSxV(o, @dropSxV(0, @shapeA(arr)));
+let i = @subSxS(@dimA(arr), o);
+let ishp = @takeSxV(i, @dropSxV(o, @shapeA(arr)));
+// body

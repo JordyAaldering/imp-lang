@@ -1,0 +1,8 @@
+//! A parameter named in the return type where its value does not fit is rejected at the return
+//! type, with a message for the kind of misuse.
+//! Was: tp.rs::ctp_rejects_misused_param_in_return_type rows 1, 2, 5, 7, 8
+fn a(i32[n] x) -> i32[x] { x }
+fn b(i32[d:s] x) -> i32[d:x] { x }
+fn c(i32[n] x) -> i32[x:_] { x }
+fn d(f32 n) -> i32[n] { [1i32] }
+fn e(i32[o] sv, i32[o:s] a) -> i32[o:sv] { a }

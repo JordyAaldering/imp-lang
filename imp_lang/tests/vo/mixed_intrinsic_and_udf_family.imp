@@ -1,0 +1,4 @@
+//! An intrinsic and a UDF of one family are checked together: their result base types differ.
+//! Was: validate_intrinsics.rs::a_mixed_family_gives_the_vo_error
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+fn sqrt(f64[d>0:shp] a) -> i32[d>0:shp] { 0i32 }

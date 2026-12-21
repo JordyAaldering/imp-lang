@@ -1,0 +1,3 @@
+//! Scalars go by value both ways; `bool` is Rust's `bool`, which is `i1 zeroext`.
+//! Was: codegen_ffi.rs::llvm_scalar_result
+fn f(i32 a, bool b) -> bool { b }

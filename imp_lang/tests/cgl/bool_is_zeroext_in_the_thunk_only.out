@@ -1,0 +1,3 @@
+define internal fastcc i1 @IMP_b__bool_0.body(i1 %0)
+
+define zeroext i1 @IMP_b__bool_0(i1 zeroext %0)

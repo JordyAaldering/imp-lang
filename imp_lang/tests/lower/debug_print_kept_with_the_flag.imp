@@ -1,0 +1,7 @@
+//! `debug_print` is kept in the output only with the `debug_print` flag.
+//! Was: lower.rs::debug_print_kept_or_dropped_by_the_flag
+//@ flags: debug_print
+fn f(i32 x) -> i32 {
+    debug_print(x);
+    x
+}

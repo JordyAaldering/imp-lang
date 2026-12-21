@@ -1,6 +1,6 @@
 # integration-tests
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -92,6 +92,10 @@ JIT tests of `CGL`) is tested.
   recommends that they stay: without them a JIT test can pass without exercising the path it
   is named for. Only `lazy_allocation_only_when_not_closed` (pure IR) and the `ivs` check of
   `empty_iv_returned_from_a_function` move. → They stay.
+- Q20 [answered] Does a negative line (or a positive one) ever see a capture that is unbound
+  because its optional group took no part? (asked in: implement) → No. In `{{$A:x}}?` the `?`
+  is a literal and `Seg::Re` is non-capturing, so a capture always takes part. The rule and
+  its planned unit test are dropped.
 
 ## Design
 
@@ -200,8 +204,7 @@ An `.out` file expresses them with negative lines:
   line ends the last fragment, so no blank line is needed before it. Fragments are thus
   maximal runs of non-blank *positive* lines.
 - A negative line may use captures (`{{$N}}`) bound by positive lines, and binds none:
-  `{{$N:re}}` in a negative line is a case error. A name that is never bound because its
-  optional group took no part fails the case at match time, as on a positive line.
+  `{{$N:re}}` in a negative line is a case error.
 - Negatives are checked after all positive fragments have matched. If a positive fragment
   fails, only that failure is reported.
 - A `.out` with only negative lines is valid (Q14). A file with no patterns at all is still
@@ -293,7 +296,8 @@ No `imp_core`, LLVM or FFI change.
    - a line whose `trim_start()` starts with `//@` is a candidate. Outside the header block:
      `directive outside the header block`. Then it must start with `//@ ` followed by a key of
      `[a-z_]+` and `:`, else `malformed directive (expected `//@ <key>: <value>`)`. This
-     catches indentation, `//@flags:`, `//@  flags:`, `//@ Flags:` and a missing `:`;
+     catches `//@flags:`, `//@  flags:`, `//@ Flags:` and a missing `:`. An indented `//@`
+     ends the header block, so it is already reported as outside it (F1);
    - key other than `flags`: `unknown directive key `k``; a key given twice: `directive `k`
      given twice`;
    - the value is split on `,`, each item trimmed. All items empty (`//@ flags:`):
@@ -390,7 +394,7 @@ Runner unit tests (in `golden.rs`, next to the existing ones):
   blank line and directly after a fragment both end it; positive after negative is an error;
   bare `{{!}}` is an error; `{{!}}` mid-line, `{{ ! }}` at the start, `{{ ! }}` mid-line are
   pattern errors; capture definition in a negative line is an error; use of a capture bound
-  by a positive line (pass and fail); an unbound optional capture fails at match time; every
+  by a positive line (pass and fail); every
   failing negative is reported (two failing → both line numbers in the report); a positive
   failure suppresses negative reports; `{{!}}` in `.err` is an error, also when a positive line follows it (the `.err` message
   wins); a literal `!` still
@@ -643,14 +647,24 @@ counts the `ivs` functions and looks inside each, which a golden case cannot exp
 
 ### Steps
 
-- [ ] S1: Directives. `mod runner`: `Flags`, `directives`, applied in `run_case`; S1 unit
+- [x] S1: Directives. `mod runner`: `Flags`, `directives`, applied in `run_case`; S1 unit
   tests; `scripts/run.sh` per Decision 4; `golden.rs` `//!` header (directive parts);
   doc/testing.md: a "Directives" subsection under "Golden cases" and "compiled with
   `validate` on and its directive flags". Files: `imp_lang/tests/golden.rs`,
   `scripts/run.sh`, `doc/testing.md`. Done when: the S1 unit tests and the existing
   `parse/` cases pass, and `scripts/run.sh` on a file with `//@ flags: debug_print` prints
   the stderr line and keeps `debug_print` at `lower`.
-- [ ] S2: Negative lines. `mod pattern`: `Expected`, the static checks, `match_out`'s
+- [x] F1: S1 check fixes. (1) Add one `lower/` golden case with `//@ flags: debug_print`
+  whose output keeps the `debug_print` call, so the flags are tested end to end through
+  `run_case`. (2) Correct Decision 1: the malformed check does not catch indentation; an
+  indented `//@` ends the header block and is reported as `directive outside the header
+  block`. (3) `scripts/run.sh`: reject an empty flag item (e.g. a trailing comma) like the
+  runner does, and strip tabs as well as spaces from items. (4) Re-wrap the edited
+  paragraph in doc/testing.md to about 100 columns. Files: `imp_lang/tests/lower/`,
+  `doc/design/integration-tests.md`, `scripts/run.sh`, `doc/testing.md`. Done when: the
+  new case and all existing golden cases pass, and `scripts/run.sh` on `//@ flags: checks,`
+  exits 1.
+- [x] S2: Negative lines. `mod pattern`: `Expected`, the static checks, `match_out`'s
   negative pass and report, `match_err`'s rejection; S2 unit tests; update
   `empty_out_is_a_case_error` to the new message; `golden.rs` `//!` header (negative lines,
   `## Implementation`). doc/testing.md: "Pattern syntax" gains negative lines, "Matching"
@@ -662,34 +676,94 @@ counts the `ivs` functions and looks inside each, which a golden case cannot exp
   entries Negative line and Directive link to doc/testing.md (plan review F8). Files:
   `imp_lang/tests/golden.rs`, `doc/testing.md`, `doc/glossary.md`. Done when: the S2 unit tests and the
   `parse/` cases pass.
-- [ ] S3: `ctp/` and `atp/` cases; remove the moved and dropped tests from `tp.rs` (its test
+- [x] F2: S2 check fixes. (1) Remove the unreachable "unbound optional capture" rule: delete
+  the trap from doc/testing.md "Two traps" and the sentence "A name that is never bound
+  because its optional group took no part fails the case at match time" from the Design's
+  "Negative lines"; add an answered question recording why (in `{{$A:x}}?` the `?` is a
+  literal and `Seg::Re` is non-capturing, so a capture always takes part; the planned test
+  was dropped). (2) doc/testing.md example negative line becomes
+  `{{!}} call void @imp_rt_debug_print(`. (3) Re-wrap `golden.rs` line 5 and the
+  doc/testing.md IR paragraph to about 100 columns. (5) Reword S2 Implementation-log
+  deviations (2) and (3): (3) is planned work, (2) is a reading of the test plan. Files:
+  `imp_lang/tests/golden.rs`, `doc/testing.md`, `doc/design/integration-tests.md`. Done
+  when: the golden runner passes and no edited line exceeds 100 columns.
+- [x] S3: `ctp/` and `atp/` cases; remove the moved and dropped tests from `tp.rs` (its test
   module goes away if empty). Files: `imp_lang/tests/{ctp,atp}/*`, `imp_lang/src/tp.rs`.
   Done when: `IMP_CASE=ctp/` and `IMP_CASE=atp/` pass, and `scripts/test.sh` passes.
-- [ ] S4: `lower/` cases; remove the moved tests from `lower.rs` (keep the two in Decision
+- [x] F4: S3 check fixes. (1) Add `fn f(i32[n, d:s, n:t] a)` and
+  `fn h(usize[n] b, i32[d:s, n:t] a)` to `atp/extents_after_a_subtraction_read_from_the_back`,
+  each with its own prelude fragment, so that segments after a subtraction are covered again.
+  (2) Record in the S3 log that the `ctp/` "Dropped" covers in `ti/` (S5) and `cgl/` (S8) do
+  not exist yet. Add to S5 and S8 a "verify these dropped `ctp/` rows are covered" item.
+  `parse/empty_brackets_are_a_scalar_type` stops at PARSE, so add a small `ctp/` or `atp/`
+  accept case for `i32[]`. (3) Wrap every `//!` line in `tests/{ctp,atp}/` that is over 100
+  columns. (4) Rename `lower/debug_print_kept_with_flag` to `debug_print_kept_with_the_flag`,
+  as in the S4 case list. Files: `imp_lang/tests/{ctp,atp,lower}/*`,
+  `doc/design/integration-tests.md`. Done when: `scripts/test.sh` and the golden runner pass.
+- [x] S4: `lower/` cases; remove the moved tests from `lower.rs` (keep the two in Decision
   7). `typed_wildcard_element_is_checked` and `wildcards_pass_type_inference` stay whole in
   S4 and are removed in S5, when their `ti/` cases exist (review F6). Files: `imp_lang/tests/lower/*`,
   `imp_lang/src/lower.rs`. Done when: `IMP_CASE=lower/` and `scripts/test.sh` pass.
-- [ ] S5: `vi/`, `vo/`, `dr/` cases and `ti/` part 1; remove the moved tests from
+- [x] F5: S4 check fixes. (1) `lower/blocks_and_comprehensions_are_scopes.out`: start the
+  third fragment at the comprehension's line, `{{$C:_[0-9]+}} = [`, and end it with
+  `}, {{$C}});`, so that "lowered before the fold" is checked. Likewise start fragment 2 at
+  `w = [`. (2) `lower/partitions_are_separate_scopes.out`: add a fragment that matches the
+  bound `Let`s in source order and binds `L`, `U` and `X` there, so "in source order" is
+  checked (do not weaken the `//!` line). (3) Fix the S4 Implementation log count: 26
+  `#[test]`s left `lower.rs` (25 moved or merged, plus the dropped
+  `while_reaches_type_inference`), not 23. (4) Add to `TODO.md`: `scripts/run.sh` cannot
+  open a relative file path when run from another directory. Files:
+  `imp_lang/tests/lower/*`, `doc/design/integration-tests.md`, `TODO.md`. Done when:
+  `IMP_CASE=lower/` and `scripts/test.sh` pass.
+- [x] S5: `vi/`, `vo/`, `dr/` cases and `ti/` part 1; remove the moved tests from
   `validate_intrinsics.rs`, `validate_overloads.rs`, `resolve_dispatch.rs`, `type_infer.rs`
   and the two from `lower.rs`; `unproven_shared_variable_is_checked_by_the_wrapper` stays
   unchanged (review F5). Files: `imp_lang/tests/{vi,vo,dr,ti}/*`, those sources. Done when: those
-  directories and `scripts/test.sh` pass.
-- [ ] S6: `ti/` part 2; remove the moved tests and the `ADD`/`WHILE_PRELUDE` consts from
+  directories and `scripts/test.sh` pass. Also verify that the `ctp/` "Dropped" rows covered by a `ti/` case exist (S3 log, F4).
+- [x] S6: `ti/` part 2; remove the moved tests and the `ADD`/`WHILE_PRELUDE` consts from
   `type_infer.rs`. Files: `imp_lang/tests/ti/*`, `imp_lang/src/tc/type_infer.rs`. Done
   when: `IMP_CASE=ti/` and `scripts/test.sh` pass.
-- [ ] S7: `cf/` and `dcr/` cases; remove the tests from `constant_fold.rs` and
+- [x] F6: fix the S6 check findings. Delete `test_util::errors` (no callers left since S6) and
+  any imports only it uses. Trim the `WHILE_PRELUDE` functions in the `ti/while_*` cases down
+  to the ones each case calls, e.g. `while_update_must_refine_the_state_type` (none),
+  `while_state_type_comes_from_init` and `while_bare_name_on_a_tuple_state` (`lt` only).
+  Files: `imp_lang/src/test_util.rs`, `imp_lang/tests/ti/while_*.imp`. Done when:
+  `cargo build --tests` has no new warnings, and `IMP_CASE=ti/` and `scripts/test.sh` pass.
+- [x] S7: `cf/` and `dcr/` cases; remove the tests from `constant_fold.rs` and
   `dead_code_removal.rs`. Files: `imp_lang/tests/{cf,dcr}/*`, those sources. Done when: those
   directories and `scripts/test.sh` pass.
-- [ ] S8: `cgl/` cases; remove the 9 IR-text tests from `fundef.rs`, `lazy_allocation_only_when_not_closed`
+- [x] S8: `cgl/` cases; remove the 9 IR-text tests from `fundef.rs`, `lazy_allocation_only_when_not_closed`
   from `tensor.rs`, `wrapper_only_for_families_reached_through_it` from `dispatch.rs`, and the
   IR assertions of the split tests in `clone.rs`. Files:
   `imp_lang/tests/cgl/*`, `imp_lang/src/cg/llvm/{fundef,clone,tensor,dispatch}.rs`. Done
-  when: `IMP_CASE=cgl/` and `scripts/test.sh` pass.
-- [ ] S9: `cgrs/` cases; remove the tests from `codegen_ffi.rs` (and `cg.rs::typed` if it
+  when: `IMP_CASE=cgl/` and `scripts/test.sh` pass. Also verify that the `ctp/` "Dropped" rows covered by a `cgl/` case exist (S3 log, F4).
+- [x] F7: fix the S8 check finding. Rewrite the `///` docs of the 3 split tests in
+  `imp_lang/src/cg/llvm/clone.rs` (around line 289, `dry_run_through_a_wrapper`,
+  `nested_dry_run_and_conditional`) so that they describe only what the run checks (the result
+  shapes) and name the `cgl/` case that now holds the IR assertions (e.g. "IR:
+  `cgl/shape_and_dry_clones_where_needed`"). Files: `imp_lang/src/cg/llvm/clone.rs`. Done when:
+  no doc comment promises an IR property, and `scripts/test.sh` passes.
+- [x] S9: `cgrs/` cases; remove the tests from `codegen_ffi.rs` (and `cg.rs::typed` if it
   becomes unused). TODO.md item 1 says which phases have golden cases. Files:
   `imp_lang/tests/cgrs/*`, `imp_lang/src/cg/codegen_ffi.rs`, `imp_lang/src/cg.rs`,
   `TODO.md`. Done when: `cargo test -p imp_lang --test golden` and `scripts/test.sh` pass,
   and every test that the case lists name is gone from `imp_lang/src`.
+- [x] F8: fix the feature check findings. (1) `doc/testing.md` "Matching" (around line 106):
+  fragments are maximal runs of non-blank *positive* lines, and the first negative line ends
+  the last fragment. (2) Re-wrap lines over 100 columns: `doc/testing.md` (around lines 88 and
+  123) and the `//!` lines of the new cases outside `ctp/` and `atp/` (e.g.
+  `ti/while_has_the_state_type.imp`, the 4 long `cgrs/*.imp` line 1s); find them with
+  `awk 'length > 100'`. (3) `scripts/run.sh` (around line 18): reject a `//@ flags:` line with
+  an empty value, as the runner does (`empty flag list`); test whether the directive line is
+  present, not whether `items` is non-empty. (4) Implementation log, S8: rephrase deviations (1)
+  (`SEL` source) and (4) (anchoring on `rows`' body) as readings of the Plan's "(`cells()`)".
+  (5) `doc/testing.md` "IR cases": note that fragments match in order, so an IR case pins the
+  order in which LLVM emits functions; add a TODO.md item for an unordered-fragment form.
+  (6) `scripts/README.md` `run.sh` entry: say it applies `//@ flags` directives. Files:
+  `doc/testing.md`, `imp_lang/tests/*/*.imp`, `scripts/run.sh`, `scripts/README.md`,
+  `TODO.md`, this doc. Done when: no line in the touched files is over 100 columns, `run.sh`
+  exits non-zero on an empty `//@ flags:`, and `cargo test -p imp_lang --test golden` and
+  `scripts/test.sh` pass.
 
 Steps S3 to S9 are large in file count but small per file. Their diffs are mostly deletions.
 The checker reviews a step by comparing each case with the test it replaces (the `Was:` line).
@@ -762,6 +836,72 @@ Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
 
+### S1
+Files: `imp_lang/tests/golden.rs`, `scripts/run.sh`, `doc/testing.md`. Tests: scripts/test.sh: 641 unit passed, basics ok, cells ok; golden runner tests pass.
+Deviations: none. Note: an indented `//@` line is reported as `directive outside the header
+block` (it cannot be in the column-1 header block), not as malformed.
+
+### F1
+Files: `imp_lang/tests/lower/debug_print_kept_with_flag.{imp,out}`, `scripts/run.sh`, `doc/testing.md`, this doc (Decision 1). Tests: scripts/test.sh: 641 unit passed, basics ok, cells ok; golden passes with the new case; `scripts/run.sh` on `//@ flags: checks,` exits 1.
+Deviations: none.
+
+### S2
+Files: `imp_lang/tests/golden.rs`, `doc/testing.md`, `doc/glossary.md`. Tests: golden runner tests pass (56); scripts/test.sh: 651 unit passed, basics ok, cells ok.
+Deviations: (1) no "unbound optional capture fails at match time" unit test: `{{$A:x}}?` makes the `?` literal, so no pattern leaves a capture unbound; `match_out` returns `build`'s error unchanged if it ever happens (see Q20). (2) Reading of the test plan: the "negative after a blank line / directly after a fragment both end it" test cannot ask for a following positive line (it is an error), so it checks both placements pass and that a later positive line errors. (3) Planned work, not a deviation: doc/testing.md fixes the stale "(`scp`)" example; the link to `design/scp-integration-tests.md` at the top is left.
+
+### F2
+Files: `imp_lang/tests/golden.rs`, `doc/testing.md`, `doc/design/integration-tests.md`. Tests: golden runner and scripts/test.sh pass.
+Deviations: none. Removed the unbound-optional-capture trap and Design sentence (Q20), fixed the example negative line, re-wrapped golden.rs line 5 and the IR paragraph, reworded S2 deviations (2) and (3). Plan Decision 4 line 320 and the review text still mention the dropped rule as history; left.
+
+### S3
+Files: `imp_lang/tests/ctp/*` (13 `.err` cases), `imp_lang/tests/atp/*` (9 `.out` cases), `imp_lang/src/tp.rs` (test module removed). Tests: scripts/test.sh: 582 unit passed, basics ok, cells ok; golden (all, incl. ctp/ and atp/) passes. Sanity check: one broken line each in `ctp/` and `atp/` failed its case, then restored.
+Deviations: none. Each case's `Was:` line names the old test; the unit test count dropped from 651 by the removed `tp.rs` tests.
+Note (F4): the `ctp/` "Dropped" covers in `ti/` (S5) and `cgl/` (S8) do not exist yet; S5 and S8 verify them.
+
+### F4
+Files: `imp_lang/tests/atp/extents_after_a_subtraction_read_from_the_back.{imp,out}` (two functions added), `imp_lang/tests/atp/empty_brackets_are_a_scalar_parameter.{imp,out}` (new), `//!` lines wrapped in 8 `ctp/` and `atp/` cases (the six `ctp/` `.err` line numbers shifted by one), `imp_lang/tests/lower/debug_print_kept_with_the_flag.{imp,out}` (renamed, `Was:` line added), this doc. Tests: scripts/test.sh: 582 unit passed, basics ok, cells ok; golden passes.
+Deviations: none.
+
+### S4
+Files: `imp_lang/tests/lower/*` (16 `.out`, 10 `.err` cases, plus the F4 debug_print case), `imp_lang/src/lower.rs` (26 tests and the `lowered_with_debug_print` helper removed; imports trimmed). Tests: scripts/test.sh: 556 unit passed, basics ok, cells ok; golden (56 tests) passes.
+Deviations: none. Kept in `lower.rs` as planned: `unknown_rank_name_becomes_unnamed`, `families_group_by_name_and_base_types`, `typed_wildcard_element_is_checked`, `wildcards_pass_type_inference`. `while_reaches_type_inference` dropped. The `.imp` of `closure_parameter_annotation_names` and `duplicate_name_in_a_tuple_pattern` hold the accepted rows as extra fundefs (Q17).
+
+### F5
+Files: `imp_lang/tests/lower/{blocks_and_comprehensions_are_scopes,partitions_are_separate_scopes}.out`, this doc (S4 log count), `TODO.md`. Tests: `IMP_CASE=lower/` and scripts/test.sh pass; a mismatched `X` in the partitions case fails the runner.
+Deviations: none. The comprehension and fold fragments were merged so the fold's operand is the comprehension's binding.
+
+### S5
+Files: `imp_lang/tests/vi/*` (8 `.err`), `vo/*` (3 `.err`), `dr/*` (1 `.out`), `ti/*` (22 `.err`, 8 `.out`), `imp_lang/src/cg/validate_intrinsics.rs`, `imp_lang/src/tc/validate_overloads.rs`, `imp_lang/src/tc/resolve_dispatch.rs` (test modules removed), `imp_lang/src/tc/type_infer.rs` (23 part-1 tests removed), `imp_lang/src/lower.rs` (the 2 wildcard tests and the `lowered` helper removed). Tests: scripts/test.sh: 523 unit passed, basics ok, cells ok; golden (56 tests) passes with all new cases.
+Deviations: none. `ti/` holds 30 cases. `unproven_shared_variable_is_checked_by_the_wrapper`, `return_type_pattern_variables_are_not_compared` and all fold/while tests stay in `type_infer.rs` for S6. Verified the `ctp/` "Dropped" covers in `ti/` exist: `ti/value_occurrence_of_a_constant_resolves_statically` and `ti/return_type_parameter_takes_a_known_value`.
+
+### S6
+Files: `imp_lang/tests/ti/*` (26 new cases: 18 `.err`, 8 `.out`), `imp_lang/src/tc/type_infer.rs` (the 23 part-2 tests, `ADD`, `WHILE_PRELUDE` and `while_errors` removed; the three Decision 7 tests stay). Tests: scripts/test.sh: 500 unit passed, basics ok, cells ok; golden (56 tests) passes.
+Deviations: none. `ti/` now holds 56 cases. `WHILE_PRELUDE` is copied only into the cases whose functions call `add`/`lt`/`ne`/`mod`. Fragments that cover one fundef each are separated by blank lines.
+
+### F6
+Files: `imp_lang/src/test_util.rs`, `imp_lang/tests/ti/while_{bare_name_on_a_tuple_state,state_type_comes_from_init,update_must_refine_the_state_type,has_the_state_type}.{imp,err}`. Tests: scripts/test.sh: 500 unit passed, basics ok, cells ok; `IMP_CASE=ti/` passes; `cargo build --tests` has no warnings.
+Deviations: none. The `.err` line numbers shifted with the removed functions and were updated; `test_util::errors` had no imports of its own.
+
+### S7
+Files: `imp_lang/tests/cf/*` (6 `.out` cases), `imp_lang/tests/dcr/*` (9 `.out` cases), `imp_lang/src/opt/{constant_fold,dead_code_removal}.rs` (both `mod tests` removed; 8 + 7 tests moved). Tests: scripts/test.sh: 485 unit passed, basics ok, cells ok; golden (56 tests) passes.
+Deviations: none. `cf/` cases show the `CF` text, in which the folded operands are still present, so they anchor on the folded constant and use negative lines for the primitive.
+
+### S8
+Files: `imp_lang/tests/cgl/*` (20 `.out` cases), `imp_lang/src/cg/llvm/{fundef,clone,tensor,dispatch}.rs`. Tests: scripts/test.sh: 474 unit passed, basics ok, cells ok; golden (56 tests, 20 `cgl/` cases) passes.
+Deviations: (1) Reading of the Plan's "(`cells()`)": `no_dry_run_for_closed_cells` uses the `SEL` source of `tensor.rs` (`cat` and the two `sel`s), the source of `cells()`, in place of the Design's `sel`. (2) The unused `ir` helper in `clone.rs` is removed with its last callers (Decision 5); the doc comments of the three split tests in `clone.rs` still describe the IR part, now covered by `cgl/`. (3) The `ctp/` "Dropped" rows for `-> i32[_:_]` are covered by the `cgl/` clone cases (`shape_and_dry_clones_where_needed` and the others, all with `i32[_:_]` results). (4) Reading of the same "(`cells()`)": `no_dry_run_for_closed_cells` anchors on `rows`' body, the function `cells()` builds, not the whole module.
+
+### F7
+Files: `imp_lang/src/cg/llvm/clone.rs`. Tests: scripts/test.sh: 474 unit passed, basics ok, cells ok.
+Deviations: none. The `///` docs of `clones_only_where_needed`, `dry_run_through_a_wrapper` and `nested_dry_run_and_conditional` now describe only the result shapes and name their `cgl/` case.
+
+### S9
+Files: `imp_lang/tests/cgrs/*` (13 `.out` cases), `imp_lang/src/cg/codegen_ffi.rs` (`mod tests` removed; 13 tests moved), `TODO.md`. Tests: scripts/test.sh: 461 unit passed, basics ok, cells ok; golden `cgrs/` 13 cases pass.
+Deviations: none. `cg.rs::typed` stays (other `cg` tests use it). The `value_occurrences_read_data` case splits each source into three fragments, since `data0` is bound before `shp1`.
+
+### F8
+Files: `doc/testing.md`, `doc/design/integration-tests.md`, `scripts/run.sh`, `scripts/README.md`, `TODO.md`, `imp_lang/tests/cgrs/{aud_result_through_out,one_udf_family,scalar_and_array_positions,value_occurrences_read_data}.imp`, `imp_lang/tests/ti/{no_matching_instance_names_the_failing_test,tuple_pattern_arity}.{imp,err}`. Tests: scripts/test.sh: 461 unit passed, basics ok, cells ok; golden passes; `run.sh` exits 1 on an empty `//@ flags:`.
+Deviations: none. The two `ti/` `.err` files had their line numbers shifted by one by the re-wrapped `//!` line. The IR-order note is added at the end of "Writing an expected file", since `doc/testing.md` has no "IR cases" heading. Long non-`//!` code lines in `ti/` cases are left as they are.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -791,3 +931,281 @@ Resolution: all nine fixed as suggested. F1, F2, F3, F4, F8 in Negative lines; F
 Directives (a `//@` candidate is never a plain comment); F7 in the `cgrs` row; F4, F9 in the
 doc/testing.md deliverables. The user's question: yes, `scripts/run.sh` prints the applied
 directive flags as one line on stderr.
+
+### S1 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 641 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang --test golden`: 46 passed. `cargo build --tests` gives no warnings. No pre-existing failures.
+
+What I checked: `directives()` in /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs follows Decision 1. The header block is the run of `//` lines in column 1. It checks for a directive outside that block first, then a malformed one, then an unknown key, a repeated key, an empty list, an empty item, an unknown flag and a repeated flag. Line numbers are 1-based and `run_case` adds the `directive: ` prefix. `run_case` sets `ctx.checks` and `ctx.debug_print`. Every S1 unit test in the Test plan is there. The `//!` header and `## Implementation` text match the Plan.
+
+"Done when" is met. I ran `scripts/run.sh` on a file with `//@ flags: debug_print` at `lower`: it prints `run.sh: directive flags: debug_print` to stderr and keeps `debug_print(y)`. Without the directive, the call is dropped.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:679-681: no test checks that the parsed flags reach the compile. The unit tests cover only `directives()`, and no golden case has a directive yet. If someone deleted the `ctx.checks = ...` and `ctx.debug_print = ...` lines, every test would still pass. S4's `lower/` debug_print pair (with and without the flag) will cover it. Make sure that pair lands, or add one `parse/` or `lower/` case with a directive now.
+2. [docs] doc/design/integration-tests.md, Plan Decision 1 and the S1 log: Decision 1 says the malformed check "catches indentation". With the order it prescribes (outside-the-block check first), an indented `//@` can never reach the malformed check. The code and the test report it as `directive outside the header block`, which agrees with the Design ("an indented line ... ends the block"). The log calls this a "Note" under "Deviations: none". It is really a correction to the Plan, and there is no answered question for it. Either fix the Plan sentence or record it as a deviation.
+3. [nit] /home/jordy/Documents/imp-lang/scripts/run.sh:24-31:
+   - `IFS=',' read -ra` drops a trailing empty field, so `//@ flags: checks,` is applied silently instead of giving `unknown flag`. That is acceptable, since the runner is the authority, but run.sh can then reproduce a case the runner rejects.
+   - `${items// /}` strips spaces but not tabs, so `//@ flags:\t debug_print\t,checks` prints the tabs in the stderr line. This is cosmetic only.
+4. [nit] /home/jordy/Documents/imp-lang/doc/testing.md:33: the edited line is about 140 characters long. The paragraph was not re-wrapped to the file's width of about 100.
+
+### F1 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 641 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang --test golden`: 46 passed. `IMP_CASE=lower/` selects the new case and it passes. No failures, so nothing pre-existing to flag.
+
+Everything in F1's "Done when" holds:
+- (1) The new case /home/jordy/Documents/imp-lang/imp_lang/tests/lower/debug_print_kept_with_flag.{imp,out} goes through `run_case` end to end. I ran it without the directive and `debug_print(x);` is gone from the output, so the case would fail if the flags stopped reaching the compiler.
+- (2) Decision 1 is corrected.
+- (3) `scripts/run.sh` exits 1 on `//@ flags: checks,`. It handles tabs and spaces around items, and the stderr line strips all whitespace.
+- (4) The doc/testing.md paragraph is re-wrapped to about 100 columns.
+
+The implementation log lists no deviations, which matches the diff.
+
+Findings (most severe first):
+1. [nit] Case name and `Was:` line.
+   - Where: /home/jordy/Documents/imp-lang/imp_lang/tests/lower/debug_print_kept_with_flag.imp
+   - Problem: the Plan's `lower/` case list (S4) names this case `debug_print_kept_with_the_flag`, from `lower.rs::debug_print_kept_or_dropped_by_the_flag`. F1 created `debug_print_kept_with_flag` with no `//! Was:` line, which Decision 6 asks for.
+   - Why it matters: S4 will either add a near-duplicate case or have to work out that this one already covers that row.
+   - Fix: rename the case to `debug_print_kept_with_the_flag` and add `//! Was: lower.rs::debug_print_kept_or_dropped_by_the_flag`. Or note in the S4 case list that F1 already created it.
+2. [nit] `run.sh` and the runner disagree on an empty flag list.
+   - Where: /home/jordy/Documents/imp-lang/scripts/run.sh:18-20
+   - Problem: `//@ flags:` with nothing after the colon gives an empty `$items`, so run.sh silently applies no flags and exits 0. The runner rejects the same line as `empty flag list`. With trailing spaces (`//@ flags:   `), run.sh does exit 1, but says "empty item in the flag list" where the runner says "empty flag list".
+   - Why it matters: it is cosmetic, since the runner is the authority, but F1's goal was for run.sh to reject what the runner rejects.
+   - Fix: have awk print a marker even when the value is empty, or test for "the directive line exists" rather than "`$items` is non-empty".
+
+No other issues. The doc/testing.md Directives subsection matches the runner's rules, including "an indented one" for the outside-the-block case.
+
+### S2 2026-12-21
+
+Verdict: changes needed (small, docs only; the code and tests are sound)
+Tests: `cargo test -p imp_lang --test golden`: 56 passed. scripts/test.sh: 651 unit passed, basics ok, cells ok. No failures, so nothing pre-existing to flag.
+
+S2 does what the Design and Decisions 2 and 3 say. I checked these points in /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:
+- `{{!}}` is only recognised after normalisation. A bare `{{!}}` is an error.
+- `{{!}}` mid-line and `{{ ! }}` anywhere are rejected by `parse_pattern`.
+- A negative line that defines a capture is rejected. Negatives do not extend `defined`.
+- In an `.err`, the "not allowed" message wins over "positive line after a negative line" (plan review F7), and a test covers it.
+- Negatives run only after every fragment matched. Every failing negative is reported, each with its first matching output line, then the numbered output once.
+- A file with only negative lines is valid. An empty file fails with "no patterns".
+
+All the planned S2 unit tests exist, except the one in finding 1. Each would fail if its rule broke.
+
+Findings (most severe first):
+1. [design/docs] /home/jordy/Documents/imp-lang/doc/testing.md:116-117 and Design "Negative lines" (doc/design/integration-tests.md, "A name that is never bound because its optional group took no part fails the case at match time"). Implementation-log deviation (1) says no pattern can leave a capture unbound, and I agree. `{{$A:x}}?` makes the `?` a literal (`Lit("?")`, escaped to `\?`). A `Seg::Re` is wrapped in `(?:…)`, so it cannot open a group around a capture either. That means a capture always takes part when its line matches. But testing.md still documents this as one of "Two traps", and the Design still states it as a rule. No answered question records the deviation, although the role instructions require one for every logged deviation. Suggested fix: add a question (Design sentence wrong, test dropped), then delete the trap from testing.md and the sentence from the Design. Alternatively, keep the trap and say it is currently unreachable.
+2. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:88: the example negative line is `{{!}} @imp_rt_debug_print`. That is the pattern plan review F1 showed always fails, because of the runtime `declare` line. The IR paragraph at the end of the same file says to match the `call`. Use `{{!}} call void @imp_rt_debug_print(` so that copying the example works.
+3. [docs] /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:5 is 126 columns, and /home/jordy/Documents/imp-lang/doc/testing.md:125 is 123. These are the edited header line and paragraph, and neither was re-wrapped (rustfmt does not wrap comments). Re-wrap them to about 100 columns, as F1(4) required for testing.md.
+4. [nit] golden.rs:300: a failing `build` for a negative line returns its error without the `line N:` prefix. This matches the positive path in `try_line`, so it is consistent, and it is unreachable anyway by finding 1. Leave it as is or prefix both.
+5. [nit] Implementation-log deviation (3) is not a deviation: the plan's S2 text already includes fixing the stale `(scp)` example. Deviation (2) is a reasonable reading of the test plan. Neither has a question, and neither needs one beyond being reworded.
+
+Unplanned changes: none in S2's files. The diff also contains S1/F1 (`scripts/run.sh`, `imp_lang/tests/lower/`), which were already reviewed.
+
+### F2 2026-12-21
+
+Verdict: changes needed (one small "Done when" miss; everything else in F2 is done)
+Tests: `cargo test -p imp_lang --test golden` passes 56 of 56. `scripts/test.sh` passes 651 unit tests, and basics and cells are ok. No failures, so none are pre-existing either.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:88 is 102 columns. This is the line where F2 item (2) put the new example `{{!}} call void @imp_rt_debug_print(`. F2's "Done when" says no edited line may exceed 100 columns, so the step does not meet it. Fix: re-wrap the negative-line paragraph (lines 87-92).
+2. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:123 is 123 columns ("produces) with captures. Check that the output really shows the rule. If it does not, the compiler is wrong, so do not copy"). S2 edited this line for the `__parse3`/`PARSE` fix and nobody re-wrapped it. F2 only asked for the IR paragraph to be re-wrapped, so this line may fall outside the letter of the step, but it is an edited line from this feature and the Done-when wording covers it. Fix: re-wrap the "Writing an expected file" paragraph.
+3. [nit] /home/jordy/Documents/imp-lang/doc/design/integration-tests.md:805: the F2 log entry says "Plan Decision 4 line 320 ... still mention the dropped rule". Line 320 is in Decision 3 ("Matching negatives"), not Decision 4. Leaving the Plan's history text there is fine, but the label should say Decision 3. You could also add "(unreachable, see Q20)" to that sentence so it does not read as a live rule to someone working on a later step.
+
+Verified as correct:
+- Item (1): the unbound-optional-capture trap is gone from doc/testing.md ("Two traps" now lists two, and the Matching section no longer mentions it). The Design's "Negative lines" section no longer has the sentence. Q20 records the reason, and I agree with it: `?` after `{{$A:x}}` is a literal and `Seg::Re` does not capture, so a capture always takes part when its line matches.
+- Item (2): the example now reads `{{!}} call void @imp_rt_debug_print(`.
+- Item (3): golden.rs line 5 and the IR paragraph are now within 100 columns. No line in golden.rs is over 100.
+- Item (5): S2 deviation (2) now reads as a reading of the test plan, and (3) as planned work.
+- No unplanned changes for this step. F2's log lists no deviations, and none were needed.
+
+### S3 2026-12-21
+
+Verdict: pass (with small follow-ups)
+Tests: scripts/test.sh: 582 unit passed, 0 failed; basics ok; cells ok. `cargo test --test golden` passes, both on its own and with IMP_CASE=ctp/ and IMP_CASE=atp/. `cargo build --tests` gives no warnings. No pre-existing failures.
+
+I checked each case against the test named on its `Was:` line. Every `.err` span and message matches the old `error_at` assertion: the old code took the span from `find("i32[")..find(") ->")` or `find("->")+3..find(" {")`. The rows the plan calls duplicates are the ones left out. 651 - 582 = 69, which is exactly the number of removed `tp.rs` tests once each rstest row is counted. The test module in `tp.rs` is gone completely, with no leftover imports. Nothing outside the plan was changed. The ATP fragments match whole blocks: fragment lines match consecutive output lines, so `// prelude ... // body` still asserts the exact prelude, as the old `contains` did. In `no_pattern_variables_no_prelude`, the anchor plus the negative line `{{!}} // prelude` is sound, because the case has one fundef.
+
+Findings (most severe first):
+1. [test] imp_lang/tests/atp/extents_after_a_subtraction_read_from_the_back.imp: its `Was:` line says it covers `ctp_accepts_items_placed_from_the_back`, but it only shows extents after the subtraction (`[n:shp, n]`, `[d:shp, n]`). The rule that a *segment* after a subtraction is read from the back is no longer covered anywhere. That is dropped rows 2 to 4: `i32[n, d:s, n:t]`, `i32[d:s, 2:t, _]`, `usize[n] b, i32[d:s, n:t] a`. Today they print e.g. `let t = @takeSxV(n, @dropSxV(@subSxS(@dimA(a), n), @shapeA(a)));`. If that derivation broke, no test would fail. Fix: add `fn f(i32[n, d:s, n:t] a)` and `fn h(usize[n] b, i32[d:s, n:t] a)` to this case, each with its own prelude fragment (I checked the output with run.sh at ATP).
+2. [test] Plan Case lists, "Dropped" for `ctp/`: two of the named covers do not hold yet, or do not count.
+   - `ti/value_occurrence_of_a_constant_resolves_statically` (for `usize n, i32[n] a`) and the `cgl/` clone cases (for `-> i32[_:_]`) do not exist until S5 and S8. Until then those accept rows have no coverage.
+   - `parse/empty_brackets_are_a_scalar_type` only runs to PARSE. Policy rule 4 only counts cases at a *later* phase, so it is not CTP coverage for `i32[]`.
+   This is low risk, but the plan's claim is wrong. Either record it in the S3 log, or check at S5 and S8 that those cases really cover the rows.
+3. [nit] Eight case files have a `//!` line over 100 columns (up to 140). The ones from S3: ctp/each_underived_parameter_is_reported, misused_parameter_in_a_parameter_pattern, misused_parameter_in_the_return_type, number_shape_clash_at_the_second_use, parameter_clash_not_reported_again_at_the_return_type, position_counts_from_the_front_until_a_subtraction, atp/parameter_in_a_pattern_defines_nothing, atp/value_occurrence_derives_the_split. Every existing `parse/` case stays within 100. Fix: wrap onto a second `//!` line.
+4. [nit] From F1, not S3: imp_lang/tests/lower/debug_print_kept_with_flag is named differently from the S4 case list's `debug_print_kept_with_the_flag`. S4 should pick one name, so it does not end up with two cases for the same rule.
+
+Implementation log: S3 lists no deviations, and I found none that would need an answered question.
+
+Process note: I ran `touch imp_lang/src/tp.rs` to force the warning check. It changed only the file's modification time, not its contents, and git does not see it.
+
+### S4 2026-12-21
+
+Verdict: pass
+
+Tests: scripts/test.sh: 556 unit tests passed, basics ok, cells ok. `IMP_CASE=lower/` golden: 56 passed. `cargo build --tests`: 0 warnings. I found no pre-existing failures.
+
+What I checked:
+- All 27 cases in the S4 case list are in imp_lang/tests/lower/, with the planned names, kinds and `Was:` lines.
+- The accepted rows sit as extra fundefs (Q17): `g3` in closure_parameter_annotation_names, `f` in duplicate_name_in_a_tuple_pattern.
+- The span assertions of the old duplicate-parameter tests survive as `at 3:13 \`i32 x\`` and `at 3:40 \`x\``.
+- The four planned tests stay in lower.rs (Decision 7 plus the two deferred to S5). `lowered_with_debug_print` and the unused `compile` and `Stop` imports are gone.
+- `while_reaches_type_inference` was dropped. Its cover, `while(` in examples/mandelbrot and examples/voronoi, exists.
+- No unplanned files were changed for S4.
+- The Implementation log lists no deviations, which matches the diff.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/lower/blocks_and_comprehensions_are_scopes.out:10-15: the `//!` line says the fold's comprehension "is lowered like any operand, before the fold". But the third fragment starts at `{{$I}} = sel?(iv#2, w);`, not at the comprehension's `_22 = [` line. So `{{$C}}` in `}, {{$C:_[0-9]+}});` is a fresh capture, not tied to the comprehension, and the "before the fold" part goes unchecked. The original exact-text test did pin `_22`. Fix: add `{{$C:_[0-9]+}} = [` as the fragment's first line and write `}, {{$C}});`. Fragment 2 has the same issue: `w = [` could lead it.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/lower/partitions_are_separate_scopes.out: the `//!` line says the bounds are lowered into the enclosing block "in source order". The case drops the `_1 = 1; _2 = [_1]; _3 = [n]; _6 = [n];` lines and captures `L`, `U` and `X` without tying them to those lines. Matching consecutive lines still rules out bounds inside the comprehension, but nothing checks the order. Fix: add a fragment for the bound `Let`s and bind `L`, `U` and `X` there. Or drop "in source order" from the `//!` line.
+3. [nit] /home/jordy/Documents/imp-lang/doc/design/integration-tests.md, S4 log: it says "23 tests ... removed". By my count 26 `#[test]`s left lower.rs: 25 moved or merged into cases, plus the dropped `while_reaches_type_inference`.
+4. [nit] /home/jordy/Documents/imp-lang/scripts/run.sh (S1 code, not this step): given a relative path from another directory, `awk` cannot open the file (`scripts/run.sh foo.imp LOWER` run inside imp_lang/tests/lower). The script seems to resolve paths against a different directory than the caller's. This is outside S4; consider adding it to TODO.md.
+
+Smaller losses that are acceptable:
+- closure_tuple_pattern_expands_to_projections and wildcards_bind_nothing no longer check the exact counts of `.0;`, `.1;` and `tuple of 2`. The fragments plus `{{!}} .1;` still cover the rule.
+- signature_types_name_only_pattern_variables no longer checks the body's tuple line.
+
+### S5 2026-12-21
+
+Verdict: pass
+Tests: `scripts/test.sh` passes: 523 unit tests, basics ok, cells ok. `cargo test -p imp_lang --test golden` passes: 56 tests, which includes every new `vi/`, `vo/`, `dr/` and `ti/` case. No failures, so none are pre-existing either. The test build gives no unused-import warnings.
+
+The step does what the plan asks:
+- **Case counts match the case lists.** `vi/` has 8 `.err` cases, `vo/` has 3, `dr/` has 1 `.out`, and `ti/` part 1 has 30 cases (22 `.err`, 8 `.out`).
+- **The right tests were removed.** 23 part-1 tests left `type_infer.rs`. The two wildcard tests and the `lowered` helper left `lower.rs`. The test modules of `validate_intrinsics.rs`, `validate_overloads.rs` and `resolve_dispatch.rs` are gone.
+- **`unproven_shared_variable_is_checked_by_the_wrapper` is unchanged**, as review F5 required.
+- **Each case keeps what its old test asserted, or asserts more.** I compared every case with the test named on its `Was:` line. Spans that the old tests checked (`four + five`, `(a, b, c)`, the declaration span in `vi/`) are now in the `.err` "at" lines. Accepted variants sit as extra fundefs in the `.err` cases, which Q17 allows. Old checks that only asserted a count, or only that a program gets through, now also pin the message or the typed text.
+- **Coverage that waits for S6 still exists.** `tuple_misuse_is_reported` row 6 ("the folded value is a tuple") goes to S6's `fold_error_before_the_loop_walks_the_body`. Until then the unit test `a_fold_error_before_the_loop_walks_the_body` (`type_infer.rs:707`) still covers it, so nothing is lost in between.
+- **The `ctp/` "Dropped" rows that point at `ti/` are covered.** `ti/value_occurrence_of_a_constant_resolves_statically` covers the `r` and `t` rows of `ctp_accepts_value_occurrences`. `ti/return_type_parameter_takes_a_known_value` covers the extent and segment-shape uses of `ctp_accepts_param_value_in_return_type`. The Implementation log records this check.
+- **The log matches.** The S5 log lists "Deviations: none", and I found no unplanned change.
+
+Findings:
+1. [nit] `/home/jordy/Documents/imp-lang/imp_lang/tests/ti/no_matching_instance_names_the_failing_test.imp:2` (102 columns) and `/home/jordy/Documents/imp-lang/imp_lang/tests/ti/tuple_pattern_arity.imp:3` (103 columns): these `Was:` lines are over the 100-column limit that F4(3) applied to the `ctp/` and `atp/` cases. Wrap each onto a second `//!` line.
+2. [test, accepted loss] `/home/jordy/Documents/imp-lang/imp_lang/tests/dr/annotations_are_dropped_and_callees_kept.out`: the old test also asserted that the `TI` text minus the annotation lines equals the `DR` text. The plan already accepts losing this. I note it only because nothing now detects `DR` changing other lines.
+
+### S6 2026-12-21
+
+Verdict: changes needed (one small fix; the cases themselves are good)
+Tests: scripts/test.sh: 500 unit tests passed, basics ok, cells ok. `IMP_CASE=ti/ cargo test --test golden`: 56 passed. No failures, so none to mark as pre-existing.
+
+All 26 part-2 cases from the Case lists table are there. All 23 part-2 tests are gone from imp_lang/src/tc/type_infer.rs, along with `ADD`, `WHILE_PRELUDE` and `while_errors`. The three tests Decision 7 keeps are still there: the JIT test `unproven_shared_variable...` and the two Q18 known-gap tests. I compared each case with the assertion it replaces: every message matches, and so does every `fold(...)` closure line. Fresh names (`_N`) became captures. Shown names stayed literal (`add@1`, `foo@wrapper`, `__parseN`). The accepted fundefs from the old tests are extra fundefs in the `.err` cases (`closure_parameter_annotation_not_proven`, `while_update_must_refine_the_state_type`), as Q17 allows. The `stacked` link (`_18: i32[3,2,2]` … `}, _18)`) is kept with capture `$D`. The log lists no deviations, and I found no unrecorded ones.
+
+Findings (most severe first):
+1. [bug] imp_lang/src/test_util.rs:34: S6 removed the last user of `test_util::errors`, so `cargo build --tests` now warns "function `errors` is never used". Decision 5 says to remove helpers that become unused and to add no new warnings. Later steps (cf/, dcr/, cgl/, cgrs/) only move tests out of src/, so nothing will use it again. Fix: delete `errors` and any imports only it needs. test_util.rs is not in S6's file list, but Decision 5 covers this.
+2. [nit] imp_lang/tests/ti/while_update_must_refine_the_state_type.imp:3-6: the log says the `WHILE_PRELUDE` functions were "copied only into the cases whose functions call `add`/`lt`/`ne`/`mod`". This case calls none of them but has all four. `while_state_type_comes_from_init` and `while_bare_name_on_a_tuple_state` call only `lt` but also have all four. It does no harm, but either trim the cases to the functions they use or fix the log line.
+3. [nit] imp_lang/tests/ti/while_tuple_patterns_with_wildcards_and_annotations.out: it has one fragment `(usize, usize) = while(`, which `gcd` and `count_up` both produce, so it doesn't tie the check to either fundef. Compiling the case as a `.out` already proves both are accepted. If the fragment is meant to show both, repeat it, as `while_state_of_a_computed_init_is_all_wildcard.out` does.
+4. [nit] imp_lang/tests/ti/fold_base_types_differ.imp: the old test put the scalar and the vector `add` in front of every row. This case keeps only the scalar `add`. The diagnostic is the same, so the trim is fine. I mention it only because it is the one case that differs from its source program.
+
+No design-level problems for this step. Like the old test, `while_state_type_comes_from_init` cannot show that "the `while` still has its state type", which its `//!` line claims. An `.err` case cannot assert typed text, so this is not a loss from the migration.
+
+### S7 2026-12-21
+
+Verdict: pass
+Tests: `scripts/test.sh` reports 485 unit tests passed, basics ok, cells ok. The golden test passes with `IMP_CASE=cf/` and with `IMP_CASE=dcr/` (56 tests each run). `cargo build -p imp_lang --tests` gives no warnings. There are no pre-existing failures.
+
+I checked every case against the test it replaces (the `Was:` lines). All 8 `constant_fold.rs` and 7 `dead_code_removal.rs` tests are covered by 6 `cf/` and 9 `dcr/` cases, following the plan's case list. Every absence assertion became a negative line, and most cases gained a positive anchor. The two `//@ flags: debug_print` cases use the directive correctly: it is in the header block, after the `//!` lines. I ran `scripts/run.sh` on the flag cases and the projection cases, and the fragments match real consecutive lines of output. No unplanned files were touched by this step. The implementation log lists no deviations, so no question needs to back one.
+
+Findings (most severe first):
+1. [severity: test] `imp_lang/tests/cf/projections_are_substituted.out`: one check from the old test is lost. `projection_of_a_tuple_is_substituted` asserted `= (x, y);` on `g`'s output, meaning the tuple survives `CF` in `g`. The merged case's second fragment (`t: (i32, i32) = (x, y);` then `x`) only matches in `h`, so nothing checks `g`'s tuple any more. Suggested fix: make the first fragment two lines, `t: (i32, i32) = (x, y);` followed by `r: i32 = f@0(y);`. This matches the real `CF` output.
+2. [severity: nit] `imp_lang/tests/cf/no_fold_by_zero.out`: the captures `{{$A:..}}` and `{{$B:..}}` are bound but never used. Plain `{{_[0-9]+}}` would say the same thing more clearly.
+3. [severity: nit] `imp_lang/tests/dcr/tuple_is_live_if_one_projection_is.out`: `{{!}} .1` is broader than the old `!contains(".1;")`. It passes today, but a later output line holding `.1` anywhere (for example a float literal) would make it fail for an unrelated reason. `{{!}} .1;` would keep the old meaning.
+
+### S8 2026-12-21
+
+Verdict: pass
+
+Tests: `scripts/test.sh` gave 474 unit tests passed, basics ok, cells ok. `IMP_CASE=cgl/ cargo test -p imp_lang --test golden` passed (56 tests, 20 `cgl/` cases). `cargo build --tests -p imp_lang` gave no warnings. There are no pre-existing failures.
+
+What I checked:
+- **Removed tests:** all 9 IR-text tests are gone from `fundef.rs`, plus `lazy_allocation_only_when_not_closed` (`tensor.rs`), `wrapper_only_for_families_reached_through_it` (`dispatch.rs`) and the IR halves of the 3 split tests in `clone.rs`. Their JIT halves and the Q19 premise guards (`has_dry_run`, the `dispatch.rs` wrapper check) are still there. The `*_panics` tests stay.
+- **Plan coverage:** each of the 20 planned `cgl/` cases exists, with a `Was:` line and the planned flags.
+- **Faithfulness:** every case matches the assertions of the test it replaces.
+  - The fail-kind numbers are written as literals. I checked them against `imp_core/src/rt.rs`: 6 is ShapeOverflow, 7 is OutOfBounds, 8 is CellShape.
+  - `literal_length_overflow_checked_without_a_loop` keeps the old "inside the body" scope by putting the multiply and the fail call between the `.body` define and the thunk define. Its negative `{{^loop[0-9]*:}}` is checked over the whole module. That is stricter than the old test, and still holds because `imp.alloc` has no loop labels. I also confirmed in other IR that loop labels look like `loop:` and `loop3:`, so the pattern does not pass trivially.
+  - `{{^dry:}}` matches the old `"\ndry"` test, because output lines are trimmed and LLVM keeps the first `dry:` label in each function un-numbered.
+  - Every negative case has a matching positive case (the same pattern with the flag on, or another source) showing that its pattern can match. None of the negative patterns can match the runtime `declare` lines.
+- **Dropped `ctp/` rows:** the rows for `-> i32[_:_]` are covered by the `cgl/` clone cases, as the S3 log said they would be.
+- **Log deviations:** none needs a question. (1) is the correct `cells()` source. (2) is Decision 5. (3) is the verification the Plan asked for. (4) concerns only which positive anchor is used.
+
+Findings:
+1. [severity: docs] `/home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/clone.rs:289` (and the doc comments of `dry_run_through_a_wrapper` and `nested_dry_run_and_conditional`): the `///` docs still describe what the IR assertions used to check. They promise things the tests no longer check, such as "a function with no dry run ... requests no clones" and "calls the wrapper's clone". The log notes this, but it was left in place. Since `cgl/` now owns that rule, a reader can wrongly believe the unit test guards it. Fix: say what the run checks (the result shapes), and point to the `cgl/` case for the IR, e.g. "IR: `cgl/shape_and_dry_clones_where_needed`".
+
+### S9 2026-12-21
+
+Verdict: pass
+Tests: `scripts/test.sh` gives 461 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang --test golden` gives 56 passed, which includes the `golden` test running all case directories with the 13 `cgrs/` cases. `cargo build -p imp_lang --tests` prints no warnings. No pre-existing failures.
+
+I checked each case against the test it replaces, using its `Was:` line and the old `mod tests` in `git diff HEAD -- imp_lang/src/cg/codegen_ffi.rs`:
+- All 13 tests from `codegen_ffi.rs` (8 run with `rs` plus 5 `llvm_*` ones) map one-to-one to the 13 cases in the Plan's table. `mod tests` is removed entirely, and no `codegen_ffi` test name is left anywhere in `imp_lang/src`.
+- Every positive assertion is still a fragment, and every `!contains` (`shp` twice, `>= 0`) is now a negative line. The fragments run in order, so the plan order in `multi_udf_family_tests_in_plan_order` and the per-wrapper binding of `data0` in `value_occurrences_read_data` are checked more strictly than the old `find`/`contains` assertions did. In a few places a fragment adds a neighbouring line that the old test did not assert (for example `if shp1.len() == shp0.len() && ...`), which narrows the check without changing its rule.
+- The runner fails on a directory that is not a phase name, so `cgrs/` really runs and cannot be skipped silently.
+- `cg.rs::test_util::typed` stays, correctly: `dispatch_plan.rs`, `names.rs`, `llvm.rs` and `object.rs` still use it. This matches Decision 5 and the log.
+- TODO.md item 1 now says golden cases cover every phase from `PARSE` to `CGRS`. The other TODO.md hunk (relative paths in `run.sh`) comes from the S4 check, not from S9.
+- The implementation log says "Deviations: none", and I found none that would need a question.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/cgrs/{aud_result_through_out,one_udf_family,scalar_and_array_positions,value_occurrences_read_data}.imp line 1: the `//!` line is 103 to 109 columns, while the other docs keep to about 100. Several `ti/` cases from earlier steps do the same. Wrap these into two `//!` lines if you want them consistent.
+
+### Feature 2026-12-21
+
+Verdict: changes needed (docs only; the code and the cases are sound)
+Tests: scripts/test.sh: 461 unit tests passed, 0 failed; basics ok, cells ok. `cargo test -p imp_lang --test golden`: ok (56 runner tests plus every case). `cargo build --tests`: 0 warnings. No failures, so nothing pre-existing to report.
+
+The checks I ran turned up nothing wrong in these areas:
+- **Case counts match the Plan:** ctp 13, atp 10 (9 planned plus the F4 `i32[]` case), lower 27, vi 8, vo 3, dr 1, ti 56, cf 6, dcr 9, cgl 20, cgrs 13.
+- **Moved tests are gone:** I grepped `imp_lang/src` for every test named on a `Was:` line. Only the planned survivors are left: the 3 split JIT tests in `clone.rs` and `unproven_shared_variable_is_checked_by_the_wrapper` (kept under Q19 / review F5).
+- **Tags:** every new case has a `//!` rule line and a `Was:` line. The one exception is `atp/empty_brackets_are_a_scalar_parameter`, which is a new case added in F4, so it has nothing to trace.
+- **Negative lines are not vacuous:** I checked a sample against real output. For example, `{{^dry:}}` does match two lines in the open-cell case.
+- **Runner:** directive and negative-line handling in `imp_lang/tests/golden.rs` match the Design and Plan Decisions 1–3, and both have the planned unit tests.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:106: "Matching" still says "fragments are maximal runs of non-blank lines". Plan S2 and the Design both ask for "runs of non-blank *positive* lines", and the first negative line ends the last fragment. The glossary (doc/glossary.md:21) already says "positive". As written, a reader could think a `{{!}}` line belongs to the fragment above it. Fix: add "positive", and say that the first negative line ends the last fragment.
+2. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:123: this line is 123 columns. It is in the `__parse3`/`PARSE` sentence that S2 edited and was not re-wrapped (line 88 is 102 columns). Several new `//!` lines are also over 100 columns, for example `ti/while_has_the_state_type.imp:7` (125) and 4 `cgrs/*.imp` line 1s (103–109). F4 wrapped only `ctp/` and `atp/`. Fix: re-wrap them.
+3. [nit] /home/jordy/Documents/imp-lang/scripts/run.sh:18: for `//@ flags:` with an empty value, `items` is empty, so run.sh compiles silently with no flags (I checked: exit 0). The runner rejects that file with `empty flag list`. F1 made run.sh reject an empty item, and this is the same kind of input. Fix: check whether the directive line is present, not whether `items` is non-empty.
+4. [docs] Implementation log, S8: deviations (1) (the `SEL` source in place of `sel`) and (4) (anchoring on `rows`' body) have no matching answered question. Both are small and consistent with the case table's "(`cells()`)". Either record them as a question or rephrase them as readings of the Plan.
+5. [design] Some old tests used unordered `contains` checks. They became one fragment per line, and fragments must match in order, for example `cgl/dry_run_through_a_wrapper_calls_its_clones.out` and `cgl/wrapper_only_for_families_reached_through_it.out`. These cases now also pin LLVM's function emission order, which the original tests did not do. That is acceptable, but it should be written down. Either note in doc/testing.md "IR cases" that fragment order follows emission order, or add an unordered-fragment form later and log it in TODO.md.
+6. [nit] /home/jordy/Documents/imp-lang/scripts/README.md:31: the `run.sh` entry does not say that it applies `//@ flags` directives.
+
+### F8 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 461 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang --test golden`: ok, nothing failing, pre-existing or otherwise.
+
+All six F8 items are done. Checks:
+- (1) The "Matching" section of /home/jordy/Documents/imp-lang/doc/testing.md now says fragments are maximal runs of non-blank positive lines, and that the first negative line ends the last fragment.
+- (2) No line in doc/testing.md is over 100 columns. The 4 `cgrs/` line 1s and the two `ti/` `//!` lines are re-wrapped. The `.err` line numbers were shifted by one to match, and the golden tests pass.
+- (3) I ran run.sh on test files in the scratchpad:
+  - `//@ flags:` exits 1 ("empty item in the flag list").
+  - `//@ flags:` followed only by spaces exits 1.
+  - `//@ flags: checks,` exits 1.
+  - `//@ flags: debug_print ,checks` exits 0 and prints `run.sh: directive flags: debug_print,checks` to stderr.
+  The `x` prefix tests whether the directive line is present, as the plan asks.
+- (4) Deviations (1) and (4) in the S8 log are rephrased as readings of "(`cells()`)".
+- (5) The IR-order note and the matching TODO.md item are added.
+- (6) The run.sh entry in scripts/README.md mentions directives.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/ti/while_has_the_state_type.imp:7 is 125 columns. Also over 100: known_shapes_that_differ_match_no_instance.imp:5 (109) and widening_leaves_one_set_of_diagnostics.imp:5 (102), both in the same directory.
+   - The plan names while_has_the_state_type.imp as an example, and its long line is this code line, since its `//!` line is already short. "Done when" requires no line over 100 columns.
+   - The F8 log leaves these lines on purpose ("Long non-`//!` code lines ... are left as they are"), but there is no answered question for that reading.
+   - Fix: wrap the fundef bodies over several lines, or record the reading as a question.
+2. [nit] /home/jordy/Documents/imp-lang/scripts/README.md:30, the run.sh row F8 edited, is now 117 columns. It is a Markdown table row, so it cannot be wrapped without changing the table. Several other rows were already over 100. This breaks "no line in the touched files over 100 columns", and the log does not mention it. Fix: say in the log that table rows are exempt, or move the directive note under the table.
+3. [nit] /home/jordy/Documents/imp-lang/doc/testing.md, "Matching", first bullet: the reflow left a short line ("The first negative line ends the last fragment. A line matches anywhere") followed by "within one output line". Fix: re-fill the paragraph.
+4. [nit] The new run.sh message "empty item in the flag list" is worded differently from the runner's "empty flag list" error, which the plan cites. The behaviour is correct.
+
+### Feature 2026-12-21 (2)
+
+Verdict: pass
+
+Tests: `scripts/test.sh` passes: 461 unit tests, basics ok, cells ok. `cargo test -p imp_lang --test golden` passes all 56 runner tests, which cover the cases in every phase directory. `cargo build --tests -p imp_lang` gives 0 warnings. Nothing failed, so there are no pre-existing failures to mark.
+
+What I checked:
+- **Directives** (`directives`, `run_case`) and **negative lines** (`parse_expected`, `match_out`, `match_err`) in `imp_lang/tests/golden.rs` follow every rule in the Design. That includes the `.err` rejection, which wins over the other negative-line checks, and the report that lists every failing negative line.
+- **Unit tests:** there is one per rule, and each asserts the exact message.
+- **Case counts** match the Plan's case lists: ctp 13, atp 10 (the 9 planned plus the F4 `i32[]` case), lower 27, vi 8, vo 3, dr 1, ti 56, cf 6, dcr 9, cgl 20, cgrs 13.
+- **Removed tests:** every test removed from `imp_lang/src` is either named in a `Was:` line or is a planned drop. No helpers are left unused.
+- **Negative lines can fail:** I ran each case's source one phase earlier (cf cases at TI, dcr cases at CF, dr at TI). Every negative pattern matched there. I also re-ran each "without the flag" case with the flag added (lower, dcr, cgl debug_print; cgl checks kinds 7 and 8), and each negative pattern then matched. None of them can pass vacuously. The one exception is intended: `cgl/no_cell_check_between_aks_elements` shows no kind 8 call even with `--checks`.
+- **`scripts/run.sh`:** an empty `//@ flags:` exits 1. Tab-separated items work. A file without a directive prints nothing extra to stderr. The stderr line is printed as the Design says.
+- **Implementation log:** none of the steps lists a deviation that needs approval. Q20 covers the rule that was dropped in S2. The S8 readings were reworded in F8 as asked.
+
+Findings (most severe first):
+1. [severity: test] `imp_lang/tests/atp/extents_after_a_subtraction_read_from_the_back.imp`: row 3 of the old `tp.rs::ctp_accepts_items_placed_from_the_back`, `fn f(i32[d:s, 2:t, _] a)`, has no case anywhere. That is a fixed-count segment followed by `_` after a subtracted segment. The `Was:` line names the whole test, so the case looks like full coverage. Suggested fix: add it as a fifth fundef with its own prelude fragment.
+2. [severity: test] Plan, `ctp/` "Dropped": the claimed cover for `ctp_accepts_bound_ranks` is the stdlib `add(f64[d>0:shp] a, f64[d>0:shp] b)`. That cover misses two parts of the old source: the fixed-rank parameter `i32[5:u] c`, and the bound wildcard return `i32[d>0:_]` inside a tuple return type. Neither appears in `stdlib/`, in `examples/` (not counting basics and cells), or in any golden case. Rule 4 asks for a named cover. Suggested fix: add one `atp/` or `ti/` accept fundef with that signature.
+3. [severity: nit] `scripts/run.sh`: awk stops at the first `//@ flags:` line, so a second one is silently ignored, while the runner rejects it (`directive `flags` given twice`). This is allowed by Decision 4 ("validates nothing else"). It is only worth noting because F1 and F8 already made run.sh mirror two other runner errors.

@@ -1,0 +1,2 @@
+no matching instance of `q` for (usize, usize, i32[1]): `q(usize n, usize k, i32[n:s,k:t] a)` needs `dim(a) == n + k` (the sum overflows)
+  at 5:27 `q(18446744073709551615, 2, a)`

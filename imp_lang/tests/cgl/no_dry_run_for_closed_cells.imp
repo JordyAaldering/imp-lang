@@ -1,0 +1,22 @@
+//! Closed cells are allocated up front, so no `dry` block is emitted (the block label, not
+//! the `.dry` clone names).
+//! Was: tensor.rs::lazy_allocation_only_when_not_closed (`cells()`)
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    [@selVxA([i], a)             : [0] <= [i] < [n];
+     @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [@addSxS(n, m)]]
+}
+fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
+}
+fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
+}
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {
+    [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
+}
+fn rows(i32[m,n] a) -> i32[m,n] { [sel(iv, a) : iv < [m]] }
+fn whole(i32[d:shp] a) -> i32[d:shp] { [a : iv < []] }
+fn colsum(i32[m,n] a) -> i32[n] {
+    fold([0i32 : _ < [n]], +, [sel(iv, a) : iv < [m]])
+}

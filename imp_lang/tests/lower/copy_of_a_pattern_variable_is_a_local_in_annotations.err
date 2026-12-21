@@ -1,0 +1,2 @@
+`m` in a body annotation: extents must be constants or wildcards
+  at 3:39 `let i32[m] z = a;`

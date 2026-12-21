@@ -1,0 +1,4 @@
+//! Tuples and projections lower one to one, and a tuple-valued call is annotated.
+//! Was: lower.rs::tuples_and_projections_lower_one_to_one
+fn f(i32 x) -> (i32, i32) { (x, x) }
+fn h(i32 y) -> i32 { let (a, b) = f(1i32); let t = (a, b); t.0 }

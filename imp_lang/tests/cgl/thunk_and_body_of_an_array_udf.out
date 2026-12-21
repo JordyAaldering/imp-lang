@@ -1,0 +1,5 @@
+%ImpArrayRaw = type { i64, i64, ptr, ptr }
+
+define internal fastcc %ImpArrayRaw @IMP_s__i32_d0_t.body(%ImpArrayRaw %0)
+
+define void @IMP_s__i32_d0_t(ptr %0, ptr %1)

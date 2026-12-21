@@ -1,0 +1,3 @@
+//! An intrinsic that is not `memory(none)` is rejected.
+//! Was: validate_intrinsics.rs::bad_declarations_are_reported_at_the_declaration row 4
+intrinsic fn r() -> u64 = "llvm.readcyclecounter";

@@ -1,0 +1,2 @@
+inconsistent result base types in the overload family `sqrt(f64)`: found f64 and i32
+  at 4:1 `fn sqrt(f64[d>0:shp] a) -> i32[d>0:shp] { 0i32 }`

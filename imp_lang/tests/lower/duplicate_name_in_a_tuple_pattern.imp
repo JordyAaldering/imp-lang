@@ -1,0 +1,5 @@
+//! A name may not repeat in a tuple pattern, but `_` may. `f` is accepted.
+//! Was: lower.rs::wildcard_may_repeat_but_names_may_not
+fn f(i32 x) -> i32 { let (_, _) = (1i32, 2i32); x }
+fn p(i32 x) -> (i32, i32) { (x, x) }
+fn g(i32 x) -> i32 { let (a, a) = p(x); a }

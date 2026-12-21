@@ -1,0 +1,3 @@
+//! Without `checks`, a literal emits no cell-shape check.
+//! Was: fundef.rs::literal_cell_check_only_where_needed (first source, without checks)
+fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }

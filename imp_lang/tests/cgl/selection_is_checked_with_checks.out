@@ -1,0 +1,3 @@
+define internal fastcc i32 @IMP_sel__usize_d__i32_d0_t.body(
+
+call void @imp_rt_fail(i32 7,

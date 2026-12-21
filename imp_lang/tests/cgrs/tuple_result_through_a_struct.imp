@@ -1,0 +1,3 @@
+//! A tuple result is written through a pointer to the family's tuple struct.
+//! Was: codegen_ffi.rs::llvm_tuple_result
+fn f(i32[n] x, i32 y) -> (i32[n], i32) { (x, y) }

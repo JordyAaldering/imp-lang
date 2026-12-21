@@ -21,11 +21,10 @@ first. Markers:
 - **Fragment** *(proposed)*: a maximal run of non-blank positive lines in an `.out` file.
   Fragments must match in order.
 - **Negative line** *(proposed)*: a line of an `.out` file that starts with `{{!}}`. It
-  passes when its pattern matches no line of the output. See
-  [design/integration-tests.md](design/integration-tests.md).
+  passes when its pattern matches no line of the output. See [testing.md](testing.md).
 - **Directive** *(proposed)*: a line `//@ <key>: <value>` at the top of a golden case's
   `.imp` file that configures how the case is compiled, such as `//@ flags: checks`. See
-  [design/integration-tests.md](design/integration-tests.md).
+  [testing.md](testing.md).
 
 ## Compiler structure
 

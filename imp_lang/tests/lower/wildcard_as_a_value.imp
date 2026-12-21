@@ -1,0 +1,4 @@
+//! `_` binds nothing and cannot be used as a value.
+//! Was: lower.rs::wildcard_as_a_value_is_an_error
+fn f(i32 x) -> i32 { _ + 1i32 }
+fn g(i32 x) -> i32 { debug_print(_); x }

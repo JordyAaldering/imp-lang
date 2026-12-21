@@ -1,0 +1,3 @@
+//! A Rust keyword cannot name the wrapper, so it gets a `_` suffix; the error still names `mod`.
+//! Was: codegen_ffi.rs::rust_keyword_gets_a_suffix
+fn mod(i32 a, i32 b) -> i32 { a }

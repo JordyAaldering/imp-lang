@@ -1,0 +1,7 @@
+//! A parameter named in another parameter's pattern where its value does not fit is rejected at the
+//! parameter whose type names it.
+//! Was: tp.rs::ctp_rejects_misused_param_in_param_pattern
+fn f(i32 n, i32[n, n] a) -> i32 { 1i32 }
+fn g(usize[3] v, i32[v] a) -> i32 { 1i32 }
+fn h(usize[_:_] v, i32[_:v] a) -> i32 { 1i32 }
+fn i(i32[k] v, i32[k:v] a) -> i32 { 1i32 }

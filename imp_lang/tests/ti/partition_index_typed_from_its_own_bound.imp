@@ -1,0 +1,5 @@
+//! Each partition's index is typed from its own bound, even when another partition fixes the
+//! rank. The stencil with a fallback is accepted: the shape is the max of the bounds.
+//! Was: type_infer.rs::comprehension_with_several_partitions (text part, stencil fundef)
+fn g(i32[3,3] a) -> i32[3,3] { [0i32 : [1,1] <= i < [2,2]; @selVxA(i, a) : i < [3,3]] }
+fn h(usize[_] t) -> i32[_] { [1i32 : i < [2]; 2i32 : j < t] }

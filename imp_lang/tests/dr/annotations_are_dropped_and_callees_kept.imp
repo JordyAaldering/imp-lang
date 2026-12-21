@@ -1,0 +1,10 @@
+//! `DR` drops the proven annotations and keeps the resolved callees, a UDF or a wrapper.
+//! Was: resolve_dispatch.rs::annotations_are_dropped_and_callees_kept
+fn foo(i32[5] a) -> i32[5] { a }
+fn foo(i32[n] a) -> i32[n] { a }
+fn foo(i32[d:s] a) -> i32[d:s] { a }
+fn bar(i32[n] a, i32[n] b) -> i32[n] { a }
+fn g(i32[_] x) -> i32[_] {
+    let i32[_] y = foo(x);
+    bar(x, x)
+}

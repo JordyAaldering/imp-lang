@@ -1,0 +1,4 @@
+//! `same`'s lengths are not proven equal for AKD arguments, so the call goes through the wrapper.
+//! Was: type_infer.rs::unproven_shared_variable_is_checked_by_the_wrapper (text half)
+fn same(i32[n] a, i32[n] b) -> usize { n }
+fn g(i32[m] x, i32[k] y) -> usize { same(x, y) }

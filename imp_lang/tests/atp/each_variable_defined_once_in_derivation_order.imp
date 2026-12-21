@@ -1,0 +1,3 @@
+//! Each pattern variable is defined once, in derivation order.
+//! Was: tp.rs::atp_defines_each_variable_once_in_derivation_order
+fn f(i32[d:shp] a, i32[_,n,5,n] b, i32[2:s,_] c, i32[_] e) -> i32 { 1i32 }

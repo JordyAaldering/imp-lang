@@ -1,0 +1,11 @@
+a tuple cannot be an operand; take it apart first (`t.0`)
+  at 6:30 `(x, y) + 1i32`
+
+a tuple cannot be an operand; take it apart first (`t.0`)
+  at 7:30 `g((x, y))`
+
+a tuple cannot be an operand; take it apart first (`t.0`)
+  at 8:33 `[(x, y)]`
+
+a tuple cannot be an operand; take it apart first (`t.0`)
+  at 9:56 `[x : iv < t]`

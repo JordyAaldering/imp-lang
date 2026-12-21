@@ -1,0 +1,11 @@
+pub fn r(arg0: usize, arg1: ImpArray<i32>)
+
+    let data0: &[usize] = std::slice::from_ref(&arg0);
+
+if shp0.len() == 0 && shp1.len() == 1 && data0[0] == shp1[0] {
+
+pub fn t(arg0: ImpArray<usize>, arg1: ImpArray<i32>)
+
+    let data0: &[usize] = arg0.data();
+
+if shp0.len() == 1 && shp1.len() >= shp0[0] && data0[..] == shp1[0..shp0[0]] {

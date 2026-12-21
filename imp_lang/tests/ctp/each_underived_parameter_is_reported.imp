@@ -1,0 +1,6 @@
+//! An ambiguous split is reported once per parameter, naming the rank variables of its underived
+//! segments.
+//! Was: tp.rs::ctp_reports_each_underived_param, ctp_rejects_ambiguous_split_at_param rows 1, 6
+fn f(i32[d:s, e:t] a, i32[_:_, _:_] b) -> i32 { 1i32 }
+fn k(i32[d1:s1, d2:s2] a) -> i32 { 1i32 }
+fn m(i32 x, i32[_:_, _:_] a) -> i32 { 1i32 }

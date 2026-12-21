@@ -1,0 +1,3 @@
+//! A rank variable that another parameter defines splits this parameter's pattern.
+//! Was: tp.rs::ctp_accepts_derivable_signatures row 1
+fn h(i32[d1:s1, d2:s2] a, usize[d1] b) -> i32 { 1i32 }

@@ -1,0 +1,1 @@
+fn iota@0(usize n) -> usize[n] {  // pattern vars: n=n

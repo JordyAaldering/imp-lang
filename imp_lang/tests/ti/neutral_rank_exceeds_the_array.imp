@@ -1,0 +1,5 @@
+//! The neutral element may not have a higher rank than the folded array.
+//! Was: type_infer.rs::fold_split_errors, row 1
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn add(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
+fn tooBig(i32[n] arr) -> i32[2,2] { fold([0i32 : _ < [2, 2]], +, arr) }

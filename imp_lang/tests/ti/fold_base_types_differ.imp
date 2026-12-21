@@ -1,0 +1,4 @@
+//! The folded array and the neutral element must have the same base type.
+//! Was: type_infer.rs::fold_split_errors, row 2
+fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn f(i32[n] arr) -> f64 { fold(0f64, +, arr) }

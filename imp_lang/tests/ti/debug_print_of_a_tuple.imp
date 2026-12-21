@@ -1,0 +1,4 @@
+//@ flags: debug_print
+//! `debug_print` is a statement, not a call, so its variable may be a tuple.
+//! Was: type_infer.rs::debug_print_of_a_tuple_is_accepted
+fn f(i32 x, i32[n] y) -> i32 { let t = (x, y); debug_print(t); x }

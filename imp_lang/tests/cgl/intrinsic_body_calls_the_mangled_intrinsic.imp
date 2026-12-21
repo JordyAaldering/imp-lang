@@ -1,0 +1,3 @@
+//! The `.body` of an intrinsic is a call of the LLVM intrinsic, with the mangled name.
+//! Was: fundef.rs::intrinsic_ir_calls_the_mangled_intrinsic
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";

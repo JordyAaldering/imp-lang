@@ -258,10 +258,6 @@ mod tests {
         ImpArray::new(shape, data).into_raw()
     }
 
-    fn ir(src: &str) -> String {
-        run_to_with(src, Phase::CGL, Ctx::new("IMPtest")).unwrap_or_else(|d| panic!("{d:?}"))
-    }
-
     /// A `Ctx` with the debug checks on.
     fn checked() -> Ctx {
         let mut ctx = Ctx::new("IMPtest");
@@ -290,41 +286,23 @@ mod tests {
         }
     }
 
-    /// A call whose result is used only for its shape goes to a `.shape` clone, any other to
-    /// a `.dry` clone; a function with no dry run (closed cells, or a body that always runs,
-    /// `iv < []`) requests no clones.
+    /// A dry run whose body calls `id(twice(a))` yields the result shape `[0, 2, 3]`.
+    /// IR: `cgl/shape_and_dry_clones_where_needed`, `cgl/no_clones_without_a_dry_run`.
     #[test]
     fn clones_only_where_needed() {
         let src = "
             fn id(i32[d:s] a) -> i32[_:_] { a }
             fn twice(i32[d:s] a) -> i32[_:_] { [a, a] }
             fn f(i32[d:s] a) -> i32[_:_] { [id(twice(a)) : iv < [0]] }";
-        let ir = ir(src);
-        assert!(
-            ir.contains("call fastcc { i64, ptr } @IMP_id__i32_d0_s.shape("),
-            "{ir}"
-        );
-        assert!(
-            ir.contains("call fastcc %ImpArrayRaw @IMP_twice__i32_d0_s.dry("),
-            "{ir}"
-        );
-        assert!(!ir.contains("@IMP_id__i32_d0_s.dry"), "{ir}");
-        assert!(!ir.contains("@IMP_twice__i32_d0_s.shape"), "{ir}");
         assert_eq!(
             call1(&jit(src), "f", raw(vec![3], vec![1, 2, 3])),
             [0, 2, 3]
         );
-        let ir = self::ir(
-            "
-            fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn rep(i32[d:shp] a) -> i32[_:_] { [a : iv < [0]] }
-            fn one(i32[d:s] a) -> i32[_:_] { [id(a) : iv < []] }",
-        );
-        assert!(!ir.contains(".dry") && !ir.contains(".shape"), "{ir}");
     }
 
-    /// A dry run through a dispatch wrapper calls the wrapper's clone, which calls the same
-    /// clone of the UDF it picks: `.shape` for `mk(a)`, `.dry` for the `mk(a)` inside `id`.
+    /// A dry run through an overloaded `mk`, called directly and inside `id`, yields the
+    /// result shape of the overload chosen for a scalar and for a vector argument.
+    /// IR: `cgl/dry_run_through_a_wrapper_calls_its_clones`.
     #[test]
     fn dry_run_through_a_wrapper() {
         let src = "
@@ -333,17 +311,6 @@ mod tests {
             fn mk(i32[n] x) -> i32[_:_] { [x, x, x] }
             fn f(i32[d:s] a) -> i32[_:_] { [mk(a) : iv < [0]] }
             fn g(i32[d:s] a) -> i32[_:_] { [id(mk(a)) : iv < [0]] }";
-        let ir = ir(src);
-        for clone in [
-            "define internal fastcc { i64, ptr } @IMP_mk__i32.shape(%ImpArrayRaw %0, ptr %1, i64 %2)",
-            "call fastcc { i64, ptr } @IMP_mk__i32_0.shape(",
-            "call fastcc { i64, ptr } @IMP_mk__i32_n.shape(",
-            "define internal fastcc %ImpArrayRaw @IMP_mk__i32.dry(%ImpArrayRaw %0, ptr %1, i64 %2)",
-            "call fastcc %ImpArrayRaw @IMP_mk__i32_0.dry(",
-            "call fastcc %ImpArrayRaw @IMP_mk__i32_n.dry(",
-        ] {
-            assert!(ir.contains(clone), "no `{clone}` in:\n{ir}");
-        }
         let j = jit(src);
         for f in ["f", "g"] {
             assert_eq!(call1(&j, f, raw(vec![], vec![7])), [0, 2]);
@@ -351,8 +318,9 @@ mod tests {
         }
     }
 
-    /// A dry run inside a `.shape` clone (`inner`'s), and a `Cond` whose result is used only
-    /// for its shape, so a branch's call goes to a `.shape` clone too.
+    /// A dry run inside a nested dry run, and over an `if` whose branches differ in shape,
+    /// yield the expected result shapes.
+    /// IR: `cgl/nested_dry_run_and_conditional_use_shape_clones`.
     #[test]
     fn nested_dry_run_and_conditional() {
         let src = "
@@ -361,9 +329,6 @@ mod tests {
             fn outer(i32[d:s] a) -> i32[_:_] { [inner(a) : iv < [0]] }
             fn pick(bool c, i32[d:s] a) -> i32[_:_] { if c { id(a) } else { [a, a] } }
             fn g(bool c, i32[d:s] a) -> i32[_:_] { [pick(c, a) : iv < [0]] }";
-        let ir = ir(src);
-        assert!(ir.contains("@IMP_inner__i32_d0_s.shape("), "{ir}");
-        assert!(ir.contains("@IMP_pick__bool_0__i32_d0_s.shape("), "{ir}");
         let j = jit(src);
         assert_eq!(call1(&j, "outer", raw(vec![2], vec![1, 2])), [0, 0, 2]);
         let g = unsafe { j.get::<Out2<bool, *const ImpArrayRaw>>("IMP_g__bool_0__i32_d0_s") };

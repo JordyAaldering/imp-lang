@@ -1,0 +1,18 @@
+//! A value occurrence evaluates on a constant argument, so the call resolves to the UDF. A value
+//! may be the caller's own pattern variable (Q43): proven through `m`, but not for an argument
+//! of unrelated shape, which goes through the wrapper (D8).
+//! Was: type_infer.rs::value_occurrence_of_a_constant_resolves_statically (text parts)
+fn r(usize n, i32[n] a) -> usize { n }
+fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize { k }
+fn g(i32[3] a, i32[2,3,7] b) -> usize {
+    let x = r(3, a);
+    let y = t([2, 3], b);
+    0
+}
+fn r2(usize n, i32[n] a) -> usize { n }
+fn r2(usize n, i32[_:_] a) -> usize { 0 }
+fn h(usize m, i32[m] z, i32[_:_] y) -> usize {
+    let x = r2(m, z);
+    let w = r2(m, y);
+    0
+}

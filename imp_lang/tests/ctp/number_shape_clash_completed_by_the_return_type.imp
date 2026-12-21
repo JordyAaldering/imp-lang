@@ -1,0 +1,5 @@
+//! A clash that the return type completes is reported once, at the return type.
+//! Was: tp.rs::ctp_rejects_number_shape_clash_in_return_type
+fn f(i32[d:s] a) -> i32[d:d] { a }
+fn h(i32[n] a) -> i32[d:d] { a }
+fn g(i32[_:s] a) -> (i32[s], i32[s, s]) { (a, a) }

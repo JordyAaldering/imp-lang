@@ -1,0 +1,7 @@
+pub fn z() -> Result<i32, ImpError> {
+    if true {
+        let r = unsafe { IMP_z__void() };
+        return Ok(r);
+    }
+
+{{!}} shp

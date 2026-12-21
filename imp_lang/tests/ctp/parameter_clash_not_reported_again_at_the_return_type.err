@@ -1,0 +1,2 @@
+pattern variable `n` is used both as a number (an extent or a rank) and as a shape
+  at 4:6 `i32[n:n] a`

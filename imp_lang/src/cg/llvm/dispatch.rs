@@ -492,22 +492,6 @@ mod tests {
         (a.shape().to_vec(), a.data().to_vec())
     }
 
-    /// Only a family called through its wrapper gets one: internal, `fastcc`, a scalar
-    /// result where every UDF returns one, and the call site as two trailing parameters.
-    #[test]
-    fn wrapper_only_for_families_reached_through_it() {
-        let ctx = Ctx::new("IMPtest");
-        let ir = run_to_with(FOO, Phase::CGL, ctx).unwrap_or_else(|d| panic!("{d:?}"));
-        assert!(
-            ir.contains(
-                "define internal fastcc i64 @IMP_foo__i32(%ImpArrayRaw %0, ptr %1, i64 %2)"
-            ),
-            "{ir}"
-        );
-        assert!(!ir.contains("@IMP_bar__i32("), "{ir}");
-        assert!(ir.contains("call fastcc i32 @IMP_bar__i32_0.body("), "{ir}");
-    }
-
     /// The plan is tested in order: `foo(i32[5])` before `foo(i32[n])`.
     #[test]
     fn dispatch_through_a_wrapper() {

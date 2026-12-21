@@ -1,0 +1,5 @@
+//! Typing the body again after a widening drops the first walk's diagnostics: the failing
+//! call is reported once, whatever the number of iterations.
+//! Was: type_infer.rs::widening_leaves_one_set_of_diagnostics
+fn foo(i32[5] a, i32[5] b) -> i32[_] { a }
+fn f(i32[5] x) -> i32[_] { fold(x, |a, b| { let c = foo(a, b); let d = nope(a); c }, [x : iv < [3]]) }

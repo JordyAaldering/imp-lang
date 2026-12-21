@@ -1,0 +1,14 @@
+#[repr(C)]
+#[allow(non_camel_case_types)]
+struct IMP_tuple__i32_arr__i32 {
+    f0: ImpArrayRaw,
+    f1: i32,
+}
+
+    fn IMP_f__i32_n__i32_0(out: *mut IMP_tuple__i32_arr__i32, arg0: *const ImpArrayRaw, arg1: i32);
+
+pub fn f(arg0: ImpArray<i32>, arg1: i32) -> Result<(ImpArray<i32>, i32), ImpError> {
+
+        unsafe { IMP_f__i32_n__i32_0(out.as_mut_ptr(), &a0, arg1) };
+        let r = unsafe { out.assume_init() };
+        return Ok((unsafe { ImpArray::<i32>::from_raw(r.f0) }, r.f1));

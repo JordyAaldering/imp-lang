@@ -19,24 +19,43 @@ async runtime, `harness = false`, or Gherkin's `|` clashing with IMP closures. S
 ## Golden cases
 
 The runner is `imp_lang/tests/golden.rs`. Each directory `imp_lang/tests/<phase>/` is named
-after a phase's lowercase `-b` name (`scp`). A directory there whose name is not a phase is a
+after a phase's lowercase `-b` name (`parse`). A directory there whose name is not a phase is a
 discovery error. Plain files other than `golden.rs` are ignored by the walker, but Cargo builds
 any `*.rs` among them as its own test target. A **golden case** is a file `<case>.imp` with
 exactly one **expected file**:
 
 - `<case>.out`: compilation stops at `<phase>` without errors. The file holds fragments of
-  the `show` text.
+  the `show` text, then optional negative lines.
 - `<case>.err`: compilation fails at or before `<phase>`. The file holds the diagnostic
   summary.
 
 One rule per case. Start the `.imp` file with a `//!` line that states the rule. Every case is
-compiled with `validate` on. A validator failure, a panic, a wrong expected-file kind or a
-mismatch fails that case only, and all failures are reported together. A file with another
-extension, an orphan, a dotfile or a subdirectory in a phase directory is an error.
+compiled with `validate` on and its directive flags (below). A bad directive, a validator
+failure, a panic, a wrong expected-file kind or a mismatch fails that case only, and all
+failures are reported together. A file with another extension, an orphan, a dotfile or a
+subdirectory in a phase directory is an error.
 
 Run with `cargo test -p imp_lang --test golden`. `IMP_CASE=<phase>/<substr>` keeps only the
 cases whose `<phase>/<stem>` contains the text. A run with no cases fails, so a typo is not a
 silent pass. Look at the actual text with `scripts/run.sh <case>.imp <PHASE>`.
+
+### Directives
+
+A **directive** is a line `//@ <key>: <value>` in the header block of the `.imp`: the run of
+lines from line 1 that start with `//` in column 1. It may sit before or after the `//!`
+line. The only key is `flags`, a comma-separated list of `checks` and `debug_print`, which
+set the compiler flags `--checks` and `--debug-print` for that case:
+
+```
+//! `debug_print` is kept with the flag.
+//@ flags: debug_print
+```
+
+The runner rejects, as a case failure `directive: line N: ...`: a directive outside the
+header block (including an indented one), one not written exactly as `//@ <key>: <value>`
+with a key of `[a-z_]+`, an unknown or repeated key, an empty flag list or item, and an
+unknown or repeated flag. `scripts/run.sh` reads the same line and passes the flags, so
+it reproduces the case; it validates nothing else.
 
 ### The diagnostic summary
 
@@ -65,6 +84,13 @@ a space at an end). Text is literal, so `[[` and `(` need no escaping. Regexes
 - `{{$N:re}}` matches `re` and captures it as `N` (`[A-Za-z_][A-Za-z0-9_]*`), once per file;
 - `{{$N}}` matches the text that `N` captured, on the same line or an earlier one.
 
+A line that starts with `{{!}}` is a **negative line**: the rest of the line is a pattern that
+must match no line of the output (`{{!}} call void @imp_rt_debug_print(`). It is for absence.
+Negative lines come after every positive line (a positive line after one is an error), may not be
+empty, and may use captures that positive lines bind, but cannot define their own. They are only
+allowed in `.out`. `{{!}}` anywhere else in a line is an error, so is `{{ ! }}`; a plain `!`
+is literal.
+
 Spaces just inside `{{ }}` are trimmed, but not between `$` and the name. A pattern ends at
 the first `}}`. Errors in a pattern (unterminated `{{`, bad name, a name bound twice or used
 before it is bound, a regex that does not compile) fail the case with the line number of the
@@ -78,18 +104,29 @@ Two traps:
 
 ### Matching
 
-- `.out`: fragments are maximal runs of non-blank lines, in order. A line matches anywhere
+- `.out`: fragments are maximal runs of non-blank positive lines, in order. The first negative
+  line ends the last fragment. A line matches anywhere
   within one output line (a substring). The lines of a fragment match consecutive output
   lines. Each fragment starts at the earliest line after the previous fragment; earlier
-  fragments are never revisited. A file without fragments is an error.
-  A capture inside an optional group (`{{$A:x}}?`) that does not take part is never bound,
-  so a later `{{$A}}` fails at match time, not as a static case error.
+  fragments are never revisited. Then each negative line is tried against every output line,
+  with the final captures. If a fragment fails, only that is reported. Otherwise the report
+  lists every negative line that matched (`negative line N `text` matches output line M
+  `out``), then the numbered output. A file without positive or negative lines is an error;
+  one with only negative lines is valid.
 - `.err`: blank lines are dropped on both sides. The line counts must be equal and each
-  pattern must match its summary line fully, so every diagnostic is listed, in order.
+  pattern must match its summary line fully, so every diagnostic is listed, in order. A
+  case lists every diagnostic, one rule per case, not one diagnostic.
 
 ### Writing an expected file
 
 There is no bless mode. Run `scripts/run.sh <case>.imp <PHASE>`, keep only the lines that
-show the rule the case is named for, and replace fresh names (`__parse3`, the form `SCP` produces) with captures. Check
-that the output really shows the rule. If it does not, the compiler is wrong, so do not copy
-it. For `.err`, write the summary from the position and the source text.
+show the rule the case is named for, and replace fresh names (`__parse3`, the form `PARSE`
+produces) with captures. Check that the output really shows the rule. If it does not, the
+compiler is wrong, so do not copy it. For `.err`, write the summary from the position and the
+source text.
+
+For IR (`cgl`) cases, capture the value names (`%{{$V:[0-9]+}}`, then `%{{$V}}`) and keep
+only the instructions that show the rule. A negative line for a call must match the `call`,
+not the name, because the runtime `declare` lines are always present.
+
+Fragments match in order, so an IR case also pins the order in which LLVM emits the functions.

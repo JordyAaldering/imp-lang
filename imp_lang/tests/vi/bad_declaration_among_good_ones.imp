@@ -1,0 +1,8 @@
+//! An uncalled bad declaration is reported, and the good ones around it pass.
+//! Was: validate_intrinsics.rs::an_uncalled_bad_declaration_is_reported_among_good_ones,
+//! good_declarations_pass (the `icmp ult` and `select` declarations; the others are in stdlib.imp)
+intrinsic fn lt(u32, u32) -> bool = "icmp ult";
+intrinsic fn ok(f64) -> f64 = "llvm.sqrt";
+intrinsic fn bad(i32) -> i32 = "llvm.sqrt";
+intrinsic fn pick(bool, f32, f32) -> f32 = "select";
+fn main() -> i32 { 1i32 }
