@@ -1,0 +1,333 @@
+/******************************************************************************
+ *
+ * # Introduction
+ *
+ * This module implements pseudo-random number generators (PRNGs) for
+ * Monte-Carlo simulations and related algorithms. As of April 2025,
+ * the Xoshiro family is state of the art. We currently do not offer
+ * cryptographically-secure PRNGS.
+ *
+ * A PRNG is a function [state space] -> [unsigned int type] x [state space]
+ * The unsigned integer can be converted to a real (float or double) of
+ * various distributions.
+ *
+ * # API
+ *
+ * The 64-bit version has an l-suffix to avoid name conflicts.
+ *
+ * ## Basic
+ *
+ * For generating double
+ *    ulong, struct State256 xoshiro256p(struct State256 state)
+ *
+ * An initial state can be generated from the system time with
+ *    struct State256 srand256(void);
+ *
+ * For reproducible results you can also set the seed manually.
+ *
+ * ## Conversions
+ *
+ * To U(a, b)
+ *    double to_uniform(ulong x, double a, double b)
+ *    float  to_uniform(uint  x, float  a, float  b)
+ *
+ * To N(mean, stddev). Works in pairs to map efficiently to Box-Muller.
+ *    double, double to_normal(ulong u1, ulong u2, double mean, double stddev)
+ *    float , float  to_normal(uint  u1, uint  u2, float  mean, float  stddev)
+ *
+ * ## Multithreading
+ *
+ * For parallel exeuction, we can generate an array of
+ * states that are 2^192, 2^96 apart
+ * This can be created with
+ *
+ *    struct State256[d:shp] seed_arrl(int[d] shp, struct State256 state)
+ *
+ * You can then use reshape-ing techniques. For example if we have p threads
+ * and we want to add normally distributed numbers to an array:
+ *
+ * inline
+ * double[n], struct State256 add_normal(double[n] x, struct State256 state)
+ * {
+ *    for (i = 0; i + 1 < n; i += 2) {
+ *      u1, state = xoshiro256p(state);
+ *      u2, state = xoshiro256p(state);
+ *      N1, N2 = to_normal(u1, u2, 0d, 1d);
+ *      x[i]     = N1;
+ *      x[i + 1] = N2;
+ *    }
+ *    if (n % 2 != 0) {
+ *      u1, state = xoshiro256p(state);
+ *      u2, state = xoshiro256p(state);
+ *      N1, N2 = to_normal(u1, u2, 0d, 1d);
+ *      x[n - 1] = N1;
+ *    }
+ *    return (x, state);
+ * }
+ *
+ * states       = seed_arrl([p], state);
+ * x_2d         = reshape([p, n / p], x);
+ * x_2d, states = {[i] -> add_normal(x[i], states[i]) | [i] < [p]};
+ * x            = reshape([n], x_2d);
+ * state        = states[0];
+ *
+ * TODO: In principle we just create a struct State256[L] for L the number
+ *       of SIMD-lanes, but struct is not yet mature enough to compile this
+ *       efficiently.
+ * TODO: The parallel method allocates and copies the rows.
+ * TODO: Implement sel and reshape. This gives problems with records.
+ *
+ ******************************************************************************/
+#pragma safe
+module Xoshiro;
+
+use ScalarArith: all;
+use Math: all;
+
+export all except { rotl, splitmix64, srand_time, to_row_major,
+                    reshape, reshapel, prod };
+
+struct State256 {
+  ulong s0l;
+  ulong s1l;
+  ulong s2l;
+  ulong s3l;
+};
+
+inline
+int to_row_major(int[d] iv, int[d] shp)
+{
+  res = _sel_VxA_([0], iv);
+  l = 1;
+  while (l < d) {
+    res = res * _sel_VxA_([l], shp) + _sel_VxA_([l], iv);
+    l   = l + 1;
+  }
+  return res;
+}
+
+struct State256[d:shp]
+reshapel(int[d] shp, struct State256[n] x)
+{
+#if 0
+  /* Not yet supported on structs. */
+  return _reshape_VxA_(new_shp, x);
+#else
+  res = {iv -> _sel_VxA_([to_row_major(iv, shp)], x) | iv < shp};
+  return res;
+#endif
+}
+
+inline
+ulong rotl(ulong x, ulong k)
+{
+  return (x << k) | (x >> (64ul - k));
+}
+
+inline
+uint rotl(uint x, uint k)
+{
+  return (x << k) | (x >> (32u - k));
+}
+
+inline
+ulong, struct State256 xoshiro256pp(struct State256 state)
+{
+  result = rotl(state.s0l + state.s3l, 23ul) + state.s0l;
+
+  t = state.s1l << 17ul;
+
+  state.s2l = state.s2l ^ state.s0l;
+  state.s3l = state.s3l ^ state.s1l;
+  state.s1l = state.s1l ^ state.s2l;
+  state.s0l = state.s0l ^ state.s3l;
+
+  state.s2l = state.s2l ^ t;
+
+  state.s3l = rotl(state.s3l, 45ul);
+
+  return (result, state);
+}
+
+inline
+ulong, struct State256 xoshiro256p(struct State256 state)
+{
+  result = state.s0l + state.s3l;
+
+  t = state.s1l << 17ul;
+
+  state.s2l = state.s2l ^ state.s0l;
+  state.s3l = state.s3l ^ state.s1l;
+  state.s1l = state.s1l ^ state.s2l;
+  state.s0l = state.s0l ^ state.s3l;
+
+  state.s2l = state.s2l ^ t;
+
+  state.s3l = rotl(state.s3l, 45ul);
+
+  return (result, state);
+}
+
+inline
+ulong, struct State256 xoshiro256ss(struct State256 state)
+{
+  result = rotl(state.s1l * 5ul, 7ul) * 9ul;
+
+  t = state.s1l << 17ul;
+
+  state.s2l = state.s2l ^ state.s0l;
+  state.s3l = state.s3l ^ state.s1l;
+  state.s1l = state.s1l ^ state.s2l;
+  state.s0l = state.s0l ^ state.s3l;
+
+  state.s2l = state.s2l ^ t;
+
+  state.s3l = rotl(state.s3l, 45ul);
+
+  return (result, state);
+}
+
+/**
+ * Advance by k * 2^192 states in O(log(k))
+ **/
+inline
+struct State256 advancel(struct State256 state, int k)
+{
+  /* jump[j, .] represents 256 bits that are the coefficients of
+   * x^(2^j * 2^192) mod charpoly. */
+  jump = [
+    [0x76e15d3efefdcbbful, 0xc5004e441c522fb3ul, 0x77710069854ee241ul, 0x39109bb02acbe635ul],
+    [0x85d1837e6f0cd3feul, 0xa4b0488571edcb9dul, 0xe9edb73cb3e9fb7cul, 0xba70f1bd97fc40b0ul],
+    [0xac54fa504c60e306ul, 0x0b893c16e4a7f3b3ul, 0xaff90eda09ea8b4cul, 0x3727c275522644a7ul],
+    [0x302eda308643ab47ul, 0xc9a202b2322bb7f6ul, 0xd4483ff9a9ac5a23ul, 0x574e4d0093e3a2e4ul],
+    [0x261882d92ec8429ful, 0xabfffe7ac9ea1612ul, 0x236417db3b031424ul, 0xec6aa16a8ffc76faul],
+    [0x52f6a62700009087ul, 0xf7c39d8fc76906a3ul, 0x285943d7fb75d765ul, 0x88e5349d50f3ddeful],
+    [0x3facc68ed0053ac4ul, 0xfc0c646fb82afcebul, 0xf055378c576c5c9aul, 0x21588c86cc534c29ul],
+    [0xfe596054913ed407ul, 0x3d38ff4fc965c1faul, 0x776751b126655d13ul, 0x443c1363fd5c7d43ul],
+    [0x1a672a03c71adc2eul, 0x6217b3306e3e9557ul, 0x163160efcad9c046ul, 0x5243e79672334390ul],
+    [0x58ce1e7d6ea9281ful, 0x5348b64c107873b6ul, 0xdabe97e1dd9a59c1ul, 0x2dcec71c419baa62ul],
+    [0x955659c7b8793ecful, 0x37fae57370f8bc19ul, 0xfba1683b54b1e0f6ul, 0xe91553475948d23eul],
+    [0xbb5b5c8aa1ad89e1ul, 0x9d7c00c8471ddc07ul, 0xa910bdeff21ce218ul, 0x540fca0570720eb7ul],
+    [0x0612914f1b46c912ul, 0x6d8abce0cf641cfcul, 0x32f22fb19ac4550bul, 0xc4b65c3551c83c69ul],
+    [0x536e6114e4189cfcul, 0xbe100596c8da9541ul, 0xee7eb44f2fdbd1b8ul, 0xb1170d0754beeaa4ul],
+    [0xbeb789dbbc4ea209ul, 0x267d7103ef9f83a3ul, 0x93f548c2cab0a32cul, 0x45cac579389af5caul],
+    [0x65ceb6cde220e757ul, 0xd6f9074a4c2732f7ul, 0xa8e0425b0d01cd1eul, 0x2b75c5d185461341ul],
+    [0xafbacb099d1967bdul, 0x1af87374102c1031ul, 0x470868184fcc3f5ful, 0x114dcbb43b155057ul],
+    [0x5f98e9b5ad62427dul, 0xf27e722d27743cd9ul, 0x7ebe95d47cd1daf2ul, 0x1b98494373c20b8aul],
+    [0x8f1d0f5ec26521a6ul, 0x036e9886f63c9933ul, 0x4ac6fab0688e4ccdul, 0x93d03eea25d1d816ul],
+    [0xdd4e745e4412a26aul, 0xbb62b24404a1be96ul, 0x9c227b5ba376faeeul, 0x08615908bcc4c8f2ul],
+    [0xebe0d315a9cb279bul, 0xc7a967d45d82bbcaul, 0x64d85cc844957794ul, 0xf6a1ef6a7d3b2545ul],
+    [0x29bfb1bdc678fcbeul, 0x611e5aedd44a4fd4ul, 0xd188547deb3f0136ul, 0x2b8dd348e0f767aeul],
+    [0xfad25fa87d091580ul, 0x5154a018eba8e309ul, 0xbd9b522fb9f15d0bul, 0xfcd653bc999d276bul],
+    [0x29c79a4cedb3baf2ul, 0x946592914b67e34ful, 0x04921932aaf82150ul, 0xb36394657868f06eul],
+    [0x6cbfcd64bf69402cul, 0xca9a2b49a6e6b16dul, 0xba835279ffb6a358ul, 0xfbdf21da0bb9add0ul],
+    [0x23436782d086ca23ul, 0x0cf66f05d413a46dul, 0xbb90914a9c9871a3ul, 0xedcce16aeb59e5adul],
+    [0x130e23fa572004a9ul, 0xf9ce20dec18c4b44ul, 0x5cea7b8a1ac11de9ul, 0x6608d757c7d36be3ul],
+    [0x70c7a48f09b95bb9ul, 0xd03a1ed309668f2ful, 0xa955e448a10873d4ul, 0xd5d4c6699513858ful],
+    [0x72015cf80ce336f4ul, 0x619c9d98f6f33bcbul, 0x59f1b7e5d5fbfdc3ul, 0x16cac53fc2905146ul],
+    [0x5f340fcb5be19401ul, 0xce2129cd34ae493aul, 0x14690cfa36c329edul, 0xc6e96787aedc5c40ul],
+    [0x7ad9f632881e960ful, 0xb8052dcca0e13395ul, 0xd457241f6a9863acul, 0xf8d2e75e66d53d83ul],
+    [0x23336699f63c8e45ul, 0x33b2e33e1d4e5bdbul, 0x37fdeee585fdcd8eul, 0x9a5144da7f765fd8ul]
+  ];
+
+  for (kb = 0; kb < 32; kb++) {
+    if ((toui(k) & (1u << toui(kb))) != 0u) {
+      s0 = 0ul; s1 = 0ul; s2 = 0ul; s3 = 0ul;
+      for (i = 0; i < 4; i++) {
+        for (b = 0; b < 64; b++) {
+          if ((_sel_VxA_([kb, i], jump) & (1ul << toul(b))) != 0ul) {
+            s0 = s0 ^ state.s0l;
+            s1 = s1 ^ state.s1l;
+            s2 = s2 ^ state.s2l;
+            s3 = s3 ^ state.s3l;
+          }
+          unused, state = xoshiro256p(state);
+        }
+      }
+      state = State256 { s0, s1, s2, s3 };
+    }
+  }
+
+  return state;
+}
+
+int prod(int[d] shp)
+{
+  return with {
+    ([0] <= iv < [d]): _sel_VxA_(iv, shp);
+  }: fold(*, 1);
+}
+
+/**
+ * O(p log(p)) and embarassingly parallel.
+ * For small amount of parallelism, this is slower than the naive O(p)
+ * solution, but in that case the cost should be negligible anyway.
+ **/
+struct State256[d:shp]
+seed_arrl(int[d] shp, struct State256 state)
+{
+  p = prod(shp);
+  flat = {[k] -> advancel(state, k) | [k] < [p]};
+  return reshapel(shp, flat);
+}
+
+inline
+double to_uniform(ulong x, double a, double b)
+{
+    return a + (b - a) * (tod(x >> 11ul) * 0x1p-53);
+}
+
+inline
+float to_uniform(uint x, float a, float b)
+{
+    return a + (b - a) * (tof(x >> 8u) * tof(0x1p-24));
+}
+
+/**
+ * Box-Muller transform
+ **/
+inline
+double, double to_normal(ulong u1, ulong u2, double mean, double stddev)
+{
+  U1 = to_uniform(u1, 0d, 1d);
+  U2 = to_uniform(u2, 0d, 1d);
+
+  Z1 = sqrt(-2d * log(U1)) * cos(2d * pi() * U2);
+  Z2 = sqrt(-2d * log(U1)) * sin(2d * pi() * U2);
+
+  return (mean + stddev * Z1, mean + stddev * Z2);
+}
+
+inline
+float, float to_normal(uint u1, uint u2, float mean, float stddev)
+{
+  U1 = to_uniform(u1, 0f, 1f);
+  U2 = to_uniform(u2, 0f, 1f);
+
+  Z1 = sqrt(-2f * log(U1)) * cos(2f * tof(pi()) * U2);
+  Z2 = sqrt(-2f * log(U1)) * sin(2f * tof(pi()) * U2);
+
+  return (mean + stddev * Z1, mean + stddev * Z2);
+}
+
+ulong splitmix64(ulong x)
+{
+  x = x + 11400714819323198485ul;
+  z = (x ^ (x >> 30ul)) * 13787848793156543929ul;
+  z = (z ^ (z >> 27ul)) * 10723151780598845931ul;
+  return z ^ (z >> 31ul);
+}
+
+external ulong srand_time();
+  #pragma linkname "SAC_srand_time"
+  #pragma linkobj "src/Xoshiro.o"
+
+struct State256 srand256()
+{
+  s0 = srand_time();
+  s1 = splitmix64(s0);
+  s2 = splitmix64(s1);
+  s3 = splitmix64(s2);
+
+  return State256 {.s0l = s0, .s1l = s1, .s2l = s2, .s3l = s3};
+}
