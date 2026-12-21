@@ -32,7 +32,7 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
   file per node, holding every form and its per-node operations. `ast/`: the node traits,
   traversal traits `Visit`, `VisitMut`, `Rebuild`, the printers and the validator.
 - `imp_lang/src/common/`: leaves shared by both forms (symbols, spans, types, `IndexVec`).
-- Phases: `scp/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
+- Phases: `parse/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
   overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
 - `imp_core/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
   `stdlib/`, `examples/`: IMP sources compiled by `build.rs`. `scripts/test.sh` runs

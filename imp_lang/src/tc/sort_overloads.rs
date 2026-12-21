@@ -161,7 +161,7 @@ fn foo(i32[d:s] a) -> i32 { 0i32 }
 fn foo(i32[n] a) -> i32 { 0i32 }
 fn foo(i32[5] a) -> i32 { 0i32 }";
         let ctx = Ctx::new("IMPtest");
-        let mut ast = crate::scp::scanparse(src, &ctx).unwrap();
+        let mut ast = crate::parse::scanparse(src, &ctx).unwrap();
         crate::tp::validate_tp(&mut ast, &ctx).unwrap();
         crate::tp::analyse_tp(&mut ast, &ctx).unwrap();
         let mut p = crate::lower::lower(ast, &ctx).unwrap();

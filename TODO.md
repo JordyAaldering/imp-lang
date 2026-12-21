@@ -7,7 +7,7 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 The scope of the project is quickly growing out of hand due to feature creep.
 Once the mandelbrot example is working; that is, foldfix is implemented, we will pause new feature and optimisation implementation.
 At that point, considerable effort should be put in:
-1. Refactoring the testing suite (started: golden cases for `SCP`, see doc/testing.md). `examples` and `stdlib` should serve as system tests. We should add a `tests` directory for integration tests, these should test actual code snippets. Unit tests in code sources should only test internal logic, and the amount of these tests should be significantly reduced. For example, the parser really does not need to test basic parsing behaviour; these are all captured by the integration tests and system tests anyway. What should be tested is whether internal logic and state is correct. As for logical behaviour, like the wrapping of numbers, whether selection works, etc, these can be tested in the standard library.
+1. Refactoring the testing suite (started: golden cases for `PARSE`, see doc/testing.md). `examples` and `stdlib` should serve as system tests. We should add a `tests` directory for integration tests, these should test actual code snippets. Unit tests in code sources should only test internal logic, and the amount of these tests should be significantly reduced. For example, the parser really does not need to test basic parsing behaviour; these are all captured by the integration tests and system tests anyway. What should be tested is whether internal logic and state is correct. As for logical behaviour, like the wrapping of numbers, whether selection works, etc, these can be tested in the standard library.
 2. Attempt a bit of code reduction by using libraries, such as `internment` and `quote`.
 3. Remove no longer necessary claude memory.
 4. Remove the old `cells` and `basics` smoke tests from the examples, these really should be in the inttests.
@@ -96,11 +96,11 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Phases
 
-- [ ] `SCP` diagnostic spans are narrow: the removed hole syntax `g(x, _, _)` points only at
+- [ ] `PARSE` diagnostic spans are narrow: the removed hole syntax `g(x, _, _)` points only at
       `(`, and a closure outside `fold`/`while` points only at the first `|`, not at the whole
-      call or closure. `tests/scp/hole_syntax_was_removed.err` and
+      call or closure. `tests/parse/hole_syntax_was_removed.err` and
       `closure_only_in_fold_or_while.err` pin the current spans (found in
-      scp-integration-tests S7 check).
+      parse-integration-tests S7 check).
 
 - [ ] `examples/stencil` `wrapping_stencil`: `(iv + ov - r) % shp` is `usize` arithmetic, so at
       the edge (`iv + ov < r`) it wraps to `2^64 - k`, and `% shp` is then not the periodic
@@ -120,14 +120,14 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 - [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
       `Type` in `ast/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
       the cfg'd tests (ast-refactor F33 check, finding 2).
-- [ ] `SCP` overflow edge cases (deferred, ast-refactor Q72): a rank bound `d>k` with
+- [ ] `PARSE` overflow edge cases (deferred, ast-refactor Q72): a rank bound `d>k` with
       `k = usize::MAX` panics on `k + 1`; an overflowing literal outside an expression (for
       example an extent) shows the token's Debug name instead of "does not fit its type".
 - [ ] Dependent return extents (`fn iota(usize n) -> usize[n]`) are accepted by `CTP` but
       lowered to `_`, so the dependency on the argument's value is lost (ast-refactor Q28, Q81).
 - [ ] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
-- [ ] Fresh names from `let (a, b) = e;` (`__scp1`, `__scp2`, ...) can clash with user names, and a
-      clash silently changes the program: `let __scp1 = x; let (a, b) = g(x); __scp1` returns the
+- [ ] Fresh names from `let (a, b) = e;` (`__parse1`, `__parse2`, ...) can clash with user names, and a
+      clash silently changes the program: `let __parse1 = x; let (a, b) = g(x); __parse1` returns the
       tuple, not `x` (deferred, ast-refactor Q76; F10 check, finding 1).
 - [ ] Nothing can follow an array literal, conditional or comprehension: `[x].0` and `[x][0]`
       give "expected RBrace, found Dot" (`parse_expr` does not call `parse_operators` after
@@ -215,15 +215,15 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       not exist. Create it or drop the references (ast-per-node S12 check).
 - [ ] Four unit tests `include_str!` the raw `stdlib/src/stdlib.imp`, which is a minijinja
       template since 72e32b7/0e60d20, so parsing stops at `{` ("expected a function definition,
-      found LBrace"): `scp::imp_files_parse`, `lower::imp_files_lower_and_validate`,
+      found LBrace"): `parse::imp_files_parse`, `lower::imp_files_lower_and_validate`,
       `tp::imp_files_pass_atp`, `tc::type_infer::stdlib_is_fully_typed_and_resolved`. They
       should read the rendered stdlib (llvm-codegen F17).
 - [ ] Parse errors print a keyword token by its `Debug` name, e.g. "expected an identifier,
       found Intrinsic" instead of "found `intrinsic`". Probably affects every keyword, so it
       predates intrinsics (intrinsics F8 check, finding 3).
-      About 8 `imp_lang/tests/scp/*.err` files pin these names and must be updated when it is
+      About 8 `imp_lang/tests/parse/*.err` files pin these names and must be updated when it is
       fixed (scp-integration-tests check, finding 4).
-- [ ] A tuple parameter type does not parse: `fn f((i32, i32) t)` errors at 1:6. The `SCP`
+- [ ] A tuple parameter type does not parse: `fn f((i32, i32) t)` errors at 1:6. The `PARSE`
       golden cases use `let t = (a, b)` instead (scp-integration-tests check, finding 2).
 - [ ] Intrinsics: `freeze` is not supported, because inkwell 0.11 has no `build_freeze`. Call
       `LLVMBuildFreeze` unsafely if it is needed (intrinsics Q14).

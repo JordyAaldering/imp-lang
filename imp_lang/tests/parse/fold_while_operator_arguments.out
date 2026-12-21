@@ -1,0 +1,19 @@
+let s1 = fold(0, |{{$A:__parse[0-9]+}}, {{$B:__parse[0-9]+}}| add({{$A}}, {{$B}}), a);
+
+let s2 = fold(false, |{{$C:__parse[0-9]+}}, {{$D:__parse[0-9]+}}| or({{$C}}, {{$D}}), c);
+
+let s3 = fold(0i32, |{{$E:__parse[0-9]+}}, {{$F:__parse[0-9]+}}| @addSxS({{$E}}, {{$F}}), a);
+
+let s4 = fold(0i32, |a, b| or(a, b), x);
+
+let s5 = while(x, |s| lt(s, z), |s| add(s, 1));
+
+let s6 = while(x, |{{$G:__parse[0-9]+}}| g({{$G}}), |{{$H:__parse[0-9]+}}| h({{$H}}));
+
+let s7 = while((0, v), |(t, v)| lt(t, n), |(usize t, _)| (add(t, 1), v));
+
+let s8 = while(v, |i32[2] s| true, |i32[2] s| s);
+
+let s9 = fold(0i32, |x, y| fold(x, |u, v| add(u, v), y), z);
+
+let s10 = fold(0, |{{$I:__parse[0-9]+}}, {{$J:__parse[0-9]+}}| add({{$I}}, {{$J}}), [sel(iv, a) : iv < n]);

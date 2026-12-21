@@ -452,7 +452,7 @@ impl TypeInfer<'_> {
     /// fold that fails before the loop types its parameters `Error` and walks the body once.
     fn fold(&mut self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
         let &[acc_var, cell_var] = &fold.fun.params[..] else {
-            unreachable!("SCP: a fold closure takes two parameters");
+            unreachable!("PARSE: a fold closure takes two parameters");
         };
         match self.fold_start(fold) {
             Ok((neutral, cell)) => {
@@ -830,7 +830,7 @@ fn f(i32[n] x) -> i32 {
         let text = typed(src);
         assert!(
             text.contains(
-                "s: i32 = fold(_5, |__scp1: i32, __scp2: i32| {\n        _8: i32 = add@0(__scp1, __scp2);\n        _8\n    }, _12);"
+                "s: i32 = fold(_5, |__parse1: i32, __parse2: i32| {\n        _8: i32 = add@0(__parse1, __parse2);\n        _8\n    }, _12);"
             ),
             "{text}"
         );
@@ -865,7 +865,7 @@ fn f(i32[5] x) -> i32[_] { fold(x, foo, [x : iv < [3]]) }";
         assert!(
             // The cell parameter has the cell type, not the widened accumulator's.
             text.contains(
-                "_8: i32[_] = fold(x, |__scp1: i32[_], __scp2: i32[5]| {\n        _3: i32[_] = foo@wrapper(__scp1, __scp2);\n        _3\n    }, _7);"
+                "_8: i32[_] = fold(x, |__parse1: i32[_], __parse2: i32[5]| {\n        _3: i32[_] = foo@wrapper(__parse1, __parse2);\n        _3\n    }, _7);"
             ),
             "{text}"
         );
@@ -946,21 +946,21 @@ fn stacked() -> i32[2] {{ fold([0i32 : _ < [2]], +, [[[1i32, 2i32], [3i32, 4i32]
         // total: scalar cells of an array of any rank.
         assert!(
             text.contains(
-                "_7: i32 = fold(_3, |__scp1: i32, __scp2: i32| {\n        _6: i32 = add@0(__scp1, __scp2);\n        _6\n    }, arr);"
+                "_7: i32 = fold(_3, |__parse1: i32, __parse2: i32| {\n        _6: i32 = add@0(__parse1, __parse2);\n        _6\n    }, arr);"
             ),
             "{text}"
         );
         // colsum: cells i32[n] of an i32[m,n].
         assert!(
             text.contains(
-                "_16: i32[n] = fold(_12, |__scp3: i32[n], __scp4: i32[n]| {\n        _15: i32[n] = add@1(__scp3, __scp4);\n        _15\n    }, arr);"
+                "_16: i32[n] = fold(_12, |__parse3: i32[n], __parse4: i32[n]| {\n        _15: i32[n] = add@1(__parse3, __parse4);\n        _15\n    }, arr);"
             ),
             "{text}"
         );
         // sumlast: cells i32[n] of an i32[d:shp,n].
         assert!(
             text.contains(
-                "_21: i32[n] = fold(_17, |__scp5: i32[n], __scp6: i32[n]| {\n        _20: i32[n] = add@1(__scp5, __scp6);\n        _20\n    }, arr);"
+                "_21: i32[n] = fold(_17, |__parse5: i32[n], __parse6: i32[n]| {\n        _20: i32[n] = add@1(__parse5, __parse6);\n        _20\n    }, arr);"
             ),
             "{text}"
         );
@@ -968,7 +968,7 @@ fn stacked() -> i32[2] {{ fold([0i32 : _ < [2]], +, [[[1i32, 2i32], [3i32, 4i32]
         assert!(text.contains("_18: i32[3,2,2] = ["), "{text}");
         assert!(
             text.contains(
-                "_19: i32[2] = fold(_4, |__scp7: i32[2], __scp8: i32[2]| {\n        _7: i32[2] = add@1(__scp7, __scp8);\n        _7\n    }, _18);"
+                "_19: i32[2] = fold(_4, |__parse7: i32[2], __parse8: i32[2]| {\n        _7: i32[2] = add@1(__parse7, __parse8);\n        _7\n    }, _18);"
             ),
             "{text}"
         );
@@ -1002,7 +1002,7 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, [y : iv < [3]]) }";
         let text = typed(src);
         assert!(
             text.contains(
-                "_13: i32[5] = fold(x, |__scp1: i32[5], __scp2: i32[5]| {\n        _8: i32[5] = foo@1(__scp1, __scp2);"
+                "_13: i32[5] = fold(x, |__parse1: i32[5], __parse2: i32[5]| {\n        _8: i32[5] = foo@1(__parse1, __parse2);"
             ),
             "{text}"
         );
@@ -1016,8 +1016,8 @@ fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, [y : iv < [3]]) }";
 fn same(i32[k] a, i32[k] b) -> i32[k] { a }
 fn f(i32[n] x, i32[m] y) -> i32[n] { fold(x, same, [y : iv < [3]]) }";
         let text = typed(src);
-        assert!(text.contains("|__scp1: i32[n], __scp2: i32[n]|"), "{text}");
-        assert!(text.contains("same@0(__scp1, __scp2)"), "{text}");
+        assert!(text.contains("|__parse1: i32[n], __parse2: i32[n]|"), "{text}");
+        assert!(text.contains("same@0(__parse1, __parse2)"), "{text}");
     }
 
     #[test]

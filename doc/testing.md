@@ -52,7 +52,7 @@ message
 `L` and `C` are 1-based; `C` counts characters. In the span text `\`, `` ` `` and tab are
 escaped, and a newline is written `\n`. An empty span prints as ` `` ` at its position. A span at
 the end of input sits just past the last character, so after a final newline it is at `L+1:1`
-(see `tests/scp/unexpected_end_of_input.err`).
+(see `tests/parse/unexpected_end_of_input.err`).
 
 ### Pattern syntax
 
@@ -90,6 +90,6 @@ Two traps:
 ### Writing an expected file
 
 There is no bless mode. Run `scripts/run.sh <case>.imp <PHASE>`, keep only the lines that
-show the rule the case is named for, and replace fresh names (`__scp3`, the form `SCP` produces) with captures. Check
+show the rule the case is named for, and replace fresh names (`__parse3`, the form `SCP` produces) with captures. Check
 that the output really shows the rule. If it does not, the compiler is wrong, so do not copy
 it. For `.err`, write the summary from the position and the source text.

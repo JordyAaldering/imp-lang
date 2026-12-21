@@ -1038,7 +1038,7 @@ fn f(i32 x) -> i32 { x }
 fn f(i32[5] x) -> i32[5] { x }
 fn f(usize x) -> usize { x }";
         let mut d = Driver::new(Ctx::new("IMPtest"), None);
-        let ast = crate::scp::scanparse(src, &d.ctx).unwrap();
+        let ast = crate::parse::scanparse(src, &d.ctx).unwrap();
         let p = d.run_into(Phase::LOWER, ast, super::lower).ok().unwrap();
         let families: Vec<_> = (p.families.iter())
             .map(|((name, sig), udfs)| {

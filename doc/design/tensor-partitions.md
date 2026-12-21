@@ -471,13 +471,13 @@ Deviations: none. The printers write the outer indent plus three spaces, so the 
 leading space makes exactly one level deeper.
 
 ### S2
-Files: `imp_lang/src/scp/parser.rs`, `scp.rs` (tests), `lower.rs` (tests), `ast/validate.rs`
+Files: `imp_lang/src/parse/parser.rs`, `parse.rs` (tests), `lower.rs` (tests), `ast/validate.rs`
 (test), `ast/show.rs` (test), `tc/rules.rs`. Tests: unit tests 401 passed, 0 failed; `example`
 fails before and after (pre-existing: package `example` is not a workspace member).
 `scripts/run.sh` on a two-partition program prints both partitions after `LOWER`.
 Deviations:
 - LOWER needed no code change (D6 was already in place since S1); only tests were added.
-- The parser tests live in `scp.rs`, where the existing parser tests are.
+- The parser tests live in `parse.rs`, where the existing parser tests are.
 - The TI rejection is a check at the top of `rules::tensor_type`, so it is reported at the
   comprehension's `Let` like every other `tensor_type` error.
 
@@ -622,7 +622,7 @@ Plan items:
   - Validator: a use of another partition's `iv` fails.
   - Flat printer: D9's `;`, newline, deeper indent and per-partition `iv` types.
 
-The three deviations in the implementation log are minor: LOWER needed no code change, the parser tests live in `scp.rs`, and TI rejects at the comprehension's `Let`. None of them changes a design decision.
+The three deviations in the implementation log are minor: LOWER needed no code change, the parser tests live in `parse.rs`, and TI rejects at the comprehension's `Let`. None of them changes a design decision.
 
 Findings:
 1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/tc/rules.rs:373: the `///` doc of `tensor_type` says it types "from its first partition only", but the code returns an error when there is more than one partition. Suggested fix: say that more than one partition is rejected as not yet supported (until S3), or leave it if S3 rewrites the doc anyway.

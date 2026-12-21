@@ -738,7 +738,7 @@ the `RD` line in `lib.rs` (records line starts).
   same-width casts `u64`↔`usize`, `i32`↔`u32`. (6) From the F6 check: drop the stale
   "user-defined base type" sentence in `scp/parser.rs:88`; add the error case
   `fn f(boolean b) -> i32 { b }` → "expected a base type, found Identifier(\"boolean\")" to
-  `scp.rs`. Files: those named, this doc, TODO.md. Done when: tests pass; `@andSxS(i32, i32)`
+  `parse.rs`. Files: those named, this doc, TODO.md. Done when: tests pass; `@andSxS(i32, i32)`
   panics in CGL with the invariant message.
 - [x] S8: `CGRS` with the D4 ABI and the `#[used]` runtime reference (D6) under
   `Backend::Llvm`. Files: `cg/codegen_ffi.rs`. Done when: text tests for a scalar, an array, an
@@ -748,7 +748,7 @@ the `RD` line in `lib.rs` (records line starts).
   (invariant panic); widen the TODO.md item for `TI` and the `tc/rules.rs` Limitations line
   to cover them. (2) `fundef.rs` docs: `arith` lists `MIN % -1` as undefined (Q29);
   `check_operands` says a violation gives "wrong IR or a verifier failure". (3)
-  `scp.rs:40` `//!` example: `myty[_]` becomes `i32[_]`. (4) D6 and any Plan/Test plan text:
+  `parse.rs:40` `//!` example: `myty[_]` becomes `i32[_]`. (4) D6 and any Plan/Test plan text:
   `#[used] static mut IMP_RT`, because `*const ()` is not `Sync` (the static is never
   read). Files: those named, this doc, TODO.md. Done when: tests pass; `@addSxS(bool, bool)`
   panics in CGL with the invariant message.
@@ -1262,13 +1262,13 @@ negative literal reaches `CGL` as one constant after `CF`), basics ok. No warnin
 Deviations: none.
 
 ### F6
-Files: `imp_lang/src/common/ty.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`,
+Files: `imp_lang/src/common/ty.rs`, `imp_lang/src/parse/parser.rs`, `imp_lang/src/parse.rs`,
 `imp_lang/src/tc/rules.rs`, `imp_lang/src/cg/llvm/fundef.rs`, `doc/glossary.md`, `TODO.md`.
 Tests: 439 unit tests passed (removed: `udt_displays_its_name`, the UDT case of `type_of_prf`,
 the `boolean` round trip; new: the syntax error for `myty` as a base type), basics ok. `grep
 -ri udt imp_lang/src` finds nothing. A fresh snapshot (238 files) has no "expected a base
 type" error; it was not diffed against HEAD (that needs a HEAD build).
-Deviations: `scp.rs` was not named in the step but its round-trip tests used UDTs (`myty`,
+Deviations: `parse.rs` was not named in the step but its round-trip tests used UDTs (`myty`,
 `boolean`): the `myty` cases now use `u32`/`i32`, the `boolean` case is deleted. `Symbol`'s
 import in `ty.rs` moved into the test module, which is its only user now.
 
@@ -1292,7 +1292,7 @@ CGC's `%` is still floored, so S14 will see a difference for negative signed ope
 ### F7
 Files: `imp_lang/src/cg/llvm.rs` (header), `imp_lang/src/cg/llvm/fundef.rs`,
 `imp_lang/src/ast/node/prf.rs`, `imp_lang/src/tc/rules.rs` (Limitations),
-`imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`, `TODO.md`, this doc (Arithmetic, S7
+`imp_lang/src/parse/parser.rs`, `imp_lang/src/parse.rs`, `TODO.md`, this doc (Arithmetic, S7
 log). Tests: 453 unit tests passed (new: `@andSxS(i32, i32)`, `@notS(u32)` and
 `@ltSxS(i32, u32)` panic in `CGL` with the invariant message; JIT: saturating `@tousize` of
 an `f64`, `usize` to `f32`, `u64`/`usize` and `i32`/`u32` both ways; parse error for
@@ -1315,7 +1315,7 @@ arg<i>.into_raw()` before the `MaybeUninit`, as in D4.
 
 ### F8
 Files: `imp_lang/src/cg/llvm/fundef.rs` (`check_operands`, `arith` doc, tests),
-`imp_lang/src/tc/rules.rs` (`//!` Limitations), `imp_lang/src/scp.rs` (`//!` example),
+`imp_lang/src/tc/rules.rs` (`//!` Limitations), `imp_lang/src/parse.rs` (`//!` example),
 `TODO.md`, this doc (D6). Tests: 461 unit tests passed (new: `@addSxS(bool, bool)`,
 `@modSxS(i32, bool)` and `@negS(bool)` panic with "invariant violated: `<prf>` does not take
 `bool` operands"), basics ok.
@@ -2070,9 +2070,9 @@ Tests: scripts/test.sh: 439 unit tests passed, basics ok. `cargo test --no-run` 
 What I checked: `BaseType::Udt` and every use are gone. That covers the parser, the `ToX` check and its test in tc/rules.rs, its `//!` line, the display arms in common/ty.rs, `udt_displays_its_name`, and the glossary entry with its "Not to be confused" remark. The TODO.md item is added. `grep -ri udt imp_lang/src` finds nothing. The only `todo!`s left in cg/llvm/fundef.rs are for later steps. `git grep -i udt HEAD` finds nothing in stdlib/, examples/ or tutorial/, so no source program changes meaning. The new parse-error test (`fn f(myty x)` gives "expected a base type, found Identifier(\"myty\")") pins the new behaviour.
 
 Findings (most severe first):
-1. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:88: the `///` on `base_type_keyword` still says "A user-defined base type is an identifier instead." That is no longer true. The grep missed it because it spells out "user-defined" rather than "udt". Fix: drop the second sentence, or write "An identifier is not a base type (UDTs were removed, TODO.md)."
-2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:466: the `boolean` round trip was deleted without a replacement. It was added after an ast-refactor review (finding 4) to catch a parser regression where `boolean` is read as the `bool` keyword. The lexer test at scp.rs:345 still covers the lexer only. Fix: add `("fn f(boolean b) -> i32 { b }", "expected a base type, found Identifier(\"boolean\")")` to the error table. It checks the word-wise lexing through the parser and the new rejection in one case.
-3. [nit] Implementation log F6: "snapshot unchanged" was not diffed against HEAD. The log says only that the fresh snapshot has no base-type error. Since no stdlib or example uses an identifier base type, I accept that as enough. The scp.rs edit is an unnamed file, but it follows from the step, so it needs no question.
+1. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:88: the `///` on `base_type_keyword` still says "A user-defined base type is an identifier instead." That is no longer true. The grep missed it because it spells out "user-defined" rather than "udt". Fix: drop the second sentence, or write "An identifier is not a base type (UDTs were removed, TODO.md)."
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:466: the `boolean` round trip was deleted without a replacement. It was added after an ast-refactor review (finding 4) to catch a parser regression where `boolean` is read as the `bool` keyword. The lexer test at parse.rs:345 still covers the lexer only. Fix: add `("fn f(boolean b) -> i32 { b }", "expected a base type, found Identifier(\"boolean\")")` to the error table. It checks the word-wise lexing through the parser and the new rejection in one case.
+3. [nit] Implementation log F6: "snapshot unchanged" was not diffed against HEAD. The log says only that the fresh snapshot has no base-type error. Since no stdlib or example uses an identifier base type, I accept that as enough. The parse.rs edit is an unnamed file, but it follows from the step, so it needs no question.
 
 ### S7 2026-12-15
 
@@ -2099,7 +2099,7 @@ I checked all six items of the F7 plan entry and they are done:
 - (3) The UB cases are on `@divSxS`, and `@modSxS` refers to them.
 - (4) The TODO.md entry about CGC's floored `%` is there.
 - (5) The JIT tests for the casts are there.
-- (6) The parser.rs sentence is gone, and the scp.rs `boolean` error case is added.
+- (6) The parser.rs sentence is gone, and the parse.rs `boolean` error case is added.
 
 Done when is met. `@andSxS(i32, i32)` panics with the invariant message (test `and_of_integers_panics`). I also ran `@addSxS(i32, i64)` through `scripts/run.sh ... CGL`, and it panics with "expects operands of one base type, got `i32` and `i64`". The S7 log correction matches what I saw, and the log's deviations (the new `check_operands` and `base` helpers) need no question.
 
@@ -2107,7 +2107,7 @@ Findings:
 1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:290: the invariant does not cover arithmetic on `bool`. TI accepts `fn f(bool a, bool b) -> bool { @addSxS(a, b) }`, and CGL emits `add i1` without any error, which is effectively xor (true+true = false). CGC's `_Bool` conversion gives true for the same program. In the same way, `@negS(bool)` is the identity, and `@divSxS` / `@modSxS` on bool is `udiv`/`urem i1`, so dividing by `false` is UB. This is the same class of silently wrong IR that F7 set out to remove. Fix: either reject bool operands for Add/Sub/Mul/Div/Mod/Neg in `check_operands` (and widen the TODO.md entry to cover them), or define bool arithmetic in the Design.
 2. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:361-362: the `arith` doc still lists only "a zero divisor and signed `MIN / -1`" as undefined. Add `MIN % -1` (Q29), as prf.rs now does.
 3. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:270-273: the `check_operands` doc says every violation "would give wrong or undefined IR that passes `Module::verify`". The corrected S7 log says operands of mixed widths fail verify. Reword it to "wrong IR or a verifier failure".
-4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:40: the `//!` header still uses the UDT example `let y: myty[_] = x;`, which F6/F7 made a parse error. Replace it with something like `let y: i32[_] = x;`.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:40: the `//!` header still uses the UDT example `let y: myty[_] = x;`, which F6/F7 made a parse error. Replace it with something like `let y: i32[_] = x;`.
 5. [nit] /home/jordy/Documents/imp-lang/b.imp is an untracked file in the repo root, and no step names it. Check whether it is a leftover from the implementer.
 
 ### S8 2026-12-15
@@ -2139,7 +2139,7 @@ Tests: scripts/test.sh: 461 unit tests passed, 0 failed; basics ok. No failures,
 All four F8 items are done:
 - **Q30:** `check_operands` now rejects `bool` operands for `@addSxS`, `@subSxS`, `@mulSxS`, `@divSxS`, `@modSxS` and `@negS`. The TODO.md item and the `tc/rules.rs` Limitations line are widened to match.
 - **`fundef.rs` docs:** the `arith` doc lists `MIN % -1` as undefined (Q29), and the `check_operands` doc says "wrong IR or a verifier failure".
-- **`scp.rs` example:** the `//!` example now uses `i32[_]` instead of `myty[_]`.
+- **`parse.rs` example:** the `//!` example now uses `i32[_]` instead of `myty[_]`.
 - **D6:** now reads `static mut IMP_RT` and gives the reason. This matches `cg/codegen_ffi.rs:90`, and no stale `static IMP_RT` is left in the Plan or Test plan.
 
 "Done when" is met, checked directly as well as by the unit tests:
@@ -2490,7 +2490,7 @@ Tests: `scripts/test.sh` gives unit tests FAILED on one test, `tests/cli.rs` `lo
 Findings (most severe first):
 
 1. [test] Five tests were deleted outside the step's files, and the plan does not include this:
-   - `imp_lang/src/scp.rs` (`imp_files_parse`)
+   - `imp_lang/src/parse.rs` (`imp_files_parse`)
    - `imp_lang/src/lower.rs` (`imp_files_lower_and_validate`)
    - `imp_lang/src/tp.rs` (`imp_files_pass_atp`)
    - `imp_lang/src/tc/type_infer.rs` (`stdlib_is_fully_typed_and_resolved` and `basics_imp_is_typed_and_add_demo_goes_through_the_wrapper`)
@@ -2536,7 +2536,7 @@ Semantics: checked by hand with `scripts/run.sh <f> TI`.
 `tensor_type`'s `expect("no two bodies provably differ")` cannot fire: it checks every pair of bodies with `provably_differs`, and that and `meet_type` both work from `axes_of`, so they agree.
 
 Findings (most severe first):
-1. [test] imp_lang/src/tc/type_infer.rs (tests at the end of the file, removed): S17's file also deletes `stdlib_is_fully_typed_and_resolved` and `basics_imp_is_typed_and_add_demo_goes_through_the_wrapper`. The same kind of `include_str!` tests are removed in lower.rs, scp.rs and tp.rs, which are not S17 files. The S17 log does not mention any of these deletions, and S16/F17 recorded those tests as failing, not removed.
+1. [test] imp_lang/src/tc/type_infer.rs (tests at the end of the file, removed): S17's file also deletes `stdlib_is_fully_typed_and_resolved` and `basics_imp_is_typed_and_add_demo_goes_through_the_wrapper`. The same kind of `include_str!` tests are removed in lower.rs, parse.rs and tp.rs, which are not S17 files. The S17 log does not mention any of these deletions, and S16/F17 recorded those tests as failing, not removed.
    - The basics test does not read the stdlib, and it would still pass: `run.sh basics.imp TI` still shows `add@wrapper(four, five)` in `add_demo`. Deleting it loses a passing regression test.
    - Fix: if the implementer made these deletions, restore the basics-only tests (the basics halves of `imp_files_*` and the `add_demo` test). Drop only the stdlib parts, or render the template first. Then log the change. If the user made them, ignore this finding.
 2. [docs] doc/design/llvm-codegen.md, S17 log lines 455-460: three deviations are listed, but none has a matching answered question.

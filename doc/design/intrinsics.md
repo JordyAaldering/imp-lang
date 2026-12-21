@@ -656,14 +656,14 @@ Changes to existing headers:
   the parse-form `Intrinsic` node with show and validate. `LOWER` reports "intrinsics are not
   lowered yet" at the declaration (removed in S4). Files: `scp/lexer.rs`, `scp/parser.rs`,
   `ast/node/intrinsic.rs`, `ast/node/expr.rs`, `ast/node.rs`, `ast/show.rs`,
-  `ast/validate.rs`, `lower.rs`, `scp.rs` (header). Done when: S3 tests pass, and
+  `ast/validate.rs`, `lower.rs`, `parse.rs` (header). Done when: S3 tests pass, and
   `scripts/run.sh` to `ATP` prints the desugared fundef.
 - [x] F8: Fixes from the S3 check. (1) In `scp/parser.rs`, `parse_scalar` accepts only an
   exactly scalar type (empty pattern, as `i32[]` gives), not `is_definitely_scalar`, so
   `f64[0:shp]` and `f64[0:_]` are rejected in parameter and in result position, with tests in
   `bad_intrinsic_declarations`. (2) In `ast/node/fundef.rs`, `validate_intrinsic` asserts the
   shape prelude is empty and compares every parameter type with `ParseType::scalar(base)`,
-  the same rule as for `ret`. (3) In `scp.rs`, the `"load"` case asserts part of the
+  the same rule as for `ret`. (3) In `parse.rs`, the `"load"` case asserts part of the
   `LlvmOp::parse` message, and `intrinsic_is_not_an_identifier` asserts the message and span.
   (4) rustfmt `ast/node/expr.rs`, `ast/node/fundef.rs`, `scp/lexer.rs`. (5) Record in
   Questions, answered: the P3 parse-form check lives in `ParseFundef::validate` (per-node
@@ -672,7 +672,7 @@ Changes to existing headers:
   `///` doc of `Intrinsic`'s `ParseNode::validate` says a panic means an `Intrinsic` outside
   a fundef body. Done when: the new rejection tests pass, `rustfmt --check --edition 2024`
   is clean on the touched files, and `scripts/test.sh` passes.
-- [x] F9: Fixes from the F8 check. In `scp.rs`: (1) `intrinsic_is_not_an_identifier` asserts
+- [x] F9: Fixes from the F8 check. In `parse.rs`: (1) `intrinsic_is_not_an_identifier` asserts
   "expected an identifier", not just "expected". (2) The `"load"` case of
   `bad_intrinsic_declarations` asserts text that comes from `LlvmOp::parse` (for example
   "supported instruction"), not just "load". Done when: both tests pass and
@@ -691,7 +691,7 @@ Changes to existing headers:
   that the uses are visited in order (`u0 u1`). Leave `sample()` unchanged. (2) Remove
   deviation (2) from the S4 Implementation log entry. (3) Rewrap the `//!` header line in
   `ast/rebuild.rs` to fit 100 columns. (4) Move `intrinsics_lower_to_a_single_let` from
-  `scp.rs` to the tests in `lower.rs`. (5) Add a limitation to the `//!` header of
+  `parse.rs` to the tests in `lower.rs`. (5) Add a limitation to the `//!` header of
   `ast/validate.rs`: P3 (an intrinsic is the whole body) means a future IMP-level inliner must
   skip intrinsic fundefs or relax P3. Done when: the new tests pass, and `scripts/test.sh`
   passes.
@@ -813,7 +813,7 @@ Questions for the user:
 - Until modules exist, how does a user module get `tof64`, `sqrt`, ...: declare its own intrinsics, or keep the conversion prfs until imports land?
 - Should target-specific intrinsics (`llvm.x86.*`, `llvm.aarch64.*`, ...) be allowed?
 Glossary: the new entries in doc/glossary.md (Intrinsic, LLVM operation) agree with the design.
-Files: /home/jordy/Documents/imp-lang/doc/design/intrinsics.md, /home/jordy/Documents/imp-lang/doc/glossary.md, /home/jordy/Documents/imp-lang/examples/conway/build.rs, /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs
+Files: /home/jordy/Documents/imp-lang/doc/design/intrinsics.md, /home/jordy/Documents/imp-lang/doc/glossary.md, /home/jordy/Documents/imp-lang/examples/conway/build.rs, /home/jordy/Documents/imp-lang/imp_lang/src/parse/lexer.rs
 
 Resolution:
 1. Accepted. Examples declare their own conversions; prfs removed now (Q11).
@@ -917,26 +917,26 @@ Deviations: none. `LlvmOp::parse` strips `icmp `/`fcmp ` once into `cmp: Option<
 
 
 ### S3
-Files: imp_lang/src/scp/lexer.rs, imp_lang/src/scp/parser.rs, imp_lang/src/ast/node/intrinsic.rs, imp_lang/src/ast/node/expr.rs, imp_lang/src/ast/node/fundef.rs, imp_lang/src/ast/node.rs, imp_lang/src/lower.rs, imp_lang/src/scp.rs. Tests: scripts/test.sh: 685 unit passed (the count includes tests added since F7), basics ok, cells ok (new: 2 lexer tests, 4 + 11 + 1 + 1 parameterized and plain parser tests in `scp::tests`). `scripts/run.sh` to `ATP` prints `fn sqrt(f64 arg0) -> f64 { intrinsic "llvm.sqrt"(arg0) -> f64 }` as three lines.
+Files: imp_lang/src/parse/lexer.rs, imp_lang/src/parse/parser.rs, imp_lang/src/ast/node/intrinsic.rs, imp_lang/src/ast/node/expr.rs, imp_lang/src/ast/node/fundef.rs, imp_lang/src/ast/node.rs, imp_lang/src/lower.rs, imp_lang/src/parse.rs. Tests: scripts/test.sh: 685 unit passed (the count includes tests added since F7), basics ok, cells ok (new: 2 lexer tests, 4 + 11 + 1 + 1 parameterized and plain parser tests in `scp::tests`). `scripts/run.sh` to `ATP` prints `fn sqrt(f64 arg0) -> f64 { intrinsic "llvm.sqrt"(arg0) -> f64 }` as three lines.
 Deviations: (1) The parse-form check of P3 lives in `ParseFundef::validate` (`fundef.rs`), not in `ast/validate.rs`, because that is where the parse-form checks already are; `ast/show.rs` needed no change. (2) The lexer also has `Token::UnterminatedString`, the error token P5 asks for. (3) The `LOWER` error is raised in `lower_expr` at the `Intrinsic`'s span, which is the whole declaration.
 
 
 ### F8
-Files: imp_lang/src/scp/parser.rs, imp_lang/src/ast/node/fundef.rs, imp_lang/src/ast/node/intrinsic.rs, imp_lang/src/scp.rs, imp_lang/src/ast/node/expr.rs, imp_lang/src/scp/lexer.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 688 unit passed, basics ok, cells ok (3 new rejection cases in `bad_intrinsic_declarations`; stronger assertions in the `"load"` case and `intrinsic_is_not_an_identifier`).
+Files: imp_lang/src/parse/parser.rs, imp_lang/src/ast/node/fundef.rs, imp_lang/src/ast/node/intrinsic.rs, imp_lang/src/parse.rs, imp_lang/src/ast/node/expr.rs, imp_lang/src/parse/lexer.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 688 unit passed, basics ok, cells ok (3 new rejection cases in `bad_intrinsic_declarations`; stronger assertions in the `"load"` case and `intrinsic_is_not_an_identifier`).
 Deviations: none. `parse_scalar` tests `ty.shape.0.is_empty()`. Q17 recorded as answered, Q18 as open. The TODO in `BinOp`'s `///` doc was left in place for the user.
 
 
 ### F9
-Files: imp_lang/src/scp.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 688 unit passed, basics ok, cells ok.
+Files: imp_lang/src/parse.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 688 unit passed, basics ok, cells ok.
 Deviations: none.
 
 
 ### S4
-Files: imp_lang/src/ast/node/intrinsic.rs, ast/node/expr.rs, ast/node/fundef.rs, ast/visit.rs, ast/visit_mut.rs, ast/rebuild.rs, ast/validate.rs, lower.rs, tc/rules.rs, tc/type_infer.rs (header), opt/constant_fold.rs (header), cg/llvm/fundef.rs, scp.rs. Tests: scripts/test.sh: 694 unit passed, basics ok, cells ok (new: 5 validator tests, `type_of_intrinsic`, `intrinsics_lower_to_a_single_let` replacing the S3 "not lowered yet" test). `scripts/run.sh` to `DCR` shows `_1: f64 = intrinsic "llvm.sqrt"(arg0) -> f64;`.
+Files: imp_lang/src/ast/node/intrinsic.rs, ast/node/expr.rs, ast/node/fundef.rs, ast/visit.rs, ast/visit_mut.rs, ast/rebuild.rs, ast/validate.rs, lower.rs, tc/rules.rs, tc/type_infer.rs (header), opt/constant_fold.rs (header), cg/llvm/fundef.rs, parse.rs. Tests: scripts/test.sh: 694 unit passed, basics ok, cells ok (new: 5 validator tests, `type_of_intrinsic`, `intrinsics_lower_to_a_single_let` replacing the S3 "not lowered yet" test). `scripts/run.sh` to `DCR` shows `_1: f64 = intrinsic "llvm.sqrt"(arg0) -> f64;`.
 Deviations: (1) the validator rule P3 lives in `Validator::check_intrinsic`, called from `Intrinsic::validate`, and finds the node by pointer through `Fundef::intrinsic`. `ast/clone.rs` and `ast/vars.rs` needed no change (`clone_fresh` is on the node; no exhaustive match).
 
 ### F10
-Files: imp_lang/src/ast/visit.rs, ast/visit_mut.rs, ast/rebuild.rs, ast/validate.rs (header), scp.rs, lower.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 697 unit passed, basics ok, cells ok (new: one intrinsic hook test per traversal; `intrinsics_lower_to_a_single_let` moved to `lower.rs`).
+Files: imp_lang/src/ast/visit.rs, ast/visit_mut.rs, ast/rebuild.rs, ast/validate.rs (header), parse.rs, lower.rs, doc/design/intrinsics.md. Tests: scripts/test.sh: 697 unit passed, basics ok, cells ok (new: one intrinsic hook test per traversal; `intrinsics_lower_to_a_single_let` moved to `lower.rs`).
 Deviations: `every_hook_is_reached` in the three traversals also walks the intrinsic statement, because `sample()` is unchanged and the new hook would otherwise fail that test.
 
 ### F11
@@ -1178,7 +1178,7 @@ Tests: scripts/test.sh passes: 685 unit tests passed, 0 failed; basics ok; cells
 
 Findings (most severe first):
 
-1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs (`parse_scalar`): the check uses `ty.is_definitely_scalar()`. That accepts rank-0 segment patterns such as `f64[0:shp]` and `f64[0:_]`, which still carry a type pattern. The Design says "no type patterns".
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs (`parse_scalar`): the check uses `ty.is_definitely_scalar()`. That accepts rank-0 segment patterns such as `f64[0:shp]` and `f64[0:_]`, which still carry a type pattern. The Design says "no type patterns".
    - As a result type, the compiler crashes in the parse-form validator. `intrinsic fn f(f64) -> f64[0:_] = "llvm.sqrt";` panics at /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs:117 ("an intrinsic returns a scalar of its `ret`").
    - As a parameter type, `intrinsic fn f(f64[0:shp]) -> f64 = ...` passes validation, and ATP adds a shape prelude (`let shp = @takeSxV(...)`). So the body is no longer only the `Intrinsic`. In S4 that breaks P3's flat-form shape (`x = Intrinsic(..)` as the whole body).
    - Fix: require an empty pattern (`ty.shape == TypePattern::scalar()`, which is what `i32[]` gives) or normalise to it. Add `f64[0:shp]` and `f64[0:_]`, in parameter and in result position, to `bad_intrinsic_declarations`.
@@ -1188,14 +1188,14 @@ Findings (most severe first):
    - It checks parameters with `is_definitely_scalar` but the result with exact equality, so the two sides are inconsistent.
    - Fix: assert that `shape_prelude` is empty, and compare each parameter type with `ParseType::scalar(base)`, the same rule used for `ret`.
 
-3. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs, `bad_intrinsic_declarations`: the `"load"` case (Design example g) expects the message `""`, so `contains("")` always passes. It does not check that the error says why. Assert part of the `LlvmOp::parse` message for unsupported instructions.
+3. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs, `bad_intrinsic_declarations`: the `"load"` case (Design example g) expects the message `""`, so `contains("")` always passes. It does not check that the error says why. Assert part of the `LlvmOp::parse` message for unsupported instructions.
 
-4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs, `intrinsic_is_not_an_identifier`: it only checks that there is one diagnostic. It would also pass if the error came from an unrelated cause. Assert the message ("expected an identifier, found Intrinsic") and its span.
+4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs, `intrinsic_is_not_an_identifier`: it only checks that there is one diagnostic. It would also pass if the error came from an unrelated cause. Assert the message ("expected an identifier, found Intrinsic") and its span.
 
 5. [nit] rustfmt is not clean on files that the hook should have formatted:
    - /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/expr.rs: the `use super::{...}` line is over 100 columns.
    - /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs: the two `assert!`s in `validate_intrinsic`.
-   - /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs: the `vec![...]` in `intrinsic_is_a_keyword_but_not_a_prefix`.
+   - /home/jordy/Documents/imp-lang/imp_lang/src/parse/lexer.rs: the `vec![...]` in `intrinsic_is_a_keyword_but_not_a_prefix`.
    - Both fundef.rs and lexer.rs were rustfmt-clean in HEAD.
 
 6. [docs] The Implementation log's deviation (1) has no matching question. P3's check is in `ParseFundef::validate` instead of `ast/validate.rs`, and `ast/show.rs` is unchanged. The reason given is reasonable (the per-node pattern), but it changes the plan's file list without a recorded answer. Deviations (2) and (3) are not real deviations, because P5 and S3 asked for both.
@@ -1204,12 +1204,12 @@ Findings (most severe first):
 
 8. [nit] The working tree also deletes doc/overloading_expressions.md and adds doc/overloading-builtins.md with the same content. This is outside S3 and outside the plan. It is presumably the user's own rename; just confirm it is not part of this step.
 
-Other checks were fine. Lexer: an unterminated string and an empty string behave correctly. Parser: empty parameter lists, trailing commas, a missing `;`, and errors at the string are handled. LOWER reports "intrinsics are not lowered yet" at the declaration span. The `//!` header in scp.rs matches the plan's draft.
+Other checks were fine. Lexer: an unterminated string and an empty string behave correctly. Parser: empty parameter lists, trailing commas, a missing `;`, and errors at the string are handled. LOWER reports "intrinsics are not lowered yet" at the declaration span. The `//!` header in parse.rs matches the plan's draft.
 
 ### F8 2026-12-17
 
 Verdict: pass
-Tests: scripts/test.sh reports 688 unit tests passed, basics ok, cells ok. All 14 `bad_intrinsic_declarations` cases, the 4 desugar cases, `intrinsic_is_not_an_identifier` and `intrinsics_are_not_lowered_yet` pass. `rustfmt --check --edition 2024` is clean on expr.rs, fundef.rs, lexer.rs, parser.rs, scp.rs and intrinsic.rs. No failures, pre-existing or new.
+Tests: scripts/test.sh reports 688 unit tests passed, basics ok, cells ok. All 14 `bad_intrinsic_declarations` cases, the 4 desugar cases, `intrinsic_is_not_an_identifier` and `intrinsics_are_not_lowered_yet` pass. `rustfmt --check --edition 2024` is clean on expr.rs, fundef.rs, lexer.rs, parser.rs, parse.rs and intrinsic.rs. No failures, pre-existing or new.
 
 All six F8 items are done:
 - (1) `parse_scalar` now tests `ty.shape.0.is_empty()`. `f64[0:shp]`, `f64[0:_]` and `f64[0]` are rejected in both parameter and result position, with the error at the type. I confirmed this with run.sh. `i32[]` is still accepted.
@@ -1217,9 +1217,9 @@ All six F8 items are done:
 - (5) Q17 is recorded as answered and Q18 as open. (6) The `///` doc on `Intrinsic::validate` is fixed. The log lists no deviations, which matches the diff.
 
 Findings (most severe first):
-1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (`intrinsic_is_not_an_identifier`): the test only checks that the message contains "expected", which nearly every parse error does. F8 (3) asked it to assert the message. Suggested fix: assert "expected an identifier".
-2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (`"load"` case of `bad_intrinsic_declarations`): checking for "load" only shows that the message echoes the input. It would still pass for a generic "unexpected `load`". Suggested fix: assert "neither an LLVM intrinsic" or "supported instruction", text that comes from `LlvmOp::parse`.
-3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs: the message for case b reads "expected an identifier, found Intrinsic", using the token's Debug name. Other keywords are probably printed the same way, so this predates F8. Printing `intrinsic` would read better.
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs (`intrinsic_is_not_an_identifier`): the test only checks that the message contains "expected", which nearly every parse error does. F8 (3) asked it to assert the message. Suggested fix: assert "expected an identifier".
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs (`"load"` case of `bad_intrinsic_declarations`): checking for "load" only shows that the message echoes the input. It would still pass for a generic "unexpected `load`". Suggested fix: assert "neither an LLVM intrinsic" or "supported instruction", text that comes from `LlvmOp::parse`.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs: the message for case b reads "expected an identifier, found Intrinsic", using the token's Debug name. Other keywords are probably printed the same way, so this predates F8. Printing `intrinsic` would read better.
 4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs (`validate_intrinsic`): no test reaches the new assertions (non-empty prelude, non-scalar parameter type). The parser cannot produce these shapes. A `#[should_panic]` test on a hand-built `ParseFundef` would stop them from going stale. F8's "Done when" does not require this.
 
 Not reviewed: the changes to examples/stencil, doc/overloading_expressions.md and doc/overloading-builtins.md are not part of the intrinsics plan.
@@ -1230,7 +1230,7 @@ Verdict: pass
 Tests: `scripts/test.sh` passed: 688 unit tests, basics ok, cells ok. The 22 `intrinsic`-filtered lib tests also pass. There were no failures, pre-existing or new.
 
 Findings: none. Both F9 "Done when" criteria are met, and nothing outside the plan changed.
-- (1) `intrinsic_is_not_an_identifier` in `/home/jordy/Documents/imp-lang/imp_lang/src/scp.rs` (around line 712) now asserts that the message contains "expected an identifier". It still checks that the span covers `intrinsic`.
+- (1) `intrinsic_is_not_an_identifier` in `/home/jordy/Documents/imp-lang/imp_lang/src/parse.rs` (around line 712) now asserts that the message contains "expected an identifier". It still checks that the span covers `intrinsic`.
 - (2) The `"load"` case of `bad_intrinsic_declarations` (around line 677) asserts "neither an LLVM intrinsic". That text comes from `LlvmOp::parse` (`/home/jordy/Documents/imp-lang/imp_lang/src/common/llvm_op.rs:249`), so the test would fail if this error stopped coming from that function. The span check on `"load"` is kept.
 - The Implementation log lists no deviations, which matches the code. Q18 is now answered, and the outdated TODO in `BinOp`'s `///` doc is gone (no TODO remains in `common/llvm_op.rs`).
 
@@ -1244,7 +1244,7 @@ Findings (most severe first):
 1. [test] imp_lang/src/ast/visit.rs:182, visit_mut.rs:203, rebuild.rs:216: `visit_intrinsic`, `visit_intrinsic_mut` and `rebuild_intrinsic` are left out of the `hooks!` macros. Those macros exist so that `every_hook_is_reached` fails when a hook is not wired. As it stands, nothing would fail if `Expr::Intrinsic` dispatched to the wrong hook, or if `Intrinsic::walk`/`walk_mut` dropped their `visit_use` calls. Nothing else tests the walks or `clone_fresh` either: DCR does not remove params, so a broken walk stays invisible. The log's reason ("sample() has no intrinsic, and adding one changes fixed expectations") does not require leaving them out. Suggested fix: add the hooks to the macros, plus one small extra test that builds a fundef with an intrinsic body (as `intrinsic_program()` in validate.rs does) and asserts that each of the three hooks is reached and that the uses are recorded in order (`u0 u1`).
 2. [docs] doc/design/intrinsics.md, S4 Implementation log: deviation (2) has no matching answered question. Deviation (1) is within P3/P7 and needs none. Either add a question or (better) fix finding 1 and drop the deviation.
 3. [nit] imp_lang/src/ast/rebuild.rs:13: this change pushes the `//!` header line to 116 columns. rustfmt does not wrap comments, so rewrap it by hand. visit.rs:8 is fine.
-4. [nit] imp_lang/src/scp.rs:726: `intrinsics_lower_to_a_single_let` tests LOWER output but lives in the SCP tests. It belongs in lower.rs's tests, next to the LOWER arm it covers.
+4. [nit] imp_lang/src/parse.rs:726: `intrinsics_lower_to_a_single_let` tests LOWER output but lives in the SCP tests. It belongs in lower.rs's tests, next to the LOWER arm it covers.
 5. [design, minor] imp_lang/src/ast/validate.rs:216 (`check_intrinsic`), together with P3: the flat-form rule that "an Intrinsic is only ever the whole body" forbids any future IMP-level inlining of intrinsic fundefs. The Design says "ordinary calls may be inlined", which today only happens in LLVM O2, so nothing breaks now. Note it in the Limitations of `validate.rs` or the CGL header, so that a later inliner knows it must either skip intrinsics or relax P3.
 
 Otherwise the step matches the Plan:
@@ -1269,7 +1269,7 @@ Findings (most severe first):
 3. [test/nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/visit.rs:222, visit_mut.rs:261, rebuild.rs:229: the fixture `intrinsic_stmt()` is copied three times. It also uses `"fneg"` with two arguments, which `Instr::check` would reject. The traversals do not care, but the fixture would mislead a reader. Suggested fix: use `"add"`, and define the fixture once as `pub(crate)` in `visit::tests` (as `sample`/`record` already are), then reuse it in `visit_mut` and `rebuild`.
 4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/visit.rs:190-191 and visit_mut.rs:211-212: the `hooks!` macro lists now run past 100 columns (111-137). rustfmt does not format inside a macro, so they need wrapping by hand. HEAD already had one long line in each list, so this only adds to existing overrun.
 
-Otherwise the new tests would catch breakage. If `Intrinsic`'s walk skipped or reordered its args, the use-order tests fail. If `rebuild_intrinsic` were bypassed, the exact hook trace in rebuild.rs fails. `intrinsics_lower_to_a_single_let` now lives in `lower.rs` and is gone from `scp.rs`. The `validate.rs` header states the P3 limitation for a future inliner.
+Otherwise the new tests would catch breakage. If `Intrinsic`'s walk skipped or reordered its args, the use-order tests fail. If `rebuild_intrinsic` were bypassed, the exact hook trace in rebuild.rs fails. `intrinsics_lower_to_a_single_let` now lives in `lower.rs` and is gone from `parse.rs`. The `validate.rs` header states the P3 limitation for a future inliner.
 
 ### F11 2026-12-17
 
@@ -1525,7 +1525,7 @@ What I ran:
 Findings (most severe first):
 1. [test] /home/jordy/Documents/imp-lang/stdlib/src/stdlib.imp:131-165: none of the 64 stdlib conversions is executed by any test; `cargo build -p stdlib` only shows that they compile. VI catches a direction error such as `zext` narrowing. It cannot catch a wrong signedness choice, because LLVM integers are signless. So if the Jinja chain swapped `sitofp`↔`uitofp`, `sext`↔`zext` or `fptosi.sat`↔`fptoui.sat`, every test would still pass. The JIT tests declare their own intrinsics and never touch these rows. Suggested fix: add a parameterized test in /home/jordy/Documents/imp-lang/stdlib/src/lib.rs over the Design's call-table rows: `tof64(-3i32)`, `tof64(4000000000u32)`, `tou32(-1.5)`, `tobool(0i32)`/`tobool(5i32)`, `tobool(NaN)`. Add one widening row each for signed and unsigned, such as `toi64(-1i32)` and `tou64(u32::MAX)`.
 2. [test, nit] /home/jordy/Documents/imp-lang/stdlib/stdlib.imp:74,108: F17 fixes a real bug in the (scalar, array) overloads of `arithmetic`/`equality`. The bug predates this feature: 728d64e already has `@selVxA(iv, a)`. The fix comes with no regression test; it is covered only by nbody happening to use it. One stdlib test, for example `2 - [1, 2, 3]`, would pin it.
-3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:241: a named parameter, `intrinsic fn f(i32 x) -> i32 = "add";`, gets `expected RParen, found Identifier("x")`. Under Q8, parameters are unnamed by design, so this is a likely user mistake. A targeted message such as "an intrinsic's parameters are unnamed" would help. This is close to the existing TODO about tokens printed by their `Debug` name.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:241: a named parameter, `intrinsic fn f(i32 x) -> i32 = "add";`, gets `expected RParen, found Identifier("x")`. Under Q8, parameters are unnamed by design, so this is a likely user mistake. A targeted message such as "an intrinsic's parameters are unnamed" would help. This is close to the existing TODO about tokens printed by their `Debug` name.
 4. [nit, perf] /home/jordy/Documents/imp-lang/imp_lang/src/cg/llvm/fundef.rs:789-796: `CGL` calls `resolve` again for every intrinsic fundef. Each call builds a fresh `Context`, runs a verify for each candidate, and then builds another module for `check_pure`. That work is already done in `VI`, and it repeats on every build for the roughly 50 stdlib conversions. It is acceptable for now. If build time matters, `VI` could cache `Resolved` per fundef, or `CGL` could skip `check_pure`.
 
 There are no design-level problems. The probing approach in P8 meets the hard requirement in "Notes for refine": only a type list that has verified ever reaches `get_declaration`.

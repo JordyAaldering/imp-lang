@@ -302,7 +302,7 @@ fn tooBig(i32[n] arr) -> i32[2,2] {
 
 ### Header changes
 
-- `SCP` (`scp.rs`): the example becomes `let s = fold(0, +, arr);  // any array; ...`; the
+- `SCP` (`parse.rs`): the example becomes `let s = fold(0, +, arr);  // any array; ...`; the
   parser's `<fold>` grammar ends in `"," <expr> ")"`.
 - `TI` (`type_infer.rs`), Edge cases, replacing the fold bullet and dropping "or fold's" from
   the `lb`/`ub` bullet:
@@ -344,7 +344,7 @@ fn tooBig(i32[n] arr) -> i32[2,2] {
   proven; `i32[5]`/`i32[2:s]` → `i32[_]`, not proven; `i32[5]`/`i32[m,n]` → `i32[n]`, not proven;
   `i32[n,n]`/`i32[2:s,n]` → `i32[_,n]`, not proven (a segment taken in part).
 - S3: parse and print round trip of `fold(0i32, +, arr)` and `fold(0i32, +, f(x))`; the four
-  tests failing today on the stdlib's `fold(0i32, +, arr)` get past `SCP`; the `scp.rs` error
+  tests failing today on the stdlib's `fold(0i32, +, arr)` get past `SCP`; the `parse.rs` error
   test expecting "the selection of a fold must be a tensor comprehension" is removed (`imp_files_parse`
   passes; the `LOWER`/`ATP`/`TI` ones still fail on the interim diagnostic); a `LOWER` test of
   that diagnostic.
@@ -380,7 +380,7 @@ fn tooBig(i32[n] arr) -> i32[2,2] {
   line for finding 3 (a split shared through a segment shape variable is never proven). Done
   when: the fold_cells test passes with the new cases and no other test changes.
 - [x] S3: AST and parser take any array as the fold's third argument. Files: `ast.rs`,
-  `ast/show.rs`, `scp/parser.rs`, `scp.rs` (header; remove the "must be a tensor
+  `ast/show.rs`, `scp/parser.rs`, `parse.rs` (header; remove the "must be a tensor
   comprehension" error test), `lower.rs` (interim diagnostic). `ast.rs`'s validator walks
   `arr` with `validate_expr` instead of `validate_tensor(&fold.selection)`. Done
   when: `scripts/run.sh` on `fold(0i32, +, arr)` prints it after `SCP`; S3 tests pass.
@@ -451,7 +451,7 @@ Verdict: revise (small: test gaps and loose ends; the decisions themselves are s
 Findings (most important first):
 1. [gap] Test plan S4/S5: no run_c test succeeds on the dynamic path. Every `run_c` success case has a statically known `dn`. The most intricate codegen is untested: `r__dn = neutral.dim`, a `T[_:_]` cell built as a view and passed through a dispatch wrapper. Add a success case with an AUD neutral, e.g. `fn g(i32[d:s] z, i32[_:_] a) -> i32[_:_] { fold(z, add, a) }` on `[0,0,0]` and `i32[2,3]` giving `[5,7,9]`. Also add one with an AUD array and a scalar neutral.
 2. [gap] Test plan: two Design edge-case rows are untested. (a) Cells with a zero extent and a non-empty frame: `colsum` on `i32[2,0]` gives `[]`. Decision 7 uses exactly this case to justify the product over `arr.len / clen`. (b) `dn = da > 0`: one cell, frame `[]`, product of zero axes = 1, e.g. `fold({0|_<[3]}, add, [1,2,3])` gives `[1,2,3]`.
-3. [gap] S3: the existing SCP test at `imp_lang/src/scp.rs:382` expects "the selection of a fold must be a tensor comprehension". It must be removed or inverted, and S3 does not say so. Also `ast.rs:187` (`validate_tensor(&fold.selection)`) must become a recursive validate of `arr`. Name both in S3.
+3. [gap] S3: the existing SCP test at `imp_lang/src/parse.rs:382` expects "the selection of a fold must be a tensor comprehension". It must be removed or inverted, and S3 does not say so. Also `ast.rs:187` (`validate_tensor(&fold.selection)`) must become a recursive validate of `arr`. Name both in S3.
 4. [risk] S4 ships the flat loop without the check (S5 adds it). If `da < dn` in that window, `r__da - r__dn` underflows (`size_t`) and the loop reads out of bounds. That is acceptable for an interim step, but S4's Done-when should say no S4 test may exercise an unproven split. Alternatively, merge S5's check into S4; it is about 10 lines.
 5. [ambiguity] Decision 10 says ast-per-node's plan "is then updated", but no step does it. Add it to S6 (doc/design/ast-per-node.md, the `Fold` sketch and `defs`), or state that it is left to ast-per-node's refine.
 6. [nit] Decision 3 says `DCR` loses its fold case. `opt/dead_code_removal.rs` has no `Fold` match, only its `//!` header line 4 ("comprehensions, folds" as nested blocks). S4 should update that header, not "if it names the fold body".
@@ -511,8 +511,8 @@ Deviations: the extent error is a new variant `TypeError::CellsDiffer { cell, ne
 message with its own names before reporting (S4).
 
 ### S3
-Files: `imp_lang/src/ast.rs`, `imp_lang/src/ast/show.rs`, `imp_lang/src/scp/parser.rs`,
-`imp_lang/src/scp.rs`, `imp_lang/src/lower.rs`. Tests: 371 passed, 2 failed
+Files: `imp_lang/src/ast.rs`, `imp_lang/src/ast/show.rs`, `imp_lang/src/parse/parser.rs`,
+`imp_lang/src/parse.rs`, `imp_lang/src/lower.rs`. Tests: 371 passed, 2 failed
 (`imp_files_lower_and_validate`, `stdlib_is_fully_typed_and_resolved`: the interim `LOWER`
 diagnostic, fixed by S4); `imp_files_parse` and `imp_files_pass_atp` now pass; the `example`
 package is not in the workspace (pre-existing, Q6). New: two round-trip and two
@@ -695,7 +695,7 @@ Tests: `scripts/test.sh` gives 371 passed and 2 failed. The failures are `lower:
 
 Checked against the Plan:
 - `ast::Fold.arr` is `Box<Expr>`, and the validator walks it with `validate_expr`.
-- The parser takes any `<expr>`, and the BNF and the `scp.rs` header example are updated.
+- The parser takes any `<expr>`, and the BNF and the `parse.rs` header example are updated.
 - The "must be a tensor comprehension" error test is removed.
 - Show/parse round-trip cases and `operators_are_calls` cases are added for `fold(0i32, +, arr)` and `fold(0i32, +, f(x))`.
 - The `LOWER` interim diagnostic and its test match Decision 12.

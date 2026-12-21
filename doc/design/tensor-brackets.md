@@ -159,7 +159,7 @@ this feature:
 - IMP sources: `stdlib/src/stdlib.imp`, every `examples/*/src/*.imp`, and
   `imp_lang/tests/snapshot/codegen.imp`. Only the delimiters change, the layout stays (Q6).
 - IMP source embedded in Rust tests, and the expected printer output in Rust tests (among others
-  in `scp.rs`, `lower.rs`, `ast/show.rs`).
+  in `parse.rs`, `lower.rs`, `ast/show.rs`).
 - Code documentation that shows the syntax: the bnf doc comments in the parser, `//!` headers
   (e.g. `ast/show.rs`), and `///` docs on the tensor nodes.
 - Living docs: `doc/tensor.md`, the glossary entries Tensor comprehension, Partition and Range,
@@ -232,10 +232,10 @@ this feature:
 
 ### Phase headers
 
-`SCP` (`imp_lang/src/scp.rs`), the Examples line becomes:
+`SCP` (`imp_lang/src/parse.rs`), the Examples line becomes:
 
 ```text
-[e : [i, j] < ub]            // [let i = @selVxA([0], __scp1); let j = @selVxA([1], __scp1); e : __scp1 < ub]
+[e : [i, j] < ub]            // [let i = @selVxA([0], __parse1); let j = @selVxA([1], __parse1); e : __parse1 < ub]
 ```
 
 and the Edge cases get one bullet:
@@ -255,7 +255,7 @@ otherwise with `[` and `]` on their own lines and one partition (statements, the
 ### Test plan
 
 - S1: none new. It is a refactor, and the existing parser tests pass unchanged.
-- S2, parser unit tests in `scp.rs` (parse, then `show_parse` or the parse-form structure):
+- S2, parser unit tests in `parse.rs` (parse, then `show_parse` or the parse-form structure):
   `[]`, `[x]`, `[x, y]`, `[x : i < n]`, `[let y = i; y : i < n]`, `[debug_print(x); x : i < n]`,
   a later partition with statements, `[[a : j < m] : i < n]`, `[x : [r, r] <= iv < shp - r]`,
   `[x : [i, j] < [n, m]]` (index-vector sugar), `[x : [] < []]` (rank 0 through the sugar),
@@ -276,7 +276,7 @@ otherwise with `[` and `]` on their own lines and one partition (statements, the
 
 - [x] S1: Refactor the parser, with no change in behaviour. Take the snapshot baseline first.
   Extract `parse_stmts` from `parse_body`, and `parse_range` from `parse_partition`. Files:
-  `imp_lang/src/scp/parser.rs`. Done when: `scripts/test.sh` passes and the snapshot diff
+  `imp_lang/src/parse/parser.rs`. Done when: `scripts/test.sh` passes and the snapshot diff
   against the baseline is empty.
 - [x] S2: Switch to the new syntax. In order of review:
   1. Lexer: remove `Bar`.
@@ -287,12 +287,12 @@ otherwise with `[` and `]` on their own lines and one partition (statements, the
   5. New parser and printer tests (Test plan).
   6. Migration, delimiters only, keeping each source's layout (Q6): `stdlib/src/stdlib.imp`,
      `examples/*/src/*.imp`, `imp_lang/tests/snapshot/codegen.imp`, the IMP source and the
-     expected printer output in Rust tests (`scp.rs`, `lower.rs`, `ast/clone.rs`,
+     expected printer output in Rust tests (`parse.rs`, `lower.rs`, `ast/clone.rs`,
      `ast/show.rs`, `tc/type_infer.rs`, `opt/dead_code_removal.rs`, `cg/llvm/tensor.rs`,
      `cg/llvm/clone.rs`, `cg/llvm/fold.rs`, `cg/llvm/dispatch.rs`, and any others
      `scripts/test.sh` turns up).
 
-  Files: `imp_lang/src/scp/lexer.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`,
+  Files: `imp_lang/src/parse/lexer.rs`, `imp_lang/src/parse/parser.rs`, `imp_lang/src/parse.rs`,
   `imp_lang/src/ast/node/tensor.rs`, `imp_lang/src/ast/show.rs`, and the migrated files above.
   Done when: `scripts/test.sh` passes, the snapshot check of the Test plan holds, and
   `grep -rnE '\{ [^}|]* \| [^|]*<' --include=*.imp --include=*.rs stdlib examples imp_lang`
@@ -336,7 +336,7 @@ Verdict: revise (small; the language change itself is sound)
 
 Findings (most important first):
 
-1. [gap] Q5 and "Old syntax": the doc says which docs get rewritten, but not that every IMP source has to move to the new syntax. That covers the 12 `.imp` files in stdlib/ and examples/ (basics, cells, conway, mandelbrot, matmul, nbody, stencil, ...) and the IMP strings embedded in Rust tests (imp_lang/src/scp.rs:117-144 and :293, imp_lang/src/lower.rs:477/501/525, the expected printer output in imp_lang/src/ast/show.rs:506/523/794/883). Once the old syntax stops parsing, all of these break. Suggested change: add a "Migration" subsection that lists these, plus the `//!` header in ast/show.rs:29-30 and the bnf docs in scp/parser.rs, as part of the feature.
+1. [gap] Q5 and "Old syntax": the doc says which docs get rewritten, but not that every IMP source has to move to the new syntax. That covers the 12 `.imp` files in stdlib/ and examples/ (basics, cells, conway, mandelbrot, matmul, nbody, stencil, ...) and the IMP strings embedded in Rust tests (imp_lang/src/parse.rs:117-144 and :293, imp_lang/src/lower.rs:477/501/525, the expected printer output in imp_lang/src/ast/show.rs:506/523/794/883). Once the old syntax stops parsing, all of these break. Suggested change: add a "Migration" subsection that lists these, plus the `//!` header in ast/show.rs:29-30 and the bnf docs in scp/parser.rs, as part of the feature.
 2. [ambiguity] Q4 vs the stencil example and the "Readability" paragraph: Q4 says "range on the same line as the result", but the design's stencil example puts `: range` on its own line and recommends doing that. One implementer could take the Q4 rule to cover hand-written sources being migrated; another could keep the stencil as shown. Suggested change: say explicitly whether Q4 governs only the printers or also the house style for stdlib/examples. If it covers both, reformat the stencil example to match.
 3. [usability] Printed form, flat form: with the typed index the printer gives `[x : iv: usize[1] < _1]`, and with a lower bound `[x : _1 <= i: usize[1] < _1]`. Two colons with different meanings sit next to each other, which reads badly in `-b`/`-d` output. Suggested change: decide the flat-form rendering now. Options are to drop the type or move it elsewhere, e.g. `[x : iv < _1]` with the type shown on a `let`-like line, or `(iv: usize[1])`.
 4. [risk] "no expression contains a bare `:`": this holds today, since `:` is only parsed in parse_lhs and in axis patterns. Closures Q4 (parameter annotations, `|a: f64| ...`) is still open, though. Suggested change: note that a closure parameter annotation stays unambiguous only because it sits inside `| |`, and add that as a constraint in closures.md so a later unbracketed annotation or ascription form does not break this rule.
@@ -399,13 +399,13 @@ Deviations: <none | what and why; the user must approve them before check>.
 -->
 
 ### S1
-Files: `imp_lang/src/scp/parser.rs`. Tests: 598 unit tests passed, basics ok, cells ok;
+Files: `imp_lang/src/parse/parser.rs`. Tests: 598 unit tests passed, basics ok, cells ok;
 `scripts/snapshot.sh` diff against the pre-S1 baseline is empty.
 Deviations: none. `parse_partition` keeps its `|` for now and calls `parse_range`; S2 swaps
 the separator.
 
 ### S2
-Files: `imp_lang/src/scp/lexer.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`,
+Files: `imp_lang/src/parse/lexer.rs`, `imp_lang/src/parse/parser.rs`, `imp_lang/src/parse.rs`,
 `imp_lang/src/ast/node/tensor.rs`, `imp_lang/src/ast/show.rs`; migrated: `stdlib/src/stdlib.imp`,
 `examples/{basics,cells,conway,mandelbrot,matmul,nbody,stencil}/src/*.imp`,
 `imp_lang/tests/snapshot/codegen.imp`, and the tests in `lower.rs`, `ast/show.rs`,
@@ -437,7 +437,7 @@ Files: `imp_lang/src/ast/node/tensor.rs`, `imp_lang/src/ast/node/block.rs`,
 `doc/tensor.md`, `doc/glossary.md`, `doc/fold.md`, `doc/generics.md`, `doc/intrinsic.md`,
 `doc/module-boundaries.md`, `TODO.md`, `doc/design/closures.md`. Tests: 619 unit tests passed,
 basics ok, cells ok. The old syntax is left only in finished design docs, in closures Q6's
-own question text (kept as asked, with an appended update), and in the `scp.rs` test of the Q1 error.
+own question text (kept as asked, with an appended update), and in the `parse.rs` test of the Q1 error.
 Deviations:
 - `ast/node/block.rs`: `Block::show`'s doc no longer names `Tensor` as a caller (it stopped
   calling it in S2). It now says only that the parent prints the closing brace (`close_block`).
@@ -466,11 +466,11 @@ Deviations: the paragraph (after the intro, before "Tensor body") also gives the
 Verdict: pass
 Tests: scripts/test.sh gives 598 unit tests passed, 0 failed, and basics and cells both ok. There were no pre-existing failures.
 Findings (most severe first):
-1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:265: the bnf of `parse_body` still says `<body> = <stmt>* <result>`, though the new `<stmts>` rule sits right next to it. Writing `<body> = <stmts> <result>` would tie the two docs together, but it is optional.
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:265: the bnf of `parse_body` still says `<body> = <stmt>* <result>`, though the new `<stmts>` rule sits right next to it. Writing `<body> = <stmts> <result>` would tie the two docs together, but it is optional.
 2. [note] /home/jordy/Documents/imp-lang/doc/glossary.md: the working tree adds a "Closure (proposed)" glossary entry. S1 did not plan this change, but it belongs to the closures design work and not to this step, so I did not count it against S1.
 
 What I checked:
-- The diff is limited to `imp_lang/src/scp/parser.rs`, as planned.
+- The diff is limited to `imp_lang/src/parse/parser.rs`, as planned.
 - `parse_stmts` is the statement loop moved out of `parse_body` unchanged. Its doc says it stops without consuming the next token. That holds, because `parse_stmt` only consumes through `matches`.
 - `parse_body` behaves the same, including its `=`/`,`/`:` diagnostic.
 - `parse_partition` still runs body, then `|`, then the range. `parse_range` holds the old code word for word. The index-vector sugar doc moved with it, and the bnf now splits `<partition>` and `<range>`.
@@ -486,8 +486,8 @@ Tests: scripts/test.sh: 619 unit tests passed, basics ok, cells ok. No failures,
 What I checked:
 - **Snapshot check (re-run independently):** I built HEAD from `git archive` into the scratchpad and ran `scripts/snapshot.sh` on both HEAD and the working tree, 360 files each. Every `--- exit N` line matches. Every `.cgl`/`.cgrs` file matches except mandelbrot's four. In those, the same error only moves from line 85 to line 87.
 - **Parser:** `parse_bracket` follows the Plan. `[]` and literal arrays keep their span and trailing-`,` behaviour. A statement or a `:` makes it a comprehension. The decision is made once, `Bar` is gone, and the `parse_body` diagnostic is not applied to comprehension bodies. The test plan is fully covered, including rank 0 through `[] < []`, the stencil, the old `{ | }` syntax and a lone `|`.
-- **Printers:** I tried deeply nested block layouts (a comprehension inside a `let` inside a block comprehension, plus a nested multi-partition one) in SCP and TI. Indentation is correct. The flat form shows `(iv: usize[1])` once typed and the bare name before. Rank 0 typed prints `(__scp1: usize[0]) < _1`. CGRS for rank 0, nested and multi-partition comprehensions builds.
-- **Old syntax left over:** the grep from "Done when" now finds only comments, which are S3 scope, plus the intended error test at `/home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:549`.
+- **Printers:** I tried deeply nested block layouts (a comprehension inside a `let` inside a block comprehension, plus a nested multi-partition one) in SCP and TI. Indentation is correct. The flat form shows `(iv: usize[1])` once typed and the bare name before. Rank 0 typed prints `(__parse1: usize[0]) < _1`. CGRS for rank 0, nested and multi-partition comprehensions builds.
+- **Old syntax left over:** the grep from "Done when" now finds only comments, which are S3 scope, plus the intended error test at `/home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:549`.
 
 Findings (most severe first):
 1. [docs] `/home/jordy/Documents/imp-lang/doc/design/tensor-brackets.md`, S2 log: the three listed deviations have no matching answered question in Questions. They are the extra `(iv: ..)` edit in the `ast/show.rs` header, re-aligning the second line of `cat`, and rustfmt reflowing asserts in `cg/llvm/{clone,tensor}.rs`. The log itself says the user must approve them. All three look harmless. Fix: record them as questions and get the user's answers before the whole-feature check.
@@ -514,7 +514,7 @@ Findings (most severe first):
 Verdict: pass
 Tests: scripts/test.sh: 619 unit tests passed, 0 failed; basics ok; cells ok. No failures.
 
-S3's "Done when" holds. Searches across all .rs, .imp and .md files, excluding target/ and doc/design/, find the old `{ e | iv < n }` syntax in only one place: the deliberate Q1 error test at /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:549. In the design docs it appears only in finished docs, in closures Q6's own question text (which must be kept and now has an appended update), and in tensor-brackets.md itself. Every file the step lists was updated, including tensor.rs lines 1, 15, 21, 30 and 36, clone.rs:186, rules.rs:57 and cg/llvm/tensor.rs:1002. No unplanned files were touched. The new `Block::show` doc in block.rs:88-90 is accurate: only `cond.rs` calls `close_block`, and `Tensor` no longer calls `Block::show`. The `|` pointer comments in fold.md still line up with the shorter neutral (columns 9 and 27). The closures.md Q6 update and the Design note correctly say that the `|` token has to be added back.
+S3's "Done when" holds. Searches across all .rs, .imp and .md files, excluding target/ and doc/design/, find the old `{ e | iv < n }` syntax in only one place: the deliberate Q1 error test at /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:549. In the design docs it appears only in finished docs, in closures Q6's own question text (which must be kept and now has an appended update), and in tensor-brackets.md itself. Every file the step lists was updated, including tensor.rs lines 1, 15, 21, 30 and 36, clone.rs:186, rules.rs:57 and cg/llvm/tensor.rs:1002. No unplanned files were touched. The new `Block::show` doc in block.rs:88-90 is accurate: only `cond.rs` calls `close_block`, and `Tensor` no longer calls `Block::show`. The `|` pointer comments in fold.md still line up with the shorter neutral (columns 9 and 27). The closures.md Q6 update and the Design note correctly say that the `|` token has to be added back.
 
 Findings:
 1. [nit] /home/jordy/Documents/imp-lang/doc/tensor.md: this is the living language doc, but it never says how `[x]` (a one-element array) differs from `[x : i < n]` (a comprehension), and never says that `[a, b : i < n]` is an error. Today that rule is only in the design doc and the SCP `//!` header. Suggested fix: add a short paragraph taken from the Design's "Array literal or comprehension" section.

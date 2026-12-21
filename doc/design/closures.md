@@ -76,7 +76,7 @@ notation. Background notes: doc/closure.md.
   (b) fix "exactly once per cell" now, which rules out some parallel schemes. (asked in:
   design) → (a).
 - Q13 [answered] Where does the bare name `fold(n, g, arr)` become `|a, b| g(a, b)`: in `SCP`
-  (fresh names `__scpN`, so the parse form only has closures), or in `LOWER` (the parse form
+  (fresh names `__parseN`, so the parse form only has closures), or in `LOWER` (the parse form
   keeps a name variant)? (asked in: refine) → `SCP`.
 - Q14 [answered] May a primitive be the bare fold function (`fold(0i32, @addSxS, a)`, meaning
   `|a, b| @addSxS(a, b)`)? `SCP` rejects it today ("not supported yet"). (asked in: refine)
@@ -300,14 +300,14 @@ captured array. A captured array is one more use of a variable that already exis
   defines each parameter in order and then visits `body`. `blocks()` of `Fold` returns the
   closure body, so `defs`, `DCR`, `CF` and `HasPrint` see it like a comprehension body.
 - **D3. `VarKind::ClosureParam`** for closure parameters. The bare-name desugaring (D5) gives
-  them the names `__scpN`; a written closure gives them the source names.
+  them the names `__parseN`; a written closure gives them the source names.
 - **D4. Parse form:** `ParseClosure { params: Vec<ParseClosureParam>, body: ParseBlock, span }`
   and `ParseClosureParam { name: Symbol, ty: Option<ParseType>, span }`, in
   `ast/node/closure.rs`. `ParseFold::fun: ParseClosure`; `ParseFoldFun` is removed. An
   expression body is a `ParseBlock` without statements. The printer writes `|a, b| e` when
   there are no statements, else a block; a typed parameter as `i32 a`.
 - **D5. `SCP` desugars every bare fold function (Q13, Q14):** a name, an operator (via its
-  overload name, as today) or a primitive `@p` becomes `|__scpN, __scpM| g(__scpN, __scpM)`
+  overload name, as today) or a primitive `@p` becomes `|__parseN, __parseM| g(__parseN, __parseM)`
   (a `ParseCall`, or a `ParsePrf` for a primitive, whose arity the existing primitive table
   checks). Fresh names come from the existing `PhaseId` counter. All parts get the span of
   the bare name. A bare local variable (`fold(0, x, a)`) becomes a call of `x`, which `TI`
@@ -390,14 +390,14 @@ captured array. A captured array is one more use of a variable that already exis
 
 No new phase.
 
-- **SCP:** Examples: `fold(0, +, arr)` → `fold(0, |__scp1, __scp2| add(__scp1, __scp2), arr)`;
+- **SCP:** Examples: `fold(0, +, arr)` → `fold(0, |__parse1, __parse2| add(__parse1, __parse2), arr)`;
   add `fold(0i32, |a, b| (a + b) % m, arr)`. Edge cases: the `_` clause becomes "`_` is a
   wildcard in a type pattern; elsewhere it is an ordinary name"; add "A closure
   `|params| body` is parsed only as the function argument of `fold` (D7); `|` elsewhere is an
   error. A fold closure has exactly two parameters. An expression body ends at the `,` or `)`
   that ends the argument. `|(` is reserved for tuple parameters (Q5)." and "A bare fold
   function (a name, operator or primitive) becomes a closure with two fresh parameters
-  `__scpN` (Q13, Q14); a `(` after it is an error (the hole syntax was removed)." Limitations:
+  `__parseN` (Q13, Q14); a `(` after it is an error (the hole syntax was removed)." Limitations:
   remove "A fold function cannot be a primitive function".
 - **LOWER:** Edge cases, add "A closure is its own scope: each parameter is a fresh
   `ClosureParam` variable, which may shadow an outer name and be shadowed by a `let` in the
@@ -546,7 +546,7 @@ No new phase.
   `diags.truncate(mark)` path). The `//!` header of `opt/dead_code_removal.rs` names fold
   closure bodies as nested blocks. Header changes for SCP and LOWER. Test fixtures that use
   the hole syntax (`mad(k, _, _, m)` and similar in `tc/type_infer.rs`, `cg/llvm/*.rs`)
-  become closures. Files: `scp/lexer.rs`, `scp/parser.rs`, `scp.rs`, `ast/node/closure.rs`,
+  become closures. Files: `scp/lexer.rs`, `scp/parser.rs`, `parse.rs`, `ast/node/closure.rs`,
   `ast/node/fold.rs`, `ast/node.rs`, `ast/show.rs`, `lower.rs`, `opt/dead_code_removal.rs`,
   those test fixtures. Done when: S4's tests pass and `scripts/test.sh` passes.
 - [x] F6: fix S4 check findings 1-3. (a) Duplicate closure parameter names, per Q17
@@ -596,7 +596,7 @@ Errors entry. (7) added to Syntax and Captures. (8) done. (9) skipped by the use
 
 Verdict: revise (small edits only; the structure of the plan is sound)
 
-I checked the plan's claims against the code. `meet_type`, `fold_cells`, `PhaseId`/`__scpN`, `annotate`, `assign`/`represent`, `p.typed_var`, the per-VarId allocas in CGL, `Reached::visit_fold`, and the `rebuild_callee` uses in DR and `rebuild.rs` all exist and behave as the plan assumes. ATP only adds a prelude, so it does not need to know about closures.
+I checked the plan's claims against the code. `meet_type`, `fold_cells`, `PhaseId`/`__parseN`, `annotate`, `assign`/`represent`, `p.typed_var`, the per-VarId allocas in CGL, `Reached::visit_fold`, and the `rebuild_callee` uses in DR and `rebuild.rs` all exist and behave as the plan assumes. ATP only adds a prelude, so it does not need to know about closures.
 
 Findings (most important first):
 1. [risk] S2: this step mixes a refactor with a behaviour change. Moving to a `Closure` node with the same typing is a refactor. Typing the cell parameter as `meet_type(cell, neutral)` (Q15) is a behaviour change. It is also the largest step (about 15 files), and its "Done when" (the snapshot differs only in how folds print) cannot show that the meet is right. Suggested change: in S2, type parameter 2 with the `fold_cells` cell, as `Arg::unknown` does today. Then add a small step S2b, or put it in S3, that switches to the meet and adds the Q15 TI tests.
@@ -695,14 +695,14 @@ tests pass, basics ok, cells ok. `rustfmt --check` is clean on `tc/type_infer.rs
 Deviations: none.
 
 ### S4
-Files: `scp/lexer.rs`, `scp/parser.rs`, `scp.rs`, `ast/node/closure.rs`, `ast/node/fold.rs`,
+Files: `scp/lexer.rs`, `scp/parser.rs`, `parse.rs`, `ast/node/closure.rs`, `ast/node/fold.rs`,
 `ast/node.rs`, `ast/show.rs` (fixture), `lower.rs`, `tc/type_infer.rs`,
 `opt/dead_code_removal.rs`, `cg/llvm/fold.rs`. Tests: 648 unit tests pass, basics ok, cells ok.
 New: lexer `Bar`; SCP round trips and error cases; LOWER scope, outer-use and annotation tests;
 TI annotation, accumulator-type, bare-local, early-error and widening-diagnostics tests; a DCR
 closure-body test; JIT tests for `sum_mod`, a captured array and a nested closure. The
 `mad(k, _, _, m)` fixture in `cg/llvm/fold.rs` became a closure; TI fixtures with bare names
-changed from `_N` to `__scpN` parameter names.
+changed from `_N` to `__parseN` parameter names.
 Deviations: (1) `parse_prf_call`'s primitive table moved into a helper `Parser::prf`, so the
 bare primitive `@p` can reuse it. (2) `Lower::annotate` takes the annotation kind (`what`) for
 the message; the body message is unchanged. (3) `LOWER` lowers a fold's neutral, closure, then
@@ -914,7 +914,7 @@ Findings (most severe first):
 Every S4 item in the Plan is met:
 - Lexer: `Token::Bar` (D6).
 - Parse form: `ParseClosure`/`ParseClosureParam` (D4); `ParseFoldFun` is removed.
-- Parser (D7): every error message the Plan lists, and the desugaring of bare names, operators, `||` and primitives with `__scpN` (D5).
+- Parser (D7): every error message the Plan lists, and the desugaring of bare names, operators, `||` and primitives with `__parseN` (D5).
 - LOWER (D8): scope and the "closure parameter annotation" message.
 - TI: the placeholder-count error is gone.
 - DCR: the header names fold closure bodies, and the closure-body test is in.
@@ -973,7 +973,7 @@ Verdict: pass
 Tests: `scripts/test.sh` reports 651 unit tests passed, 0 failed; basics ok; cells ok. There are no failures, pre-existing or new.
 
 The steps fit together and match the Design:
-- **Parsing (SCP):** `|` is a token again. A closure is parsed only in fold's function position, and the error messages match D7. Bare names, operators, `||` and `@p` become `__scpN` closures.
+- **Parsing (SCP):** `|` is a token again. A closure is parsed only in fold's function position, and the error messages match D7. Bare names, operators, `||` and `@p` become `__parseN` closures.
 - **Lowering (LOWER):** each closure is its own scope. Shadowing works (Q7), duplicate parameters are reported at the second one (Q17), and annotations go through the body-annotation rules (Q9).
 - **Typing (TI):** the closure is typed in place. The cell parameter is the meet with the neutral (Q15), widening keeps only the last iteration's diagnostics, and an early error walks the body once with both parameters typed `Error`.
 - **Code generation (CGL):** the body is inlined per cell, with no call. `Reached` finds the calls in the body through the default walk.
@@ -1007,4 +1007,4 @@ Findings (most severe first):
    Fix: confirm they are intended, or leave them out of the feature.
 5. [design] Q15 means TI types the cell parameter with the neutral's pattern names. In `fold(x: i32[n], same, [y: i32[m] ...])`, TI then treats `m` as `n` inside the body, so overload choice and annotation proofs rely on the run-time split check (`FoldSplit`). This is what the Design decided. The consequence is that a static proof in the body holds only if that check passes, and doc/fold.md does not mention it. Consider one sentence there for users.
 
-The `__scpN` parameter names can show up in TI messages, for example in annotation or type errors inside a desugared bare call. This is acceptable for now.
+The `__parseN` parameter names can show up in TI messages, for example in annotation or type errors inside a desugared bare call. This is acceptable for now.

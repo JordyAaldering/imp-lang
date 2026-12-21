@@ -93,14 +93,14 @@ mod test_util {
         ast::{Program, Typed},
         common::index_vec::FamilyId,
         driver::Ctx,
-        scp, tc, tp,
+        tc, tp,
     };
 
     /// `src` lowered and typed through `DR`. Panics on a diagnostic.
     pub fn typed(src: &str) -> Program<Typed> {
         let ctx = Ctx::new("IMPtest");
         let run = || -> Result<Program<Typed>, Vec<crate::diag::Diagnostic>> {
-            let mut ast = scp::scanparse(src, &ctx)?;
+            let mut ast = crate::parse::scanparse(src, &ctx)?;
             tp::validate_tp(&mut ast, &ctx)?;
             tp::analyse_tp(&mut ast, &ctx)?;
             let mut ir = crate::lower::lower(ast, &ctx)?;

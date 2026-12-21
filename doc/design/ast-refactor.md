@@ -105,7 +105,7 @@ if it serves the first two priorities.
 - Q73 [answered] (F6 check, finding 3) How is `i32::MIN` written? (asked in: implement) → The parser folds a prefix `-` whose next token is a signed integer or real literal into one negative constant (whitespace between them does not matter; reals fold too), so `-2147483648i32` is accepted. This happens only where `-` is a unary prefix: in binary position (`x - 1`) it stays subtraction of a positive literal A prefix `-` before an unsigned literal (`usize`, `u32`, `u64`, including a bare `-1`) is a parse error; `x - 1u32` stays a subtraction (it may underflow, ignored for now). `-1i32[0]` is a non-issue: selection on a literal is not valid syntax (user, 2026-12-09). Fixed in F7 and F8.
 - Q74 [answered] (S7 check, findings 1–3; revises Q49) Can the syntax remove the parser's backtracking and look-ahead scan? The user prefers a smartly defined grammar over backtracking, and accepts a little extra syntax. (asked in: implement) → Yes. Every assignment starts with `let`: `let y = x + 1i32;`, `let a, b = f(x);`. A type annotation follows the name, Rust-style: `let a: i32, b: i32[_] = f(x);`, each name optional-typed. This deviates from parameters (`i32[n] a`) on purpose; annotations are rare in practice. A block item is a statement iff it starts with `let`, so `at_assign` and the S7 deviation (a) go away. Tuples stay in parentheses: `-> (i32, i32[_])`, a body or branch result `(x, y)`. They are parsed in one pass by the Pratt parser's `(` prefix parselet: after `(` and the first expression, `,` continues a tuple and `)` closes a grouping, so nothing is parsed twice (fixes the exponential S7 bug). The AST is unchanged: `Assign::lhs: Vec<(Symbol, Option<Type>)>`, `Block::ret: Vec<Expr>`. The shape prelude prints as `let n = @selVxA(..);` (user, 2026-12-09). Fixed in F9. *Revised by Q76:* tuples become AST expressions, and `let a, b = e;` parser sugar.
 - Q75 [answered] (S7 check, finding 2b) Is a tuple allowed as the result of a comprehension or fold body? (asked in: implement) → Syntactically yes: a tuple is one value that happens to have several elements, like future structs/records. The parser accepts a tuple at the end of any block. Whether a tuple-valued comprehension or fold body is supported is a type-level question: in this refactor `TI` reports it as not supported yet (S15 test row) (user, 2026-12-09; the TI rule is the orchestrator's default, to be confirmed).
-- Q76 [answered] (after F9; revises Q24's AST part, Q49 and Q74) Should a tuple be its own AST expression instead of `Vec`s in `Block::ret`, `Fundef::ret` and `Assign::lhs`? (asked in: implement) → Yes. Results and left-hand sides are always one element, which may be a tuple. `ExprKind::Tuple(Vec<Expr>)` builds one, and `ExprKind::Proj { tuple: Box<Expr>, index: usize }` (surface syntax `e.0`, a postfix `.` followed by an unsuffixed integer) takes one apart. `Block::ret: Box<Expr>`, `Fundef::ret: ValueType<Symbol>`, `Assign { lhs: Symbol, ty: Option<Type>, rhs, span }`. `let a, b = e;` is syntactic sugar, expanded by the parser into `let t = e; let a = t.0; let b = t.1;`, with each annotation moving to its projection (`let a: i32, b = e;` → `let a: i32 = t.0;`). The parser no longer restricts where a tuple may appear: a tuple operand, call argument or array element, a `.N` of a non-tuple, and an index out of range (which is how a wrong name count shows up) are `TI` diagnostics. The IR is unchanged: it already has single-valued `Let`s with `Tuple` and `Proj`, and `LOWER` maps the AST nodes onto them one-to-one (user, 2026-12-09). The expansion's tuple variable gets a fresh name from a counter, like the legacy `PhaseId` (`__scp1`, `__scp2`, ...: `__`, the phase name and a number; the `__` prefix chosen by the user after F10). Clashes with user names are ignored for now; the user resolves them later if they become an issue (user, 2026-12-09). Fixed in F10.
+- Q76 [answered] (after F9; revises Q24's AST part, Q49 and Q74) Should a tuple be its own AST expression instead of `Vec`s in `Block::ret`, `Fundef::ret` and `Assign::lhs`? (asked in: implement) → Yes. Results and left-hand sides are always one element, which may be a tuple. `ExprKind::Tuple(Vec<Expr>)` builds one, and `ExprKind::Proj { tuple: Box<Expr>, index: usize }` (surface syntax `e.0`, a postfix `.` followed by an unsuffixed integer) takes one apart. `Block::ret: Box<Expr>`, `Fundef::ret: ValueType<Symbol>`, `Assign { lhs: Symbol, ty: Option<Type>, rhs, span }`. `let a, b = e;` is syntactic sugar, expanded by the parser into `let t = e; let a = t.0; let b = t.1;`, with each annotation moving to its projection (`let a: i32, b = e;` → `let a: i32 = t.0;`). The parser no longer restricts where a tuple may appear: a tuple operand, call argument or array element, a `.N` of a non-tuple, and an index out of range (which is how a wrong name count shows up) are `TI` diagnostics. The IR is unchanged: it already has single-valued `Let`s with `Tuple` and `Proj`, and `LOWER` maps the AST nodes onto them one-to-one (user, 2026-12-09). The expansion's tuple variable gets a fresh name from a counter, like the legacy `PhaseId` (`__parse1`, `__parse2`, ...: `__`, the phase name and a number; the `__` prefix chosen by the user after F10). Clashes with user names are ignored for now; the user resolves them later if they become an issue (user, 2026-12-09). Fixed in F10.
 - Q77 [answered] (F9 check, finding 1) Are F9's four logged deviations accepted? (asked in: implement) → (1) the legacy lexer is unchanged, only its parser skips `let`: accepted; (2) S7's ticked step text keeps the old syntax as history: accepted; (3) the missing-`let` diagnostic only before `=`: fixed in F10 (also before `,` and `:`, F9 check finding 2); (4) tuple-operand detection only before `[` or a binary operator: moot, F10 moves that check to `TI` (Q76) (orchestrator; confirmed by the user, 2026-12-09).
 - Q78 [answered] (F10 check, finding 2) Are F10's projection deviations accepted: `t.0.1` is a parse error (the lexer reads `0.1` as a real) and must be written `(t.0).1`, and `show` parenthesises a projection's operand unless it is a name, call, primitive, fold or tuple (`([x]).0`)? (asked in: implement) → Accepted: tuples are flat, so `t.0.1` never type-checks anyway (user, 2026-12-09). Clashes of fresh names with user names are a TODO.md entry (F10 check, finding 1). F10 check findings 3–5 are fixed in F11.
 - Q79 [answered] (S8 check, findings 1, 4) A pattern variable with the same name as a parameter (`fn f(i32[a, n] a)`, `fn f(i32[d:s] d)`): the prelude names parameters by name, so a later prelude statement would read the pattern variable instead of the parameter (`let d = @dimA(d); let s = @shapeA(d);` silently makes `s` empty). (asked in: implement) → It is a type error: `a` is an array but is used in its type pattern as a scalar. It may be reported late, but where it is obvious in an earlier phase, report it there (user, 2026-12-09). It is a plain name comparison in `CTP`, so `CTP` reports it at the parameter: "pattern variable `a` has the same name as a parameter". This also removes legacy `CTP`'s quirk of counting parameter names as already-bound pattern variables. Fixed in F12. The same check applies to the return type, reported at `ret_span` (F12 check, finding 1; user, 2026-12-09). Fixed in F13.
@@ -670,8 +670,8 @@ pub enum ValueType<N = VarId> { Array(Type<N>), Tuple(Vec<Type<N>>) }
 - **AST** (Q76). A tuple is an expression like any other: `ExprKind::Tuple` (`(x, y)`) and
   `ExprKind::Proj` (`t.0`). `Assign::lhs` is one name, `Block::ret` one expression, and
   `Fundef::ret` one `ValueType`. The parser expands `let a, b = e;` into
-  `let __scp1 = e; let a = __scp1.0; let b = __scp1.1;`, moving each annotation to its projection.
-  `__scp1` is a fresh name from a `PhaseId`-style counter. The parser accepts a tuple anywhere an
+  `let __parse1 = e; let a = __parse1.0; let b = __parse1.1;`, moving each annotation to its projection.
+  `__parse1` is a fresh name from a `PhaseId`-style counter. The parser accepts a tuple anywhere an
   expression may stand; where it may be used is decided by `TI`.
 - **Lowering.** One-to-one: AST `Tuple` becomes `t = Tuple([x, y])` after its elements are
   lowered, and AST `Proj` becomes `Proj(t, i)`. A body or branch ending in `(x, y)` therefore
@@ -1172,11 +1172,11 @@ docs. The new IR should make them easier, and none of them change this design:
   backtracks. A tuple is an ordinary expression to the parser (Q76); `TI` decides where it
   may be used. `.` followed by an unsuffixed integer literal is a postfix `Proj`, binding as
   tightly as selection.
-- `let a, b = e;` (two or more names) expands to `let __scp1 = e; let a = __scp1.0; let b = __scp1.1;`,
+- `let a, b = e;` (two or more names) expands to `let __parse1 = e; let a = __parse1.0; let b = __parse1.1;`,
   each annotation on its projection, all statements with the span of the whole `let`, the
   projections narrowed to their name. One name is a plain `Assign`. The tuple variable's name
   comes from a `PhaseId` (`imp_lang/src/phase.rs`, as in `legacy/phase_id.rs`: phase name plus
-  a counter, `__scp1`, `__scp2`, ...), one counter per parse. Clashes with user names are not
+  a counter, `__parse1`, `__parse2`, ...), one counter per parse. Clashes with user names are not
   handled yet (Q76).
 
 **IR** (`ir.rs`, `ir/`)
@@ -1543,15 +1543,15 @@ unit tests of the step named:
   `show_constants_with_suffix`. Done when unit tests check that `validate` passes on the
   `show_sample` program and panics (`#[should_panic]`) on an empty `Fundef::ret`, an empty
   `Block::ret` and an empty `Assign::lhs`.
-- [x] S6: Lexer and parser for the existing syntax. Files: `imp_lang/src/scp.rs`,
+- [x] S6: Lexer and parser for the existing syntax. Files: `imp_lang/src/parse.rs`,
   `scp/{lexer,operator,parser}.rs` (copied from legacy, then changed), `lib.rs` (`SCP` in
   `compile_next`). Done when `-b SCP --next` prints `example/src/simple.imp` and
   `stdlib/src/stdlib.imp`, a unit test round-trips a snippet per construct through
   `run_to(.., SCP)`, and a syntax error renders with a span. The parser stores `d>k:shp` as
   `Rank::Var { min: k + 1 }` and rejects `>=` in a type pattern with a diagnostic (Q68); unit
   tests check both, and that `_>0:_` and `d>2:shp` parse and `Display` back unchanged (F4 check).
-- [x] F6: Fixes from the S6 check. Files: `imp_lang/src/scp/parser.rs`, `scp/lexer.rs`,
-  `imp_lang/src/scp.rs` (tests, Limitations in the header). A parenthesised expression's span
+- [x] F6: Fixes from the S6 check. Files: `imp_lang/src/parse/parser.rs`, `scp/lexer.rs`,
+  `imp_lang/src/parse.rs` (tests, Limitations in the header). A parenthesised expression's span
   covers its parentheses, so operators and selections built on it start at the `(`. The lexer
   reads a whole word before deciding whether it is a keyword, so `iffy`, `fnord`, `fold_sum`
   and a UDT `boolean` are names. An integer literal too large for its type becomes an error
@@ -1559,8 +1559,8 @@ unit tests of the step named:
   tests check: the spans of `(a + b) * c` and `(x)[0]` start at `(`; `iffy`, `fold_sum` and
   `boolean` lex as identifiers while `if`, `fold` and `bool` stay keywords; `99999999999i32`
   gives a diagnostic with its span; and both `.imp` files still round-trip.
-- [x] F7: Negative literals (Q73). Files: `imp_lang/src/scp/parser.rs`, `scp/lexer.rs` (only if
-  the literal's magnitude must be kept until the sign is known), `imp_lang/src/scp.rs` (tests).
+- [x] F7: Negative literals (Q73). Files: `imp_lang/src/parse/parser.rs`, `scp/lexer.rs` (only if
+  the literal's magnitude must be kept until the sign is known), `imp_lang/src/parse.rs` (tests).
   In prefix position, `-` followed directly by a numeric literal parses as one negative
   `Const`, whose range check includes the sign, so `-2147483648i32` and `-9223372036854775808i64`
   are accepted and `2147483648i32` alone is still an error. `x - 1i32` stays a binary
@@ -1569,8 +1569,8 @@ unit tests of the step named:
   UDT `boolean` as a parameter and return type. Done when unit tests check: `-2147483648i32`
   and `-5i32` parse to negative constants; `x - 1i32` and `x - -1i32` give a subtraction (the
   second with constant `-1`); `-x` is a negation; and the `boolean` snippet round-trips.
-- [x] F8: Negating an unsigned literal is a parse error (Q73). Files: `imp_lang/src/scp/parser.rs`,
-  `imp_lang/src/scp.rs` (header, tests). A prefix `-` whose next token is an unsigned literal
+- [x] F8: Negating an unsigned literal is a parse error (Q73). Files: `imp_lang/src/parse/parser.rs`,
+  `imp_lang/src/parse.rs` (header, tests). A prefix `-` whose next token is an unsigned literal
   (`usize`, `u32`, `u64`, so also a bare `-1`) gives a diagnostic spanning the `-` and the
   literal. Binary `x - 1u32` and `x - 1` stay subtractions. Update the header line that says
   `-1u32` stays a `neg` call, and the F7 test that expects it. Done when unit tests check:
@@ -1579,10 +1579,10 @@ unit tests of the step named:
   tests parse `-> (i32, i32[_])`, `(x, y)` results in a body and in both branches, `a, b = f(x);`,
   `i32 a, i32[_] b = f(x);`, `i32[_] y = x;`, a user-defined base type annotation, and `(x)`
   as grouping; and reject `(x, y)` in operand position.
-- [x] F9: `let` syntax and one-pass tuples (Q74, Q75). Files: `imp_lang/src/scp/lexer.rs`
-  (`let` keyword), `scp/parser.rs`, `imp_lang/src/scp.rs` (header, tests), `imp_lang/src/ast/show.rs`
+- [x] F9: `let` syntax and one-pass tuples (Q74, Q75). Files: `imp_lang/src/parse/lexer.rs`
+  (`let` keyword), `scp/parser.rs`, `imp_lang/src/parse.rs` (header, tests), `imp_lang/src/ast/show.rs`
   (prints `let`, `name: type`; tests), `stdlib/src/stdlib.imp` and `example/src/simple.imp`
-  (every assignment gets `let`), `imp_lang/src/legacy/scp/{lexer,parser}.rs` (accept and skip an
+  (every assignment gets `let`), `imp_lang/src/legacy/parse/{lexer,parser}.rs` (accept and skip an
   optional leading `let`, so `build.rs`'s legacy pipeline still reads the converted files until
   S21; no other legacy change), this doc (rewrite statement examples in the Design, Plan and test
   plan to the Q74 syntax; leave Reviews and Check reports as they are), and the examples in
@@ -1603,7 +1603,7 @@ unit tests of the step named:
   findings 2–5). Files: `imp_lang/src/ast.rs` (`ExprKind::{Tuple, Proj}`, `Block::ret: Box<Expr>`,
   `Fundef::ret: ValueType<Symbol>`, single-name `Assign` with `ty`; `validate` per the Plan),
   `imp_lang/src/ast/show.rs`, `imp_lang/src/phase.rs` (a `PhaseId` counter, as in
-  `legacy/phase_id.rs`; legacy keeps its own), `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs` (header, tests), any other new-AST
+  `legacy/phase_id.rs`; legacy keeps its own), `imp_lang/src/parse/parser.rs`, `imp_lang/src/parse.rs` (header, tests), any other new-AST
   user the compiler finds (not `legacy/`), `doc/glossary.md` (the Tuple entry: a value built by
   `(x, y)` and taken apart by `t.0` or `let a, b = e;`, still flat and not an argument; and
   `let` in the shape-prelude examples, F9 finding 3), and this doc's examples only if they
@@ -1615,10 +1615,10 @@ unit tests of the step named:
   `selection_result_is_not_an_annotation` (finding 5). Done when unit tests check: `(x, y)`
   as a result, as an operand (`(x, y) + 1` parses) and nested in a call; `t.0` and `f(x).1`;
   `let a, b = f(x);` and `let a: i32, b: i32[_] = f(x);` expand to the three `let`s with the
-  annotations on the projections and fresh names `__scp1`, `__scp2` for two expansions, shown by
+  annotations on the projections and fresh names `__parse1`, `__parse2` for two expansions, shown by
   `show` and re-parsed by `SCP`; `a, b = g(x);` and `y: i32 = x;` report "an assignment starts with `let`";
   `(x)` stays grouping; the 30-deep nesting test still passes; both `.imp` files round-trip.
-- [x] F11: F10 check findings 3–5. Files: `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp.rs`
+- [x] F11: F10 check findings 3–5. Files: `imp_lang/src/parse/parser.rs`, `imp_lang/src/parse.rs`
   (header edge cases, tests), `imp_lang/src/ast.rs` (header). (3) A tuple index whose source
   text has a leading zero (`x.01`) is a parse error, as in Rust; `x.0` stays valid. (4) When a
   block's result is followed by `,` (`{ a, b }`), the "an assignment starts with `let`"
@@ -1632,7 +1632,7 @@ unit tests of the step named:
   prelude of `fn f(i32[n] v, i32 x)` as `let n = @selVxA([0], @shapeA(v));`, and both `.imp` files
   pass `ATP`.
 - [x] F12: S8 check findings 1–4 (Q79, Q80). Files: `imp_lang/src/ast.rs` (`Fundef::ret_span`,
-  the span of the type after `->`), `imp_lang/src/scp/parser.rs` (sets it), any test helper that
+  the span of the type after `->`), `imp_lang/src/parse/parser.rs` (sets it), any test helper that
   builds a `Fundef`, `imp_lang/src/tp/validate_tp.rs` (Q79 diagnostic at the parameter; parameter
   names no longer count as bound pattern variables; the unconstrained-return-rank error at
   `ret_span`), `imp_lang/src/tp.rs` (header edge cases, tests). Done when unit tests check:
@@ -2403,7 +2403,7 @@ tests pass (66 before + 4 new: `validate` passes on the `show_sample` program, a
 Deviations: the validate tests live in `show.rs`'s test module, because the `sample` program is defined there.
 
 ### S6
-Files: `imp_lang/src/scp.rs` (new: `//!` header, `scanparse(&str, &Ctx)`, tests), `imp_lang/src/scp/lexer.rs`
+Files: `imp_lang/src/parse.rs` (new: `//!` header, `scanparse(&str, &Ctx)`, tests), `imp_lang/src/parse/lexer.rs`
 (byte-offset `Span`s, `Identifier(Symbol)`, token `Printf` renamed `DebugPrint`), `scp/operator.rs`
 (`NonAssociative` instead of `ParseError`), `scp/parser.rs` (new AST, `Diagnostic`s, `d>k` as `min: k + 1`,
 `>=` rejected, spans on every node, `phase_log!` per fundef), `imp_lang/src/lib.rs` (`SCP` in `compile_next`,
@@ -2422,9 +2422,9 @@ byte offsets throughout (legacy mixed char and byte indices). Spans on binary op
 operands (legacy kept the first token's span).
 
 ### F6
-Files: `imp_lang/src/scp/lexer.rs` (`keyword_or_identifier` reads a whole word, then matches keywords; `natural`
-parses a suffixed or bare integer literal; new error token `IntegerOverflow`), `imp_lang/src/scp/parser.rs`
-(`(e)` gets the span of its parentheses; `IntegerOverflow` becomes a diagnostic), `imp_lang/src/scp.rs` (header:
+Files: `imp_lang/src/parse/lexer.rs` (`keyword_or_identifier` reads a whole word, then matches keywords; `natural`
+parses a suffixed or bare integer literal; new error token `IntegerOverflow`), `imp_lang/src/parse/parser.rs`
+(`(e)` gets the span of its parentheses; `IntegerOverflow` becomes a diagnostic), `imp_lang/src/parse.rs` (header:
 both lexer limitations removed, edge cases added; tests). Tests: 111 unit tests pass (100 before + 11 new:
 spans of `(a + b) * c`, `(x)[0]` and `(a)` start at `(`; `iffy`, `fnord`, `fold_sum`, `boolean` lex as
 identifiers and `if`, `fold`, `bool` as keywords; `99999999999i32` gives one diagnostic whose span is the
@@ -2436,10 +2436,10 @@ type pattern extent) the token gives the generic "expected .., found IntegerOver
 integer literal (`NatValue`, `usize`) that overflows is also an error token.
 
 ### F7
-Files: `imp_lang/src/scp/lexer.rs` (`I32Value`/`I64Value` hold the magnitude as `u32`/`u64`),
-`imp_lang/src/scp/parser.rs` (`src` field; `is_signed_literal`; prefix `-` directly before a signed integer or
+Files: `imp_lang/src/parse/lexer.rs` (`I32Value`/`I64Value` hold the magnitude as `u32`/`u64`),
+`imp_lang/src/parse/parser.rs` (`src` field; `is_signed_literal`; prefix `-` directly before a signed integer or
 real literal folds into one constant; `signed_const` applies the sign and range-checks `i32`/`i64`),
-`imp_lang/src/scp.rs` (header edge cases; tests). Tests: 126 unit tests pass (111 before + 15 new:
+`imp_lang/src/parse.rs` (header edge cases; tests). Tests: 126 unit tests pass (111 before + 15 new:
 `-5i32`, `-2147483648i32`, `-9223372036854775808i64`, `-2.5`, `-2.5f64` are constants spanning the `-`;
 `x - 1i32` and `x - -1i32` are subtractions with constants 1 and -1; `-x`, `-(1i32)`, `-1u32`, `-1` are `neg`
 calls; `2147483648i32`, `-2147483649i32`, `9223372036854775808i64` give one diagnostic with the literal's span;
@@ -2450,16 +2450,16 @@ with the source text of its span (including the `-`); one that does not even fit
 lexer's `IntegerOverflow`, whose message omits the `-`.
 
 ### F8
-Files: `imp_lang/src/scp/parser.rs` (`is_unsigned_literal`; a prefix `-` directly before a `usize`, bare, `u32` or
-`u64` literal is a diagnostic spanning both), `imp_lang/src/scp.rs` (header edge cases; tests). Tests: 130 unit
+Files: `imp_lang/src/parse/parser.rs` (`is_unsigned_literal`; a prefix `-` directly before a `usize`, bare, `u32` or
+`u64` literal is a diagnostic spanning both), `imp_lang/src/parse.rs` (header edge cases; tests). Tests: 130 unit
 tests pass (126 before; `-1u32` and `-1` moved out of the negation test, plus 6 new: `-1u32`, `-1`, `- 1usize`,
 `-7u64` give one diagnostic with the span of `-` and the literal; `x - 1u32` and `x - 1` are subtractions).
 `example` fails with the same C errors as before (pre-existing).
 Deviations: none.
 
 ### S7
-Files: `imp_lang/src/scp/parser.rs` (`parse_ret`, `parse_result`, `parse_lhs`, `at_assign`,
-`base_type_keyword`; tuple-operand diagnostic in `parse_binary`), `imp_lang/src/scp.rs` (header:
+Files: `imp_lang/src/parse/parser.rs` (`parse_ret`, `parse_result`, `parse_lhs`, `at_assign`,
+`base_type_keyword`; tuple-operand diagnostic in `parse_binary`), `imp_lang/src/parse.rs` (header:
 Establishes, Examples, Edge cases, Implementation, Limitations; tests). Tests: 148 unit tests pass
 (round-trips of a tuple result type and body result, tuples in both branches, `a, b = g(x);`,
 `i32 a, i32[_] b = g(x);`, a mixed lhs, `i32[_] y = x;`, UDT annotations `myty y` and
@@ -2475,19 +2475,19 @@ Deviations:
   (`i32[>] a = x;` would report "expected an expression"). `parse_stmt` now consumes nothing
   when it returns `None`, so the loop needs no checkpoint. A checkpoint is still used in
   `parse_result` to tell `(x, y)` from grouping.
-- The tests and header are in `scp.rs`, which the step does not list (as in earlier steps).
+- The tests and header are in `parse.rs`, which the step does not list (as in earlier steps).
 - The parser accepts a tuple at the end of any block, including a comprehension body (the
   Plan grammar's `<result>` is "last item of a block"); rejecting it there is left to `TI`.
 - `parse_basetype` uses the new `base_type_keyword` helper (shared with `parse_lhs`) instead of
   its own keyword match.
 
 ### F9
-Files: `imp_lang/src/scp/lexer.rs` (`Let` keyword), `imp_lang/src/scp/parser.rs` (`let`
+Files: `imp_lang/src/parse/lexer.rs` (`Let` keyword), `imp_lang/src/parse/parser.rs` (`let`
 statements, `<id> (":" <type>)?` lhs, `Paren` and `parse_paren` shared by `parse_result` and
 the `(` prefix parselet, `parse_operators` split out of `parse_binary`, missing-`let` diagnostic;
-`at_assign` and the `parse_result` checkpoint removed), `imp_lang/src/scp.rs` (header; tests),
+`at_assign` and the `parse_result` checkpoint removed), `imp_lang/src/parse.rs` (header; tests),
 `imp_lang/src/ast/show.rs` (header, `let` and `name: type`; sample test), `stdlib/src/stdlib.imp`,
-`example/src/simple.imp`, `imp_lang/src/legacy/scp/parser.rs` (skips a leading `let`),
+`example/src/simple.imp`, `imp_lang/src/legacy/parse/parser.rs` (skips a leading `let`),
 `doc/cond.md`, `doc/fold.md`, `doc/conventions.md`, `doc/glossary.md`, this doc (Design, Plan,
 test plan). Tests: 159 unit tests pass (148 before). Round-trips now cover `let` with and
 without types, a mixed lhs, UDT annotations, and a tuple as a comprehension body; new tests: the
@@ -2497,7 +2497,7 @@ conditional nested 30 deep parses in under a second; `let i32 a = x;` and `let l
 errors. Both `.imp` files round-trip through `SCP`. `example` fails with the same C errors as
 before (pre-existing), so the legacy pipeline still reads the converted files.
 Deviations:
-- Legacy: only `legacy/scp/parser.rs` changed. Its lexer already reads `let` as an identifier,
+- Legacy: only `legacy/parse/parser.rs` changed. Its lexer already reads `let` as an identifier,
   and adding a keyword to its prefix-matching lexer would break names starting with `let`.
 - The ticked S7 step text keeps the old syntax, as a record of what S7 did.
 - The missing-`let` diagnostic fires when a result is followed by `=`. `a, b = g(x);` without
@@ -2510,10 +2510,10 @@ Deviations:
 Files: `imp_lang/src/ast.rs` (`ExprKind::{Tuple, Proj}`, `Block::ret: Box<Expr>`,
 `Fundef::ret: ValueType<Symbol>`, single-name `Assign` with `ty`; `validate` checks tuples have
 at least two elements), `imp_lang/src/ast/show.rs` (tuples, projections, `let name: ty`; tests),
-`imp_lang/src/phase.rs` (`PhaseId`), `imp_lang/src/scp/parser.rs` (`parse_paren` yields `Tuple`
+`imp_lang/src/phase.rs` (`PhaseId`), `imp_lang/src/parse/parser.rs` (`parse_paren` yields `Tuple`
 or a grouping, `parse_proj` in `parse_postfix`, `let` expansion with `PhaseId`, missing-`let`
 also before `,` and `:`; `Paren`, `tuple_operand` and `parse_result` removed),
-`imp_lang/src/scp.rs` (header, tests), `doc/glossary.md` (Tuple entry, `let` in the shape
+`imp_lang/src/parse.rs` (header, tests), `doc/glossary.md` (Tuple entry, `let` in the shape
 prelude examples). No other new-AST users exist. Tests: 167 unit tests pass (159 before). New:
 tuples as result, operand and nested call argument, with their span; `t.0`, `f(x).1`, `-t.0`,
 `a[i].0`, `(t.0).1` with spans; `let a, b = f(x);` and `let c: i32, d: i32[_] = f(x);` expand to
@@ -2535,14 +2535,14 @@ Deviations:
   written) to `let_with_several_names_expands`.
 
 ### F11
-Files: `imp_lang/src/scp/parser.rs` (`parse_proj` rejects an index with a leading zero at the
-index; `parse_body` adds the tuple-parentheses hint before `,`), `imp_lang/src/scp.rs` (header
+Files: `imp_lang/src/parse/parser.rs` (`parse_proj` rejects an index with a leading zero at the
+index; `parse_body` adds the tuple-parentheses hint before `,`), `imp_lang/src/parse.rs` (header
 edge cases; tests), `imp_lang/src/ast.rs` (header: `validate` also checks tuple return types).
 Tests: 171 unit tests pass. New: `t.01` and `t.00` rejected with the index's span;
 `t.10` parses (`t.0` already covered); `{ a, b }` and `a, b = g(x);` give the message with the
 hint at `a`. (At first `let_with_several_names_expands` failed: the user changed
-`PhaseId::next` to print `__scp1` during this step; the orchestrator then updated the test, the
-doc comments and this doc to `__scp1`.) `example` fails with the same C
+`PhaseId::next` to print `__parse1` during this step; the orchestrator then updated the test, the
+doc comments and this doc to `__parse1`.) `example` fails with the same C
 errors as before (pre-existing).
 Deviations:
 - `a, b = g(x);` also gets the hint, as any result before `,` does; its row moved from
@@ -2569,11 +2569,11 @@ Deviations:
   used them); the header's Runs line says "before `LOWER`".
 
 ### F12
-Files: `imp_lang/src/ast.rs` (`Fundef::ret_span`), `imp_lang/src/scp/parser.rs` (`parse_ret`
+Files: `imp_lang/src/ast.rs` (`Fundef::ret_span`), `imp_lang/src/parse/parser.rs` (`parse_ret`
 returns the return type's span), `imp_lang/src/ast/show.rs` (test fixture),
 `imp_lang/src/tp/validate_tp.rs` (Q79 diagnostic at each parameter whose type names a
 parameter, once per name; `defined` starts empty; return-rank error at `ret_span`; header),
-`imp_lang/src/tp.rs` (tests), `imp_lang/src/scp.rs` (test).
+`imp_lang/src/tp.rs` (tests), `imp_lang/src/parse.rs` (test).
 Tests: 187 unit tests pass. New: `fn f(i32[a, n] a)`, `fn f(i32[d:s] d)`, `fn f(i32[2:s] s)`
 and `fn f(i32 n, i32[n, n] a)` rejected once with the Q79 message at the parameter;
 `fn f(i32[n] a, i32[n] b)` accepted; a parameter name no longer binds a return rank
@@ -2583,7 +2583,7 @@ tuple return type's error at `(i32, i32[_:_])`; `ret_span` covers `(i32, i32[_])
 Deviations:
 - The edge cases went into the `validate_tp.rs` header (where `CTP`'s header lives), not
   `tp.rs`, whose header only names the two phases.
-- The `ret_span` parser test is in `scp.rs` (not in the step's file list), next to the
+- The `ret_span` parser test is in `parse.rs` (not in the step's file list), next to the
   other span tests.
 
 ### F13
@@ -3471,7 +3471,7 @@ The log lists three deviations. None needs a question: the `*` sat on `aud` and 
 Findings (most severe first):
 1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/common/ty.rs:66 and :231: nothing says what `Rank::Var { min }` means, and `min_rank()` ignores it.
    - `min_rank()` uses `axis.rank().unwrap_or(0)`, so `d>1:shp` adds 0 to the minimum rank. Because of that, `is_scalar`/`is_array` on `_>0:_` return `None` and not `Some(false)`/`Some(true)`, and `shape_knowledge` returns `AUD` where it should return `AUDGN`.
-   - The legacy parser (`/home/jordy/Documents/imp-lang/imp_lang/src/legacy/scp/parser.rs:559`) maps both `>` and `>=` to the same `min_dim`, while `Display` always prints `>`. So whether the bound is strict is ambiguous at the source.
+   - The legacy parser (`/home/jordy/Documents/imp-lang/imp_lang/src/legacy/parse/parser.rs:559`) maps both `>` and `>=` to the same `min_dim`, while `Display` always prints `>`. So whether the bound is strict is ambiguous at the source.
    - The existing test `rank_and_shape_queries` (ty.rs:479) asserts `min_rank() == 5` for `i32[5,n,d>1:shp,_,2:_]`, which locks in this behaviour.
    - This is a faithful port of legacy, not something F3 introduced. It matters before S14, though, because `can_match` and `satisfies` need "rank ≥ fixed axes" to be right.
    - Fix: record a question (is `>` strict, and should `>=` be its own form or be rejected?). Then document `min` on `Rank::Var`, make `min_rank` count it, and fix the test. If the fix is deferred, add it to TODO.md.
@@ -3542,9 +3542,9 @@ The ports of `lexer.rs` and `operator.rs` are faithful apart from the intended c
 
 Findings (most severe first):
 
-1. [bug] `imp_lang/src/scp/parser.rs:318-321` (the `Token::LParen` arm of `parse_binary`): a grouped expression keeps the inner expression's span, without the parentheses. Any binary operator or selection built on it gets a span that starts inside the `(`. I reproduced it: `fold(0, add, (a) + b)` underlines `a) + b`, and `(x)[0]` would underline `x)[0]`. This matters because spans are the point of W4, and later phases' diagnostics will inherit these ranges. Fix: in that arm, set `inner.span = lparen_span.to(rparen_span)`, and add a `(a + b) * c` case to `expression_spans_cover_the_source` (`imp_lang/src/scp.rs`).
+1. [bug] `imp_lang/src/parse/parser.rs:318-321` (the `Token::LParen` arm of `parse_binary`): a grouped expression keeps the inner expression's span, without the parentheses. Any binary operator or selection built on it gets a span that starts inside the `(`. I reproduced it: `fold(0, add, (a) + b)` underlines `a) + b`, and `(x)[0]` would underline `x)[0]`. This matters because spans are the point of W4, and later phases' diagnostics will inherit these ranges. Fix: in that arm, set `inner.span = lparen_span.to(rparen_span)`, and add a `(a + b) * c` case to `expression_spans_cover_the_source` (`imp_lang/src/parse.rs`).
 
-2. [docs] `imp_lang/src/scp.rs` Limitations lists two inherited lexer bugs that have no `TODO.md` entry, which CLAUDE.md asks for:
+2. [docs] `imp_lang/src/parse.rs` Limitations lists two inherited lexer bugs that have no `TODO.md` entry, which CLAUDE.md asks for:
    - Keywords are matched as prefixes, so `iffy`, `fnord`, `fold_sum` and a UDT `boolean` are mis-lexed.
    - An integer literal that is too large panics (`lexer.rs:255`, `parse().unwrap()`). I reproduced it with `99999999999i32`. It breaks the doc/conventions.md rule that panics are only for internal invariants, because this is user input.
 
@@ -3552,7 +3552,7 @@ Findings (most severe first):
 
 3. [nit] Implementation log, S6: a few deviations have no recorded question. These are the fold-function fix (`f(_, _)` never parsed in legacy), the change of primitive-function folding from a panic to a diagnostic, and the edit to `phase.rs` (not in the step's file list). Each is well justified and small, so a one-line note is enough. `test_util.rs` is covered by the Testing decision in the Plan.
 
-4. [nit] `imp_lang/src/scp/parser.rs:26-28`: user-facing messages print token `Debug` names, for example `found RBrace` or `found NotANaturalNumber("3.5")`. This is acceptable for a port, but a `Display` for `Token` (`` `}` ``) would read better. It is optional.
+4. [nit] `imp_lang/src/parse/parser.rs:26-28`: user-facing messages print token `Debug` names, for example `found RBrace` or `found NotANaturalNumber("3.5")`. This is acceptable for a port, but a `Display` for `Token` (`` `}` ``) would read better. It is optional.
 
 ### F6 2026-12-09
 
@@ -3562,21 +3562,21 @@ Tests: scripts/test.sh: 111 unit tests pass. `example` fails with the legacy C t
 All three fixes work. A parenthesised expression's span now starts at `(`: `(a + b) * c`, `(x)[0]` and `(a)` are checked. The lexer reads a whole word first, so `iffy`, `fnord`, `fold_sum` and the UDT `boolean` are names, and `if`, `fold` and `bool` are still keywords. A scratch run of `fn f(boolean b, i32 iffy) -> i32 { fold_sum(iffy) }` at SCP prints it back unchanged. `99999999999i32` and a bare overflowing literal both give a diagnostic spanning the literal. The Limitations list in the header is updated. Nothing outside the planned files was changed.
 
 Findings (most severe first):
-1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:601: `min: k + 1` overflows when k is `usize::MAX`. `fn f(i32[d>18446744073709551615:shp] a) -> i32 { 1i32 }` panics with "attempt to add with overflow" in a debug build. This is the same failure F6 set out to remove (a literal panicking instead of giving a diagnostic), reached through the Q68 bound. Fix: use `k.checked_add(1)` and report a diagnostic on the bound's span. Add it to the `syntax_errors` table.
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:601: `min: k + 1` overflows when k is `usize::MAX`. `fn f(i32[d>18446744073709551615:shp] a) -> i32 { 1i32 }` panics with "attempt to add with overflow" in a debug build. This is the same failure F6 set out to remove (a literal panicking instead of giving a diagnostic), reached through the Q68 bound. Fix: use `k.checked_add(1)` and report a diagnostic on the bound's span. Add it to the `syntax_errors` table.
 2. [docs] Implementation log, F6 "Deviations": no question records an answer for either deviation. Q71 only says the overflow panic is fixed in F6. The deviations are:
    - an overflowing literal outside an expression gets the generic diagnostic. For example, `i32[99999999999999999999999]` gives `expected an axis pattern, found IntegerOverflow("...")`, which leaks the token's Debug form.
    - a bare `NatValue` literal that overflows is also an error.
    Record them as a question and get them answered. A cheap alternative is a small helper that turns `IntegerOverflow` into the "does not fit its type" message wherever a token is unexpected, starting with `parse_axis`.
-3. [design] /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs:249: `-2147483648i32` is now rejected ("`2147483648i32` does not fit its type"), because unary `-` is a separate `neg` call. So `i32::MIN` and `i64::MIN` cannot be written as literals. Before F6 this panicked, so it is not a regression. The rule should still be decided and written down, for example as a header Limitation or TODO.md entry, or by folding `-` into a literal that follows it directly.
-4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:145-158: `boolean` is only tested at the lexer. The Plan calls it "a UDT `boolean`", so one round-trip snippet should use it as a parameter type, e.g. `fn f(boolean b) -> boolean { b }`. That would catch a parser regression in `parse_basetype`.
-5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs:254-258: `1e5f32` still lexes as `1` followed by the identifier `e5f32`. Exponent notation is not supported, and `F32Value(digits.parse().unwrap())` is fine only because `digits` holds nothing but digits and `.`. There is nothing to fix in this step. If exponents are ever wanted, they belong in the header's Limitations.
+3. [design] /home/jordy/Documents/imp-lang/imp_lang/src/parse/lexer.rs:249: `-2147483648i32` is now rejected ("`2147483648i32` does not fit its type"), because unary `-` is a separate `neg` call. So `i32::MIN` and `i64::MIN` cannot be written as literals. Before F6 this panicked, so it is not a regression. The rule should still be decided and written down, for example as a header Limitation or TODO.md entry, or by folding `-` into a literal that follows it directly.
+4. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:145-158: `boolean` is only tested at the lexer. The Plan calls it "a UDT `boolean`", so one round-trip snippet should use it as a parameter type, e.g. `fn f(boolean b) -> boolean { b }`. That would catch a parser regression in `parse_basetype`.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/lexer.rs:254-258: `1e5f32` still lexes as `1` followed by the identifier `e5f32`. Exponent notation is not supported, and `F32Value(digits.parse().unwrap())` is fine only because `digits` holds nothing but digits and `.`. There is nothing to fix in this step. If exponents are ever wanted, they belong in the header's Limitations.
 
 ### F7 2026-12-09
 
 Verdict: changes needed (small: docs and wording only; the parser behaviour is correct)
 Tests: scripts/test.sh: 126 unit tests pass. The `example` build fails with the same C type errors in IMPsimple.c as before; that failure predates F7.
 
-All F7 "Done when" items are met and tested in /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:
+All F7 "Done when" items are met and tested in /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:
 - `-5i32`, `-2147483648i32` and `-9223372036854775808i64` parse to negative constants, and their spans include the `-`.
 - `x - 1i32` and `x - -1i32` parse to `sub`, the second with constant -1.
 - `-x`, `-(1i32)`, `-1u32` and `-1` stay `neg` calls.
@@ -3596,7 +3596,7 @@ Findings (most severe first):
    - Reals fold too. This one is defensible: the Plan says "numeric literal".
    - A signed literal too large for even `u32`/`u64` is still reported by the lexer, and both the message and the span omit the `-`. For example, `-4294967296i32` reports "integer literal `4294967296i32` does not fit its type" with the span starting after the `-`. For `-2147483649i32` the message and span do include the `-`, so the two cases are inconsistent.
    Fix: either record a question/answer, or make the parser re-anchor a lexer `IntegerOverflow` that follows a prefix `-`, so the span and text include the sign. That is about three lines in the `Token::Sub` arm. A test for that case would be cheap.
-3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:316: the Plan and the scp.rs header say "`-` followed directly by" a literal. The code only checks the next token, so `- 5i32` (with a space) also becomes the constant `-5i32`. Either check that the spans are adjacent (`span_from.hi == span_to.lo`), or reword the header and Plan to say "the next token". There is no semantic harm either way, so this is a wording choice.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:316: the Plan and the parse.rs header say "`-` followed directly by" a literal. The code only checks the next token, so `- 5i32` (with a space) also becomes the constant `-5i32`. Either check that the spans are adjacent (`span_from.hi == span_to.lo`), or reword the header and Plan to say "the next token". There is no semantic harm either way, so this is a wording choice.
 4. [nit] parser.rs:316-320: a side effect of making `-1i32` an atom is that `-1i32[0]` now parses as `sel(0, -1i32)` instead of `neg(sel(...))`. It is harmless for scalars and is not mentioned anywhere. A one-line note in the header would make it explicit.
 
 ### F8 2026-12-09
@@ -3609,38 +3609,38 @@ I checked step F8 against the Plan and against Q73. Every "Done when" item is me
 - `x - 1u32` and `x - 1` are still subtractions.
 - `-x` and `-(1i32)` are still `neg` calls.
 - The old F7 test that expected `-1u32` to be a `neg` call was updated.
-- The `//!` header in /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (lines 31-36) now describes the new rule. The implementation log lists no deviations, which is consistent with what I found.
+- The `//!` header in /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs (lines 31-36) now describes the new rule. The implementation log lists no deviations, which is consistent with what I found.
 
 I also ran edge cases through the new pipeline with `scripts/run.sh --next <file> SCP`:
 - `x - -1`, `x * -1`, `- -1` and `-1u32 + x` are all rejected at the inner `-1`, as Q73 requires.
 - A newline between `-` and `1` is still rejected, and the diagnostic spans both lines.
 
 Findings:
-1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:328: a negated unsigned literal that is too big for its type, such as `-99999999999999999999999u32`, is lexed as `IntegerOverflow`. It therefore goes through the generic unary path and gets "integer literal ... does not fit its type", spanning only the literal, not the `-`. It is still an error, so nothing is wrong, but the message differs from the one for other negated unsigned literals. Leave as is, or add `IntegerOverflow` to the error branch if the message matters.
-2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:219: no test covers an unsigned literal negated as the right operand of a binary operator (`x - -1`). It is rejected correctly today, but a test would guard the case where the binary and prefix paths meet. Suggest adding `x - -1` as a diagnostic case, spanning `-1`.
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:328: a negated unsigned literal that is too big for its type, such as `-99999999999999999999999u32`, is lexed as `IntegerOverflow`. It therefore goes through the generic unary path and gets "integer literal ... does not fit its type", spanning only the literal, not the `-`. It is still an error, so nothing is wrong, but the message differs from the one for other negated unsigned literals. Leave as is, or add `IntegerOverflow` to the error branch if the message matters.
+2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:219: no test covers an unsigned literal negated as the right operand of a binary operator (`x - -1`). It is rejected correctly today, but a test would guard the case where the binary and prefix paths meet. Suggest adding `x - -1` as a diagnostic case, spanning `-1`.
 
 ### S7 2026-12-09
 
 Verdict: changes needed (small)
 Tests: scripts/test.sh: 148 unit tests pass. The `example` build fails with C type errors from the legacy pipeline. That failure is pre-existing and outside S7.
 
-All S7 "Done when" criteria have tests in /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs: `-> (i32, i32[_])`, a tuple result in a body and in both branches, `a, b = g(x);`, `i32 a, i32[_] b = g(x);`, `i32[_] y = x;`, `myty` annotations, `(x)` as grouping, and `(x, y)` rejected as an operand with its span. I also ran several programs by hand with `--next -b SCP`: mixed lhs, UDT lhs, a tuple-valued cond on an rhs, and lhs errors. All behave as the header says.
+All S7 "Done when" criteria have tests in /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs: `-> (i32, i32[_])`, a tuple result in a body and in both branches, `a, b = g(x);`, `i32 a, i32[_] b = g(x);`, `i32[_] y = x;`, `myty` annotations, `(x)` as grouping, and `(x, y)` rejected as an operand with its span. I also ran several programs by hand with `--next -b SCP`: mixed lhs, UDT lhs, a tuple-valued cond on an rhs, and lhs errors. All behave as the header says.
 
 Findings (most severe first):
-1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:224-237 (`parse_result`): parse time grows exponentially when a result starting with `(` holds nested conditionals. When no `,` follows, everything after the `(` is parsed and then parsed again from the checkpoint. A branch result inside that is also `(...)` doubles again at each level. Measured with `(if c { (if c { ... } else { c }) ...` nested n deep: n=14 takes 0.23 s, n=18 takes 2.8 s, n=22 takes 43 s. Generated code or deep nesting would hang SCP. Fix: do not re-parse. After `(` and the first expression, if no `,` follows, expect `)`, widen the span, then continue the usual postfix/binary-operator loop on that operand. That needs a `parse_binary` entry that takes an already-parsed primary.
+1. [bug] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:224-237 (`parse_result`): parse time grows exponentially when a result starting with `(` holds nested conditionals. When no `,` follows, everything after the `(` is parsed and then parsed again from the checkpoint. A branch result inside that is also `(...)` doubles again at each level. Measured with `(if c { (if c { ... } else { c }) ...` nested n deep: n=14 takes 0.23 s, n=18 takes 2.8 s, n=22 takes 43 s. Generated code or deep nesting would hang SCP. Fix: do not re-parse. After `(` and the first expression, if no `,` follows, expect `)`, widen the span, then continue the usual postfix/binary-operator loop on that operand. That needs a `parse_binary` entry that takes an already-parsed primary.
 2. [design] Implementation log, S7 "Deviations": the log lists four deviations, and no Questions entry covers any of them. Two of them need one:
    (a) `parse_body`'s checkpoint/backtrack loop is replaced by the `at_assign` lookahead scan. The Plan explicitly says that loop "stays". The reason given is sound (annotation errors such as `i32[>] a = x;` would otherwise be hidden), but it contradicts the Plan and needs a recorded answer.
    (b) A tuple at the end of any block, including a comprehension body, is accepted, and rejecting it is "left to TI". No TI step in the Plan lists this case. The Design's TI rule only rejects tuple *operands*, and a comprehension body's result is not an operand. So unless TI's Done-when gets a row for it (a tuple as a comprehension body or fold selection body is an error), this falls through to LOWER/CG. Record the question and add that test row to the TI step (S15).
-3. [nit] parser.rs:224-237, scp.rs:289: a tuple result followed by an operator or a selection gives weak messages. `(x, y) + 1` gives "expected RBrace, found Add" and `(x, y)[0]` gives "expected RBrace, found LSquare". The test at scp.rs:289 locks in the weak message. After a tuple result, if the next token is not `}`, report "a tuple can only be the result of a block, not an operand" instead, as `parse_binary` already does.
+3. [nit] parser.rs:224-237, parse.rs:289: a tuple result followed by an operator or a selection gives weak messages. `(x, y) + 1` gives "expected RBrace, found Add" and `(x, y)[0]` gives "expected RBrace, found LSquare". The test at parse.rs:289 locks in the weak message. After a tuple result, if the next token is not `}`, report "a tuple can only be the result of a block, not an operand" instead, as `parse_binary` already does.
 4. [nit] parser.rs:291-302: `x[0] = 1;` is read as an annotated lhs and reports "expected an identifier, found Assign" at the `=`. That is acceptable, but "indexed assignment is not supported" would help users from other languages. Optional.
-5. [nit] Plan step S7 lists only `scp/parser.rs`, but the header and tests are in `scp.rs`. The log notes this, as in earlier steps. Future steps should list `scp.rs` in the Plan.
+5. [nit] Plan step S7 lists only `scp/parser.rs`, but the header and tests are in `parse.rs`. The log notes this, as in earlier steps. Future steps should list `parse.rs` in the Plan.
 
 ### F9 2026-12-09
 
 Verdict: pass (minor fixes suggested)
 Tests: scripts/test.sh: 159 unit tests pass. `example` fails with the C type errors in IMPsimple.c (incompatible `ImpArrayRaw` vs scalar). These failures are pre-existing. Legacy CGC output for the HEAD (no-`let`) and converted `.imp` files differs only in generated-name numbering and line order. That is expected, because legacy families are `HashMap`s. So the legacy pipeline still reads the converted files as the Plan requires.
 
-I checked every "Done when" criterion of F9, and each has a test in imp_lang/src/scp.rs:
+I checked every "Done when" criterion of F9, and each has a test in imp_lang/src/parse.rs:
 - `let` with and without types, mixed, and with UDT annotations
 - missing `let` reported at `y`
 - tuple results in a body, both branches and a comprehension body
@@ -3653,10 +3653,10 @@ The parser is a real one-pass design: `at_assign` and the checkpoint are gone, a
 
 Findings (most severe first):
 1. [docs] doc/design/ast-refactor.md, Implementation log F9 "Deviations": none of the four deviations has a matching answered question. Q74/Q75 do not cover them. The one that changes behaviour is that the missing-`let` diagnostic only fires before `=`. Fix: add a question, for example Q76, recording that the user accepts these four deviations, or fix finding 2 and drop that deviation.
-2. [nit] imp_lang/src/scp/parser.rs:221-233 (`parse_body`): `a, b = g(x);` without `let` gives "expected RBrace, found Comma" at the `,`. `y: i32 = x;` likewise gives "found Colon". These are the likeliest mistakes for users of the old syntax. Fix: in `parse_body`, when a one-element result is followed by `,` or `:`, report the same "an assignment starts with `let`" diagnostic. A result cannot be followed by those tokens legitimately, so this needs no look-ahead or backtracking.
+2. [nit] imp_lang/src/parse/parser.rs:221-233 (`parse_body`): `a, b = g(x);` without `let` gives "expected RBrace, found Comma" at the `,`. `y: i32 = x;` likewise gives "found Colon". These are the likeliest mistakes for users of the old syntax. Fix: in `parse_body`, when a one-element result is followed by `,` or `:`, report the same "an assignment starts with `let`" diagnostic. A result cannot be followed by those tokens legitimately, so this needs no look-ahead or backtracking.
 3. [docs] doc/glossary.md:49: the shape-prelude entry still shows `d = @dimA(a)` and `n = @selVxA([0], @shapeA(b))` without `let`. The log says the glossary was updated, and Q74 says the prelude prints as `let n = ...`. Fix: add `let` to both examples.
-4. [test] imp_lang/src/scp.rs, `keywords_are_whole_words`: it has no `let` or `letter` row, although `let` is the new keyword this step adds. Fix: add `("let", Token::Let)` and `("letter", Identifier)`.
-5. [nit] imp_lang/src/scp.rs, `selection_result_is_not_an_annotation`: its doc comment ("`a[i]` looks like a type") describes the removed prefix-annotation ambiguity. Under Q74 the test guards nothing specific. Fix: reword it as a plain selection-result test, or delete it.
+4. [test] imp_lang/src/parse.rs, `keywords_are_whole_words`: it has no `let` or `letter` row, although `let` is the new keyword this step adds. Fix: add `("let", Token::Let)` and `("letter", Identifier)`.
+5. [nit] imp_lang/src/parse.rs, `selection_result_is_not_an_annotation`: its doc comment ("`a[i]` looks like a type") describes the removed prefix-annotation ambiguity. Under Q74 the test guards nothing specific. Fix: reword it as a plain selection-result test, or delete it.
 
 Design-level: none. The Q74 grammar removes the ambiguity cleanly: a block item is a statement iff it starts with `let` or `debug_print`, and one token of look-ahead is enough everywhere.
 
@@ -3669,10 +3669,10 @@ Tests: `scripts/test.sh` gives 167 unit tests passed, 0 failed. The `example` bu
 Step F10 meets all of its "Done when" criteria. The AST matches Q76: `ExprKind::{Tuple, Proj}`, `Block::ret: Box<Expr>`, `Fundef::ret: ValueType<Symbol>`, and a single-name `Assign`. `validate` checks the length of a tuple and of a tuple return type. The `(` handler in the parser still parses in one pass. Postfix `.N` produces `Proj`. A `let` with several names expands to `scp1`, `scp2` and so on, with the right spans. The missing-`let` diagnostic now also fires before `,` and `:`. The `let`/`letter` rows were added and `selection_result_is_not_an_annotation` was deleted. The glossary is updated, and `PhaseId` is new in `phase.rs` while legacy keeps its own. I also ran some programs by hand: nested expansions inside a conditional branch and a comprehension body give `scp1`, `scp2`, `scp3` and print correctly. `let a, = ...` and `(x, x,)` give sensible errors.
 
 Findings (most severe first):
-1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:283: a clash with a user's own `scp1` silently changes what the program means; it is not reported. `let scp1 = x; let a, b = g(x); scp1` now returns the tuple instead of `x`. Q76 accepts clashes for now, but the effect is a silent miscompile, not just an ugly name. Suggested cheap fix: have the parser (or `LOWER`) reject any user name that matches the fresh-name pattern, or record a TODO.md entry that names the miscompile.
+1. [design] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:283: a clash with a user's own `scp1` silently changes what the program means; it is not reported. `let scp1 = x; let a, b = g(x); scp1` now returns the tuple instead of `x`. Q76 accepts clashes for now, but the effect is a silent miscompile, not just an ugly name. Suggested cheap fix: have the parser (or `LOWER`) reject any user name that matches the fresh-name pattern, or record a TODO.md entry that names the miscompile.
 2. [docs] Implementation log, F10 deviations: two of the logged deviations have no matching answered question. The first is that `t.0.1` is a parse error and must be written `(t.0).1`. The second is that `show` puts parentheses around some projection operands, for example `([x]).0`. Both are harmless: tuples are flat, so `t.0.1` could never type-check anyway, and arrays already accepted no postfix operator before this step. Suggested fix: add one Q line recording that they are accepted. Separately, Q77 is still marked "to be confirmed" by the user.
-3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:507: a tuple index with a leading zero is accepted silently and normalised, so `x.01` parses and prints as `x.1`. Rust rejects this. Suggested fix: reject the index when its source text has a leading zero, or leave it as is and note it in the header's edge cases.
-4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:221: `fn f() -> i32 { a, b }`, a tuple result written without parentheses, now reports "an assignment starts with `let`". The likelier intent is a missing `(`. The Plan asks for this behaviour; consider adding a hint to the message.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:507: a tuple index with a leading zero is accepted silently and normalised, so `x.01` parses and prints as `x.1`. Rust rejects this. Suggested fix: reject the index when its source text has a leading zero, or leave it as is and note it in the header's edge cases.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:221: `fn f() -> i32 { a, b }`, a tuple result written without parentheses, now reports "an assignment starts with `let`". The likelier intent is a missing `(`. The Plan asks for this behaviour; consider adding a hint to the message.
 5. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast.rs:8: the header says `validate` checks only that a tuple has at least two elements. It also checks the tuple return type, as the doc on `validate` at line 123 says.
 
 Not raised as findings because they predate F10: `[x].0` and `[x][0]` fail with "expected RBrace, found Dot", since `parse_expr` never calls `parse_operators` after an array, conditional or comprehension.
@@ -3683,15 +3683,15 @@ Verdict: pass
 Tests: scripts/test.sh: 171 unit tests passed, 0 failed. The `example` build fails with the same legacy IMPsimple.c C type errors as before. That failure was already there and is in the legacy pipeline, which F11 does not touch.
 
 Step F11 meets all three "Done when" criteria:
-- (3) `/home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs` `parse_proj` checks the index's source text. `x.01`, `x.00` and `x.007` are rejected at the index span. `x.0` and `x.10` parse and print correctly. `x.0_1` and `x.1usize` were already rejected.
+- (3) `/home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs` `parse_proj` checks the index's source text. `x.01`, `x.00` and `x.007` are rejected at the index span. `x.0` and `x.10` parse and print correctly. `x.0_1` and `x.1usize` were already rejected.
 - (4) `parse_body` adds the hint "a tuple result needs parentheses, `(a, b)`" when the result is followed by `,`. I checked it by hand in a body, in a conditional branch, and after a non-name result (`x + 1, y`).
 - (5) The `/home/jordy/Documents/imp-lang/imp_lang/src/ast.rs` header now says `validate` checks the length of both tuples and tuple return types.
 
-The scp.rs header edge cases match the code. The new tests in `/home/jordy/Documents/imp-lang/imp_lang/src/scp.rs` (`tuple_index_with_leading_zero_is_a_diagnostic`, `result_before_comma_hints_at_tuple`, and the `t.10` row in `projections`) check both the message and the span, so they would fail if the behaviour broke. I found no unplanned changes in F11's files that I could attribute to this step.
+The parse.rs header edge cases match the code. The new tests in `/home/jordy/Documents/imp-lang/imp_lang/src/parse.rs` (`tuple_index_with_leading_zero_is_a_diagnostic`, `result_before_comma_hints_at_tuple`, and the `t.10` row in `projections`) check both the message and the span, so they would fail if the behaviour broke. I found no unplanned changes in F11's files that I could attribute to this step.
 
 Findings (most severe first):
-1. [docs] doc/design/ast-refactor.md, Implementation log, F11: the log says 170 of 171 tests pass and that `let_with_several_names_expands` fails. Today all 171 pass, because the out-of-step `PhaseId` change to `__scp1` now matches the test. Suggested fix: update the test line so it does not describe a failure that no longer exists.
-2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:225: the hint always shows `(a, b)` whatever the user wrote, so `{ x, y }` gets the hint `(a, b)`. It also appears for `a, b = g(x);`, where the real cause is the missing `let` (the logged deviation). The hint is acceptable as a fixed example; the alternative is to word it as "wrap a tuple result in parentheses". The logged deviation has no Q line. It follows the Plan text, though, because the result is followed by `,`, so no question is needed. It does change the exact message that F10's "Done when" quoted for `a, b = g(x);`.
+1. [docs] doc/design/ast-refactor.md, Implementation log, F11: the log says 170 of 171 tests pass and that `let_with_several_names_expands` fails. Today all 171 pass, because the out-of-step `PhaseId` change to `__parse1` now matches the test. Suggested fix: update the test line so it does not describe a failure that no longer exists.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:225: the hint always shows `(a, b)` whatever the user wrote, so `{ x, y }` gets the hint `(a, b)`. It also appears for `a, b = g(x);`, where the real cause is the missing `let` (the logged deviation). The hint is acceptable as a fixed example; the alternative is to word it as "wrap a tuple result in parentheses". The logged deviation has no Q line. It follows the Plan text, though, because the result is followed by `,`, so no question is needed. It does change the exact message that F10's "Done when" quoted for `a, b = g(x);`.
 
 No design-level problems found in this step.
 
@@ -3729,7 +3729,7 @@ Every "Done when" criterion is met and covered by a unit test:
 - `fn f(i32[a, n] a)` and `fn f(i32[d:s] d)` are rejected by CTP with the Q79 message at the parameter's span.
 - `fn f(i32[n] a, i32[n] b)` is still accepted.
 - The `bar` return-rank error points at `i32[d:shp]`.
-- `ret_span` covers `(i32, i32[_])` (scp.rs test).
+- `ret_span` covers `(i32, i32[_])` (parse.rs test).
 
 I also ran some extra cases through `--next` to ATP. `fn f(i32[a] b, i32[a] a)` gives two diagnostics, one at each parameter, as the header documents. A tuple return with two bad ranks gives two diagnostics, both on the whole tuple. A parameter name no longer binds a rank: `fn f(i32 d) -> i32[d:s]` is rejected, and a test covers it.
 
@@ -3745,11 +3745,11 @@ Findings (most severe first):
 3. [nit] validate_tp.rs:139-146: an error inside a tuple return type always points at the whole tuple, and there is one duplicate diagnostic per bad element. This is acceptable because types have no spans, but per-element spans would be a cheap improvement when `Type` gets them.
 4. [nit] Implementation log F12: the two listed deviations have no matching question. Both are trivial file placements:
    - the edge cases are in the validate_tp.rs header instead of tp.rs;
-   - the `ret_span` test is in scp.rs.
+   - the `ret_span` test is in parse.rs.
 
    Both are reasonable, and I see no need for a question.
 
-Files reviewed: imp_lang/src/tp/validate_tp.rs, imp_lang/src/tp.rs, imp_lang/src/ast.rs (`Fundef::ret_span`), imp_lang/src/scp/parser.rs (`parse_fundef`, `parse_ret`), imp_lang/src/scp.rs (`ret_span_covers_the_return_type`), imp_lang/src/ast/show.rs (fixtures).
+Files reviewed: imp_lang/src/tp/validate_tp.rs, imp_lang/src/tp.rs, imp_lang/src/ast.rs (`Fundef::ret_span`), imp_lang/src/parse/parser.rs (`parse_fundef`, `parse_ret`), imp_lang/src/parse.rs (`ret_span_covers_the_return_type`), imp_lang/src/ast/show.rs (fixtures).
 
 Scratch programs are in /tmp/claude-1000/s/156290792230/scratchpad/f12/.
 

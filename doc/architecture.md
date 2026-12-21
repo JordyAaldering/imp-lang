@@ -9,7 +9,7 @@ The decisions behind it, and the alternatives that were rejected, are in
 `lib.rs::compile` names every phase once, in order (`scripts/phases.sh` lists them):
 
 ```
-source ─RD→ String ─SCP→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VI, VO, SO, TI→
+source ─RD→ String ─PARSE→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VI, VO, SO, TI→
        ─DR→ Program<Typed> ─CF, DCR→ ─CGL→ IR text ─OBJ→ object; ─CGRS→ .rs
 ```
 
@@ -19,7 +19,7 @@ The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rule
 
 | Form | Types | Used by | Rules |
 |---|---|---|---|
-| parse form | `ParseProgram`, `ParseExpr`, ... | `SCP`, `CTP`, `ATP` | names are `Symbol`s, nested expressions, types optional; not generic |
+| parse form | `ParseProgram`, `ParseExpr`, ... | `PARSE`, `CTP`, `ATP` | names are `Symbol`s, nested expressions, types optional; not generic |
 | flat form | `Program<I>`, `Expr<I>`, ... | `VO` … `CGRS` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
 `LOWER` (`lower.rs`) is the one translation between them. It resolves names, flattens and

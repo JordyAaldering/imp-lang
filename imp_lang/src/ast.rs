@@ -1,6 +1,6 @@
 //! The AST: every node, in both its forms.
 //!
-//! The **parse form** (`ParseProgram`, `ParseExpr`, ...) is produced by `SCP`, checked and
+//! The **parse form** (`ParseProgram`, `ParseExpr`, ...) is produced by `PARSE`, checked and
 //! extended by `CTP` and `ATP`, and lowered by `LOWER`. Operands are nested `ParseExpr`s and
 //! names are `Symbol`s. The **flat form** (`Program<I>`, `Expr<I>`, ...) runs from `LOWER` to
 //! code generation. It is generic over an invariant `I: Inv` (`ast/inv.rs`): `Program<Untyped>`

@@ -821,12 +821,12 @@ mod tests {
         eval::{Args, eval, eval_args, number, shape},
         *,
     };
-    use crate::{driver::Ctx, scp::scanparse};
+    use crate::driver::Ctx;
 
     /// The number of parameters of `fn <sig> -> usize { 1 }`, and its derivation.
     fn derived(sig: &str) -> (usize, Result<Derivation<Ustr>, DeriveError<Ustr>>) {
         let src = format!("fn {sig} -> usize {{ 1 }}");
-        let p = scanparse(&src, &Ctx::new("test")).expect("the signature parses");
+        let p = crate::parse::scanparse(&src, &Ctx::new("test")).expect("the signature parses");
         let params: Vec<_> = (p.fundefs[0].params.iter())
             .map(|param| (param.name, &param.ty))
             .collect();

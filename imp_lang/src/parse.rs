@@ -1,4 +1,4 @@
-//! # Scanning and parsing (`SCP`)
+//! # Scanning and parsing (`PARSE`)
 //!
 //! Turns the source text into the parse form. The lexer produces tokens with byte-offset spans and
 //! interns every identifier as a `Ustr`; a recursive-descent parser with operator precedence

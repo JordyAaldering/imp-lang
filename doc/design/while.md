@@ -491,7 +491,7 @@ fn halve_while_big(f64[2] v) -> f64[2] {
     A missing or extra argument gives "`while` takes three arguments: `while(init, cond,
     update)`".
   - `parse_while_fun`: a closure with exactly one parameter, or an identifier `g`, which
-    becomes `|__scpN| g(__scpN)`. An operator or a primitive gives "a `while` function must
+    becomes `|__parseN| g(__parseN)`. An operator or a primitive gives "a `while` function must
     be a closure or a function name: write `|x| -x`" (Q17).
   - `parse_closure` accepts `|(`: a tuple pattern of two or more binders. `(t)` gives "a tuple
     pattern needs at least two elements". `parse_fold_fun` rejects a tuple pattern: "a fold
@@ -597,7 +597,7 @@ parameters and comprehension indices (`let _ = e;` still lowers `e`), and using 
 is an error; a closure's tuple-pattern parameter is a fresh unnamed `ClosureParam` whose `Proj`s
 start the body; duplicate names in one tuple pattern.
 
-`SCP` (`scp.rs`): the grammar gains `while`, tuple patterns and binders. The `let` lines change
+`SCP` (`parse.rs`): the grammar gains `while`, tuple patterns and binders. The `let` lines change
 to `let (a, b) = e;` and `let T y = e;`. New lines: `|(` is a tuple pattern; a binder's
 name may be `_` (which `LOWER` treats as binding nothing); bare `while` functions are names
 only; the two migration errors.
@@ -640,14 +640,14 @@ unused `while` is removed like any dead `Let` (Q20).
   `bind_pattern` (D2, D3, without `_` or the arity check). The old syntax is unchanged, and
   closures still reject `|(`. Update architecture.md's parse-form listing. Files:
   `ast/node/pattern.rs`, `ast/node.rs`, `ast/node/let_.rs`, `ast/node/closure.rs`,
-  `ast/show.rs`, `scp/parser.rs`, `scp.rs` (tests), `lower.rs`, `doc/architecture.md`.
+  `ast/show.rs`, `scp/parser.rs`, `parse.rs` (tests), `lower.rs`, `doc/architecture.md`.
   Done when: `scripts/test.sh` passes, and `LOWER` output for `let a, b = f(x);` is
   unchanged.
 - [x] S2: New `let` syntax and `_` (Q13, Q14, Q16). The parser accepts `let (a, _) = e;`,
   `let T y = e;` and `let _ = e;`, and gives the two migration errors and the `(t)` error
   (D5). The printer prints the new forms. `LOWER` makes `_` bind nothing everywhere, rejects
   `_` as a value, and reports duplicate names (D3). Migrate all IMP text in
-  tests. Files: `ast/node/pattern.rs`, `ast/node/let_.rs`, `scp/parser.rs`, `scp.rs`,
+  tests. Files: `ast/node/pattern.rs`, `ast/node/let_.rs`, `scp/parser.rs`, `parse.rs`,
   `lower.rs`, `tc/type_infer.rs` (tests, header example), `tc/resolve_dispatch.rs` (header,
   test), `tc/rules.rs`, `ast/show.rs`, `opt/dead_code_removal.rs`, `cg/llvm/*` (tests, if
   they use the old forms). Done when: `scripts/test.sh` passes, and
@@ -699,7 +699,7 @@ unused `while` is removed like any dead `Let` (Q20).
 - [x] S6: Parse `while` (D5): `Token::While`, `parse_while`, `parse_while_fun`, closure tuple
   patterns, and fold's rejection of tuple patterns. `LOWER`'s closure tuple-pattern parameter
   (D3). Update the `SCP` and `LOWER` headers. Files: `scp/lexer.rs`, `scp/parser.rs`,
-  `scp.rs`, `lower.rs`. Done when: the S6 tests pass, and the Design's examples reach `TI`,
+  `parse.rs`, `lower.rs`. Done when: the S6 tests pass, and the Design's examples reach `TI`,
   which reports "`while` is not supported yet".
 - [x] S7: Type `while` (D6, D7). Files: `tc/type_infer.rs` (`while_`, the `TI` header),
   `tc/rules.rs` (`refines`). Done when: the S7 tests pass, including the printed `TI`
@@ -773,7 +773,7 @@ Questions for the user:
 - Does `_` in `let a, _ = e;` bind nothing, as it does in a tuple pattern?
 - May a whole-state parameter carry a tuple type annotation?
 
-Files: /home/jordy/Documents/imp-lang/doc/design/while.md, /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs (parse_lhs, around line 474), /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp
+Files: /home/jordy/Documents/imp-lang/doc/design/while.md, /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs (parse_lhs, around line 474), /home/jordy/Documents/imp-lang/examples/mandelbrot/src/mandelbrot.imp
 
 Resolution:
 1. Fixed: `S`'s extent and rank variables are fixed, and a result may refine only wildcards. Four examples added (State and typing).
@@ -842,7 +842,7 @@ Questions for the user:
 - Does `_` bind nothing in fundef parameters and comprehension index names, or is it an error there? (finding 1)
 - Is "Done when: `cargo build -p mandelbrot` succeeds" in S8 acceptable, given that S8 edits the commented-out block of your uncommitted examples/mandelbrot/src/mandelbrot.imp?
 
-Files: /home/jordy/Documents/imp-lang/doc/design/while.md, /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs, /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs, /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs, /home/jordy/Documents/imp-lang/scripts/run.sh
+Files: /home/jordy/Documents/imp-lang/doc/design/while.md, /home/jordy/Documents/imp-lang/imp_lang/src/tc/type_infer.rs, /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/fundef.rs, /home/jordy/Documents/imp-lang/imp_lang/src/parse/lexer.rs, /home/jordy/Documents/imp-lang/scripts/run.sh
 
 Resolution:
 1. `_` binds nothing anywhere a name is bound, including fundef parameters and comprehension
@@ -869,12 +869,12 @@ Deviations: <none | what and why; the user must approve them before check>.
 -->
 
 ### S1
-Files: `ast/node/pattern.rs` (new), `ast/node.rs`, `ast/node/let_.rs`, `ast/node/closure.rs`, `ast/show.rs` (tests), `scp/parser.rs`, `scp.rs`, `lower.rs`, `tp/analyse_tp.rs` (builds a `ParseLet`), `tc/type_infer.rs` (one test), `doc/architecture.md`. Tests: 705 passed, 0 failed; basics ok, cells ok.
-Deviations: the tuple variable of `let a, b = f(x);` is now an unnamed temporary, where the parser used to name it `__scp1`, so printed `LOWER` output shows `_2` instead of `__scp1` (two tests updated). Its names, structure and order are unchanged. The `ParseLet` printer still prints the old syntax (`let a, b: T = e;`).
+Files: `ast/node/pattern.rs` (new), `ast/node.rs`, `ast/node/let_.rs`, `ast/node/closure.rs`, `ast/show.rs` (tests), `scp/parser.rs`, `parse.rs`, `lower.rs`, `tp/analyse_tp.rs` (builds a `ParseLet`), `tc/type_infer.rs` (one test), `doc/architecture.md`. Tests: 705 passed, 0 failed; basics ok, cells ok.
+Deviations: the tuple variable of `let a, b = f(x);` is now an unnamed temporary, where the parser used to name it `__parse1`, so printed `LOWER` output shows `_2` instead of `__parse1` (two tests updated). Its names, structure and order are unchanged. The `ParseLet` printer still prints the old syntax (`let a, b: T = e;`).
 
 ### S2
-Files: `common/symbol.rs` (`is_wildcard`), `ast/node/pattern.rs` (`Display`), `ast/node/let_.rs`, `ast/node/closure.rs` (printing, `ParseLet::validate`), `scp/parser.rs` (`parse_pattern`, `parse_binder`), `scp.rs` (header, tests), `lower.rs` (`_` handling, tuple duplicates, tests, header), `ast/show.rs` (header, sample), `tc/type_infer.rs`, `tc/resolve_dispatch.rs`, `opt/dead_code_removal.rs`, `cg/llvm/dispatch.rs`, `cg/llvm/fundef.rs` (migrated IMP text). Tests: 711 passed, 0 failed; basics ok, cells ok.
-Deviations: the Done-when grep still matches 3 lines in `scp.rs` (the migration-error tests and their header line), which must contain the old syntax. A typed binder's span now covers the type and the name (it was the name only), so the shared `parse_binder` serves `let` and closures. `lookup` reports `_` as a value, so `_` in `debug_print(_)` is covered too. `tc/rules.rs` needed no change. Also did S1 check finding 5 (`ParseLet::validate` checks tuple pattern size; SCP header).
+Files: `common/symbol.rs` (`is_wildcard`), `ast/node/pattern.rs` (`Display`), `ast/node/let_.rs`, `ast/node/closure.rs` (printing, `ParseLet::validate`), `scp/parser.rs` (`parse_pattern`, `parse_binder`), `parse.rs` (header, tests), `lower.rs` (`_` handling, tuple duplicates, tests, header), `ast/show.rs` (header, sample), `tc/type_infer.rs`, `tc/resolve_dispatch.rs`, `opt/dead_code_removal.rs`, `cg/llvm/dispatch.rs`, `cg/llvm/fundef.rs` (migrated IMP text). Tests: 711 passed, 0 failed; basics ok, cells ok.
+Deviations: the Done-when grep still matches 3 lines in `parse.rs` (the migration-error tests and their header line), which must contain the old syntax. A typed binder's span now covers the type and the name (it was the name only), so the shared `parse_binder` serves `let` and closures. `lookup` reports `_` as a value, so `_` in `debug_print(_)` is covered too. `tc/rules.rs` needed no change. Also did S1 check finding 5 (`ParseLet::validate` checks tuple pattern size; SCP header).
 
 ### F1
 Files: `lower.rs` (fundef `_` error, typed `_` element, doc, header, tests), `ast/show.rs` (re-wrapped long lines), `doc/design/while.md`. Tests: 714 passed, 0 failed; basics ok, cells ok.
@@ -897,7 +897,7 @@ Files: `tc/type_infer.rs` (temporary `While` arm walks the bodies), `ast/node/wh
 Deviations: the `ParseWhile::show` test lives in `ast/show.rs`, because `ParsePrinter`'s output is private to it.
 
 ### S6
-Files: `scp/lexer.rs`, `scp/parser.rs`, `scp.rs` (header, tests), `lower.rs` (`closure`, header, tests). Tests: 741 passed, 0 failed; basics ok, cells ok.
+Files: `scp/lexer.rs`, `scp/parser.rs`, `parse.rs` (header, tests), `lower.rs` (`closure`, header, tests). Tests: 741 passed, 0 failed; basics ok, cells ok.
 Deviations: the closure-outside-fold error now reads "...argument of `fold` or `while`". A `while` closure with the wrong parameter count gets "a while closure takes exactly one parameter, found N" (Plan gave no text). A duplicate name across a binder and a tuple pattern in one closure (`|a, (a, b)|`) is not reported; only duplicates inside one pattern and among plain binders are. Re-wrapped one long `bind_pattern` doc line.
 
 ### S7
@@ -932,11 +932,11 @@ Verdict: changes needed (small: one deviation needs the user's sign-off, plus a 
 Tests: scripts/test.sh: 705 unit tests passed, 0 failed. basics ok, cells ok. No build warnings. `cargo fmt --check` fails on two touched files (finding 4).
 
 Findings (most severe first):
-1. [design] imp_lang/src/lower.rs:279 (`bind_pattern`), and Questions in doc/design/while.md: S1 does not fully meet its Done-when criterion "LOWER output for `let a, b = f(x);` is unchanged". The tuple temporary used to be named `__scp1` and is now an unnamed `_N`, so two expected outputs were edited (lower.rs:751, tc/type_infer.rs:644). The log lists this deviation, but no answered question covers it, and the log template says the user must approve deviations. The change itself is an improvement: a user variable named `__scp1` no longer clashes with it. I checked that var numbering, statement order and spans are otherwise unchanged. Fix: add a Q entry and get the user's answer. If approved, add a line to LOWER's Edge cases ("a tuple pattern's value is an unnamed temporary").
-2. [test] imp_lang/src/scp.rs:272 and lower.rs tests: the old parser test checked that each element's annotation goes on its own projection. That logic now lives in `bind_pattern`, and no LOWER or TI test covers it. No test covers `let a, b = t;` with a variable on the right (`is_fresh == false`, no new Let for the tuple) either. Both behave correctly when run by hand: `let a: i32, b: i32[2] = g(x);` gives `// annotation: b: i32[2]` on the projection, and `let c, d = t;` gives `c = t.0`. Fix: add a LOWER test that prints both cases, annotations included.
-3. [docs] imp_lang/src/scp/parser.rs:22: the doc on the `fresh` field now says "Names for the parameters of bare `fold` functions". The partition index-vector expansion also uses it (parser.rs:604, the `__scpN` index variable). Fix: name both uses.
+1. [design] imp_lang/src/lower.rs:279 (`bind_pattern`), and Questions in doc/design/while.md: S1 does not fully meet its Done-when criterion "LOWER output for `let a, b = f(x);` is unchanged". The tuple temporary used to be named `__parse1` and is now an unnamed `_N`, so two expected outputs were edited (lower.rs:751, tc/type_infer.rs:644). The log lists this deviation, but no answered question covers it, and the log template says the user must approve deviations. The change itself is an improvement: a user variable named `__parse1` no longer clashes with it. I checked that var numbering, statement order and spans are otherwise unchanged. Fix: add a Q entry and get the user's answer. If approved, add a line to LOWER's Edge cases ("a tuple pattern's value is an unnamed temporary").
+2. [test] imp_lang/src/parse.rs:272 and lower.rs tests: the old parser test checked that each element's annotation goes on its own projection. That logic now lives in `bind_pattern`, and no LOWER or TI test covers it. No test covers `let a, b = t;` with a variable on the right (`is_fresh == false`, no new Let for the tuple) either. Both behave correctly when run by hand: `let a: i32, b: i32[2] = g(x);` gives `// annotation: b: i32[2]` on the projection, and `let c, d = t;` gives `c = t.0`. Fix: add a LOWER test that prints both cases, annotations included.
+3. [docs] imp_lang/src/parse/parser.rs:22: the doc on the `fresh` field now says "Names for the parameters of bare `fold` functions". The partition index-vector expansion also uses it (parser.rs:604, the `__parseN` index variable). Fix: name both uses.
 4. [nit] imp_lang/src/tp/analyse_tp.rs:54 and imp_lang/src/ast/show.rs:1012: the `use` lists are not rustfmt-formatted. analyse_tp.rs was rustfmt-clean in HEAD, so the format hook should have handled it, but it did not. analyse_tp.rs is also not in S1's planned file list. The log does explain why it changed (it builds a `ParseLet`), and that change is fine. Fix: run rustfmt on both files.
-5. [nit] imp_lang/src/scp.rs:9 and imp_lang/src/ast/node/let_.rs:50: SCP's "Establishes" now says only "every `ParseLet` has a pattern", which is always true. The parse validator checks "a tuple has at least two elements" for `Tuple`, but `ParseLet::validate` and the closure parameters check nothing about a tuple pattern's size. Fix: state "every tuple pattern has at least two elements" and check it in `ParseLet::validate`. S2 adds the `(t)` error, so that step is also a good place for this.
+5. [nit] imp_lang/src/parse.rs:9 and imp_lang/src/ast/node/let_.rs:50: SCP's "Establishes" now says only "every `ParseLet` has a pattern", which is always true. The parse validator checks "a tuple has at least two elements" for `Tuple`, but `ParseLet::validate` and the closure parameters check nothing about a tuple pattern's size. Fix: state "every tuple pattern has at least two elements" and check it in `ParseLet::validate`. S2 adds the `(t)` error, so that step is also a good place for this.
 6. [nit] imp_lang/src/ast/node/closure.rs:17: the new `///` line is about 150 characters and says "a binder", though the field type is `ParsePattern`. Fix: wrap the line, and note that tuple patterns are rejected until S6.
 
 Everything else matches D2/D3 as scoped for S1:
@@ -949,7 +949,7 @@ The deviation the log lists for the printer (it still prints the old syntax) is 
 
 ### S2 2026-12-20
 Verdict: changes needed
-Tests: scripts/test.sh: 711 unit tests passed, 0 failed. basics ok, cells ok. No failures, pre-existing or new. The Done-when grep matches only the 3 lines in /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs (the migration-error tests and the header line that names the old forms). The log lists these, and they are expected.
+Tests: scripts/test.sh: 711 unit tests passed, 0 failed. basics ok, cells ok. No failures, pre-existing or new. The Done-when grep matches only the 3 lines in /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs (the migration-error tests and the header line that names the old forms). The log lists these, and they are expected.
 
 Findings (most severe first):
 
@@ -1076,10 +1076,10 @@ Tests: scripts/test.sh gives 741 unit tests passed, 0 failed; basics ok, cells o
 I ran Design examples 1 to 5 by hand (files in /tmp/claude-1000/s/042522069057/scratchpad/w/ex1.imp to ex5.imp). All of them parse and lower, and TI reports "`while` is not supported yet" for each, with no panic. In ex5 TI also reports `norm_sq` and `div` as missing, because run.sh has no stdlib. That part is expected. The LOWER output of example 1 matches D3: a fresh unnamed `ClosureParam` per closure, its `.0`/`.1` `Proj`s at the start of the body, and `// annotation: _N: tuple of 2`. These cases give the expected errors: `let while`, `fn while`, `fold(0, while, a)`, `|(x, x)|`, `|s| _`, a trailing comma, an operator or primitive as cond/update, and a wrong argument count. A nested `while` and `|_|` parameters work too.
 
 Findings (most severe first):
-1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:173-176 and /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:839: the S6 test plan asks for parse-print tests of the Design's examples 1 to 5. The Done-when says those examples reach TI. Neither has a test. The new parse tests are small made-up cases, and `while_reaches_type_inference` uses a scalar state with no tuple patterns. So nothing tests that the multi-line block-body closure (ex1/ex4), the annotated tuple pattern (ex5 `count_up`) or `let (g, _) = while(...)` (ex2) reach TI. Fix: add the five examples as parse-print cases, and add a TI test (local helper fns, no stdlib) that expects only the "not supported" diagnostic, at least for ex1 and ex5.
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:173-176 and /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:839: the S6 test plan asks for parse-print tests of the Design's examples 1 to 5. The Done-when says those examples reach TI. Neither has a test. The new parse tests are small made-up cases, and `while_reaches_type_inference` uses a scalar state with no tuple patterns. So nothing tests that the multi-line block-body closure (ex1/ex4), the annotated tuple pattern (ex5 `count_up`) or `let (g, _) = while(...)` (ex2) reach TI. Fix: add the five examples as parse-print cases, and add a TI test (local helper fns, no stdlib) that expects only the "not supported" diagnostic, at least for ex1 and ex5.
 2. [test] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:827-836: `closure_tuple_pattern_expands_to_projections` only counts the substrings ".0;", ".1;" and "tuple of 2". It does not check that the `Proj`s read the closure parameter, or that the annotation is on that parameter, which is the point of D3. If the `Proj`s read some other variable, the test would still pass. Fix: compare the full expected text, as the neighbouring test at about line 920 does.
-3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:980: the reworded `///` line of `parse_closure` is 141 characters. Wrap it to 100.
-4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs (`parse_while`, the `comma` closure): `while(a, g(1), h)` has three arguments but gets "`while` takes three arguments", pointing at `(`. `parse_fold_fun` gives a specific error for `g(` (hole syntax). Suggested fix: in `parse_while_fun`, if a bare name is followed by `(`, report "a `while` function must be a closure or a function name" (or suggest `|s| g(s, ..)`).
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:980: the reworded `///` line of `parse_closure` is 141 characters. Wrap it to 100.
+4. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs (`parse_while`, the `comma` closure): `while(a, g(1), h)` has three arguments but gets "`while` takes three arguments", pointing at `(`. `parse_fold_fun` gives a specific error for `g(` (hole syntax). Suggested fix: in `parse_while_fun`, if a bare name is followed by `(`, report "a `while` function must be a closure or a function name" (or suggest `|s| g(s, ..)`).
 5. [nit] Design Q11: `|(usize, f64[2]) s|` gets the generic "expected an identifier, found Comma". The Design only asks that this be an error, and it is. A targeted message like "annotate the elements of a tuple pattern instead" would help users, but it is optional.
 
 Implementation log: the deviations listed are new message texts the Plan did not give, and the undetected duplicate across a binder and a tuple pattern (`|a, (a, b)|`). None of them needs a Q line. Users cannot write the duplicate case today: fold rejects tuple patterns and a while closure has exactly one parameter. If a later feature allows several pattern parameters, it should go into TODO.md.
@@ -1257,13 +1257,13 @@ Findings (most severe first):
 8. [nit] Doc lines over 100 characters that this feature added:
    - /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/closure.rs:17
    - /home/jordy/Documents/imp-lang/imp_lang/src/ast/show.rs:28
-   - /home/jordy/Documents/imp-lang/imp_lang/src/scp/parser.rs:981
+   - /home/jordy/Documents/imp-lang/imp_lang/src/parse/parser.rs:981
 9. [nit] /home/jordy/Documents/imp-lang/examples/mandelbrot/src/test_mandelbrot.rs is an empty file behind `#[cfg(test)] mod test_mandelbrot;`. The resolution and depth in main.rs were lowered from 1280x720 at depth 1024 to 200x100 at depth 512. Neither change is logged.
 10. [design] Several logged deviations have no answered Q:
    - S3: `VarMap<Vec<usize>>` instead of `Option`.
    - S6: the "a while closure takes exactly one parameter" message is new.
    - S6: a duplicate across a binder and a tuple pattern is not reported. This is unreachable today, since only `fold` takes two parameters and it rejects tuple patterns.
-   - S1: the temporary is unnamed (`_2` instead of `__scp1`).
+   - S1: the temporary is unnamed (`_2` instead of `__parse1`).
 
    Get these signed off, or record them as answered Qs.
 

@@ -7,8 +7,8 @@ pub mod diag;
 pub mod driver;
 mod lower;
 mod opt;
+mod parse;
 mod phase;
-mod scp;
 mod tc;
 #[cfg(test)]
 mod test_util;
@@ -23,7 +23,7 @@ pub use phase::Phase;
 pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let src = d.run_into(Phase::RD, src, |src: &str, _| Ok(src.to_owned()))?;
     d.ctx.line_starts = driver::line_starts(&src);
-    let mut ast = d.run_into(Phase::SCP, src.as_str(), scp::scanparse)?;
+    let mut ast = d.run_into(Phase::PARSE, src.as_str(), parse::scanparse)?;
     d.run(Phase::CTP, &mut ast, tp::validate_tp)?;
     d.run(Phase::ATP, &mut ast, tp::analyse_tp)?;
     let mut ir = d.run_into(Phase::LOWER, ast, lower::lower)?;

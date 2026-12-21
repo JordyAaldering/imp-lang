@@ -3,7 +3,7 @@
 //! Rejects signatures whose type patterns cannot be resolved, before `ATP` generates code for
 //! them.
 //!
-//! **Runs:** after `SCP`, before `ATP`. **Input:** `ast::ParseProgram`. Only signatures are
+//! **Runs:** after `PARSE`, before `ATP`. **Input:** `ast::ParseProgram`. Only signatures are
 //! inspected. **Establishes:** every signature's parameter patterns derive (`derive` returns
 //! `Ok`); no pattern variable is both a number and a shape, in the parameter and return types
 //! together (Q33); a parameter in a pattern is not in its own pattern, and is named only where

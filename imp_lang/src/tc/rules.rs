@@ -1436,7 +1436,7 @@ mod tests {
         ast::{Block, Call, Fundef, Intrinsic, Program, Untyped},
         common::{index_vec::Idx, llvm_op::LlvmOp},
         driver::Ctx,
-        lower, scp,
+        lower,
         tc::signatures::signatures,
         tp,
     };
@@ -2328,7 +2328,7 @@ mod tests {
 
     fn program(src: &str) -> Program<Untyped> {
         let ctx = Ctx::new("IMPtest");
-        let mut ast = scp::scanparse(src, &ctx).unwrap();
+        let mut ast = crate::parse::scanparse(src, &ctx).unwrap();
         tp::validate_tp(&mut ast, &ctx).unwrap();
         tp::analyse_tp(&mut ast, &ctx).unwrap();
         lower::lower(ast, &ctx).unwrap()

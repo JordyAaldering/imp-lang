@@ -532,14 +532,14 @@ in S12.
 - [x] S1: Parse-form renames in place: `Program`→`ParseProgram`, `Fundef`, `Param`, `Block`,
   `Stmt`, `Expr`, `ExprKind`, `Tensor`, `Fold`, `FoldFun` likewise, `Assign`→`ParseLet`,
   `Stmt::Assign`→`ParseStmt::Let`, `Type`→`ParseType`, and in `ast/show.rs` `Printer`→`ParsePrinter`,
-  `show`→`show_parse`, `mod tests`→`mod parse_tests` (Plan review finding 1). Files: `ast.rs`, `ast/show.rs`, `scp.rs`,
+  `show`→`show_parse`, `mod tests`→`mod parse_tests` (Plan review finding 1). Files: `ast.rs`, `ast/show.rs`, `parse.rs`,
   `scp/parser.rs`, `tp/*.rs`, `lower.rs`. Done when: no parse-form type is named without `Parse`,
   and tests and snapshot match.
 - [x] F2: Rename the remaining "assign" names to "let" (user, 2026-12-11): `validate_assign`→
   `validate_let`, `ParsePrinter::assign`, `Lower::assign` and the `show.rs` test helper
   `assign`→`let_` (`let` is a Rust keyword), bindings `assign`→`l` or `let_`, and
-  `tuple_assign`→`tuple_let`. Files: `ast.rs`, `ast/show.rs`, `lower.rs`, `scp.rs`. Names only.
-  Done when: `grep -rn 'assign' imp_lang/src/{ast.rs,ast/show.rs,lower.rs,scp.rs}` finds only
+  `tuple_assign`→`tuple_let`. Files: `ast.rs`, `ast/show.rs`, `lower.rs`, `parse.rs`. Names only.
+  Done when: `grep -rn 'assign' imp_lang/src/{ast.rs,ast/show.rs,lower.rs,parse.rs}` finds only
   unrelated uses, tests match the test baseline, and the snapshot has no diff.
 - [x] S2: Flat-form variant structs (Decision 13): `Expr::Cond(Cond)`, `Call`, `Array`, `Tuple`,
   `Proj`, `Stmt::Let(Let)`, `Stmt::DebugPrint(DebugPrint)`. Files: `ir/program.rs`, `ir.rs`, `ir/*.rs`,
@@ -707,7 +707,7 @@ Deviations: the fixture uses `@selVxA(iv, arr)` instead of `arr[iv]`, since it h
 overload and does not include the stdlib.
 
 ### S1
-Files: `ast.rs`, `ast/show.rs`, `scp.rs`, `scp/parser.rs`, `tp/analyse_tp.rs`,
+Files: `ast.rs`, `ast/show.rs`, `parse.rs`, `scp/parser.rs`, `tp/analyse_tp.rs`,
 `tp/validate_tp.rs`, `lower.rs`, `common/prf.rs` (one doc comment). Tests: 379 passed, 0 failed;
 `example` FAILED (expected: not in the workspace), identical to the test baseline. Snapshot
 (180 files) identical to the baseline. Every parse-form type now carries `Parse`; the variant
@@ -717,7 +717,7 @@ Deviations: `common/prf.rs` is not in the step's file list; its `//!` header nam
 `Prf<Box<ast::Expr>>`, now `ast::ParseExpr`.
 
 ### F2
-Files: `ast.rs`, `ast/show.rs`, `lower.rs`, `scp.rs`. Tests: 379 passed, 0 failed; `example`
+Files: `ast.rs`, `ast/show.rs`, `lower.rs`, `parse.rs`. Tests: 379 passed, 0 failed; `example`
 FAILED (expected: not in the workspace), identical to the test baseline. Snapshot (180 files)
 identical to the baseline. Renamed `validate_assign`→`validate_let`, `ParsePrinter::assign`,
 `Lower::assign` and the show test helper to `let_`, bindings `assign`→`l`, and
@@ -740,7 +740,7 @@ Deviations: `ir.rs` is not in the step's file list; it re-exports the new struct
 only by tests are imported in the test modules (`ir/validate.rs`, `tc/rules.rs`).
 
 ### S3
-Files: `ast.rs`, `ast/show.rs`, `scp.rs`, `scp/parser.rs`, `tp/analyse_tp.rs`, `lower.rs`.
+Files: `ast.rs`, `ast/show.rs`, `parse.rs`, `scp/parser.rs`, `tp/analyse_tp.rs`, `lower.rs`.
 Tests: 379 passed, 0 failed; `example` FAILED (expected: not in the workspace), identical to the
 test baseline. Snapshot (180 files) identical to the baseline. `ParseExprKind::Cond(ParseCond)`,
 `Call(ParseCall { name, args })`, `Array(ParseArray { elems })`, `Tuple(ParseTuple { elems })`,
@@ -757,7 +757,7 @@ Files: moved `ir/{clone,inv,rebuild,validate,vars,visit,visit_mut}.rs` → `ast/
 expr,cond,call,array,tuple,proj,tensor,fold}.rs`; deleted `ir.rs`, `ir/program.rs` (with its
 TODO); `ast.rs` has the new header and only `mod`/`pub use` lines; `Repr for ParseProgram` and
 its `validate_*` functions moved to `ast/validate.rs`. Imports rewritten in `lib.rs`,
-`common.rs`, `cg.rs`, `cg/*.rs`, `tc/*.rs`, `opt/*.rs`, `scp.rs`, `scp/parser.rs`,
+`common.rs`, `cg.rs`, `cg/*.rs`, `tc/*.rs`, `opt/*.rs`, `parse.rs`, `scp/parser.rs`,
 `tp/analyse_tp.rs`, `lower.rs`. Tests: 379 passed, 0 failed; `example` FAILED (expected),
 identical to the test baseline. Snapshot (180 files) identical to the baseline.
 Deviations (all four accepted, user, 2026-12-11; (2) revised by F3): (1) `node.rs` gets a header for what it holds now (node files and re-exports); the
@@ -903,7 +903,7 @@ checklist from the `ast.rs` header, `ir/` paths), `doc/conventions.md` (Traversa
 hooks, `n.walk(self)`, per-node logic in `ast/node/`), TODO.md (Decision 12 item; one "IR"
 in an existing item), `.claude/agents/checker.md`, `.claude/skills/{refine,quick,design}/SKILL.md`,
 `doc/design/_template.md`, `ast/validate.rs` (panic text "AST validator", header) and
-`main.rs` (its test), and the terms in the headers and docs of `phase.rs`, `driver.rs`, `scp.rs`,
+`main.rs` (its test), and the terms in the headers and docs of `phase.rs`, `driver.rs`, `parse.rs`,
 `tp.rs`, `lower.rs`, `tc.rs`, `tc/*.rs`, `opt.rs`, `opt/*.rs`, `cg/codegen_{c,h,ffi}.rs`,
 `ast.rs`, `ast/{inv,show,vars,visit,visit_mut}.rs`, `common/ty.rs` (`IR<X>` → `Program<X>`,
 "the AST"/"the IR" → "the parse form"/"the flat form"). `scripts/README.md` needed no change.
@@ -979,7 +979,7 @@ Findings:
 Verdict: pass
 Tests: scripts/test.sh gives 379 unit tests passed and 0 failed. The `example` failure is pre-existing and expected (the package is not in the workspace), and the result matches target/ast-per-node/test-baseline.txt exactly. A fresh scripts/snapshot.sh run (180 files) is identical to target/ast-per-node/baseline.
 
-The diff is purely mechanical. Every parse-form type now has the `Parse` prefix (`ParseProgram`, `ParseFundef`, `ParseParam`, `ParseBlock`, `ParseStmt`, `ParseLet`, `ParseExpr`, `ParseExprKind`, `ParseTensor`, `ParseFold`, `ParseFoldFun`, `ParseType`). `Stmt::Assign` became `ParseStmt::Let`. In ast/show.rs, `Printer` became `ParsePrinter`, `show` became `show_parse`, and `mod tests` became `mod parse_tests`. Imports in scp.rs, scp/parser.rs, tp/*.rs and lower.rs were updated. A grep of the touched files finds no parse-form type left without `Parse`, in code or in backticked doc text. No test was deleted or weakened. `rustfmt --check` passes on ast.rs and ast/show.rs.
+The diff is purely mechanical. Every parse-form type now has the `Parse` prefix (`ParseProgram`, `ParseFundef`, `ParseParam`, `ParseBlock`, `ParseStmt`, `ParseLet`, `ParseExpr`, `ParseExprKind`, `ParseTensor`, `ParseFold`, `ParseFoldFun`, `ParseType`). `Stmt::Assign` became `ParseStmt::Let`. In ast/show.rs, `Printer` became `ParsePrinter`, `show` became `show_parse`, and `mod tests` became `mod parse_tests`. Imports in parse.rs, scp/parser.rs, tp/*.rs and lower.rs were updated. A grep of the touched files finds no parse-form type left without `Parse`, in code or in backticked doc text. No test was deleted or weakened. `rustfmt --check` passes on ast.rs and ast/show.rs.
 
 Findings (most severe first):
 1. [nit] doc/design/ast-per-node.md (S1 implementation log): it lists a deviation, the edit to the `//!` header of imp_lang/src/common/prf.rs (a file outside the step's file list), but no answered question matches it. The edit is harmless (one doc line, needed so the header does not name a type that no longer exists). Still, either add a one-line Question/answer, or add `common/prf.rs` to S1's Files in the Plan.
@@ -991,11 +991,11 @@ Findings (most severe first):
 Verdict: pass
 Tests: `scripts/test.sh` gave 379 passed, 0 failed, and `example` FAILED. That failure was there before: the `example` package is not in the workspace. The output is identical to `target/ast-per-node/test-baseline.txt`. A fresh `scripts/snapshot.sh` into an empty scratch dir gave no `diff -r` against `target/ast-per-node/baseline`.
 
-F2's "Done when" is met. `grep -rn assign` over `imp_lang/src/{ast.rs,ast/show.rs,lower.rs,scp.rs}` now finds only prose: "assignment" in `//!` and `///` docs, the SCP diagnostic text "an assignment starts with `let`", and one test panic message. All of these describe the source construct. Changing the diagnostic would also change user-visible output, so leaving them is right. All planned renames are done: `validate_let`, `ParsePrinter::let_`, `Lower::let_`, the show test helper `let_`, `tuple_let`, and the `assign`→`l` bindings. Nothing outside the four planned files was touched for F2. The log's "Deviations: none" holds.
+F2's "Done when" is met. `grep -rn assign` over `imp_lang/src/{ast.rs,ast/show.rs,lower.rs,parse.rs}` now finds only prose: "assignment" in `//!` and `///` docs, the SCP diagnostic text "an assignment starts with `let`", and one test panic message. All of these describe the source construct. Changing the diagnostic would also change user-visible output, so leaving them is right. All planned renames are done: `validate_let`, `ParsePrinter::let_`, `Lower::let_`, the show test helper `let_`, `tuple_let`, and the `assign`→`l` bindings. Nothing outside the four planned files was touched for F2. The log's "Deviations: none" holds.
 
 Findings:
 1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:211: `fn let_(&mut self, a: ast::ParseLet, ...)` still names its parameter `a`, a leftover from "assign". The other renamed bindings use `l`. Rename it to `l` for consistency; this is optional.
-2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs:272: the test panic message "expected an assignment, got {stmt:?}" is internal, not user-visible. It could say "expected a `let`" to match the new name. Optional.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/parse.rs:272: the test panic message "expected an assignment, got {stmt:?}" is internal, not user-visible. It could say "expected a `let`" to match the new name. Optional.
 3. [note, not F2] /home/jordy/Documents/imp-lang/imp_lang/src/common/prf.rs: the uncommitted diff adds about 40 lines of commented-out conversion prfs (`ToBool`…`ToF64`) and section comments. The S1 log says only "one doc comment" changed in this file. This may be the user's own work in progress rather than S1's. If it is not, it is an unplanned change and should be removed before S4 moves the file.
 
 ### S2 2026-12-11
@@ -1032,7 +1032,7 @@ What I checked:
   - `Proj(ParseProj { tuple, index })`
   - `ParseStmt::DebugPrint(ParseDebugPrint { var, span })`
   `Var(Symbol)` stays inline, as Q16 says. Prf, Tensor, Fold and Const are unchanged, as Decision 13 says.
-- Only patterns, constructors, imports and docs change, in /home/jordy/Documents/imp-lang/imp_lang/src/ast.rs, ast/show.rs, scp.rs, scp/parser.rs, tp/analyse_tp.rs and lower.rs. The Proj parenthesisation rule in show.rs is kept. Parse validation, including the tuple arity assert, is unchanged.
+- Only patterns, constructors, imports and docs change, in /home/jordy/Documents/imp-lang/imp_lang/src/ast.rs, ast/show.rs, parse.rs, scp/parser.rs, tp/analyse_tp.rs and lower.rs. The Proj parenthesisation rule in show.rs is kept. Parse validation, including the tuple arity assert, is unchanged.
 - Each new struct has a one-line `///`, and the old Tuple/Proj variant docs moved onto the structs. `cargo fmt --check` is clean.
 - `imp_lang/src` has no brace-style or `vec!`-style parse-form variant left.
 - The implementation log's "Deviations: none" is accurate for S3.

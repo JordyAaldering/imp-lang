@@ -933,7 +933,7 @@ Deviations: <none | what and why; the user must approve them before check>.
 -->
 
 ### S1
-Files: `imp_lang/src/ast/node/prf.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/tc/rules.rs`
+Files: `imp_lang/src/ast/node/prf.rs`, `imp_lang/src/parse/parser.rs`, `imp_lang/src/tc/rules.rs`
 (`prf_type` takes `Option<&Defs>`, header Limitations), `imp_lang/src/cg/llvm/fundef.rs`
 (`take_drop`), `imp_lang/src/cg/llvm.rs` (header). Tests: 473 unit tests passed, basics ok,
 cells ok. `-b TI` gives `usize[3]` for `@takeSxV(3, v)` and `usize[2]` for `@dropSxV(3, v)`
@@ -1027,10 +1027,10 @@ fold split sub-item is kept as its own item without its test part, which this st
 Files: `imp_lang/src/tp/validate_tp.rs` (rewritten on `derive`: one ambiguous-split error per
 `Underived` argument, one clash error per name at the parameter where both uses have occurred
 (`clash_span`); capture count, Q97 middle rule and return-rank check removed; a `usize`
-scalar parameter may be a return rank; header rewritten), `imp_lang/src/scp/parser.rs`
-(`i32[]`), `imp_lang/src/scp.rs` (edge case and test), `imp_lang/src/tp.rs` (CTP tests).
+scalar parameter may be a return rank; header rewritten), `imp_lang/src/parse/parser.rs`
+(`i32[]`), `imp_lang/src/parse.rs` (edge case and test), `imp_lang/src/tp.rs` (CTP tests).
 Tests: 504 unit tests passed, basics ok, cells ok (stdlib compiles).
-Deviations: (1) `scp.rs` and `tp.rs` are not in the file list: they hold the SCP header and
+Deviations: (1) `parse.rs` and `tp.rs` are not in the file list: they hold the SCP header and
 the SCP and CTP tests. (2) A parameter as a return rank gets the extent rules with its own
 messages ("is used as a rank but is not a scalar"/"`usize`"), replacing "cannot be a
 segment's rank". (3) Clashes are only found among parameter types (`derive`'s input): a
@@ -1362,7 +1362,7 @@ Nothing else: the plan's files and "Done when" criteria are met, the TODO.md edi
 Verdict: pass (two small findings worth fixing, neither blocks S6)
 Tests: `scripts/test.sh`: 504 unit tests passed, basics ok, cells ok. The stdlib compiles. Nothing failed.
 
-S5 meets its Plan. Every listed test exists in `imp_lang/src/tp.rs` and `imp_lang/src/scp.rs`:
+S5 meets its Plan. Every listed test exists in `imp_lang/src/tp.rs` and `imp_lang/src/parse.rs`:
 - `k` and `m` errors name `d1, d2` and `d`.
 - `h`, `foo(i32[d:s] a, i32[e:t] b)`, `-> usize[o]` and `-> i32[_:_]` are accepted.
 - `i32[]` is `i32`.
@@ -1375,7 +1375,7 @@ S5 meets its Plan. Every listed test exists in `imp_lang/src/tp.rs` and `imp_lan
 
 Findings (most severe first):
 1. [design] `imp_lang/src/tp/validate_tp.rs:7-8` (Establishes) vs the edge case at :31: the header claims "no name is both a number and a shape" without limits, but clashes are only checked in parameter types (`derive`'s input). D10 also states the rule without limits. As a result `fn f(i32[d:s] a) -> i32[d:d] { a }` passes `TI` with the flat return type `i32[d:d]`: the `VarId` `d` is a `usize` scalar but is named as a shape. A caller `f(a)` with `a: i32[2,3]` gets `i32[_,_]`. The return-only form `fn h(i32[n] a) -> i32[d:d]` is accepted too. Old `CTP` also accepted the parameter-defined form, so this is not new, but S6's abstract evaluation and `satisfies` will see such a type. Fix: also run the clash check over the return types in `CTP`, which is cheap. If you keep it as is, narrow the Establishes wording and record the choice as a Question (see 2).
-2. [docs] Implementation log S5, deviations (1)-(3): none of them has a matching answered question. The last question is Q32. Deviation (3), clashes only among parameters, narrows D10 and needs a question with the user's answer. Deviation (2) is covered by D10 ("a parameter may now also be a segment's rank"), so it is not really a deviation. Deviation (1), the extra files `scp.rs` and `tp.rs`, follows the S4 precedent and only needs a one-line note.
+2. [docs] Implementation log S5, deviations (1)-(3): none of them has a matching answered question. The last question is Q32. Deviation (3), clashes only among parameters, narrows D10 and needs a question with the user's answer. Deviation (2) is covered by D10 ("a parameter may now also be a segment's rank"), so it is not really a deviation. Deviation (1), the extra files `parse.rs` and `tp.rs`, follows the S4 precedent and only needs a one-line note.
 3. [nit] `imp_lang/src/tp/validate_tp.rs:93-115`: before S7, a parameter name used in a pattern (`fn f(usize d, i32[d:s, e:t] a)`) gets both the Q79 error and an ambiguous-split error naming `d`. That is acceptable until S8 replaces Q79. A test that pins the combined output would catch S7/S8 changes to it.
 
 ### F4 2026-12-15

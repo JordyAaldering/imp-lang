@@ -124,7 +124,7 @@ impl<'src> Parser<'src> {
             src,
             lexer: Lexer::new(src).peekable(),
             eof: Span::new(src.len() as u32, src.len() as u32),
-            fresh: PhaseId::new(Phase::SCP),
+            fresh: PhaseId::new(Phase::PARSE),
         }
     }
 
@@ -618,8 +618,8 @@ impl<'src> Parser<'src> {
     /// ```
     ///
     /// Called after the separator, with the partition's already parsed `body`. An index vector
-    /// of names `[i, j]` is sugar: the index variable is a fresh `__scpN`, and the body starts
-    /// with `let i = @selVxA([0], __scpN); let j = @selVxA([1], __scpN);`, each statement and its
+    /// of names `[i, j]` is sugar: the index variable is a fresh `__parseN`, and the body starts
+    /// with `let i = @selVxA([0], __parseN); let j = @selVxA([1], __parseN);`, each statement and its
     /// parts having the span of its name. A repeated name is an error.
     fn parse_range(&mut self, mut body: ParseBlock) -> ParseResult<ParsePartition> {
         let lb = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
@@ -904,7 +904,7 @@ impl<'src> Parser<'src> {
     /// <foldfun> = <closure> | <id> | <binop> | <prf>
     /// ```
     ///
-    /// A bare function `g` becomes the closure `|__scp1, __scp2| g(__scp1, __scp2)` (Q13), a
+    /// A bare function `g` becomes the closure `|__parse1, __parse2| g(__parse1, __parse2)` (Q13), a
     /// primitive `@p` the same with `@p(..)` (Q14). Every part has the span of the name. A `(`
     /// after it is an error: the hole syntax `f(.., _, ..)` was removed. A closure must take
     /// exactly two parameters.
@@ -1039,7 +1039,7 @@ impl<'src> Parser<'src> {
     /// <whilefun> = <closure> | <id>
     /// ```
     ///
-    /// A bare function `g` becomes the closure `|__scpN| g(__scpN)`, at the span of the name.
+    /// A bare function `g` becomes the closure `|__parseN| g(__parseN)`, at the span of the name.
     /// A closure must take exactly one parameter, a binder or a tuple pattern.
     fn parse_while_fun(&mut self) -> ParseResult<ParseClosure> {
         let (token, span) = self.next()?;
@@ -1273,7 +1273,7 @@ mod tests {
     use parameterized::parameterized;
 
     fn parse(src: &str) -> ParseProgram {
-        crate::scp::scanparse(src, &Ctx::new("IMPtest")).unwrap()
+        crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap()
     }
 
     /// The result expression of `fn f(i32 x) -> i32 { body }`.

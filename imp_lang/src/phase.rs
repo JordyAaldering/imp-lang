@@ -7,7 +7,7 @@ pub enum Phase {
     /// Read input
     RD,
     /// Scanning/parsing
-    SCP,
+    PARSE,
     /// Check type pattern
     CTP,
     /// Analyse type pattern
@@ -43,7 +43,7 @@ impl Phase {
     pub const fn name(self) -> &'static str {
         match self {
             Self::RD => "rd",
-            Self::SCP => "scp",
+            Self::PARSE => "parse",
             Self::CTP => "ctp",
             Self::ATP => "atp",
             Self::LOWER => "lower",
@@ -64,7 +64,7 @@ impl Phase {
     pub const fn log_target(self) -> &'static str {
         match self {
             Self::RD => "imp_lang::phase::rd",
-            Self::SCP => "imp_lang::phase::scp",
+            Self::PARSE => "imp_lang::phase::parse",
             Self::CTP => "imp_lang::phase::ctp",
             Self::ATP => "imp_lang::phase::atp",
             Self::LOWER => "imp_lang::phase::lower",
@@ -103,7 +103,7 @@ macro_rules! phase_log {
 
 pub(crate) use phase_log;
 
-/// Fresh names for one run of a phase: the phase name plus a counter (`__scp1`, `__scp2`, ...).
+/// Fresh names for one run of a phase: the phase name plus a counter (`__parse1`, `__parse2`, ...).
 /// Clashes with user names are not prevented yet (ast-refactor Q76).
 pub struct PhaseId {
     phase: Phase,
