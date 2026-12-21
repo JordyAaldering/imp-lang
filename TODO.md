@@ -18,8 +18,6 @@ At that point, considerable effort should be put in:
 
 ## Use crates
 
-Use `internment` instead of implementing interning manually?
-
 Use `cucumber` for BDD-style (integration) tests?
 
 Use `quote` (and `prettyplease`) for generating the Rust code, rather than using raw strings?
