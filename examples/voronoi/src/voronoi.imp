@@ -1,0 +1,131 @@
+
+//
+// Mini-stdlib
+//
+
+fn add(f64 a, f64 b) -> f64 {
+    @addSxS(a, b)
+}
+
+fn sub(f64 a, f64 b) -> f64 {
+    @subSxS(a, b)
+}
+
+fn mul(f64 a, f64 b) -> f64 {
+    @mulSxS(a, b)
+}
+
+fn div(f64 a, f64 b) -> f64 {
+    @divSxS(a, b)
+}
+
+fn add(usize a, usize b) -> usize {
+    @addSxS(a, b)
+}
+
+fn sub(usize a, usize b) -> usize {
+    @subSxS(a, b)
+}
+
+fn lt(usize a, usize b) -> bool {
+    @ltSxS(a, b)
+}
+
+fn lt(f64 a, f64 b) -> bool {
+    @ltSxS(a, b)
+}
+
+/// Concatenate two vectors
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
+    [
+        @selVxA([i], a)   : [0] <= [i] < [n];
+        @selVxA([i-n], b) : [n] <= [i] < [o]
+    ]
+}
+
+fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
+}
+
+fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
+}
+
+fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
+    [@selVxA(cat(idx, iv), arr) : iv < ishp]
+}
+
+fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
+    [@selVxA(cat([idx], iv), arr) : iv < ishp]
+}
+
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+
+//
+// Voronoi
+//
+
+/// Generate a 2D coordinate grid.
+///
+/// The resulting array has shape [height, width, 2].
+fn gen_coordinates(
+    usize width,
+    usize height,
+    f64[2] minimum,
+    f64[2] maximum
+) -> f64[height,width,2] {
+    let dx = maximum[0] - minimum[0];
+    let dy = maximum[1] - minimum[1];
+
+    [
+        [
+            minimum[0] + (tof64(x) / tof64(width)) * dx,
+            minimum[1] + (tof64(y) / tof64(height)) * dy
+        ]
+        : [y,x] < [height,width]
+    ]
+}
+
+/// Find the index of the closest site to a point.
+fn nearest_site(
+    f64[2] point,
+    f64[n,2] sites
+) -> usize {
+    let px = point[0];
+    let py = point[1];
+
+    while(
+        (0usize, 0usize, 1000000000000000000000000000000f64),
+        |(i, best_index, best_distance)| {
+            i < n
+        },
+        |(i, best_index, best_distance)| {
+            let site = sites[i];
+
+            let dx = px - site[0];
+            let dy = py - site[1];
+
+            let distance = dx * dx + dy * dy;
+
+            if distance < best_distance {
+                (i + 1, i, distance)
+            } else {
+                (i + 1, best_index, best_distance)
+            }
+        }
+    ).1
+}
+
+/// Calculate the Voronoi diagram.
+///
+/// Each output element contains the index of its closest site.
+fn voronoi_map(
+    f64[2:shp,2] coordinates,
+    f64[n,2] sites
+) -> usize[2:shp] {
+    [
+        nearest_site(coordinates[iv], sites)
+        : iv < shp
+    ]
+}
