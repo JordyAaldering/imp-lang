@@ -1234,7 +1234,7 @@ dependencies = [
  "imp_core",
  "imp_lang",
  "minijinja",
- "parameterized",
+ "rstest",
 ]
 
 [[package]]
