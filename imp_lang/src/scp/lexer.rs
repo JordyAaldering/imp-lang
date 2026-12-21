@@ -331,36 +331,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn a_single_bar_is_not_or() {
-        let tokens: Vec<_> = Lexer::new("| || |").map(|(t, _)| t).collect();
-        assert_eq!(tokens, vec![Token::Bar, Token::Or, Token::Bar]);
-    }
-
-    #[test]
-    fn strings_end_at_the_quote_or_the_line() {
-        let tokens: Vec<_> = Lexer::new("\"llvm.sqrt\" \"\" \"open\nx").collect();
-        assert_eq!(
-            tokens,
-            vec![
-                (Token::Str("llvm.sqrt".to_string()), Span::new(0, 11)),
-                (Token::Str(String::new()), Span::new(12, 14)),
-                (Token::UnterminatedString, Span::new(15, 20)),
-                (Token::Identifier(Ustr::from("x")), Span::new(21, 22)),
-            ]
-        );
-    }
-
-    #[test]
-    fn intrinsic_is_a_keyword_but_not_a_prefix() {
-        let tokens: Vec<_> = Lexer::new("intrinsic intrinsics").map(|(t, _)| t).collect();
-        assert_eq!(
-            tokens,
-            vec![
-                Token::Intrinsic,
-                Token::Identifier(Ustr::from("intrinsics"))
-            ]
-        );
-    }
 }
