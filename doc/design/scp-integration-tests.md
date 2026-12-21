@@ -1,6 +1,6 @@
 # scp-integration-tests
 
-**Stage:** refine
+**Stage:** implement
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -83,6 +83,19 @@ the pilot. Tests that only re-check basic parsing, which the system tests (`exam
 - Q19 [answered] Two dropped constructs appear nowhere in `examples/` or `stdlib/`: `i32[]`
   and typed tuple-pattern elements. Keep them? (asked in: design, second review F5) → Add a
   `.out` case for each.
+- Q20 [answered] The `regex` crate has no backreferences, but a capture is used on its own line
+  (`|{{$A:..}}, ..| add({{$A}}, ..)`). How should such a use be matched? (asked in: refine) →
+  `fancy-regex` as a dev-dependency, giving exact backreference semantics. The first build
+  downloads it, because it is not in the local cargo cache.
+- Q21 [answered] Where do the runner and the matcher live? (asked in: refine) → In one file,
+  `imp_lang/tests/golden.rs`, so that every directory in `imp_lang/tests/` is a phase, with no
+  exception.
+- Q22 [answered] The design asked for a line diff on failure, which says little when the
+  expected file holds fragment patterns. What does a failure print? (asked in: refine) → A
+  report: the case path, the failing fragment or line, how far it matched, and the
+  normalised actual output. No `similar`.
+- Q23 [answered] Should each case run inside `catch_unwind`, so that a panicking phase fails
+  only its own case? (asked in: refine) → Yes.
 
 ## Design
 
@@ -195,8 +208,8 @@ The project's guard hook (`.claude/hooks/guard.sh`) refuses any command with the
 `scp` followed by whitespace, which looks like the file-transfer tool. Documented commands
 therefore avoid it: the test is named `golden`, the filter is `scp/...`, and
 `scripts/run.sh` is called with the uppercase `SCP`. `scripts/test.sh` picks this up without changes, since it runs
-`cargo test -p imp_lang`. A failure prints the case path and a line diff between the
-expected and the actual output (hand-written or a dev-dependency such as `similar`: refine).
+`cargo test -p imp_lang`. A failure prints the case path, the fragment or line that did not
+match, how far it matched, and the normalised actual output (Q22; no diff).
 
 **Updating.** There is no bless mode (Q12). Expected files are written by hand. To start
 one, `scripts/run.sh <case>.imp <PHASE>` prints the `show` text. Keep only the lines that
@@ -366,6 +379,255 @@ Also part of this feature:
   [ ] S1: <title>. Files: <paths>. Done when: <observable result>.
 -->
 
+No AST, invariant, phase, traversal, `imp_core` or FFI changes. No phase's `//!` header
+changes: `SCP` behaves exactly as before, and only its tests move.
+
+### Decisions
+
+1. **One file, `imp_lang/tests/golden.rs`** (Q21). Cargo builds it as the test target
+   `golden`. It holds `mod pattern` (the matcher) and the runner. Every directory in
+   `imp_lang/tests/` is a phase. Plain files there other than `golden.rs` are ignored by the
+   walker (Cargo would build any `*.rs` among them as a separate test target).
+2. **`fancy-regex` as a dev-dependency** (Q20). S3 adds it with `cargo add --dev -p imp_lang
+   fancy-regex`, and the implementation log records the version it resolves to. From then on
+   `Cargo.lock` pins it. No other new crate.
+3. **Pattern compilation.** Every non-blank expected line is normalised first:
+   `split_whitespace().collect::<Vec<_>>().join(" ")`, and the regexes inside `{{ }}` are
+   normalised too. The line is then split into segments:
+   - text outside `{{ }}` is a literal, compiled with `fancy_regex::escape`;
+   - `{{re}}` becomes `(?:re)`;
+   - `{{$N:re}}` becomes `(?P<N>re)`;
+   - `{{$N}}` becomes `\k<N>` when `N` is bound earlier on the same line, and the escaped
+     captured text when it was bound on an earlier line.
+
+   The text inside `{{ }}` is trimmed, so `{{ re }}` is `{{re}}` and `{{ $N : re }}` is
+   `{{$N:re}}`. A regex that must match a leading or trailing space writes `\x20`.
+
+   A pattern runs from `{{` to the first `}}` after it, so a regex cannot contain `}}`. A
+   capture name matches `[A-Za-z_][A-Za-z0-9_]*`. `.out` lines are unanchored (substring,
+   Q18). `.err` lines are wrapped in `^(?:..)$`. Because `\k<N>` and literal captures depend
+   on bindings, each line's regex is built when it is tried, not ahead of time.
+4. **Case errors are found statically, before any matching.** An unterminated `{{`, a bad
+   capture name, a second `{{$N:..}}` for the same `N` anywhere in the file, a `{{$N}}`
+   whose name is not defined earlier in reading order, or a regex that does not compile is
+   reported as a case failure with the line number in the expected file. For the static
+   compile, a `{{$N}}` bound on an earlier line stands for an empty literal (the real text
+   is escaped, so it cannot make the regex invalid), and a same-line use is `\k<N>` as
+   usual. So an invalid regex is always reported before matching starts.
+5. **`.out` matching.** Fragments are maximal runs of non-blank lines. The cursor starts at
+   output line 0. For each fragment of `k` lines, try each start `s` from the cursor. The
+   fragment matches at `s` if each line `i` matches somewhere in output line `s + i`, taking
+   the leftmost match. Each attempt works on a copy of the bindings. The first `s` that
+   matches wins: its captures are kept, and the cursor moves to `s + k`. Earlier fragments
+   are never revisited. An expected file with no fragments is a case error, since it would
+   check nothing.
+6. **`.err` matching.** Drop the blank lines on both sides. The line counts must be equal,
+   and line `i` must fully match summary line `i`. Captures carry over between lines.
+7. **The diagnostic summary** (the actual text that a `.err` is matched against), per
+   diagnostic: the message, then `at L:C `text``, then `label at L:C `text`: msg` per
+   label, with a blank line between diagnostics. `L` is 1 plus the number of `\n` before
+   `span.lo`. `C` is 1 plus the number of `char`s between the start of that line and
+   `span.lo`. Escaping and the end-of-input position follow the Design. The formatter takes
+   `(Range<usize>, &str)` values built from `d.span.range()`, because `Span` lives in a
+   private module and an integration test cannot name it. That also makes it unit-testable.
+8. **Running a case.** Cases are read from `Path::new(env!("CARGO_MANIFEST_DIR"))
+   .join("tests")`, and every report names a case by its path relative to that directory
+   (`scp/minus.imp`). Each case is compiled with `Ctx::new("IMPtest")`, `validate = true`
+   and `file` set to that path, and with `Driver::new(ctx, Some(phase))`. Call `compile`
+   inside `panic::catch_unwind(AssertUnwindSafe(..))` (Q23). Keep the default panic hook. It
+   prints a caught panic to stderr, which the test harness captures. A silent global hook
+   would also hide the messages of the matcher's unit tests, which run in parallel in the
+   same binary. The outcomes are:
+   - `Breakpoint { validator_failed: None }`: the `show` text;
+   - `Breakpoint { validator_failed: Some(m) }`: a case failure with `m`;
+   - `Errors(d)`: the summary;
+   - `Ok(_)`: a case failure ("the pipeline did not stop at <phase>", for example a `show`
+     directory);
+   - a panic: a case failure with the panic message.
+
+   A `.out` case that produced errors, or an `.err` case that did not, fails as "wrong
+   kind" and prints the actual text.
+9. **Phase from directory name.** `Phase::value_variants()` (clap `ValueEnum`, already a
+   dependency of `imp_lang` and so usable from the test) searched by `Phase::name()`. A
+   directory without a matching phase is a failure.
+10. **Discovery.** For each phase directory, group the files by stem. Each of these is a
+    failure: a stem with no `.imp`, an `.imp` with neither or both of `.out`/`.err`, any
+    other extension, a file whose name starts with `.` (such as `.gitkeep`), and a
+    subdirectory. Discovery is a pure function from a list of file names to cases and
+    errors, so it can be unit-tested without temporary directories.
+11. **Filter.** `IMP_CASE`, if set, keeps the cases whose `<phase>/<stem>` contains it.
+    Discovery errors are always reported, whatever the filter. When no case runs (filter or
+    not), the test fails, so a typo in the filter is not a silent pass.
+12. **Reporting** (Q22). Collect every failure as `<phase>/<stem>: <reason>`, followed by
+    details:
+    - for `.out`: the failing fragment's index and text, the start with the most lines
+      matched together with that count and the first line that did not match, then the
+      normalised actual output with line numbers;
+    - for `.err`: the first line that does not match, or the two line counts, then the
+      actual summary.
+
+    The whole report goes into the panic message,
+    `panic!("{n} of {m} golden cases failed\n\n{report}")`, so it appears in the test's
+    `---- golden stdout ----` block.
+    `scripts/test.sh` shows that block (S4). Without the change, its grep keeps only the
+    `thread .. panicked` line.
+13. **Ordering.** Directories and cases are sorted by name, so the output is deterministic.
+14. **Writing expected files.** For each case, run `scripts/run.sh <case>.imp SCP`. Keep
+    only the lines that show the rule the file name states. Replace fresh names with
+    captures. For `.err`, write the summary from the rendered position and the source text.
+    Check that the output really shows the rule rather than copying it blindly. If it does
+    not (a wrong desugaring, a misleading message), stop and report it: that is a compiler
+    bug, out of scope.
+
+### Draft `//!` header of `imp_lang/tests/golden.rs`
+
+```rust
+//! # Golden-file tests
+//!
+//! Every directory `tests/<phase>/` (the lowercase `-b` name) holds cases: `<case>.imp` with
+//! exactly one of `<case>.out` (compilation stops at `<phase>` without errors; the file holds
+//! fragments of the `show` text) or `<case>.err` (compilation fails at or before `<phase>`; the
+//! file holds the diagnostic summary). See `doc/testing.md` for the format.
+//!
+//! **Runs:** `cargo test -p imp_lang --test golden`; `IMP_CASE=<phase>/<substr>` limits the run.
+//! **Establishes:** every case is compiled with `validate` on; a validator failure, a panic,
+//! a wrong expected-file kind, or a mismatch fails that case only; all failures are reported
+//! before the test fails.
+//!
+//! ## Implementation
+//!
+//! `mod pattern` compiles each expected line into a `fancy_regex` (literals escaped, `{{re}}`,
+//! `{{$N:re}}` as a named group, `{{$N}}` as `\k<N>` or the captured text) and matches `.out`
+//! fragments in order without revisiting, and `.err` line by line.
+```
+
+### Test plan
+
+- `pattern` unit tests (S3), each a small `#[test]` in `golden.rs`:
+  - a literal substring matches, and a mismatch is reported;
+  - whitespace normalisation on both sides;
+  - `[[` is literal;
+  - `{{re}}`;
+  - a capture used on the same line (`\k`) and on a later line;
+  - a reused capture with different text fails;
+  - rebinding and use-before-bind are case errors;
+  - an unterminated `{{`, a bad capture name (`{{$1x:..}}`) and a regex that does not
+    compile (`{{(}}`) are case errors;
+  - spaces inside `{{ }}` are trimmed;
+  - fragments in order (a fragment that occurs only before the previous one fails);
+  - fragment lines must be consecutive;
+  - an empty `.out` is a case error;
+  - `.err` with an extra or a missing line fails;
+  - `.err` lines are anchored (a substring is not enough);
+  - leading, trailing and in-between blank lines do not matter.
+- Runner unit tests (S4):
+  - summary formatting: a one-character span, a multi-line span (`\n`), escaping of `\`,
+    `` ` `` and tab, an empty span in the middle of a line (` `` ` at its position), an
+    empty span at end of input after a final newline (`L+1:1`), a column after a
+    multi-byte character, and a label line;
+  - discovery: orphan, both kinds, neither kind, unknown extension, a dotfile, a
+    subdirectory, a valid pair.
+- The golden cases themselves (S4–S7): 8 `.out` and 34 `.err`, as listed in the Design.
+- Manual check by the checker in S4: corrupt one expected file temporarily, confirm that the
+  report is readable under both `cargo test -p imp_lang --test golden` and
+  `scripts/test.sh`, and that the other cases still run, then restore the file.
+- After every step: `scripts/test.sh`.
+
+### Steps
+
+- [ ] S1: Move the parser and lexer unit tests out of `scp.rs`. Move
+  `expression_spans_cover_the_source`, `grouped_spans_start_at_the_paren`,
+  `tuple_span_covers_the_parentheses`, `ret_span_covers_the_return_type`,
+  `tuple_pattern_spans`, `index_vector_spans`, `rank_bound_is_minimum_axis_count` and
+  `nested_parentheses_parse_in_one_pass` into a new `#[cfg(test)] mod tests` in
+  `scp/parser.rs`, together with the helpers they need (`parse`, `parse_body`,
+  `call_args`). Move `keywords_are_whole_words` into `scp/lexer.rs`'s tests. The test
+  bodies stay unchanged. `parse` keeps calling `crate::scp::scanparse(src,
+  &Ctx::new("IMPtest")).unwrap()`, so the moved tests stay byte-identical. Files:
+  `imp_lang/src/scp.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp/lexer.rs`. Done
+  when: `scripts/test.sh` passes, and the moved tests run under `scp::parser::tests` and
+  `scp::lexer::tests` with no change in the total test count.
+- [ ] S2: Remove `cli.rs` and `snapshot/`, and point `snapshot.sh` at the golden cases.
+  Delete `imp_lang/tests/cli.rs` and `imp_lang/tests/snapshot/`. In `scripts/snapshot.sh`,
+  the program list becomes `stdlib`, `examples`, and every `imp_lang/tests/*/*.imp` that has
+  a sibling `.out` (none yet). It must not fail when there are none. Update the header
+  comment and the `scripts/README.md` row. Files: `imp_lang/tests/cli.rs`,
+  `imp_lang/tests/snapshot/codegen.imp`, `scripts/snapshot.sh`, `scripts/README.md`. Done
+  when: `scripts/snapshot.sh <empty dir>` runs over stdlib and examples, and
+  `scripts/test.sh` passes.
+- [ ] S3: Pattern matcher. Add `fancy-regex` to `[dev-dependencies]` (Decision 2). Create
+  `imp_lang/tests/golden.rs` with the `//!` header and `mod pattern`, which provides:
+  - `pub fn match_out(expected: &str, actual: &str) -> Result<(), String>`;
+  - `pub fn match_err(expected: &str, actual: &str) -> Result<(), String>`;
+  - the normalisation and segment parsing behind them (Decisions 3–6, 12);
+  - the `pattern` unit tests from the Test plan.
+
+  There is no `golden` walker yet. Files: `imp_lang/Cargo.toml`, `imp_lang/tests/golden.rs`.
+  Done when: `cargo test -p imp_lang --test golden` runs and passes the matcher tests.
+- [ ] S4: Runner and the first two cases. In `golden.rs`, add:
+  - phase lookup (Decision 9);
+  - discovery (10);
+  - the filter (11);
+  - running a case (8);
+  - the diagnostic summary (7);
+  - reporting (12, 13);
+  - `#[test] fn golden`;
+  - the runner unit tests.
+
+  In `scripts/test.sh`, when the unit tests fail, also print the lines from
+  `---- golden stdout ----` up to `failures:`, capped at 80 lines. Add
+  `tests/scp/minus.imp`/`.out` and `tests/scp/comparisons_do_not_chain.imp`/`.err` from the
+  Design examples. Files: `imp_lang/tests/golden.rs`, `imp_lang/tests/scp/*`,
+  `scripts/test.sh`. Done when: `cargo test -p imp_lang --test golden` passes,
+  `IMP_CASE=scp/minus` runs one case, `IMP_CASE=nomatch` fails, and a temporarily corrupted
+  expected file gives a readable report under both `cargo test` and `scripts/test.sh`.
+- [ ] S5: The remaining `.out` cases, and drop the tests they replace. Add
+  `precedence`, `fold_while_operator_arguments`, `index_vector_expands`,
+  `intrinsic_declarations_desugar`, `brackets_array_or_comprehension`,
+  `empty_brackets_are_a_scalar_type` and `tuple_pattern_with_types`, each with a `//!` line
+  and the snippets from the Design and the old tests. In `scp.rs`, delete:
+  - `round_trip`, `operators_are_calls`, `one_element_parens_are_grouping`,
+    `tuples_are_expressions`, `projections`, `let_with_several_names_is_a_tuple_pattern`;
+  - `comprehension_with_several_partitions`, `brackets_without_colon_are_arrays`,
+    `brackets_with_colon_are_comprehensions`, `stencil_comprehension`,
+    `index_vector_expands`;
+  - `negative_literals_are_constants`, `binary_minus_is_subtraction`,
+    `other_prefix_minus_is_negation`, `binary_minus_unsigned_is_subtraction`;
+  - `intrinsic_declarations_desugar`, `empty_brackets_are_a_scalar_type`;
+  - helpers and imports left unused.
+
+  Files: `imp_lang/tests/scp/*`, `imp_lang/src/scp.rs`. Done when: `scripts/test.sh`
+  passes, with 8 `.out` cases.
+- [ ] S6: `.err` cases 1–17 of the Design's table, from `rank_bound_is_written_gt` to
+  `tuple_result_needs_parentheses`, minus `comparisons_do_not_chain`, which exists already.
+  Each is a minimal fundef with a `//!` line. Nothing is deleted yet. Files:
+  `imp_lang/tests/scp/*`. Done when: `cargo test -p imp_lang --test golden` passes.
+- [ ] S7: `.err` cases 18–34, from `comprehension_needs_colon` to
+  `intrinsic_parameters_are_unnamed`, then delete the remaining tests module of `scp.rs`:
+  - `syntax_errors`, `integer_overflow_is_a_diagnostic`,
+    `negated_unsigned_literal_is_a_diagnostic`,
+    `signed_literal_out_of_range_is_a_diagnostic`, `missing_let_is_a_diagnostic`,
+    `result_before_comma_hints_at_tuple`, `tuple_index_with_leading_zero_is_a_diagnostic`;
+  - `bad_intrinsic_declarations`, `intrinsic_is_not_an_identifier`,
+    `syntax_error_renders_with_span`.
+
+  `test_util::errors` stays, since `tp.rs` and `tc/validate_overloads.rs` use it. Files:
+  `imp_lang/tests/scp/*`, `imp_lang/src/scp.rs`. Done when: `scripts/test.sh` passes,
+  `scp.rs` has no tests, and there are 8 `.out` and 34 `.err` cases.
+- [ ] S8: Documentation.
+  - `doc/testing.md`: rewrite it with the three test levels, the golden-file layout and
+    format, the pattern syntax, the matching rules, the `IMP_CASE` filter, and how to write
+    an expected file. Avoid the bare word `scp` before whitespace in commands.
+  - `doc/conventions.md` "Tests": point to `doc/testing.md`, and keep `test_util::run_to`
+    for unit tests.
+  - `doc/glossary.md`: add **Golden case**, **Expected file** and **Fragment** as
+    *(proposed)*.
+  - `TODO.md`: mark item 1 as started for `SCP`, and resolve "Use `cucumber`?" (rejected,
+    see this doc).
+
+  Files: those four. Done when: the docs match the code, and `doc/testing.md` no longer
+  mentions cucumber except as rejected.
+
 ## Reviews
 
 <!-- Written by the reviewer subagent at the end of design and refine, verbatim, each under
@@ -443,6 +705,53 @@ Resolution:
 9. `snapshot.sh` scans only cases with a `.out`.
 10. Fixed to item 4.
 11. Specified under Matching: blank lines, the final newline, and indentation.
+
+### Plan review 2026-12-21
+
+Verdict: revise (small fixes; the structure and steps are sound)
+
+Findings (most important first):
+1. [usability] Decision 12 and `scripts/test.sh`: the golden report goes to the test's captured stdout. `test.sh` keeps only lines matching `^(error|---- |thread .* panicked|  left|  right|test .* FAILED)`, capped at 40 lines, so `<phase>/<stem>: <reason>` lines and their details are dropped. Only the `n of m golden cases failed` line survives. Suggested change: either put the whole report in the panic message and widen test.sh's grep, or add a step that updates `test.sh` (for example, print the `---- golden stdout ----` block). Without this, the S4 "readable report" check passes under `cargo test --test golden` but not under `scripts/test.sh`, which is the workflow's command.
+2. [inconsistency] Design, "Running" (lines 209-210) still asks for "a line diff ... (hand-written or ... `similar`: refine)". Q22 replaced that with a report. Suggested change: amend the Design sentence so the checker does not flag the plan against it.
+3. [gap] Decision 8/10: the plan never says where the case files are read from. Suggested change: walk `Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")`, and report case paths relative to it.
+4. [ambiguity] Decision 3: the plan normalises whitespace before it splits `{{ }}`. It does not say whether spaces right inside the braces (`{{ re }}`) belong to the regex. Suggested change: say so explicitly, either "trimmed" or "kept, so `{{ x}}` needs a space".
+5. [gap] Decision 4: statically compiling a regex that contains `{{$N}}` needs a placeholder, because the bound text is only known while matching. Name it (for example, `{{$N}}` → `(?:.*)` for the static check). Otherwise implementers will differ on when a regex error is reported.
+6. [gap] Decision 10: the plan does not say what happens to a subdirectory inside a phase directory, or to dotfiles such as `.gitkeep`. Suggested change: make both a failure, the same as an unknown extension.
+7. [risk] Decision 8: `catch_unwind` needs `AssertUnwindSafe` around the driver. The default panic hook still prints every caught panic to stderr. Do not install a silent global hook: the matcher unit tests run in parallel in the same binary and would lose their messages. One sentence in the plan settles this.
+8. [gap] Test plan: there is no matcher test for a bad capture name or a regex that does not compile. There is no summary test for an empty span in the middle of a line (`` ` `` at its position), only at end of input. Suggested change: add these three.
+9. [nit] S1 changes the `parse` helper from `scanparse(src, &Ctx::new(..))` to `Parser::new(src).parse_program()` without a reason. Either keep `crate::scp::scanparse` (tests stay byte-identical) or justify the change.
+10. [nit] Decision 2: "0.14 (or the current release)" leaves the version to the implementer. Pin one.
+11. [nit] Decision 8: "for example a `show` directory" is the only example of the `Ok(_)` outcome. Check that `-b show` really returns `Ok`, or drop the example.
+
+Checked and fine:
+- `Ctx::new`, `Driver::new`, `Stop::{Breakpoint{text, validator_failed}, Errors}` and `Diagnostic{span, message, labels}` are all reachable from an integration test.
+- `Phase` is re-exported, derives `clap::ValueEnum` and has `name()`.
+- `d.span.range()` is callable even though `Span`'s module is private.
+- Every one of the 36 `scp.rs` tests is placed in exactly one of S1, S5 or S7.
+
+Questions for the user:
+- Should the full golden report show in `scripts/test.sh`'s summary, or only under `cargo test --test golden`?
+
+Resolution:
+1. The whole report goes into the panic message. S4 also changes `scripts/test.sh` to print
+   the `---- golden stdout ----` block, capped at 80 lines (the user chose to show the
+   report in `test.sh`).
+2. The Design's "Running" now describes the report (Q22) instead of a diff.
+3. Decision 8: cases are read from `CARGO_MANIFEST_DIR/tests`, and paths are reported
+   relative to it.
+4. Decision 3: the text inside `{{ }}` is trimmed. A regex that needs a space at either end
+   uses `\x20`.
+5. Decision 4: in the static compile, a use bound on an earlier line is an empty literal and
+   a same-line use is `\k<N>`.
+6. Decision 10: dotfiles and subdirectories are discovery failures.
+7. Decision 8: `AssertUnwindSafe`, and the default panic hook is kept.
+8. Test plan: added a bad capture name, a regex that does not compile, an empty span in the
+   middle of a line, the trimming inside `{{ }}`, a dotfile and a subdirectory.
+9. S1 keeps `crate::scp::scanparse`. Claude had no reason for the change.
+10. Partly accepted. Claude does not know the current release for certain, so S3 runs
+    `cargo add --dev` and records the resolved version. `Cargo.lock` pins it from then on.
+11. Checked: `SHOW` is not used outside `phase.rs`, so `-b show` never stops and `compile`
+    returns `Ok`. The example stays.
 
 ## Implementation log
 
