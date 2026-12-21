@@ -174,8 +174,8 @@ fn energy(
     f64[n] mass
 ) -> f64 {
     sum([
-        norm_sq(vel[iv]) * mass[iv] / 2f64 - mass[iv] * sum(
-            [mass[jv] / norm(pos[iv] - pos[jv]) : jv < [n]]
+        norm_sq(vel[iv]) * mass[iv] * 0.5f64 - sum(
+            [mass[iv] * mass[jv] / norm(pos[iv] - pos[jv]) : jv < [n]]
         )
     : iv < [n]])
 }

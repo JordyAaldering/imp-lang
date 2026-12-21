@@ -661,6 +661,7 @@ dependencies = [
  "imp_core",
  "imp_lang",
  "minifb",
+ "rstest",
 ]
 
 [[package]]

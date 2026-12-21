@@ -14,14 +14,13 @@ const HEIGHT: usize = 100;
 const DEPTH: usize = 256;
 
 fn render(view: &View, buffer: &mut [u32]) {
-    let cmin = ImpArray::vec(vec![view.xmin, view.ymax]);
-    let cmax = ImpArray::vec(vec![view.xmax, view.ymin]);
+    let cmin = ImpArray::vec(vec![view.xmin, view.ymin]);
+    let cmax = ImpArray::vec(vec![view.xmax, view.ymax]);
 
     let arr = gen_complex_array(WIDTH, HEIGHT, cmin, cmax).unwrap();
     let (ts, _vs) = escape_time_and_value(arr, DEPTH).unwrap();
     // let vs = normalize_values(ts, vs).unwrap();
 
-    // usize[2:shp,3]
     let colors = gradient(ts, DEPTH).unwrap();
 
     // Colors is a 2D array of RGB (usize,usize,usize) values.

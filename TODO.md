@@ -24,6 +24,15 @@ Use `cucumber` for BDD-style (integration) tests?
 
 Use `quote` (and `prettyplease`) for generating the Rust code, rather than using raw strings?
 
+## Other notes
+
+LLVM codegen documentation says it is IEEE-compliant.
+This is not a requirement.
+Not adhering to IEEE can actually be better.
+It can improve performance, but even numerical accuracy.
+For example, in a summation of similar numbers, the end of the summation will have a large accumulator but the next number to add will be small, so it will be lost.
+Say we instead do this pairwise, then we will always add similar numbers, and the result will be more accurate, albeit not IEEE-compliant.
+
 ## Type patterns
 
 - [ ] `CTP` is order-dependent and counts unconstrained rank captures per function instead of

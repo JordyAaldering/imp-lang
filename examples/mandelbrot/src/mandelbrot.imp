@@ -125,6 +125,17 @@ fn imag(f64[2] c) -> f64 {
     @selVxA([1], c)
 }
 
+fn complex_add(f64[2] a, f64[2] b) -> f64[2] {
+    [real(a) + real(b), imag(a) + imag(b)]
+}
+
+fn complex_mul(f64[2] a, f64[2] b) -> f64[2] {
+    [
+        real(a) * real(b) - imag(a) * imag(b),
+        real(a) * imag(b) + imag(a) * real(b)
+    ]
+}
+
 fn norm_sq(f64[2] c) -> f64 {
     let r = real(c);
     let i = imag(c);
@@ -157,7 +168,7 @@ fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
         },
         |(t, v)| { // Update function
             let t = t + 1;
-            let v = v * v + c;
+            let v = complex_add(complex_mul(v, v), c);
             (t, v)
         }
     )
