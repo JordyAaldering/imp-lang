@@ -1,5 +1,7 @@
 //! An expression: the enums over every expression node.
 
+use ustr::Ustr;
+
 use super::{
     Array, Block, Call, Cond, Const, Fold, Intrinsic, Node, ParseArray, ParseCall, ParseCond,
     ParseFold, ParseNode, ParseProj, ParseTensor, ParseTuple, ParseWhile, Prf, Proj,
@@ -12,7 +14,7 @@ use crate::{
         show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::{index_vec::VarId, span::Span, symbol::Symbol},
+    common::{index_vec::VarId, span::Span},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +35,7 @@ pub enum ParseExprKind {
     Array(ParseArray),
     Tuple(ParseTuple),
     Proj(ParseProj),
-    Var(Symbol),
+    Var(Ustr),
     Const(Const),
 }
 

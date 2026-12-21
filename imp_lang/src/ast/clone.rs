@@ -146,7 +146,9 @@ impl<I: Inv> CloneFresh<'_, I> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use ustr::Ustr;
+
+use super::*;
     use crate::{
         ast::{
             Call, CallTarget, Closure, Cond, Const, Fold, Partition, Prf, Proj, Tensor, TypeState,
@@ -155,7 +157,6 @@ mod tests {
         common::{
             index_vec::{FundefId, Idx, VarId},
             span::Span,
-            symbol::Symbol,
             ty::{AxisPattern, BaseType, Extent, Type, ValueType},
         },
     };
@@ -179,7 +180,7 @@ mod tests {
         }
         assert_eq!(lets, 11);
         // `n` (prelude), and `x` inside the comprehension body.
-        let n = f.pattern_vars[&Symbol::intern("n")];
+        let n = f.pattern_vars[&Ustr::from("n")];
         assert!(matches!(map[n], Some(Expr::Prf(Prf::SelVxA(..)))));
         let var = |i| VarId::new(i, FundefId::new(0));
         assert!(matches!(map[var(7)], Some(Expr::Prf(Prf::SelVxA(..)))));
@@ -214,7 +215,7 @@ mod tests {
         // r = fold(x, |p, q| { s = f(p, q); s }, w);
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
         let mut var =
-            |name: &str, kind| vars.fresh(Some(Symbol::intern(name)), kind, Span::default());
+            |name: &str, kind| vars.fresh(Some(Ustr::from(name)), kind, Span::default());
         let x = var("x", VarKind::Param(0));
         let c = var("c", VarKind::Local);
         let a = var("a", VarKind::Local);
@@ -264,7 +265,7 @@ mod tests {
                         s,
                         Expr::Call(Call {
                             callee: CallTarget {
-                                name: Symbol::intern("f"),
+                                name: Ustr::from("f"),
                                 resolved: None,
                             },
                             args: vec![p, q],
@@ -413,7 +414,7 @@ mod tests {
         let mut p = sample();
         let id = FundefId::new(0);
         let f = &mut p.fundefs[id];
-        let (v, n) = (f.params[0].var, f.pattern_vars[&Symbol::intern("n")]);
+        let (v, n) = (f.params[0].var, f.pattern_vars[&Ustr::from("n")]);
         // `t: (i32[n], i32)` names `n`, defined in the block; `w: i32[v]` names the outer `v`.
         let (t, w) = (f.body.ret, VarId::new(9, id));
         let vector = |e| Type::new(BaseType::I32, vec![AxisPattern::Extent(e)]);
@@ -424,7 +425,7 @@ mod tests {
         // `outer`, so it is left alone.
         let mut dst = Vars::<Untyped>::new(FundefId::new(5));
         dst.fresh(
-            Some(Symbol::intern("caller")),
+            Some(Ustr::from("caller")),
             VarKind::Param(0),
             Span::default(),
         );
@@ -494,11 +495,11 @@ mod tests {
         // `VarId` equality ignores the owner, so `arg` must not have `v`'s index.
         let mut dst = Vars::<Untyped>::new(FundefId::new(5));
         dst.fresh(
-            Some(Symbol::intern("caller")),
+            Some(Ustr::from("caller")),
             VarKind::Param(0),
             Span::default(),
         );
-        let arg = dst.fresh(Some(Symbol::intern("arg")), VarKind::Local, Span::default());
+        let arg = dst.fresh(Some(Ustr::from("arg")), VarKind::Local, Span::default());
         let outer: VarMap<Option<VarId>> = [(v, Some(arg))].into_iter().collect();
         let (copy, map) = clone_block_fresh(&f.body, &f.vars, &mut dst, outer);
         assert_eq!(map[v], Some(arg), "the returned map includes `outer`");
@@ -522,7 +523,7 @@ mod tests {
     fn clone_block_fresh_rejects_a_def_in_outer() {
         let p = sample();
         let f = &p.fundefs[FundefId::new(0)];
-        let n = f.pattern_vars[&Symbol::intern("n")];
+        let n = f.pattern_vars[&Ustr::from("n")];
         let mut dst = f.vars.clone();
         let outer: VarMap<Option<VarId>> = [(n, Some(n))].into_iter().collect();
         clone_block_fresh(&f.body, &f.vars, &mut dst, outer);

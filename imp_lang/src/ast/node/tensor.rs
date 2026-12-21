@@ -1,6 +1,8 @@
 //! `[body : lb <= iv < ub; ...]`: a tensor comprehension of one or more partitions. The first
 //! partition (in source order) whose range contains an index gives its value.
 
+use ustr::Ustr;
+
 use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode, RebuildNode};
 use crate::{
     ast::{
@@ -9,7 +11,7 @@ use crate::{
         show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::{index_vec::VarId, symbol::Symbol},
+    common::{index_vec::VarId},
 };
 
 /// `[body : lb <= iv < ub; ...]`: one or more partitions, never none.
@@ -21,7 +23,7 @@ pub struct ParseTensor {
 /// `body : lb <= iv < ub`. Without `lb`, the lower bound is zero times the upper bound.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsePartition {
-    pub iv: Symbol,
+    pub iv: Ustr,
     pub lb: Option<Box<ParseExpr>>,
     pub ub: Box<ParseExpr>,
     pub body: ParseBlock,

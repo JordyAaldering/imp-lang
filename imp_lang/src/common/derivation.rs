@@ -109,11 +109,9 @@
 use std::{collections::HashMap, hash::Hash};
 
 use indexmap::IndexMap;
+use ustr::Ustr;
 
-use super::{
-    symbol::Symbol,
-    ty::{AxisPattern, BaseType, Extent, Rank, Type},
-};
+use super::ty::{AxisPattern, BaseType, Extent, Rank, Type};
 
 /// A test on the arguments; an argument is its parameter position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,7 +190,7 @@ pub struct Underived<N> {
 
 impl Test {
     /// The test in source terms, with `params` naming the arguments: `dim(arr) >= shape(idx)[0]`.
-    pub fn display(&self, params: &[Symbol]) -> String {
+    pub fn display(&self, params: &[Ustr]) -> String {
         match self {
             Test::RankEq(a, l) => format!("dim({}) == {}", params[*a], l.display(params)),
             Test::RankGe(a, l) => format!("dim({}) >= {}", params[*a], l.display(params)),
@@ -209,7 +207,7 @@ impl Test {
 
 impl Measure {
     /// The measure read as a number, in source terms.
-    fn number(&self, params: &[Symbol]) -> String {
+    fn number(&self, params: &[Ustr]) -> String {
         match self {
             Measure::Rank(a) => format!("dim({})", params[*a]),
             Measure::Extent(a, r) => format!("shape({})[{}]", params[*a], r.display(*a, params)),
@@ -227,7 +225,7 @@ impl Measure {
     }
 
     /// A segment read as a shape, in source terms: `shape(a)[1..dim(a) - 1]`.
-    fn shape(&self, params: &[Symbol]) -> String {
+    fn shape(&self, params: &[Ustr]) -> String {
         match self {
             Measure::Segment { arg, start, end }
                 if start.is_front_zero() && *end == AxisRef::Back(Len::default()) =>
@@ -253,7 +251,7 @@ fn parenthesised(s: String) -> String {
 
 impl Len {
     /// The sum in source terms: `1 + shape(idx)[0]`.
-    fn display(&self, params: &[Symbol]) -> String {
+    fn display(&self, params: &[Ustr]) -> String {
         let mut terms: Vec<String> = self.plus.iter().map(|m| m.number(params)).collect();
         if self.axes > 0 || terms.is_empty() {
             terms.insert(0, self.axes.to_string());
@@ -298,7 +296,7 @@ impl AxisRef {
     }
 
     /// The boundary of argument `arg` as an index in source terms: `1`, `dim(a) - 1`.
-    fn display(&self, arg: usize, params: &[Symbol]) -> String {
+    fn display(&self, arg: usize, params: &[Ustr]) -> String {
         match self {
             AxisRef::Front(l) => l.display(params),
             AxisRef::Back(l) if *l == Len::default() => format!("dim({})", params[arg]),
@@ -823,10 +821,10 @@ mod tests {
         eval::{Args, eval, eval_args, number, shape},
         *,
     };
-    use crate::{common::symbol::Symbol, driver::Ctx, scp::scanparse};
+    use crate::{driver::Ctx, scp::scanparse};
 
     /// The number of parameters of `fn <sig> -> usize { 1 }`, and its derivation.
-    fn derived(sig: &str) -> (usize, Result<Derivation<Symbol>, DeriveError<Symbol>>) {
+    fn derived(sig: &str) -> (usize, Result<Derivation<Ustr>, DeriveError<Ustr>>) {
         let src = format!("fn {sig} -> usize {{ 1 }}");
         let p = scanparse(&src, &Ctx::new("test")).expect("the signature parses");
         let params: Vec<_> = (p.fundefs[0].params.iter())
@@ -836,7 +834,7 @@ mod tests {
     }
 
     /// The derivation of `sig`, after checking that no read in its tests is unguarded.
-    fn ok(sig: &str) -> Derivation<Symbol> {
+    fn ok(sig: &str) -> Derivation<Ustr> {
         let (args, d) = derived(sig);
         let d = d.expect("the signature derives");
         guarded(&d.tests, args);
@@ -865,7 +863,7 @@ mod tests {
         }
     }
 
-    fn def<'d>(d: &'d Derivation<Symbol>, v: &str) -> &'d Measure {
+    fn def<'d>(d: &'d Derivation<Ustr>, v: &str) -> &'d Measure {
         let (_, m) = (d.defs.iter())
             .find(|(n, _)| n.as_str() == v)
             .unwrap_or_else(|| panic!("`{v}` is defined"));
@@ -1134,7 +1132,7 @@ mod tests {
     }
 
     /// `ok` for a signature with value occurrences: `guarded` needs no data.
-    fn ok_values(sig: &str) -> Derivation<Symbol> {
+    fn ok_values(sig: &str) -> Derivation<Ustr> {
         let d = derived(sig).1.expect("the signature derives");
         values_after_rank_tests(&d.tests);
         d

@@ -75,12 +75,13 @@
 
 use std::collections::HashSet;
 
+use ustr::Ustr;
+
 use crate::{
     ast::{ParseFundef, ParseProgram, ParseType},
     common::{
         derivation::{DeriveError, derive},
         span::Span,
-        symbol::Symbol,
         ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
     },
     diag::Diagnostic,
@@ -101,7 +102,7 @@ pub fn validate_tp(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Dia
 fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
     phase_log!("validating type patterns of {}", fundef.name);
 
-    let param_names: HashSet<Symbol> = fundef.params.iter().map(|p| p.name).collect();
+    let param_names: HashSet<Ustr> = fundef.params.iter().map(|p| p.name).collect();
     // The parameter names with an own-pattern or misuse error, in any parameter's type.
     let mut misused = HashSet::new();
     for param in &fundef.params {
@@ -186,7 +187,7 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-fn clash_message(name: Symbol) -> String {
+fn clash_message(name: Ustr) -> String {
     format!(
         "pattern variable `{name}` is used both as a number (an extent or a rank) and as a shape"
     )
@@ -199,13 +200,13 @@ fn clash_message(name: Symbol) -> String {
 fn return_clashes(
     fundef: &ParseFundef,
     ret_types: &[ParseType],
-    param_names: &HashSet<Symbol>,
-) -> Vec<Symbol> {
+    param_names: &HashSet<Ustr>,
+) -> Vec<Ustr> {
     let (mut number, mut shape) = (HashSet::new(), HashSet::new());
     for (var, is_shape) in fundef.params.iter().flat_map(|p| pattern_uses(&p.ty)) {
         (if is_shape { &mut shape } else { &mut number }).insert(var);
     }
-    let param_clashes: HashSet<Symbol> = number.intersection(&shape).copied().collect();
+    let param_clashes: HashSet<Ustr> = number.intersection(&shape).copied().collect();
     let mut clashes = Vec::new();
     for (var, is_shape) in ret_types.iter().flat_map(pattern_uses) {
         if param_names.contains(&var) {
@@ -225,7 +226,7 @@ fn return_clashes(
 
 /// The span of the first parameter at which `name` has been used both as a number and as a
 /// shape, counting the parameters before it.
-fn clash_span(fundef: &ParseFundef, name: Symbol) -> Span {
+fn clash_span(fundef: &ParseFundef, name: Ustr) -> Span {
     let (mut number, mut shape) = (false, false);
     for param in &fundef.params {
         for (var, is_shape) in pattern_uses(&param.ty) {
@@ -258,7 +259,7 @@ enum Misuse {
 }
 
 impl Misuse {
-    fn message(self, var: Symbol) -> String {
+    fn message(self, var: Ustr) -> String {
         match self {
             Misuse::Extent => format!("parameter `{var}` is used as an extent but is not a scalar"),
             Misuse::Shape => format!("parameter `{var}` is used as a shape but is not a vector"),
@@ -281,9 +282,9 @@ impl Misuse {
 /// rank, a rank-1 `usize` parameter (exactly one extent axis, or exactly one segment of
 /// constant rank 1) as a segment's shape. A wrong rank is reported instead of a wrong base
 /// type.
-fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Symbol, Misuse)> {
-    let param_ty = |name: Symbol| fundef.params.iter().find(|p| p.name == name).map(|p| &p.ty);
-    let is_vector = |shape: &[AxisPattern<Symbol>]| {
+fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Ustr, Misuse)> {
+    let param_ty = |name: Ustr| fundef.params.iter().find(|p| p.name == name).map(|p| &p.ty);
+    let is_vector = |shape: &[AxisPattern<Ustr>]| {
         matches!(
             shape,
             [AxisPattern::Extent(_)]
@@ -335,7 +336,7 @@ fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Symbol, Misuse)>
 
 /// The pattern variables a type names, in order, with repeats, each with whether it is used
 /// as a shape (else as a number: an extent or a rank).
-fn pattern_uses(ty: &ParseType) -> impl Iterator<Item = (Symbol, bool)> + '_ {
+fn pattern_uses(ty: &ParseType) -> impl Iterator<Item = (Ustr, bool)> + '_ {
     ty.shape.0.iter().flat_map(|axis| match axis {
         AxisPattern::Extent(Extent::Var(len)) => vec![(*len, false)],
         AxisPattern::Extent(Extent::Const(_) | Extent::Any) => vec![],

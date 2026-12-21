@@ -3,10 +3,11 @@
 
 use std::fmt::Debug;
 
+use ustr::Ustr;
+
 use crate::common::{
     index_vec::{FamilyId, FundefId, VarId},
     span::Span,
-    symbol::Symbol,
     ty::{Never, Type, ValueType},
 };
 
@@ -82,7 +83,7 @@ pub enum Callee {
 /// `Untyped::Callee`: the called name, and the callee once `TI` has resolved it.
 #[derive(Clone, Debug)]
 pub struct CallTarget {
-    pub name: Symbol,
+    pub name: Ustr,
     pub resolved: Option<Callee>,
 }
 

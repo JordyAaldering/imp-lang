@@ -1,6 +1,8 @@
 use std::str::FromStr;
 
-use crate::common::{span::Span, symbol::Symbol};
+use ustr::Ustr;
+
+use crate::common::span::Span;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Token {
@@ -70,7 +72,10 @@ pub enum Token {
     Str(String),
     /// `@` is used as a prefix for primitive function calls
     Prf(String),
-    Identifier(Symbol),
+    Identifier(Ustr),
+    // TODO: Kind of odd perhaps that we have errors as tokens.
+    // If we were to have these as the error return type instead, the
+    // token could become Copy now that we have Ustr.
     /// Error: natural number specifier on a real numbered value
     /// Example: `42.0i32`, `3.14usize`
     NotANaturalNumber(String),
@@ -187,7 +192,7 @@ fn keyword_or_identifier(word: &str) -> Token {
         "else" => Else,
         "let" => Let,
         "debug_print" => DebugPrint,
-        _ => Identifier(Symbol::intern(word)),
+        _ => Identifier(Ustr::from(word)),
     }
 }
 
@@ -320,7 +325,7 @@ mod tests {
             tokens,
             vec![
                 (Token::UnexpectedCharacter('é'), Span::new(0, 2)),
-                (Token::Identifier(Symbol::intern("x")), Span::new(3, 4)),
+                (Token::Identifier(Ustr::from("x")), Span::new(3, 4)),
                 (Token::Prf("addSxS".to_string()), Span::new(12, 19)),
                 (Token::I32Value(3), Span::new(20, 24)),
             ]
@@ -342,7 +347,7 @@ mod tests {
                 (Token::Str("llvm.sqrt".to_string()), Span::new(0, 11)),
                 (Token::Str(String::new()), Span::new(12, 14)),
                 (Token::UnterminatedString, Span::new(15, 20)),
-                (Token::Identifier(Symbol::intern("x")), Span::new(21, 22)),
+                (Token::Identifier(Ustr::from("x")), Span::new(21, 22)),
             ]
         );
     }
@@ -354,7 +359,7 @@ mod tests {
             tokens,
             vec![
                 Token::Intrinsic,
-                Token::Identifier(Symbol::intern("intrinsics"))
+                Token::Identifier(Ustr::from("intrinsics"))
             ]
         );
     }

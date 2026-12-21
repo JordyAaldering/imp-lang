@@ -75,13 +75,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ustr::Ustr;
+
 use crate::{
     ast::{Program, Typed},
     cg::{LinkNames, ScalarPositions, TupleStruct, dispatch_plan, link_names, scalar_positions},
     common::{
         derivation::{AxisRef, Len, Measure, Test},
         index_vec::{FamilyId, Idx, VarId},
-        symbol::Symbol,
         ty::{BaseType, Type, ValueType},
     },
     diag::Diagnostic,
@@ -103,7 +104,7 @@ static mut IMP_RT: [*const (); 2] = [
 
 pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let names = link_names(p);
-    let mut families_named: HashMap<Symbol, usize> = HashMap::new();
+    let mut families_named: HashMap<Ustr, usize> = HashMap::new();
     for (name, _) in p.families.keys() {
         *families_named.entry(*name).or_default() += 1;
     }

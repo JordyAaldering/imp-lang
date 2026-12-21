@@ -384,7 +384,7 @@ impl<N: fmt::Display> fmt::Display for AxisPattern<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::symbol::Symbol;
+    use ustr::Ustr;
     use parameterized::parameterized;
 
     #[parameterized(
@@ -451,7 +451,7 @@ mod tests {
         let mut seen = Vec::new();
         let mapped = sample().map_vars(|n| {
             seen.push(*n);
-            Symbol::intern(&n.to_uppercase())
+            Ustr::from(&n.to_uppercase())
         });
         assert_eq!(seen, ["n", "d", "shp"]);
         assert_eq!(mapped.to_string(), "i32[5,N,D>1:SHP,_,2:_]");

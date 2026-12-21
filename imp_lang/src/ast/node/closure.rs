@@ -127,6 +127,7 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Closure<F> {
 #[cfg(test)]
 mod tests {
     use indexmap::IndexMap;
+use ustr::Ustr;
 
     use super::*;
     use crate::{
@@ -137,13 +138,12 @@ mod tests {
         common::{
             index_vec::{FundefId, Idx, IndexVec},
             span::Span,
-            symbol::Symbol,
             ty::{BaseType, Type, ValueType},
         },
     };
 
-    fn sym(s: &str) -> Symbol {
-        Symbol::intern(s)
+    fn sym(s: &str) -> Ustr {
+        Ustr::from(s)
     }
 
     /// `|x, y| { z = @addSxS(x, y); z }`.

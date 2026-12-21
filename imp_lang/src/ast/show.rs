@@ -34,6 +34,8 @@
 //! `show_parse` calls `ParseFundef::show` with one `ParsePrinter`. As in the flat form, every
 //! node prints itself (`ParseNode::show`) through the `ParsePrinter`'s methods.
 
+use ustr::Ustr;
+
 use super::{
     inv::{Annotation, CallTarget, Callee, Inv, TypeState, Typed, Untyped},
     node::{Block, Fundef, ParseBlock, ParseExpr, ParseNode, ParseProgram, ParseType, Program},
@@ -41,7 +43,6 @@ use super::{
 };
 use crate::common::{
     index_vec::{FundefId, Idx, VarId},
-    symbol::Symbol,
     ty::ValueType,
 };
 
@@ -272,6 +273,7 @@ impl<I: ShowInv> Printer<'_, I> {
 #[cfg(test)]
 pub(crate) mod tests {
     use indexmap::IndexMap;
+use ustr::Ustr;
 
     use super::*;
     use crate::{
@@ -282,13 +284,12 @@ pub(crate) mod tests {
         common::{
             index_vec::{FamilyId, IndexVec},
             span::Span,
-            symbol::Symbol,
             ty::{AxisPattern, BaseType, Extent, Type},
         },
     };
 
-    fn sym(s: &str) -> Symbol {
-        Symbol::intern(s)
+    fn sym(s: &str) -> Ustr {
+        Ustr::from(s)
     }
 
     fn vector<N>(extent: Extent<N>) -> Type<N> {
@@ -616,7 +617,7 @@ fn add@2(i32 x, i32 y) -> i32 {
     fn single(
         b: Body,
         params: Vec<VarId>,
-        pattern_vars: IndexMap<Symbol, VarId>,
+        pattern_vars: IndexMap<Ustr, VarId>,
         ret: VarId,
     ) -> Program<Untyped> {
         let params = params
@@ -981,7 +982,7 @@ impl ParsePrinter {
     }
 
     /// One type, or a parenthesised tuple of types.
-    pub(crate) fn value_type(&mut self, ty: &ValueType<Symbol>) {
+    pub(crate) fn value_type(&mut self, ty: &ValueType<Ustr>) {
         match ty {
             ValueType::Array(ty) => self.write(&ty.to_string()),
             ValueType::Tuple(types) => {
@@ -1020,8 +1021,8 @@ mod parse_tests {
         driver::Repr,
     };
 
-    fn sym(s: &str) -> Symbol {
-        Symbol::intern(s)
+    fn sym(s: &str) -> Ustr {
+        Ustr::from(s)
     }
 
     fn e(kind: ParseExprKind) -> ParseExpr {
@@ -1072,7 +1073,7 @@ mod parse_tests {
         }
     }
 
-    fn ty(base: BaseType, extents: Vec<Extent<Symbol>>) -> ParseType {
+    fn ty(base: BaseType, extents: Vec<Extent<Ustr>>) -> ParseType {
         let shape = TypePattern(extents.into_iter().map(AxisPattern::Extent).collect());
         ParseType { base, shape }
     }

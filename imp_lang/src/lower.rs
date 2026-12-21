@@ -60,6 +60,7 @@
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
+use ustr::Ustr;
 
 use crate::{
     ast,
@@ -71,7 +72,6 @@ use crate::{
     common::{
         index_vec::{FundefId, Idx, IndexVec, VarId},
         span::Span,
-        symbol::Symbol,
         ty::{AxisPattern, Extent, Never, Rank, Type, ValueType},
     },
     diag::Diagnostic,
@@ -83,7 +83,7 @@ use crate::{
 /// signature.
 pub fn lower(program: ast::ParseProgram, ctx: &Ctx) -> Result<Program<Untyped>, Vec<Diagnostic>> {
     let mut fundefs = IndexVec::new();
-    let mut families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>> = IndexMap::new();
+    let mut families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> = IndexMap::new();
     let mut diags = Vec::new();
     for fundef in program.fundefs {
         let id = FundefId::new(fundefs.len());
@@ -113,8 +113,8 @@ pub fn lower(program: ast::ParseProgram, ctx: &Ctx) -> Result<Program<Untyped>, 
 struct Lower<'a> {
     vars: Vars<Untyped>,
     /// The names in scope, innermost block last.
-    env: Vec<IndexMap<Symbol, VarId>>,
-    pattern_vars: IndexMap<Symbol, VarId>,
+    env: Vec<IndexMap<Ustr, VarId>>,
+    pattern_vars: IndexMap<Ustr, VarId>,
     annotations: Vec<Annotation>,
     debug_print: bool,
     diags: &'a mut Vec<Diagnostic>,
@@ -126,7 +126,7 @@ impl Lower<'_> {
         self.env.push(IndexMap::new());
         let param_vars: Vec<VarId> = (f.params.iter().enumerate())
             .map(|(i, p)| {
-                if p.name.is_wildcard() {
+                if p.name == "_" {
                     self.diags.push(Diagnostic::error(
                         p.span,
                         "`_` is not allowed as a function parameter",
@@ -198,7 +198,7 @@ impl Lower<'_> {
     /// Resolves a signature type: a name in `pattern_vars` becomes its `VarId`, any other name
     /// becomes `_`, an unknown rank, or an unknown shape (Q28).
     fn signature_type(&self, ty: &ast::ParseType) -> Type<VarId> {
-        let pattern_var = |name: &Symbol| self.pattern_vars.get(name).copied();
+        let pattern_var = |name: &Ustr| self.pattern_vars.get(name).copied();
         let axes = (ty.shape.0.iter())
             .map(|axis| match axis {
                 AxisPattern::Extent(Extent::Const(k)) => AxisPattern::Extent(Extent::Const(*k)),
@@ -295,15 +295,17 @@ impl Lower<'_> {
                 });
                 let mut seen = HashSet::new();
                 for (index, b) in elems.into_iter().enumerate() {
-                    if b.name.is_wildcard() && b.ty.is_none() {
+                    if b.name == "_" && b.ty.is_none() {
                         continue;
                     }
-                    if !b.name.is_wildcard() && !seen.insert(b.name) {
+
+                    if b.name != "_" && !seen.insert(b.name) {
                         self.diags.push(Diagnostic::error(
                             b.span,
                             format!("duplicate name `{}` in a tuple pattern", b.name),
                         ));
                     }
+
                     let var = self.vars.fresh(var_name(b.name), VarKind::Local, b.span);
                     out.push(Stmt::Let(Let {
                         lhs: var,
@@ -326,7 +328,7 @@ impl Lower<'_> {
     /// part of a `what`. A name counts as a local when it resolves to a variable other than its
     /// pattern variable.
     fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &str) {
-        match ty.try_map_vars(|name| Err::<Never, Symbol>(*name)) {
+        match ty.try_map_vars(|name| Err::<Never, Ustr>(*name)) {
             Ok(ty) => self.annotations.push(Annotation {
                 var,
                 kind: AnnotationKind::Type(ty),
@@ -492,17 +494,18 @@ impl Lower<'_> {
     }
 
     /// Binds `name` to `v` in the innermost scope. `_` binds nothing (D3).
-    fn bind(&mut self, name: Symbol, v: VarId) {
-        if name.is_wildcard() {
+    fn bind(&mut self, name: Ustr, v: VarId) {
+        if name == "_" {
             return;
         }
+
         self.env
             .last_mut()
             .expect("a scope is open")
             .insert(name, v);
     }
 
-    fn find(&self, name: Symbol) -> Option<VarId> {
+    fn find(&self, name: Ustr) -> Option<VarId> {
         self.env
             .iter()
             .rev()
@@ -511,8 +514,8 @@ impl Lower<'_> {
 
     /// The variable bound to `name`. An unbound name, and `_`, is reported and gets a fresh
     /// variable, so lowering can continue.
-    fn lookup(&mut self, name: Symbol, span: Span) -> VarId {
-        if name.is_wildcard() {
+    fn lookup(&mut self, name: Ustr, span: Span) -> VarId {
+        if name == "_" {
             self.diags.push(Diagnostic::error(
                 span,
                 "`_` binds nothing and cannot be used",
@@ -528,11 +531,11 @@ impl Lower<'_> {
 }
 
 /// The name a variable keeps: `_` binds nothing, so it has none (D3).
-fn var_name(name: Symbol) -> Option<Symbol> {
-    (!name.is_wildcard()).then_some(name)
+fn var_name(name: Ustr) -> Option<Ustr> {
+    (name != "_").then_some(name)
 }
 
-fn unresolved(name: Symbol) -> CallTarget {
+fn unresolved(name: Ustr) -> CallTarget {
     CallTarget {
         name,
         resolved: None,
@@ -767,7 +770,6 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  /
             ast::Vars,
             common::{
                 index_vec::{FundefId, Idx},
-                symbol::Symbol,
                 ty::{AxisPattern, BaseType, Rank, Type},
             },
         };
@@ -782,7 +784,7 @@ fn g@0(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[_], i32[d:_]) {  /
             debug_print: false,
             diags: &mut diags,
         };
-        let k = Symbol::intern("k");
+        let k = ustr::Ustr::from("k");
         let ty = Type::new(
             BaseType::I32,
             vec![AxisPattern::Segment {

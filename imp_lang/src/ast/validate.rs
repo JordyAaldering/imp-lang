@@ -51,6 +51,8 @@
 //! the parse form has no traversal; `impl Repr for ParseProgram` only calls into it. A broken
 //! check panics with a plain message, not a named rule.
 
+use ustr::Ustr;
+
 use super::{
     inv::{CallTarget, Callee, Inv, Typed, Untyped},
     node::{Block, Closure, Expr, Fundef, Intrinsic, Node, ParseProgram, Partition, Program, Stmt},
@@ -60,7 +62,6 @@ use super::{
 use crate::{
     common::{
         index_vec::{FundefId, Idx, VarId, VarMap},
-        symbol::Symbol,
         ty::{Type, ValueType},
     },
     driver::Repr,
@@ -127,7 +128,7 @@ impl ValidateInv for Typed {
 fn callee_exists<I: Inv>(
     callee: &Callee,
     p: &Program<I>,
-) -> Result<(Symbol, usize), (&'static str, String)> {
+) -> Result<(Ustr, usize), (&'static str, String)> {
     let (Callee::Udf { family, .. } | Callee::Wrapper(family)) = callee;
     let Some(((name, sig), udfs)) = p.families.get_index(family.index()) else {
         return Err((CALLEE, format!("no family {}", family.index())));
@@ -420,7 +421,6 @@ mod tests {
             index_vec::{FamilyId, IndexVec},
             llvm_op::LlvmOp,
             span::Span,
-            symbol::Symbol,
             ty::{AxisPattern, BaseType, Extent, Type, ValueType},
         },
         driver::{Ctx, Driver, Stop},
@@ -543,12 +543,12 @@ mod tests {
     #[test]
     fn pattern_variable_is_a_parameter() {
         let usize_ = || Type::scalar(BaseType::Usize);
-        let n_sym = Symbol::intern("n");
+        let n_sym = Ustr::from("n");
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
         let n = vars.fresh(Some(n_sym), VarKind::Param(0), Span::default());
         let mut fundefs = IndexVec::new();
         let id = fundefs.push(Fundef {
-            name: Symbol::intern("f"),
+            name: Ustr::from("f"),
             params: vec![Param {
                 var: n,
                 ty: usize_(),
@@ -565,7 +565,7 @@ mod tests {
             },
             span: Span::default(),
         });
-        let families = IndexMap::from([((Symbol::intern("f"), vec![BaseType::Usize]), vec![id])]);
+        let families = IndexMap::from([((Ustr::from("f"), vec![BaseType::Usize]), vec![id])]);
         validate(&Program { fundefs, families });
     }
 
@@ -575,7 +575,7 @@ mod tests {
         let mut p = sample();
         let f = f0(&mut p);
         let m = f.vars.fresh(None, VarKind::Local, Span::default());
-        f.pattern_vars.insert(Symbol::intern("m"), m);
+        f.pattern_vars.insert(Ustr::from("m"), m);
         validate(&p);
     }
 
@@ -665,7 +665,7 @@ mod tests {
         };
         let mut fundefs = IndexVec::new();
         let id = fundefs.push(Fundef {
-            name: Symbol::intern("g"),
+            name: Ustr::from("g"),
             params: vec![Param {
                 var: x,
                 ty: Type::scalar(BaseType::I32),
@@ -679,7 +679,7 @@ mod tests {
             body,
             span: Span::default(),
         });
-        let families = IndexMap::from([((Symbol::intern("g"), vec![BaseType::I32]), vec![id])]);
+        let families = IndexMap::from([((Ustr::from("g"), vec![BaseType::I32]), vec![id])]);
         Program { fundefs, families }
     }
 
@@ -955,7 +955,7 @@ mod tests {
     fn bad_call() -> Expr<Untyped> {
         Expr::Call(Call {
             callee: CallTarget {
-                name: Symbol::intern("bad"),
+                name: Ustr::from("bad"),
                 resolved: Some(Callee::Wrapper(FamilyId::new(9))),
             },
             args: vec![],

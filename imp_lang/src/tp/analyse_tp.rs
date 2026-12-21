@@ -49,6 +49,8 @@
 
 use std::collections::HashSet;
 
+use ustr::Ustr;
+
 use crate::{
     ast::{
         Const, ParseArray, ParseBinder, ParseExpr, ParseExprKind, ParseFundef, ParseLet,
@@ -56,7 +58,6 @@ use crate::{
     },
     common::{
         derivation::{AxisRef, Len, Measure, derive},
-        symbol::Symbol,
         ty::AxisPattern,
     },
     diag::Diagnostic,
@@ -116,7 +117,7 @@ fn analyse_fundef(fundef: &mut ParseFundef) {
 }
 
 /// The names used as a segment's shape in `params`.
-fn shape_vars(params: &[ParseParam]) -> HashSet<Symbol> {
+fn shape_vars(params: &[ParseParam]) -> HashSet<Ustr> {
     let items = params.iter().flat_map(|p| p.ty.shape.0.iter());
     (items.filter_map(|item| match item {
         AxisPattern::Segment { shp: Some(s), .. } => Some(*s),
@@ -150,7 +151,7 @@ struct Prelude<'a> {
     params: &'a [ParseParam],
     /// The number variables assigned so far, with their definitions: a measure equal to one
     /// of these is read from the variable.
-    numbers: Vec<(Symbol, Measure)>,
+    numbers: Vec<(Ustr, Measure)>,
 }
 
 impl Prelude<'_> {

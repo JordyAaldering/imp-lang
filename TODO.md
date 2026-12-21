@@ -24,6 +24,8 @@ Use `cucumber` for BDD-style (integration) tests?
 
 Use `quote` (and `prettyplease`) for generating the Rust code, rather than using raw strings?
 
+`thiserror` for more convenient and consistent error messages.
+
 ## Other notes
 
 LLVM codegen documentation says it is IEEE-compliant.

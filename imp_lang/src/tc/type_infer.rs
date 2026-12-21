@@ -109,6 +109,7 @@
 //! - Inherits `SO`'s ordering limits (TODO.md).
 
 use indexmap::IndexMap;
+use ustr::Ustr;
 
 use super::{
     rules::{
@@ -126,7 +127,6 @@ use crate::{
     common::{
         index_vec::{FamilyId, Idx, VarId, VarMap},
         span::Span,
-        symbol::Symbol,
         ty::{BaseType, Type, ValueType},
     },
     diag::Diagnostic,
@@ -137,7 +137,7 @@ use crate::{
 pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let sigs = signatures(p);
     let udfs: Vec<UdfText> = p.fundefs.iter().map(UdfText::of).collect();
-    let families: IndexMap<(Symbol, BaseSignature), FamilyId> = (p.families.keys().enumerate())
+    let families: IndexMap<(Ustr, BaseSignature), FamilyId> = (p.families.keys().enumerate())
         .map(|(i, key)| (key.clone(), FamilyId::new(i)))
         .collect();
     let mut diags = Vec::new();
@@ -270,13 +270,13 @@ fn show_value_type(vars: &Vars<Untyped>, ty: &ValueType) -> String {
 
 /// A UDF's parameter names and its signature as written, for "no matching instance" (D9).
 struct UdfText {
-    params: Vec<Symbol>,
+    params: Vec<Ustr>,
     sig: String,
 }
 
 impl UdfText {
     fn of(f: &Fundef<Untyped>) -> Self {
-        let params: Vec<Symbol> = (f.params.iter())
+        let params: Vec<Ustr> = (f.params.iter())
             .map(|p| f.vars[p.var].name.expect("a parameter has a name"))
             .collect();
         let shown: Vec<String> = (f.params.iter().zip(&params))
@@ -296,7 +296,7 @@ struct TypeInfer<'a> {
     /// Indexed by `FundefId`.
     udfs: &'a [UdfText],
     /// Every family by name and base signature.
-    families: &'a IndexMap<(Symbol, BaseSignature), FamilyId>,
+    families: &'a IndexMap<(Ustr, BaseSignature), FamilyId>,
     /// Filled as each `Let` is passed.
     defs: Defs<'a>,
     /// The `TupleArity` annotations of each variable. A `Proj` of a variable whose type fails

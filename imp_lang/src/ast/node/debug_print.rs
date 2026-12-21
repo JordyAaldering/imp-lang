@@ -1,5 +1,7 @@
 //! `debug_print(a);`: prints a variable at run time.
 
+use ustr::Ustr;
+
 use super::{Block, Node, ParseNode, RebuildNode};
 use crate::{
     ast::{
@@ -8,13 +10,13 @@ use crate::{
         show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::{index_vec::VarId, span::Span, symbol::Symbol},
+    common::{index_vec::VarId, span::Span},
 };
 
 /// `debug_print(var)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseDebugPrint {
-    pub var: Symbol,
+    pub var: Ustr,
     pub span: Span,
 }
 

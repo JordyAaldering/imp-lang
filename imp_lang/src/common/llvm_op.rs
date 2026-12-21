@@ -12,7 +12,8 @@
 
 use std::fmt;
 
-use super::symbol::Symbol;
+use ustr::Ustr;
+
 use super::ty::BaseType;
 
 /// A binary instruction opcode: integer, float, shift and bitwise operations.
@@ -104,7 +105,7 @@ pub enum Instr {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LlvmOp {
     /// An unmangled LLVM intrinsic name, such as `llvm.sqrt`.
-    Intrinsic(Symbol),
+    Intrinsic(Ustr),
     Instr(Instr),
 }
 
@@ -220,7 +221,7 @@ impl LlvmOp {
                         .to_string(),
                 )
             } else {
-                Ok(LlvmOp::Intrinsic(Symbol::intern(s)))
+                Ok(LlvmOp::Intrinsic(Ustr::from(s)))
             };
         }
         if let Some((kind, pred)) = cmp {

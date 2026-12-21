@@ -149,15 +149,14 @@ mod tests {
         common::{
             index_vec::{FundefId, Idx, IndexVec},
             span::Span,
-            symbol::Symbol,
             ty::{BaseType, Type, ValueType},
         },
         driver::Ctx,
         tc::type_infer,
     };
 
-    fn sym(s: &str) -> Symbol {
-        Symbol::intern(s)
+    fn sym(s: &str) -> ustr::Ustr {
+        ustr::Ustr::from(s)
     }
 
     /// `TI` types a `while` whose closure parameter is annotated, and proves the annotation.

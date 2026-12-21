@@ -1,7 +1,7 @@
 //! # Scanning and parsing (`SCP`)
 //!
 //! Turns the source text into the parse form. The lexer produces tokens with byte-offset spans and
-//! interns every identifier as a `Symbol`; a recursive-descent parser with operator precedence
+//! interns every identifier as a `Ustr`; a recursive-descent parser with operator precedence
 //! builds the `ast::ParseProgram`, giving every expression, statement, parameter and fundef a span.
 //!
 //! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
@@ -118,12 +118,12 @@ mod tests {
         },
         common::{
             span::Span,
-            symbol::Symbol,
             ty::{AxisPattern, Rank},
         },
         diag::render,
         test_util::{errors, run_to},
     };
+    use ustr::Ustr;
     use parameterized::parameterized;
 
     fn parse(src: &str) -> ParseProgram {
@@ -438,16 +438,16 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
     }
 
     #[parameterized(src_and_expected = {
-        ("iffy", Token::Identifier(Symbol::intern("iffy"))),
-        ("fnord", Token::Identifier(Symbol::intern("fnord"))),
-        ("fold_sum", Token::Identifier(Symbol::intern("fold_sum"))),
-        ("boolean", Token::Identifier(Symbol::intern("boolean"))),
-        ("letter", Token::Identifier(Symbol::intern("letter"))),
+        ("iffy", Token::Identifier(Ustr::from("iffy"))),
+        ("fnord", Token::Identifier(Ustr::from("fnord"))),
+        ("fold_sum", Token::Identifier(Ustr::from("fold_sum"))),
+        ("boolean", Token::Identifier(Ustr::from("boolean"))),
+        ("letter", Token::Identifier(Ustr::from("letter"))),
         ("if", Token::If),
         ("let", Token::Let),
         ("fold", Token::Fold),
         ("while", Token::While),
-        ("whilst", Token::Identifier(Symbol::intern("whilst"))),
+        ("whilst", Token::Identifier(Ustr::from("whilst"))),
         ("bool", Token::BoolType),
     })]
     fn keywords_are_whole_words(src_and_expected: (&str, Token)) {

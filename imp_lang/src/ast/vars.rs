@@ -3,11 +3,12 @@
 
 use std::ops::{Index, IndexMut};
 
+use ustr::Ustr;
+
 use super::inv::{Inv, TypeState, Typed, Untyped};
 use crate::common::{
     index_vec::{FundefId, VarId},
     span::Span,
-    symbol::Symbol,
     ty::ValueType,
 };
 
@@ -25,7 +26,7 @@ pub enum VarKind {
 #[derive(Clone, Debug)]
 pub struct VarInfo<I: Inv> {
     /// The source name; `None` for a temporary. A copy `let y = x` keeps `x`'s name.
-    pub name: Option<Symbol>,
+    pub name: Option<Ustr>,
     pub ty: I::VarType,
     pub kind: VarKind,
     pub span: Span,
@@ -111,7 +112,7 @@ impl<I: Inv> Vars<I> {
 
 impl Vars<Untyped> {
     /// A new variable whose type is still `Unknown`.
-    pub fn fresh(&mut self, name: Option<Symbol>, kind: VarKind, span: Span) -> VarId {
+    pub fn fresh(&mut self, name: Option<Ustr>, kind: VarKind, span: Span) -> VarId {
         self.push(VarInfo {
             name,
             ty: TypeState::Unknown,
@@ -126,7 +127,7 @@ impl Vars<Typed> {
     #[allow(dead_code)] // no `Typed` phase creates variables yet; the flat-form tests do
     pub fn fresh_typed(
         &mut self,
-        name: Option<Symbol>,
+        name: Option<Ustr>,
         kind: VarKind,
         span: Span,
         ty: ValueType,
@@ -182,7 +183,7 @@ mod tests {
     fn fresh_ids_are_consecutive_and_unknown() {
         let mut vars = Vars::<Untyped>::new(FundefId::new(2));
         let a = vars.fresh(
-            Some(Symbol::intern("a")),
+            Some(Ustr::from("a")),
             VarKind::Param(0),
             Span::default(),
         );

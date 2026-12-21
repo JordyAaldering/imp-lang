@@ -2,14 +2,16 @@
 //! closure. The flat form has no patterns: `LOWER` expands them (`bind_pattern`), so every
 //! `Let` defines one variable.
 
+use ustr::Ustr;
+
 use super::ParseType;
-use crate::common::{span::Span, symbol::Symbol};
+use crate::common::{span::Span};
 use std::fmt;
 
 /// One name with an optional type annotation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseBinder {
-    pub name: Symbol,
+    pub name: Ustr,
     pub ty: Option<ParseType>,
     pub span: Span,
 }

@@ -82,6 +82,7 @@
 //!   from its element count, so one that is not a vector at run time is not caught (Q27).
 
 use indexmap::IndexMap;
+use ustr::Ustr;
 
 use super::signatures::{Signature, Signatures};
 use crate::{
@@ -90,7 +91,6 @@ use crate::{
         derivation::{AxisRef, Len, Measure, Test, derive},
         index_vec::{FamilyId, FundefId, VarId, VarMap},
         span::Span,
-        symbol::Symbol,
         ty::{AxisPattern, BaseType, Extent, Never, Rank, Type, TypePattern, ValueType},
     },
     diag::Diagnostic,
@@ -189,7 +189,7 @@ impl Def {
 pub struct Defs<'a> {
     pub defs: VarMap<Def>,
     /// The fundef's pattern variables: only these may appear in a type.
-    pub pattern_vars: &'a IndexMap<Symbol, VarId>,
+    pub pattern_vars: &'a IndexMap<Ustr, VarId>,
 }
 
 impl Defs<'_> {
@@ -1701,7 +1701,7 @@ mod tests {
         map[var(0)] = Def::of(&elems);
         map[var(6)] = Def::of(&three);
         map[var(7)] = Def::of(&m);
-        let pattern_vars = IndexMap::from([(Symbol::intern("n"), var(5))]);
+        let pattern_vars = IndexMap::from([(Ustr::from("n"), var(5))]);
         let defs = Defs {
             defs: map,
             pattern_vars: &pattern_vars,
@@ -1737,7 +1737,7 @@ mod tests {
         let mut map = VarMap::default();
         map[var(0)] = Def::Usize(3);
         map[var(9)] = Def::Usize(7);
-        let pattern_vars = IndexMap::from([(Symbol::intern("n"), var(1))]);
+        let pattern_vars = IndexMap::from([(Ustr::from("n"), var(1))]);
         let defs = Defs {
             defs: map,
             pattern_vars: &pattern_vars,
@@ -1828,7 +1828,7 @@ mod tests {
         map[var(10)] = Def::Usize(3);
         map[var(11)] = Def::Usize(2);
         map[var(12)] = Def::Usize(4);
-        let pattern_vars = IndexMap::from([(Symbol::intern("n"), var(5))]);
+        let pattern_vars = IndexMap::from([(Ustr::from("n"), var(5))]);
         let defs = Defs {
             defs: map,
             pattern_vars: &pattern_vars,
@@ -1992,7 +1992,7 @@ mod tests {
     fn type_of_a_call_panics() {
         let call = Expr::<Untyped>::Call(Call {
             callee: crate::ast::CallTarget {
-                name: crate::common::symbol::Symbol::intern("f"),
+                name: Ustr::from("f"),
                 resolved: None,
             },
             args: vec![],
@@ -2377,7 +2377,7 @@ mod tests {
     }
 
     fn pattern_var(f: &Fundef<Untyped>, name: &str) -> VarId {
-        f.pattern_vars[&crate::common::symbol::Symbol::intern(name)]
+        f.pattern_vars[&Ustr::from(name)]
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use std::iter::Peekable;
 
+use ustr::Ustr;
+
 use super::{lexer::*, operator::*};
 
 use crate::{
@@ -7,7 +9,6 @@ use crate::{
     common::{
         llvm_op::LlvmOp,
         span::Span,
-        symbol::Symbol,
         ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
     },
     diag::Diagnostic,
@@ -26,7 +27,13 @@ pub struct Parser<'src> {
 type ParseResult<T> = Result<T, Diagnostic>;
 
 fn unexpected(expected: &str, token: &Token, span: Span) -> Diagnostic {
-    Diagnostic::error(span, format!("expected {expected}, found {token:?}"))
+    // TODO: once the error cases have been split from token, this should just print {token}
+    // Anyway, we should probably convert to ThisError
+    let found = match token {
+        Token::Identifier(s) => format!("Identifier(\"{s}\")"),
+        token => format!("{token:?}"),
+    };
+    Diagnostic::error(span, format!("expected {expected}, found {found}"))
 }
 
 fn expr(kind: ParseExprKind, span: Span) -> ParseExpr {
@@ -35,14 +42,14 @@ fn expr(kind: ParseExprKind, span: Span) -> ParseExpr {
 
 /// For the index vector `[i, j, ..]` of a partition with index variable `iv`, the statements
 /// `let i = @selVxA([0], iv); let j = @selVxA([1], iv); ..`, each with the span of its name.
-fn index_lets(iv: Symbol, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
+fn index_lets(iv: Ustr, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
     let mut seen = Vec::with_capacity(names.len());
     let mut stmts = Vec::with_capacity(names.len());
     for (axis, name) in names.into_iter().enumerate() {
         let ParseExprKind::Var(lhs) = name.kind else {
             return Err(Diagnostic::error(name.span, "expected an index variable"));
         };
-        if !lhs.is_wildcard() && seen.contains(&lhs) {
+        if lhs != "_" && seen.contains(&lhs) {
             let msg = format!("index variable `{lhs}` appears twice in the index vector");
             return Err(Diagnostic::error(name.span, msg));
         }
@@ -107,7 +114,7 @@ fn base_type_keyword(token: &Token) -> Option<BaseType> {
 }
 
 /// A pattern variable, or `None` for the wildcard `_`.
-fn pattern_var(id: Symbol) -> Option<Symbol> {
+fn pattern_var(id: Ustr) -> Option<Ustr> {
     (id.as_str() != "_").then_some(id)
 }
 
@@ -256,7 +263,7 @@ impl<'src> Parser<'src> {
             .into_iter()
             .enumerate()
             .map(|(i, (ty, span))| ParseParam {
-                name: Symbol::intern(&format!("arg{i}")),
+                name: Ustr::from(&format!("arg{i}")),
                 ty,
                 span,
             })
@@ -320,7 +327,7 @@ impl<'src> Parser<'src> {
     /// ```bnf
     /// <ret> = <type> | "(" <type> ("," <type>)+ ")"
     /// ```
-    fn parse_ret(&mut self) -> ParseResult<(ValueType<Symbol>, Span)> {
+    fn parse_ret(&mut self) -> ParseResult<(ValueType<Ustr>, Span)> {
         if !matches!(self.lexer.peek(), Some((Token::LParen, _))) {
             let (ty, span) = self.parse_type()?;
             return Ok((ValueType::Array(ty), span));
@@ -634,7 +641,7 @@ impl<'src> Parser<'src> {
         let iv = match index.kind {
             ParseExprKind::Var(iv) => iv,
             ParseExprKind::Array(ParseArray { elems }) => {
-                let iv = Symbol::intern(&self.fresh.next());
+                let iv = Ustr::from(&self.fresh.next());
                 let lets = index_lets(iv, elems)?;
                 body.stmts.splice(0..0, lets);
                 iv
@@ -742,7 +749,7 @@ impl<'src> Parser<'src> {
             let right = self.parse_expr(Some(op))?;
             let span = left.span.to(right.span);
             let kind = ParseExprKind::Call(ParseCall {
-                name: Symbol::intern(op.symbol()),
+                name: Ustr::from(op.symbol()),
                 args: vec![left, right],
             });
             left = self.parse_postfix(expr(kind, span))?;
@@ -827,13 +834,13 @@ impl<'src> Parser<'src> {
         let operand = self.parse_expr(Some(op))?;
         let span = span_from.to(operand.span);
         let kind = ParseExprKind::Call(ParseCall {
-            name: Symbol::intern(op.symbol()),
+            name: Ustr::from(op.symbol()),
             args: vec![operand],
         });
         Ok(expr(kind, span))
     }
 
-    fn parse_call(&mut self, name: Symbol, span_from: Span) -> ParseResult<ParseExpr> {
+    fn parse_call(&mut self, name: Ustr, span_from: Span) -> ParseResult<ParseExpr> {
         let (args, span_to) =
             self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
                 p.parse_expr(None::<Bop>)
@@ -926,7 +933,7 @@ impl<'src> Parser<'src> {
         }
 
         enum Bare {
-            Call(Symbol),
+            Call(Ustr),
             Prf(String),
         }
         let bare = match token {
@@ -936,7 +943,7 @@ impl<'src> Parser<'src> {
                 let op: Bop = (&token)
                     .try_into()
                     .map_err(|_| unexpected("a fold function", &token, span))?;
-                Bare::Call(Symbol::intern(op.symbol()))
+                Bare::Call(Ustr::from(op.symbol()))
             }
         };
 
@@ -947,8 +954,8 @@ impl<'src> Parser<'src> {
             ));
         }
 
-        let a = Symbol::intern(&self.fresh.next());
-        let b = Symbol::intern(&self.fresh.next());
+        let a = Ustr::from(&self.fresh.next());
+        let b = Ustr::from(&self.fresh.next());
         let params = [a, b].map(|name| {
             ParsePattern::Binder(ParseBinder {
                 name,
@@ -1049,7 +1056,7 @@ impl<'src> Parser<'src> {
                 Ok(closure)
             }
             Token::Identifier(name) => {
-                let param = Symbol::intern(&self.fresh.next());
+                let param = Ustr::from(&self.fresh.next());
                 let params = vec![ParsePattern::Binder(ParseBinder {
                     name: param,
                     ty: None,
@@ -1119,7 +1126,7 @@ impl<'src> Parser<'src> {
 
         let span = arr.span.to(span_to);
         let kind = ParseExprKind::Call(ParseCall {
-            name: Symbol::intern("sel"),
+            name: Ustr::from("sel"),
             args: vec![idx, arr],
         });
         Ok(expr(kind, span))
@@ -1189,7 +1196,7 @@ impl<'src> Parser<'src> {
     ///
     /// `d>k:shp` has at least k+1 axes, so it is stored as `Rank::Var { min: k + 1 }`; `>=` is
     /// rejected (Q68).
-    fn parse_axis(&mut self) -> ParseResult<AxisPattern<Symbol>> {
+    fn parse_axis(&mut self) -> ParseResult<AxisPattern<Ustr>> {
         let (token, span) = self.next()?;
         let pattern = match token {
             Token::NatValue(len) => {
@@ -1240,12 +1247,12 @@ impl<'src> Parser<'src> {
         Ok(pattern)
     }
 
-    fn parse_pattern_var(&mut self) -> ParseResult<Option<Symbol>> {
+    fn parse_pattern_var(&mut self) -> ParseResult<Option<Ustr>> {
         let (id, _) = self.parse_id()?;
         Ok(pattern_var(id))
     }
 
-    fn parse_id(&mut self) -> ParseResult<(Symbol, Span)> {
+    fn parse_id(&mut self) -> ParseResult<(Ustr, Span)> {
         let (token, span) = self.next()?;
         match token {
             Token::Identifier(id) => Ok((id, span)),
