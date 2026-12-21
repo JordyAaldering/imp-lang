@@ -47,7 +47,7 @@ mod nb {
         }
     }
 
-    pub fn offset_momentum(bodies: &mut [Planet; 5]) {
+    pub fn _offset_momentum(bodies: &mut [Planet; 5]) {
         let mut px = 0.0;
         let mut py = 0.0;
         let mut pz = 0.0;
@@ -190,8 +190,8 @@ fn test_nbody() {
         check_bodies(i, &expected, &pos, &vel, &mass);
     }
 
-    let nb_e = nb::energy(&expected);
-    let e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
+    let _nb_e = nb::energy(&expected);
+    let _e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
     // TODO: imp returns -inf
     // assert!(
     //     (nb_e - e).abs() < 1e-10,
