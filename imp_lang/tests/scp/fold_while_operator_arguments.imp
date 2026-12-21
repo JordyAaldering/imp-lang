@@ -1,0 +1,15 @@
+//! A bare operator, primitive or function name given to `fold` or `while` becomes a closure with
+//! fresh parameters. An explicit closure is kept, and `||` inside it is the operator `or`.
+fn f(i32 x, i32[_] a, bool[_] c, i32 z, usize n, i32[2] v) -> i32 {
+    let s1 = fold(0, +, a);
+    let s2 = fold(false, ||, c);
+    let s3 = fold(0i32, @addSxS, a);
+    let s4 = fold(0i32, |a, b| a || b, x);
+    let s5 = while(x, |s| s < z, |s| s + 1);
+    let s6 = while(x, g, h);
+    let s7 = while((0, v), |(t, v)| t < n, |(usize t, _)| (t + 1, v));
+    let s8 = while(v, |i32[2] s| true, |i32[2] s| s);
+    let s9 = fold(0i32, |x, y| fold(x, |u, v| u + v, y), z);
+    let s10 = fold(0, +, [a[iv] : iv < n]);
+    a
+}

@@ -1,0 +1,4 @@
+//! A fold closure takes exactly two parameters.
+fn f(i32 a) -> i32 {
+    fold(0, |a| a, a)
+}

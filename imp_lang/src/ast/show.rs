@@ -273,7 +273,7 @@ impl<I: ShowInv> Printer<'_, I> {
 #[cfg(test)]
 pub(crate) mod tests {
     use indexmap::IndexMap;
-use ustr::Ustr;
+    use ustr::Ustr;
 
     use super::*;
     use crate::{

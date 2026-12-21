@@ -1,0 +1,19 @@
+let a1 = [];
+
+let a2 = [x, y];
+
+let a3 = [[x : i < [2]], [1, 2]];
+
+let c1 = [sel(iv, a) : iv < n];
+
+let c2 = [
+    let t = i;
+    t : i < n
+];
+
+let c3 = [[x : j < m] : i < n];
+
+let c4 = [
+    1 : i < [2];
+    2 : i < [4]
+];

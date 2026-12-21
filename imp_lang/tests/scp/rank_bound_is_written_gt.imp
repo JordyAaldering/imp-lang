@@ -1,0 +1,4 @@
+//! A rank bound is written `d>0`, not as a comparison in the axis pattern.
+fn f(i32[d>=0:shp] a) -> i32 {
+    1i32
+}

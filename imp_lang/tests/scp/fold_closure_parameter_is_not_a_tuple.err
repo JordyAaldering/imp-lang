@@ -1,0 +1,2 @@
+a fold closure parameter cannot be a tuple pattern
+  at 3:14 `(t, v)`

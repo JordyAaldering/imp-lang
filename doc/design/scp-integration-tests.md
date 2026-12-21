@@ -1,6 +1,6 @@
 # scp-integration-tests
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -96,6 +96,11 @@ the pilot. Tests that only re-check basic parsing, which the system tests (`exam
   normalised actual output. No `similar`.
 - Q23 [answered] Should each case run inside `catch_unwind`, so that a panicking phase fails
   only its own case? (asked in: refine) → Yes.
+- Q24 [answered] `%` has its own precedence level, looser than `*` and `/`, so `a % b * c`
+  parses as `mod(a, mul(b, c))`. Is that intended? (asked in: implement, S5 check) → No.
+  Make `%` bind like C: the same level as `*` and `/`, left-associative, so `a % b * c`
+  parses as `mul(mod(a, b), c)`. No IMP source in `examples/` or `stdlib/` depends on the
+  old level (the one line that mixes them, `stencil.imp:120`, is parenthesised).
 
 ## Design
 
@@ -265,7 +270,8 @@ fold(false, |{{$C:__scp[0-9]+}}, {{$D:__scp[0-9]+}}| or({{$C}}, {{$D}}), a)
 
 Successful (`.out`), one file per rule:
 - `precedence`: the operator table, one line per level, including `-a[i] + !c` →
-  `add(neg(sel(i, a)), not(c))`, `a[i][j]`, and `a == b + c` (Q9).
+  `add(neg(sel(i, a)), not(c))`, `a[i][j]`, and `a == b + c` (Q9). It also covers `%` (same level as
+  `*`, Q24) and projection (`-t.0`, `a[i].0`, `(x, y)[0]`).
 - `fold_while_operator_arguments`: `fold(0, +, a)`, `fold(false, ||, a)` (where `||` is the
   operator, not an empty closure), `fold(0i32, |a, b| a || b, x)`, `fold(0i32, @addSxS, a)`,
   `while(x, c, u)`. Operators and function names become closures with fresh `__scp` names.
@@ -535,7 +541,7 @@ changes: `SCP` behaves exactly as before, and only its tests move.
 
 ### Steps
 
-- [ ] S1: Move the parser and lexer unit tests out of `scp.rs`. Move
+- [x] S1: Move the parser and lexer unit tests out of `scp.rs`. Move
   `expression_spans_cover_the_source`, `grouped_spans_start_at_the_paren`,
   `tuple_span_covers_the_parentheses`, `ret_span_covers_the_return_type`,
   `tuple_pattern_spans`, `index_vector_spans`, `rank_bound_is_minimum_axis_count` and
@@ -547,7 +553,7 @@ changes: `SCP` behaves exactly as before, and only its tests move.
   `imp_lang/src/scp.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp/lexer.rs`. Done
   when: `scripts/test.sh` passes, and the moved tests run under `scp::parser::tests` and
   `scp::lexer::tests` with no change in the total test count.
-- [ ] S2: Remove `cli.rs` and `snapshot/`, and point `snapshot.sh` at the golden cases.
+- [x] S2: Remove `cli.rs` and `snapshot/`, and point `snapshot.sh` at the golden cases.
   Delete `imp_lang/tests/cli.rs` and `imp_lang/tests/snapshot/`. In `scripts/snapshot.sh`,
   the program list becomes `stdlib`, `examples`, and every `imp_lang/tests/*/*.imp` that has
   a sibling `.out` (none yet). It must not fail when there are none. Update the header
@@ -555,7 +561,7 @@ changes: `SCP` behaves exactly as before, and only its tests move.
   `imp_lang/tests/snapshot/codegen.imp`, `scripts/snapshot.sh`, `scripts/README.md`. Done
   when: `scripts/snapshot.sh <empty dir>` runs over stdlib and examples, and
   `scripts/test.sh` passes.
-- [ ] S3: Pattern matcher. Add `fancy-regex` to `[dev-dependencies]` (Decision 2). Create
+- [x] S3: Pattern matcher. Add `fancy-regex` to `[dev-dependencies]` (Decision 2). Create
   `imp_lang/tests/golden.rs` with the `//!` header and `mod pattern`, which provides:
   - `pub fn match_out(expected: &str, actual: &str) -> Result<(), String>`;
   - `pub fn match_err(expected: &str, actual: &str) -> Result<(), String>`;
@@ -564,7 +570,17 @@ changes: `SCP` behaves exactly as before, and only its tests move.
 
   There is no `golden` walker yet. Files: `imp_lang/Cargo.toml`, `imp_lang/tests/golden.rs`.
   Done when: `cargo test -p imp_lang --test golden` runs and passes the matcher tests.
-- [ ] S4: Runner and the first two cases. In `golden.rs`, add:
+- [x] F1: Fixes from the S3 check. In `mod pattern` of `imp_lang/tests/golden.rs`:
+  - reject whitespace between `$` and the capture name (`{{$ A}}`, `{{$ A:x}}`) as a static
+    error with the expected-file line number, like other bad names; whitespace around the
+    whole text inside `{{ }}` and around the regex after `:` stays allowed;
+  - add a unit test for that error;
+  - add a `match_out` test showing that leading and trailing blank lines in the expected
+    file do not matter (e.g. `match_out("\n\na\n\n", "a")` is `Ok`).
+
+  Files: `imp_lang/tests/golden.rs`. Done when: `cargo test -p imp_lang --test golden`
+  passes, including the new tests.
+- [x] S4: Runner and the first two cases. In `golden.rs`, add:
   - phase lookup (Decision 9);
   - discovery (10);
   - the filter (11);
@@ -581,7 +597,25 @@ changes: `SCP` behaves exactly as before, and only its tests move.
   `scripts/test.sh`. Done when: `cargo test -p imp_lang --test golden` passes,
   `IMP_CASE=scp/minus` runs one case, `IMP_CASE=nomatch` fails, and a temporarily corrupted
   expected file gives a readable report under both `cargo test` and `scripts/test.sh`.
-- [ ] S5: The remaining `.out` cases, and drop the tests they replace. Add
+- [x] F2: Fixes from the S4 check (findings 1–3).
+  - Extend `tests/scp/minus.imp`/`.out` to the coverage the Design names, so that S5 can
+    drop `negative_literals_are_constants` and `binary_minus_unsigned_is_subtraction`
+    without loss: `-9223372036854775808i64` (i64::MIN), unsigned subtraction
+    `x - 1u32` → `sub(x, 1u32)`, the negative float literal named in the case's `//!`
+    line, and `-(1i32)` → `neg`. Check each `.out` line against
+    `scripts/run.sh tests/scp/minus.imp SCP`.
+  - In the `golden.rs` runner, count discovery errors (not a phase name, missing or
+    orphaned expected file, both kinds) separately from failed cases, e.g.
+    "2 of 2 cases failed, 2 discovery errors", so the count of failed cases never
+    exceeds the number of cases run.
+  - Run the diagnostic summary inside the same `catch_unwind` as `compile` (or slice the
+    source with `src.get(range)` and report a bad span as a case failure), so that a bad
+    diagnostic span fails that case only. Add a runner unit test for a bad span.
+
+  Files: `imp_lang/tests/golden.rs`, `imp_lang/tests/scp/minus.*`. Done when:
+  `cargo test -p imp_lang --test golden` passes, including the new test, and
+  `scripts/test.sh` passes.
+- [x] S5: The remaining `.out` cases, and drop the tests they replace. Add
   `precedence`, `fold_while_operator_arguments`, `index_vector_expands`,
   `intrinsic_declarations_desugar`, `brackets_array_or_comprehension`,
   `empty_brackets_are_a_scalar_type` and `tuple_pattern_with_types`, each with a `//!` line
@@ -598,11 +632,33 @@ changes: `SCP` behaves exactly as before, and only its tests move.
 
   Files: `imp_lang/tests/scp/*`, `imp_lang/src/scp.rs`. Done when: `scripts/test.sh`
   passes, with 8 `.out` cases.
-- [ ] S6: `.err` cases 1–17 of the Design's table, from `rank_bound_is_written_gt` to
+- [x] F3: Fixes from the S5 check (findings 1–5), and the `%` precedence (Q24).
+  - In `imp_lang/src/scp/operator.rs`, give `Mod` the same precedence as `Mul | Div` and
+    renumber the levels so that they stay dense. Update any doc comment or `scp.rs` header
+    text that describes the levels.
+  - In `tests/scp/precedence.imp`/`.out`, add `a % b * c` → `mul(mod(a, b), c)` and
+    `a * b % c` → `mod(mul(a, b), c)`, and `a + b % c` → `add(a, mod(b, c))`. Make the
+    `//!` line state that `%` binds like `*` and `/`.
+  - Restore the coverage of the dropped `projections` test in `precedence`: `-t.0` →
+    `neg(t.0)`, `a[i].0` → `sel(i, a).0`, `(x, y)[0]` → `sel(0, (x, y))`. Add a one-line
+    note to the Design's entry for `precedence` saying that it also covers projection.
+  - In `fold_while_operator_arguments`, add a `while` whose closures use typed binders:
+    a typed binder in a tuple pattern (`|(usize t, _)| ...`) and a typed single parameter
+    (`|i32[2] s| ...`). Remove the unused `bool u` parameter.
+  - In the Implementation log, under S5, replace "Deviations: none" with the actual
+    deviations: `fold_while_operator_arguments` adds `s5` and uses `g`/`h` for the
+    Design's `c`/`u`. `minus` lacks `-5i32`, the unsuffixed `-2.5` and `x - 1` (usize).
+    Say whether each was covered elsewhere or dropped on purpose.
+  - Check every new `.out` line against `scripts/run.sh <case>.imp SCP`.
+
+  Files: `imp_lang/src/scp/operator.rs`, `imp_lang/tests/scp/precedence.*`,
+  `imp_lang/tests/scp/fold_while_operator_arguments.*`, `doc/design/scp-integration-tests.md`.
+  Done when: `cargo test -p imp_lang --test golden` and `scripts/test.sh` pass.
+- [x] S6: `.err` cases 1–17 of the Design's table, from `rank_bound_is_written_gt` to
   `tuple_result_needs_parentheses`, minus `comparisons_do_not_chain`, which exists already.
   Each is a minimal fundef with a `//!` line. Nothing is deleted yet. Files:
   `imp_lang/tests/scp/*`. Done when: `cargo test -p imp_lang --test golden` passes.
-- [ ] S7: `.err` cases 18–34, from `comprehension_needs_colon` to
+- [x] S7: `.err` cases 18–34, from `comprehension_needs_colon` to
   `intrinsic_parameters_are_unnamed`, then delete the remaining tests module of `scp.rs`:
   - `syntax_errors`, `integer_overflow_is_a_diagnostic`,
     `negated_unsigned_literal_is_a_diagnostic`,
@@ -614,10 +670,35 @@ changes: `SCP` behaves exactly as before, and only its tests move.
   `test_util::errors` stays, since `tp.rs` and `tc/validate_overloads.rs` use it. Files:
   `imp_lang/tests/scp/*`, `imp_lang/src/scp.rs`. Done when: `scripts/test.sh` passes,
   `scp.rs` has no tests, and there are 8 `.out` and 34 `.err` cases.
-- [ ] S8: Documentation.
+- [x] F4: Fixes from the S7 check (findings 1, 2 and 4; finding 3 went to TODO.md).
+  - Add a case for a signed literal that overflows on the negative side, `-2147483649i32`, so
+    that the `negative` branch of `signed_const` is exercised on overflow. Use a separate
+    `.err` file, e.g. `negative_signed_literal_out_of_range.imp`/`.err`, with a `//!` line.
+  - In `unsigned_literal_cannot_be_negated.imp`, use an unsuffixed `-1` (a `usize` literal)
+    instead of `-1u32`, and regenerate its `.err`.
+  - Trim the S7 cases to minimal fundefs: drop parameters a case does not use. Put `while`
+    in backticks in the `//!` line of `while_takes_three_arguments.imp`.
+
+  Files: `imp_lang/tests/scp/*`. Done when: `scripts/test.sh` and the golden test pass, and
+  there are 8 `.out` and 35 `.err` cases.
+- [x] F5: Fixes from the F4 check (findings 1 and 2).
+  - `braces_are_not_expressions.imp`: change `fn f(i32 a, i32 b) -> i32` to `fn f() -> i32`
+    (neither parameter is used). The diagnostic position stays 3:5, so the `.err` should not
+    change; check this with `scripts/run.sh`.
+  - `unsigned_literal_cannot_be_negated.imp`: reword the `//!` line to say that an
+    unsuffixed integer is a `usize`, e.g. "An unsigned literal cannot be negated; an
+    unsuffixed integer is a `usize`, so `-1` is an error." Regenerate the `.err` only if
+    positions change.
+
+  Files: those two `.imp` files (and their `.err` if needed). Done when: `scripts/test.sh`
+  and the golden test pass, and there are 8 `.out` and 35 `.err` cases.
+- [x] S8: Documentation.
   - `doc/testing.md`: rewrite it with the three test levels, the golden-file layout and
     format, the pattern syntax, the matching rules, the `IMP_CASE` filter, and how to write
-    an expected file. Avoid the bare word `scp` before whitespace in commands.
+    an expected file. Avoid the bare word `scp` before whitespace in commands. Warn that a
+    capture use does not check where a name ends (`{{$A}}` bound to `_t1` also matches the
+    start of `_t12`; follow a use with a delimiter or `{{\b}}`), and that a `{{re}}` must not
+    contain named groups (they can clash with captures). See the S3 check report.
   - `doc/conventions.md` "Tests": point to `doc/testing.md`, and keep `test_util::run_to`
     for unit tests.
   - `doc/glossary.md`: add **Golden case**, **Expected file** and **Fragment** as
@@ -627,6 +708,49 @@ changes: `SCP` behaves exactly as before, and only its tests move.
 
   Files: those four. Done when: the docs match the code, and `doc/testing.md` no longer
   mentions cucumber except as rejected.
+- [x] F6: Fixes from the S8 check (findings 1 to 4).
+  - `doc/testing.md`, diagnostic summary: state that an empty span prints as ` `` ` at its
+    position, and that a span at end of input sits just past the last character (`L+1:1`
+    after a final newline), e.g. `tests/scp/unexpected_end_of_input.err`.
+  - `doc/testing.md`, layout: state that a directory in `imp_lang/tests/` whose name is not
+    a phase is a discovery error, and that plain files there other than `golden.rs` are
+    ignored by the walker, but Cargo builds any `*.rs` among them as its own test target.
+  - `doc/glossary.md`, **Expected file**: replace "It holds patterns, not the full output"
+    with "It holds patterns: fragments of the `show` text (`.out`) or the whole diagnostic
+    summary (`.err`)."
+  - `doc/testing.md`, fresh-name example: cite `__scp3` (the form `SCP` produces) instead
+    of, or alongside, `_t12`.
+
+  Files: `doc/testing.md`, `doc/glossary.md`. Done when: each statement matches
+  `imp_lang/tests/golden.rs` and the current `SCP` output.
+- [x] F7: Fixes from the feature check (findings 1 to 6).
+  - `scripts/test.sh` (finding 1): run `cargo test` with `--no-fail-fast`, so a failing lib
+    unit test does not hide the golden report. Stop printing `---- golden stdout ----`
+    twice: drop it from the `grep` filter, or skip the golden block there.
+  - `imp_lang/tests/golden.rs:816-828` (finding 3): build the joined report once, before
+    both `panic!`s, and make the file `rustfmt --check` clean. In
+    `imp_lang/src/scp/lexer.rs:335`, add the missing blank line before `#[parameterized]`.
+  - `imp_lang/tests/scp/fold_while_operator_arguments.{imp,out}` (finding 5): add a fold
+    nested in a fold closure (`fold(0i32, |x, y| fold(x, |u, v| u + v, y), z)`) and an
+    operator argument followed by a comprehension (`fold(0, +, [a : iv < n])`), with
+    patterns for their `show` output.
+  - `doc/testing.md` (finding 6): one sentence saying that a capture inside an optional
+    group (`{{$A:x}}?`) that does not take part is never bound, so a later `{{$A}}` fails
+    at match time, not as a static case error.
+  - `TODO.md`:
+    - (finding 2) add the language gap: a tuple parameter type does not parse
+      (`fn f((i32, i32) t)` errors at 1:6); the `SCP` cases use `let t = (a, b)` instead.
+    - (finding 4) in the item on parse errors printing a token's `Debug` name (around line
+      221), note that about 8 `imp_lang/tests/scp/*.err` files pin those names and must be
+      updated when it is fixed.
+
+  Not in this step: the 7 files reformatted in S1 are the user's to revert, and the S5 and
+  F3/S6 deviations wait for the user's approval.
+
+  Files: `scripts/test.sh`, `imp_lang/tests/golden.rs`, `imp_lang/src/scp/lexer.rs`,
+  `imp_lang/tests/scp/fold_while_operator_arguments.{imp,out}`, `doc/testing.md`, `TODO.md`.
+  Done when: `scripts/test.sh` passes and shows the golden report once, also when a lib unit
+  test fails; `rustfmt --check` is clean on the two Rust files; the new fold lines pass.
 
 ## Reviews
 
@@ -761,9 +885,385 @@ Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
 
+### S1
+Files: `imp_lang/src/scp.rs`, `imp_lang/src/scp/parser.rs`, `imp_lang/src/scp/lexer.rs`.
+Tests: `scripts/test.sh` passes (unit tests 758, basics ok, cells ok); `imp_lang` lib tests
+728 before and after.
+Deviations: the helpers `parse`, `parse_body` and `call_args` are copied into the parser tests,
+not moved, because the `scp.rs` tests that S5 deletes still use them; S5 removes the originals.
+`parse` calls `crate::scp::scanparse`, since `super::*` no longer provides it. Unused imports
+in `scp.rs` tests were trimmed. An editor `cargo fmt -p imp_lang` run reformatted seven
+unrelated files (see report); they were left as is.
+
+### S2
+Files: `imp_lang/tests/cli.rs` and `imp_lang/tests/snapshot/` (deleted), `scripts/snapshot.sh`,
+`scripts/README.md`. Tests: `scripts/test.sh` passes (unit tests 758, basics ok, cells ok);
+`scripts/snapshot.sh <empty dir>` writes 352 files.
+Deviations: none.
+
+### S3
+Files: `imp_lang/Cargo.toml` (`fancy-regex = "0.22.0"`, resolves to 0.22.0), `Cargo.lock`, `imp_lang/tests/golden.rs`.
+Tests: `scripts/test.sh` passes (unit tests 779, basics ok, cells ok); `cargo test -p imp_lang --test golden` runs 21 matcher tests.
+Deviations: none. `match_out` and `match_err` put the actual output (numbered) in their `Err` text, so the runner only has to prefix the case path.
+
+### F1
+Files: `imp_lang/tests/golden.rs`. Tests: `scripts/test.sh` passes; `cargo test -p imp_lang --test golden` runs 22 tests (one new unit test for `{{$ A}}`, one for blank lines around `.out`; the `$ A` error is asserted inside `malformed_patterns_are_case_errors`).
+Deviations: none.
+
+### S4
+Files: `imp_lang/tests/golden.rs` (`mod runner`, `#[test] golden`), `imp_lang/tests/scp/minus.{imp,out}`, `imp_lang/tests/scp/comparisons_do_not_chain.{imp,err}`, `scripts/test.sh`.
+Tests: `scripts/test.sh` passes (unit tests 794, basics ok, cells ok); `IMP_CASE=scp/minus` runs 1 case, `IMP_CASE=nomatch` fails; a corrupted `minus.out` gives a readable report under `cargo test` and `scripts/test.sh`.
+Deviations: none. `summary` takes `(Range<usize>, String, Vec<(Range, String)>)` tuples (Decision 7); the `.err` lines are indented two spaces by convention.
+
+### F2
+Files: `imp_lang/tests/golden.rs`, `imp_lang/tests/scp/minus.imp`, `imp_lang/tests/scp/minus.out`.
+Tests: `scripts/test.sh` passes (unit tests 795, basics ok, cells ok). New runner test `bad_span_is_a_case_failure`.
+Deviations: none. `run_all` now returns discovery errors apart from failed cases; the panic message reads "N of M golden cases failed, K discovery errors".
+
+### S5
+Files: `imp_lang/tests/scp/{precedence,fold_while_operator_arguments,index_vector_expands,intrinsic_declarations_desugar,brackets_array_or_comprehension,empty_brackets_are_a_scalar_type,tuple_pattern_with_types}.{imp,out}`, `imp_lang/src/scp.rs`.
+Tests: `scripts/test.sh` passes (unit tests 709, basics ok, cells ok); `cargo test -p imp_lang --test golden` passes 37 tests, with 8 `.out` cases. Each `.out` was written from `scripts/run.sh <case>.imp SCP`.
+Deviations: `fold_while_operator_arguments` adds `s5` (an explicit `while` closure) and uses `g`/`h` for the Design's `c`/`u`. `minus` lacks `-5i32`, the unsuffixed `-2.5` and `x - 1` (usize): dropped on purpose, since `-2147483648i32`, `-1i32`, `x - 1u32` and the float literal cover the same rules, and no separate rule depends on those spellings. The copied helpers `parse`, `parse_body` and `call_args` are deleted from `scp.rs` with the tests that used them.
+
+### F3
+Files: `imp_lang/src/scp/operator.rs`, `imp_lang/tests/scp/precedence.{imp,out}`, `imp_lang/tests/scp/fold_while_operator_arguments.{imp,out}`, this doc.
+Tests: `scripts/test.sh` passes (unit tests 709, basics ok, cells ok); golden passes. New `.out` lines checked against `scripts/run.sh`.
+Deviations: `precedence.imp` binds `t` with `let t = (a, b);` since a tuple parameter type does not parse; `a[i].0` is written `arr[i].0`. The `while` typed-binder cases are `s7` and `s8`.
+
+### S6
+Files: 16 `.imp`/`.err` pairs in `imp_lang/tests/scp/` (cases 1-17 of the Design table except `comparisons_do_not_chain`).
+Tests: `scripts/test.sh` passes (709 unit tests, basics ok, cells ok); golden: 37 passed.
+Deviations: `tuple_index_is_an_integer` and `tuple_index_has_no_leading_zeros` bind `t` with `let t = (a, b);`, because a tuple parameter type does not parse. Messages that print token names (`found Gt`, `found Intrinsic`, `found Identifier("boolean")`) are matched literally, since the parser prints them that way.
+
+### S7
+Files: 17 `.imp`/`.err` pairs in `imp_lang/tests/scp/` (cases 18-34 of the Design table), `imp_lang/src/scp.rs` (the `tests` module and its imports deleted; the file has no tests now).
+Tests: `scripts/test.sh` passes (632 unit tests, basics ok, cells ok); golden: 8 `.out` and 34 `.err` cases pass. `test_util::errors` is untouched.
+Deviations: the `.err` files were generated from the actual summaries, then each was checked against the case's rule. Messages print token names (`found Colon`, `found RSquare`, `found LBrace`) and are matched literally. `braces_are_not_expressions` shows the generic `expected an expression, found LBrace`, as the old test did.
+
+### F4
+Files: `imp_lang/tests/scp/negative_signed_literal_out_of_range.{imp,err}` (new); `unsigned_literal_cannot_be_negated.{imp,err}` (unsuffixed `-1`, regenerated); trimmed fundef parameters in 10 other `.imp` files, and backticks around `while` in `while_takes_three_arguments.imp`.
+Tests: `scripts/test.sh` passes (632 unit tests, basics ok, cells ok); golden: 8 `.out` and 35 `.err` cases pass.
+Deviations: none. Cases that use `a` keep `fn f(i32 a)`, and the tuple-index cases keep both parameters, since their bodies use them.
+
+### F5
+Files: `imp_lang/tests/scp/braces_are_not_expressions.imp` (now `fn f() -> i32`); `unsigned_literal_cannot_be_negated.imp` (`//!` line says an unsuffixed integer is a `usize`). Both `.err` files are unchanged, since the positions did not move (checked with `scripts/run.sh`).
+Tests: `scripts/test.sh` passes (632 unit tests, basics ok, cells ok); 8 `.out` and 35 `.err` cases.
+Deviations: none.
+
+### S8
+Files: `doc/testing.md` (rewritten), `doc/conventions.md`, `doc/glossary.md`, `TODO.md`.
+Tests: `scripts/test.sh` passes (632 unit tests, basics ok, cells ok). Docs only.
+Deviations: none.
+
+### F6
+Files: `doc/testing.md`, `doc/glossary.md`. Docs only: empty and end-of-input spans, non-phase
+directories and stray `*.rs` files, Expected file definition, `__scp3` example.
+Tests: `scripts/test.sh` passes.
+Deviations: none.
+
+### F7
+Files: `scripts/test.sh` (`--no-fail-fast`, golden header printed once), `imp_lang/tests/golden.rs`
+(report built once, rustfmt), `imp_lang/src/scp/lexer.rs` (blank line),
+`imp_lang/tests/scp/fold_while_operator_arguments.{imp,out}` (nested fold, operator argument
+before a comprehension), `doc/testing.md`, `TODO.md`.
+Tests: `scripts/test.sh` passes (632 unit tests, basics ok, cells ok). `rustfmt --check` clean on
+`golden.rs` and `lexer.rs`.
+Deviations: none.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+### S1 2026-12-21
+
+Verdict: pass (nits only)
+Tests: scripts/test.sh: 758 unit tests passed, 0 failed; basics ok; cells ok. No pre-existing failures. All 8 moved parser tests run under `scp::parser::tests` and `keywords_are_whole_words` (11 cases) runs under `scp::lexer::tests`. The test build has no warnings.
+
+The S1 "Done when" criteria are met. The moved test bodies are byte-identical to the HEAD versions. `parse` calls `crate::scp::scanparse(src, &Ctx::new("IMPtest")).unwrap()` as the Plan says. The trimmed imports in `scp.rs` are correct. I could not check the total test count against HEAD without a checkout. The move itself drops no case: the 8 parser tests plus 11 lexer cases are all present.
+
+Findings (most severe first):
+1. [nit] Seven files outside the plan are changed: imp_lang/src/ast/clone.rs, ast/node/closure.rs, ast/node/pattern.rs, ast/node/tensor.rs, ast/show.rs, ast/vars.rs and common/ty.rs. These edits are rustfmt-only: import indentation, brace removal and line joins. They come from a `cargo fmt -p imp_lang` run and are not in S1's file list. They are harmless, and HEAD was mis-formatted there. But they blur the step's diff, and the user reviews by hand. Suggested fix: the user either accepts them as a separate formatting change or drops them from this step. The implementation log does mention them.
+2. [nit] The deviations in the Implementation log have no matching answered question in Questions. These are the helpers `parse`/`parse_body`/`call_args` being copied instead of moved, and the fmt run. The copy is the right call, since the S5-bound tests in `scp.rs` still use `parse_body`/`call_args`/`parse`. Per the log template, the user still has to approve the deviation before check. Suggested fix: add a short answered Q24, or get the user's approval. Then S5 must delete the originals in `/home/jordy/Documents/imp-lang/imp_lang/src/scp.rs` (`parse` near line 119, `parse_body` near 349, `call_args` near 372).
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs:335: there is no blank line between the closing `}` of `spans_are_byte_offsets` and the `#[parameterized]` of `keywords_are_whole_words`. rustfmt does not add one. Suggested fix: insert a blank line.
+
+### S2 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 758 unit tests passed, 0 failed; basics ok; cells ok. No failures, so none are pre-existing.
+
+S2 meets the Plan. `imp_lang/tests/cli.rs` and `imp_lang/tests/snapshot/codegen.imp` are deleted. `/home/jordy/Documents/imp-lang/scripts/snapshot.sh` now lists stdlib, examples, and every `imp_lang/tests/*/*.imp` that has a sibling `.out`. Its header comment and the row in `/home/jordy/Documents/imp-lang/scripts/README.md` are updated. No other files were changed in this step. I ran `scripts/snapshot.sh` into an empty directory: it wrote 352 files, covering stdlib plus the 10 examples. I also ran the filter on a mock layout in the scratchpad. It keeps `tests/scp/x.imp` (has a `.out`) and drops `y.imp` (has a `.err`) and a top-level `tests/top.imp`, so mindepth 2 works. No live code, script or doc still refers to the deleted files; only old design docs mention them as history. The S2 log says "Deviations: none", which matches the diff.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/scripts/snapshot.sh:42: Git does not track empty directories, so `imp_lang/tests/` will not exist in a fresh checkout until S4 adds `tests/scp/`. In that case `find imp_lang/tests` prints "No such file or directory" to stderr. The script still works: it is inside a process substitution, so the stdlib and examples lines are already written and the exit status is ignored. It only matters between S2 and S4. Possible fix: `[[ -d imp_lang/tests ]] &&` before the find, or `2>/dev/null`. Leaving it is also fine.
+2. [nit] The working tree also has formatting-only changes in seven unrelated files: ast/clone.rs, ast/node/closure.rs, pattern.rs, tensor.rs, ast/show.rs, ast/vars.rs and common/ty.rs. They are not part of S2. The S1 log already records them as coming from an editor `cargo fmt` run. I mention them only so the user does not mistake them for S2 changes.
+
+### S3 2026-12-21
+
+Verdict: pass
+
+S3 does what Decisions 2–6 and 12 ask. I found no bugs, only the small items below.
+
+Tests: `scripts/test.sh` passes (779 unit tests, basics ok, cells ok). `cargo test -p imp_lang --test golden` passes all 21 matcher tests and the build has no warnings. There are no pre-existing failures.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/scp-integration-tests.md:788: the S3 log entry was written under `## Check report`, between the S2 entry and the S1 check report. It belongs under `## Implementation log`. Because it is in the wrong section, `scripts/section.sh <f> "Implementation log"` does not show it. Move it after the `### S2` log entry. Its content is correct: version 0.22.0 is recorded and matches Cargo.lock, and it states no deviations. The one change it mentions, that the matcher's `Err` text already contains the numbered actual output, fits Decision 12.
+2. [design] golden.rs:113 (`Seg::Use` → escaped literal) combined with unanchored `.out` lines: a capture use does not check where a name ends. I confirmed that `x = {{$A:_t[0-9]+}};\nuse {{$A}}` matches `x = _t1;\nuse _t12`. FileCheck behaves the same way, and the Design's fragments always put `,` or `)` after a use, so this is not a bug. Still, `doc/testing.md` (S8) should warn about it, or recommend `{{$A}}\b`-style delimiting.
+3. [nit] golden.rs:107: the text of `{{re}}` is pasted in raw. That lets a user regex inject structure and still compile: `{{a)(b}}` and `{{(?P<A>x)}} {{$A:y}}` both compile and match. In the second case the user's group name collides with a capture, and fancy-regex accepts the duplicate. This is harmless for hand-written cases. A one-line note in S8's docs ("no named groups inside `{{re}}`") is enough.
+4. [nit] golden.rs:87-89: the name and the regex are trimmed separately, so `{{$ A : x}}` is accepted as capture `A`. The plan only promises trimming of the whole text inside `{{ }}`. This is more lenient than specified, but harmless. Either document it or reject a space after `$`.
+5. [test] The test plan lists "leading, trailing and in-between blank lines do not matter". Only `.err` tests this (`err_blank_lines_do_not_matter`). `.out` has the in-between case through the fragment tests, but nothing tests leading or trailing blank lines. Add one `match_out("\n\na\n\n", "a")` assertion.
+6. [nit] golden.rs:168: each line's regex is rebuilt for every candidate start, so a fragment costs O(output lines × fragment lines) regex compiles. That is fine at SCP output sizes. If later-phase outputs grow, build the regex once for lines that have no earlier-line `{{$N}}`.
+7. [nit] golden.rs:1-11: the `//!` header is the plan's draft word for word. It already promises the runner (validator failure, panics, `IMP_CASE`) and points to `doc/testing.md`, none of which exists until S4 and S8. This is expected with the step order. The S4 and S8 checks should confirm the header becomes true then.
+
+Checked and fine: the static check covers unterminated `{{`, bad names, rebinding on the same line and across lines, use before bind, and regexes that do not compile, all with the expected-file line number. A same-line use becomes `\k<N>`. Each candidate start gets its own copy of the bindings. Fragments are never revisited. An empty `.out` is a case error. `.err` lines are anchored with `^(?:..)$` and blank lines are dropped on both sides. Only `Cargo.toml`, `Cargo.lock` and `golden.rs` belong to S3. The rustfmt-only edits under `imp_lang/src/ast` and `common` come from S1, which logged them.
+
+### F1 2026-12-21
+
+Verdict: pass
+Tests: `scripts/test.sh` passes: 780 unit tests, basics ok, cells ok. `cargo test -p imp_lang --test golden` passes 22 of 22. No failures, so none are pre-existing.
+
+F1 does what the plan asks. In `/home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs`:
+- `parse_pattern` (lines 82-100) rejects whitespace right after `$` as a static error, reported as "whitespace after `$`". The expected-file line number is added by `parse_expected`.
+- Whitespace around the whole `{{ }}` text, around the name before `:`, and around the regex after `:` is still allowed. `spaces_inside_braces_are_trimmed` still passes.
+- `{{$ A}}` on line 3 and `{{$ A:x}}` on line 1 are both checked for the right message and line number. If the check were removed, `{{$ A}}` would fall through to "used before it is defined" and the assertion would fail, so the test does catch a regression.
+- The new test `out_blank_lines_around_the_expected_file_do_not_matter` holds `match_out("\n\na\n\n", "a")`, exactly as the plan asks.
+- No file outside the plan was changed for F1.
+
+Findings:
+1. [nit] Implementation log, entry F1: it says there is "one new unit test for `{{$ A}}`, one for blank lines", but the `$ A` checks were added to the existing `malformed_patterns_are_case_errors`. Only the blank-lines test is new (21 to 22 tests). The plan asked to "add a unit test", so asserting inside the existing test is fine, but the log should say it plainly. Suggested fix: reword the log line.
+2. [test, minor] golden.rs:441: the blank-lines test cannot really fail at the moment. `parse_expected` skips blank lines before it opens a fragment, so leading blank lines never create an empty fragment. If a later change did create one, `match_out` would hit `frag[k - 1]` and index out of bounds. That would panic rather than fail cleanly, but the test would still go red, so this is acceptable. No change needed.
+
+### S4 2026-12-21
+
+Verdict: pass. Two small changes are suggested, and one gap must be closed before S5.
+
+Tests: `scripts/test.sh` reports 794 unit tests passed, 0 failed; basics ok; cells ok. `cargo test -p imp_lang --test golden` passes 36 tests: 35 unit tests plus `golden`. With `IMP_CASE=scp/minus` the `golden` test passes. With `IMP_CASE=nomatch` it fails with "no golden case ran". No failures, so none are pre-existing.
+
+Manual check (Done-when): I could not change the repo, so I made a copy under the scratchpad (/tmp/claude-1000/s/253118964732/scratchpad/repo) and broke cases there:
+- a corrupted `minus.out` and `.err`
+- a stray `.imp`
+- a non-phase directory
+- swapped `.out`/`.err` kinds
+
+Every failure was reported in one run, the other cases still ran, and the report was readable under both `cargo test` and `scripts/test.sh` (it stays within the 80-line cap). Decisions 7–13 are implemented as planned. `//!` headers and `///` docs match the code. The implementation log lists no deviations, which is consistent with what I found.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/scp/minus.out: the Design says `minus` covers "`i32::MIN`/`i64::MIN` and `x - 1u32`". The file only has the Design's short example (`x - -1i32`, `-x`, `-2147483648i32`). S5 then deletes `negative_literals_are_constants` and `binary_minus_unsigned_is_subtraction`, and no step extends `minus`. Coverage will be lost for:
+   - `-9223372036854775808i64`
+   - unsigned subtraction (`x - 1u32` → `sub(x, 1u32)`)
+   - the float literal case named in the case's own `//!` line
+   - `-(1i32)` → `neg`
+
+   Fix: add these lines to `minus.imp`/`.out` in S5, and list it in S5's plan.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:802: `failures` mixes discovery errors ("bogus: not a phase name", "scp/stray: no .out or .err file") with case failures. That produces "4 of 2 golden cases failed". Fix: count the two separately, e.g. "2 of 2 cases failed, 2 discovery errors".
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:622: `summarise` runs outside `catch_unwind`. If a diagnostic span is out of range or not on a char boundary (a compiler bug), slicing `&src[..]` panics and kills the whole `golden` run. That breaks the header's promise that "a panic ... fails that case only". It cannot happen at `SCP` today, but later phase directories could hit it. Fix: run the summary inside the same `catch_unwind`, or use `src.get(range)` and report a bad span as a case failure.
+4. [nit] /home/jordy/Documents/imp-lang/scripts/test.sh:16: the new `sed` block repeats the `---- golden stdout ----` and `thread 'golden' panicked` lines that the earlier `grep` already prints. This is harmless. Optionally, exclude `golden` from the first grep.
+5. [nit] Outside S4: the working tree still has the rustfmt-only edits to seven `ast/`/`common/` files, which the S1 log already notes. The user should decide whether to keep them separately from this feature.
+
+### S5 2026-12-21
+
+Verdict: changes needed
+Tests: scripts/test.sh passes: 709 unit tests, basics ok, cells ok. `cargo test -p imp_lang --test golden` passes 37 tests, with 8 `.out` cases. No pre-existing failures.
+
+Findings (most severe first):
+
+1. [test] imp_lang/tests/scp/precedence.imp:1-10: the case leaves out the `%` level, which is the one unusual level.
+   - The Design asks for "the operator table, one line per level". In imp_lang/src/scp/operator.rs:141-150 `Mod` has its own level (5), between `+`/`-` (4) and `*`/`/` (6).
+   - Checked with run.sh: `a % b * c` gives `mod(a, mul(b, c))`, where C and Rust give `mul(mod(a, b), c)`.
+   - That makes the case's `//!` line ("Operators bind by the usual precedence levels") wrong on exactly the point nobody would expect, and nothing pins the level down. If `%` were moved to share the `*` level, every test would still pass.
+   - Fix: add `let e7 = a % b * c;` → `mod(a, mul(b, c))` and `let e8 = a * b % c;` → `mod(mul(a, b), c)`. Change the `//!` line so it says `%` binds looser than `*` and `/`.
+
+2. [design] imp_lang/src/scp.rs: S5 dropped `projections` with no replacement. That loses a rule from the `scp.rs` "Edge cases" header: "`t.N` ... binding as tightly as selection".
+   - The lost cases are `-t.0` → `neg(t.0)`, `a[i].0` → `sel(i, a).0` and `(x, y)[0]` → `sel(0, (x, y))`.
+   - `examples/` only use `f(..).0` and `).1`, so no system test checks projection against negation or selection.
+   - The Design classed `projections` as basic parsing. It is a precedence rule.
+   - Fix: add those lines to `precedence`. This needs a short note in the design doc, since it extends the Design's list for that case.
+
+3. [design] The cases from `operators_are_calls` dropped in S5 include syntax that appears nowhere in `examples/` or `stdlib/`. This is the same gap as Q19.
+   - The syntax: typed binders inside a closure's tuple pattern (`|(usize t, _)|`) and a typed single `while` parameter (`|i32[2] s|`).
+   - The `scp.rs` header documents both ("a tuple pattern `(a, usize b, _)`").
+   - Fix: add a `while((0, v), |(t, v)| t < n, |(usize t, _)| (t + 1, v))` line to `fold_while_operator_arguments`, or record this in the Questions as an accepted loss.
+
+4. [docs] Implementation log, S5: it says "Deviations: none", but the cases differ slightly from the Design's lists.
+   - `fold_while_operator_arguments` adds `s5` (an explicit `while` closure) and uses `g`/`h` where the Design has `c`/`u`.
+   - `minus` already lacks `-5i32`, the unsuffixed `-2.5` (f32) and `x - 1` (usize).
+   - None of this is harmful. Recording it would let a reader see that the dropped tests were compared case by case.
+
+5. [nit] imp_lang/tests/scp/fold_while_operator_arguments.imp:3: parameter `bool u` is unused, which is left over from the Design's `while(x, c, u)`. Remove it.
+
+Everything else matches the step:
+- All 17 listed tests and the now-unused helpers and imports are deleted from imp_lang/src/scp.rs. Nothing unplanned was removed.
+- Each new `.imp` has a `//!` line.
+- Fresh names are captured, never hard-coded.
+- The single-line `let c = [x : {{__scp[0-9]+}} < []];` in `index_vector_expands` still shows that `[]` adds no `let`s.
+- The rustfmt-only changes under imp_lang/src/ast/ and imp_lang/src/common/ty.rs date from S1 and are logged there.
+
+### F3 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 709 unit tests passed, 0 failed; basics ok; cells ok. `cargo test -p imp_lang --test golden`: 37 passed. No failures, pre-existing or new.
+
+Findings: none blocking. Two nits:
+1. [nit] /home/jordy/Documents/imp-lang/doc/design/scp-integration-tests.md (Implementation log, F3): the log lists two small deviations that have no Questions entry. First, `t` is bound by a `let` because a tuple parameter type does not parse. Second, the case writes `arr[i].0` where the Design has `a[i].0`. Neither changes semantics, so no question is needed. But if a tuple-typed parameter really does not parse, that is a parser gap and could go in TODO.md.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/scp/precedence.imp:1: the `//!` line says "the usual precedence levels". Naming the order (`||` < `&&` < comparisons < `+ -` < `* / %` < unary/selection/projection) would make the case a better executable spec.
+
+Checked:
+- /home/jordy/Documents/imp-lang/imp_lang/src/scp/operator.rs:148 now reads `Mul | Div | Mod => 5`, and the levels 1–5 are dense. Nothing else in src/ or doc/ describes the levels by number. The `scp.rs` header only points to `operator.rs`, so no header update was needed.
+- No `.imp` in stdlib/ or examples/ mixes `%` with other operators without parentheses, so Q24's claim holds.
+- precedence.out covers `a % b * c`, `a * b % c`, `a + b % c` and the three projection cases (`-t.0`, `arr[i].0`, `(a, b)[0]`). These lines would fail if `%` went back to its own level or if projection's binding changed.
+- fold_while_operator_arguments covers a typed binder in a tuple pattern (`s7`) and a typed single parameter (`s8`). The unused `bool u` parameter is gone. The fresh names are captures, and each capture use is followed by a delimiter.
+- I re-ran fold_while_operator_arguments.imp with `scripts/run.sh … SCP`, and its output matches the expected file.
+- The Design's `precedence` entry now mentions `%` and projection. The S5 log entry now lists its actual deviations (`s5`, `g`/`h`, and the `minus` items dropped, with reasons).
+- No files outside the step's list were changed.
+
+### S6 2026-12-21
+
+Verdict: changes needed (one small docs fix)
+Tests: `cargo test -p imp_lang --test golden`: 37 passed, including `golden`. `scripts/test.sh`: 709 unit tests passed, basics ok, cells ok. No failures, so none are pre-existing.
+
+S6 adds all 16 planned `.imp`/`.err` pairs. Each input matches its row in the Design table, sits in a minimal fundef, and has a `//!` line. Nothing in `scp.rs` was deleted, as the step requires. Each `.err` holds one diagnostic and is matched line by line against the whole summary, so the cases would fail if a message or span changed. The positions match the Design's rules: for example, `unexpected_end_of_input` is at `3:1 ``` after the final newline, and `tuple_result_needs_parentheses` is at `a`. Messages and span texts match the assertions in the old `syntax_errors`, `missing_let_*`, `result_before_comma_*`, `tuple_index_with_leading_zero_*` and `intrinsic_is_not_an_identifier` tests. Both deviations in the log are justified. I confirmed that `fn f((i32, i32) t)` fails at SCP, so `let t = (a, b);` is needed. Neither deviation needs a question.
+
+Findings:
+1. [docs] /home/jordy/Documents/imp-lang/imp_lang/tests/scp/rank_bound_is_written_gt.imp:1: the `//!` line says "A rank bound is written `d>=0`, not as a comparison in the axis pattern." That is the opposite of the rule this case pins down: the parser rejects `>=` and requires `d>k`. These lines are meant to be the executable spec, so a reader would learn the wrong syntax. Suggested fix: "//! A rank bound is written `d>k` (at least k+1 axes); `d>=0` is an error."
+2. [nit] tuple_index_is_an_integer.err, axis_pattern_expected.err, unknown_base_type.err and keyword_is_not_a_name.err contain Rust `Debug` token names in the messages (`Identifier("x")`, `Gt`, `Identifier("boolean")`, `Intrinsic`). The log records this as matching what the parser prints, which is correct. But Plan Decision 14 says a misleading message should be reported instead of copied, and these golden files now make the Debug spelling part of the contract. Suggest a TODO.md entry ("SCP diagnostics print token Debug names"), or matching the token with `found {{.+}}` until the messages are improved.
+
+Files reviewed: /home/jordy/Documents/imp-lang/imp_lang/tests/scp/{rank_bound_is_written_gt, unknown_primitive, index_vector_holds_index_variables, index_variable_appears_once, unexpected_end_of_input, tuple_type_has_two_elements, tuple_index_is_an_integer, tuple_index_has_no_leading_zeros, axis_pattern_expected, unknown_base_type, tuple_pattern_needs_parentheses, type_comes_before_name, tuple_pattern_has_two_elements, keyword_is_not_a_name, assignment_starts_with_let, tuple_result_needs_parentheses}.{imp,err}
+
+### S7 2026-12-21
+
+Verdict: pass
+Tests: `scripts/test.sh` reports 632 unit tests passed, 0 failed, and basics and cells ok. `cargo test -p imp_lang --test golden` passes all 37 tests, including `golden`. There are no warnings. Nothing failed, so there are no pre-existing failures to note.
+
+S7 meets its "Done when" criteria. The Design's table rows 18–34 each have an `.imp`/`.err` pair under /home/jordy/Documents/imp-lang/imp_lang/tests/scp/, and the directory now holds 8 `.out` and 34 `.err` cases. Every input matches its table entry and starts with a `//!` line. The whole `mod tests` is gone from /home/jordy/Documents/imp-lang/imp_lang/src/scp.rs, which has no test code left. `test_util::errors` is still used by lower.rs, validate_overloads.rs and validate_intrinsics.rs. Each spot-checked expected file agrees with the parser code: `IntegerOverflow` comes from the lexer and `signed_const` from the parser, so `integer_literal_overflows` and `signed_literal_out_of_range` cover different code paths, which justifies keeping both cases. The implementation log has no deviations that would need an answered question.
+
+Findings (most severe first):
+1. [test] imp_lang/tests/scp/signed_literal_out_of_range.err: the deleted `signed_literal_out_of_range_is_a_diagnostic` also covered `-2147483649i32` and `9223372036854775808i64`. Now nothing exercises the `negative` branch of `signed_const` (parser.rs ~760) on overflow. The `scp.rs` header promises "does not fit its type, after its sign", and minus.out pins only the side that fits (`-2147483648i32`). Off-by-one bugs in sign handling would go unnoticed. Suggested fix: add `-2147483649i32` as the rule's second case, either as a separate `.err` file or by switching `signed_literal_out_of_range` to the negative form, since the positive form is the less surprising one. The Design trimmed this deliberately, so this is a judgement call for the user.
+2. [test] imp_lang/tests/scp/unsigned_literal_cannot_be_negated.imp: the old test also showed that an unsuffixed `-1` is an error, because the literal is `usize`. That is the most surprising instance of the rule for users, and it is now untested. Consider using `-1` instead of `-1u32`, or adding it as a second case.
+3. [nit] imp_lang/tests/scp/hole_syntax_was_removed.err and closure_only_in_fold_or_while.err: the diagnostics point at `(` and at the first `|` only, not at the whole `g(x, _, _)` or `|a, b| a`. That is existing compiler behaviour, and these cases now pin it in place. It is not misleading enough to stop the step under Decision 14, but it may be worth a TODO.md entry about diagnostic spans.
+4. [nit] The S7 cases all use `fn f(i32 a, i32 b) -> i32` even when they never use `b` (or `a`). The Design asks for "a minimal fundef". The extra parameters are harmless but add noise. Also, the `//!` line of while_takes_three_arguments.imp writes `while` without backticks, unlike its siblings.
+5. [nit, not S7] The working tree also contains rustfmt-only changes to ast/clone.rs, closure.rs, pattern.rs, tensor.rs, show.rs, vars.rs and common/ty.rs. No step lists these files. They look like the format hook's output, but the user should know they are in the diff.
+
+### F4 2026-12-21
+
+Verdict: changes needed (one small fix)
+Tests: scripts/test.sh passes (632 unit tests, basics ok, cells ok). `cargo test -p imp_lang --test golden` passes 37 tests. There are 8 `.out` and 35 `.err` cases, and every stem has exactly one `.imp` and one expected file. No pre-existing failures.
+
+Findings (most severe first):
+1. [test] imp_lang/tests/scp/braces_are_not_expressions.imp:2: still `fn f(i32 a, i32 b) -> i32`, but the body `{ 1 | i < [3] }` uses neither parameter. This is an S7 case (row 19 of the table), so F4's "drop parameters a case does not use" applies to it, and the log's claim that every S7 case was trimmed is wrong here. Fix: change it to `fn f() -> i32 {`. I checked that version with `scripts/run.sh` and it gives the same diagnostic at 2:5 `{`, so the `.err` only needs its position changed if the line numbers shift (they don't: the fn line stays line 2).
+2. [nit] imp_lang/tests/scp/unsigned_literal_cannot_be_negated.imp:1: the case now uses unsuffixed `-1`, but the `//!` line still reads only "An unsigned literal cannot be negated." It does not say that an unsuffixed literal is a `usize`, and that is the point of the F4 change. The case could be misread as being about suffixed literals. Suggested wording: "An unsigned literal cannot be negated; an unsuffixed integer is a `usize`, so `-1` is an error."
+
+Everything else in F4 is met:
+- `negative_signed_literal_out_of_range` uses `-2147483649i32` and goes through the `negative` branch of `signed_const` (parser.rs:773). Its span and message cover the `-`.
+- `while` is in backticks in `while_takes_three_arguments.imp`.
+- The other S7 cases keep only the parameters they use.
+- No files outside `imp_lang/tests/scp/` were touched for this step.
+- The "Deviations: none" entry in the log is consistent with the plan, apart from finding 1.
+
+### F5 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 632 unit tests passed, basics ok, cells ok. `cargo test -p imp_lang --test golden`: 37 passed, golden ok. No failures, pre-existing or new.
+Findings (most severe first):
+1. [nit] doc/design/scp-integration-tests.md (Plan, F5): the plan says the diagnostic position "stays 2:5", but it is 3:5 because the `//!` line is line 1. The `.err` file already says 3:5 and matches `scripts/run.sh ... SCP`, so only the plan text is wrong. No code change is needed. Fix the wording only if the plan is meant to stay accurate.
+
+What I checked:
+- Only the two planned files changed in F5 (by mtime): imp_lang/tests/scp/braces_are_not_expressions.imp and imp_lang/tests/scp/unsigned_literal_cannot_be_negated.imp.
+- braces_are_not_expressions.imp is now `fn f() -> i32`. Its `.err` (`expected an expression, found LBrace` / `at 3:5 `{``) matches the rendered diagnostic.
+- The `//!` line of unsigned_literal_cannot_be_negated.imp now says that an unsuffixed integer is a `usize`. Its `.err` (`at 3:5 `-1``) matches the rendered diagnostic.
+- There are 8 `.out` and 35 `.err` cases, as the Done-when requires.
+- The Implementation log entry for F5 records no deviations, which is consistent with the diff.
+
+### S8 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 632 unit tests passed, 0 failed; basics ok, cells ok. No failures, pre-existing or new.
+
+S8 changes only the four planned files. I checked doc/testing.md against imp_lang/tests/golden.rs and it matches the code on these points:
+- the pattern syntax, including trimming inside `{{ }}` and rejecting whitespace after `$`;
+- the static case errors;
+- `.out` fragment and substring matching, and `.err` anchored matching with the line counts;
+- what discovery treats as an error, the `IMP_CASE` filter, and the rule that a run with no cases fails.
+
+Both traps from the S3 check are documented (capture-use word boundary, named groups in `{{re}}`). cucumber appears only as rejected, and no doc puts the bare word `scp` before whitespace. In conventions.md, the Tests section points to testing.md and keeps `test_util::run_to` for unit tests. The glossary adds the three terms, marked *(proposed)*. TODO.md item 1 is marked started for `SCP`, and the cucumber entry is resolved. The implementation log says "Deviations: none", which is consistent with what I found.
+
+Findings (all minor):
+1. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:46-50 (diagnostic summary): two rules from the Design that the code implements are missing. An empty span prints as ` `` ` at its position. A span at end of input sits just past the last character, which is `L+1:1` after a final newline. Someone writing an `.err` by hand for an "unexpected end of input" case needs both (e.g. tests/scp/unexpected_end_of_input.err). Fix: add one sentence for each.
+2. [docs] /home/jordy/Documents/imp-lang/doc/testing.md:21-23: it says each directory is named after a phase, but not that a directory in `imp_lang/tests/` whose name is not a phase is a discovery error. That rule is how the Design guarantees "a typo is never silently skipped". It also doesn't say that plain files there other than `golden.rs` are ignored by the walker, while Cargo builds any `*.rs` among them as its own test target. Fix: one sentence on each.
+3. [nit] /home/jordy/Documents/imp-lang/doc/glossary.md: the definition of **Expected file** says "It holds patterns, not the full output." For `.err` that is misleading, because the patterns must cover the whole diagnostic summary line for line. Suggest: "It holds patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`)."
+4. [nit] /home/jordy/Documents/imp-lang/doc/testing.md:88: the example fresh name `_t12` never occurs in the only phase that exists so far, where fresh names look like `__scp3`. Suggest citing `__scp3`, or both.
+
+### F6 2026-12-21
+
+Verdict: pass
+Tests: scripts/test.sh: 632 unit tests passed, 0 failed; basics ok, cells ok. No failures, pre-existing or new.
+
+F6 touches only the two planned files. I checked all four S8 findings against the code and found each one fixed.
+- Empty span and end-of-input position: they match `summary` and its unit tests in /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:720,725. They also match /home/jordy/Documents/imp-lang/imp_lang/tests/scp/unexpected_end_of_input.err (`at 3:1 ```).
+- Non-phase directory and stray `*.rs` files: they match the walker in golden.rs:650-664. The walker keeps only directories, reports a name that is not a phase as "not a phase name", and ignores plain files.
+- The glossary entry for **Expected file** now uses the wording the S8 check suggested.
+- `__scp3` is cited in "Writing an expected file".
+The implementation log says "Deviations: none", which is consistent with the diff.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/doc/testing.md:75-76: the capture trap still uses `_t1`/`_t12`, and `SCP` never produces names of that form. `__scp1`/`__scp12` would fit better beside the `__scp3` that F6 added. This is optional, since the plan allowed citing `__scp3` "instead of, or alongside".
+2. [nit] /home/jordy/Documents/imp-lang/doc/testing.md:91: this line was edited without re-wrapping and is now 117 characters long, while the rest of the file wraps at about 95. Re-wrap the paragraph.
+
+### Feature 2026-12-21
+
+Verdict: pass. A few small follow-ups are listed below; none needs a design change.
+
+Tests: `scripts/test.sh` gives 632 unit tests passed, 0 failed, and basics and cells ok. `cargo test -p imp_lang --test golden` passes 37 of 37 (the `golden` test plus the matcher and runner unit tests). `IMP_CASE=scp/minus` runs only the `golden` test and passes. `IMP_CASE=nomatch` fails with "no golden case ran". The cases are 8 `.out` and 35 `.err`. There were no pre-existing failures.
+
+Overall, the steps add up to the Design:
+- The matcher follows Decisions 3–6: `{{re}}`, `{{$N:re}}` and `{{$N}}`, static case errors, fragments matched in order without revisiting, and anchored `.err` lines.
+- The runner follows Decisions 7–13: `catch_unwind` around both compile and summary, discovery errors counted apart from failed cases, and the filter.
+- The `%` precedence change (Q24) is right and is pinned in `precedence.out`.
+- `scp.rs` has no tests left, and the moved unit tests are in `scp/parser.rs` and `scp/lexer.rs`.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/scripts/test.sh:8: `cargo test -q -p imp_lang -p imp_core` runs without `--no-fail-fast`, so a failing lib unit test stops cargo before the `golden` binary runs. The golden report then never appears, which is likely to happen in this deliberately unstable project. The `sed` block added in S4 also prints `---- golden stdout ----` a second time, since the `grep` above it already prints it. Fix: add `--no-fail-fast` and drop `---- ` from the grep, or skip the golden block in it.
+2. [docs] /home/jordy/Documents/imp-lang/doc/design/scp-integration-tests.md (Implementation log): the log template says deviations "must be approved before check", and several deviations have no answered question:
+   - S1: an editor `cargo fmt` reformatted 7 unrelated files, which were left in place. These are whitespace or import-order edits only, in `ast/clone.rs`, `ast/node/closure.rs`, `ast/node/pattern.rs`, `ast/node/tensor.rs`, `ast/show.rs`, `ast/vars.rs` and `common/ty.rs`.
+   - S5: three `minus` spellings were dropped.
+   - F3/S6: tuple-typed parameters do not parse, so the cases use `let t = (a, b)` instead.
+
+   Fix: record a Q (or a user approval) for these, or have the user revert the 7 unrelated formatting diffs. That "a tuple parameter type does not parse" is a language gap is also not in TODO.md. I confirmed it with `fn f((i32, i32) t)`, which errors at 1:6.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:816-828: the file is not rustfmt-clean (`rustfmt --check` wants the `all.iter()...join` chain split across lines), and that join expression is written twice. Fix: build the joined report once, before both `panic!`s. Also, /home/jordy/Documents/imp-lang/imp_lang/src/scp/lexer.rs:335 has no blank line before `#[parameterized]`.
+4. [design] The `.err` files pin token `Debug` names, for example `found Gt`, `expected Colon, found RSquare`, `found Identifier("boolean")` and `found LBrace`. This is already in TODO.md (around line 221). When that item is fixed, about 8 `.err` files will churn. Suggest adding a note to that TODO entry pointing at `imp_lang/tests/scp/*.err`, so the fixer knows to update them.
+5. [test] A few rules the old `operators_are_calls` test covered are no longer covered anywhere:
+   - a nested fold inside a fold closure (`fold(0i32, |x, y| fold(x, |u, v| u + v, y), z)`), which checks that fresh-name scoping and closure parsing nest;
+   - `fold(0, +, [a : iv < n])`, an operator argument followed by a comprehension.
+
+   Fix: add both lines to `fold_while_operator_arguments` if nesting is considered part of the `SCP` contract.
+6. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/golden.rs:178-183: a capture inside an optional group (`{{$A:x}}?`) that does not participate is never bound. A later `{{$A}}` then fails at match time as "used before it is defined", not with the static error the docs promise. This is rare; one sentence in `doc/testing.md` would be enough.
+
+Docs (`doc/testing.md`, `doc/glossary.md`, `doc/conventions.md`, `TODO.md`) and the `//!` header of `golden.rs` match the code. `scripts/snapshot.sh` and `scripts/README.md` were updated as planned.
+
+### Feature 2026-12-21 (second check)
+
+Verdict: pass. No bugs, but some docs need fixing and a few deviations still need your approval.
+
+Tests: `scripts/test.sh` passes: 632 unit tests, basics ok, cells ok. `cargo test -p imp_lang --test golden` passes 37 of 37. `IMP_CASE=scp/minus` runs one case. `IMP_CASE=nomatch` fails with "no golden case ran". There are 8 `.out` and 35 `.err` cases. No failures, so none are pre-existing.
+
+The steps match the Design and the Plan's Decisions 3–13:
+- The matcher handles `{{re}}`, `{{$N:re}}` and `{{$N}}`, catches errors in an expected file before matching, matches fragments in order without going back, and anchors each `.err` line.
+- The runner wraps both the compile and the summary in `catch_unwind`, counts discovery errors apart from failed cases, and applies the filter.
+- Q24 (`%` binds like `*` and `/`) is implemented at `operator.rs:148` and pinned in `precedence.out`.
+- `scp.rs` has no tests left.
+- The F7 fixes are in: `--no-fail-fast`, the report is built once, the nested-fold and comprehension lines are added, and the two TODO entries exist.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/doc/testing.md, Matching section: the F7 sentence about "a capture inside an optional group (`{{$A:x}}?`)" describes something that cannot happen. Everything outside `{{ }}` is literal, so that `?` compiles to `\?` and is not a quantifier. A `{{$N:re}}` group sits at the top level of the line, so it always takes part when the line matches. Only a named group written inside `{{re}}` could fail to take part, and the "Two traps" list already forbids that. Readers will take `?` for regex syntax. Fix: delete the sentence, or reword it to say that `?` after `}}` is literal. (This came from my own previous feature check, finding 6, which was wrong.)
+2. [nit] /home/jordy/Documents/imp-lang/scripts/test.sh:15: the filter `^(...|thread 'golden' panicked)` never matches. Current Rust prints `thread 'golden' (329887) panicked at ...`, so the panic line still appears twice. I reproduced this with `IMP_CASE=nomatch` and the script's own pipeline. It is harmless: the `error:` lines from cargo always survive the filter, so `pipefail` does not trip. Fix: `thread 'golden' .*panicked`.
+3. [docs] /home/jordy/Documents/imp-lang/doc/design/scp-integration-tests.md, Plan preamble: it still says "No phase's `//!` header changes: `SCP` behaves exactly as before". Q24/F3 changed how `SCP` parses `%`. That is a user-visible language change, so the Plan should say so in one line.
+4. [docs] Same doc, Implementation log: three deviations still have no answered Q and no recorded user approval. The F7 plan says they wait for it.
+   - S1: rustfmt-only edits in 7 unrelated files: `imp_lang/src/ast/clone.rs`, `ast/node/closure.rs`, `ast/node/pattern.rs`, `ast/node/tensor.rs`, `ast/show.rs`, `ast/vars.rs` and `common/ty.rs`.
+   - S5: three `minus` spellings dropped.
+   - F3/S6: `let t = (a, b)` used in place of a tuple parameter.
+
+   You need to approve or revert these before the feature is closed.
+5. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/scp/fold_while_operator_arguments.out: `{{$A:__scp[0-9]+}}, {{$B:__scp[0-9]+}}` would also accept two equal fresh names (`|__scp1, __scp1|`), which would be a fresh-name bug. Patterns cannot express "different from", so this is acceptable. Mention it in testing.md only if you think it matters.
+
+Everything else matches its doc: the `//!` header of `golden.rs`, the snapshot script and README row, the glossary entries and the conventions pointer.

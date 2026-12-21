@@ -1,0 +1,4 @@
+//! A negative signed literal one past i32::MIN is out of range.
+fn f() -> i32 {
+    -2147483649i32
+}

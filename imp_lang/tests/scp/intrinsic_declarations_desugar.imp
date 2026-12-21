@@ -1,0 +1,6 @@
+//! An intrinsic declaration becomes a fundef with parameters `arg0`, `arg1`, ... whose body is
+//! one `intrinsic`; `i32[]` is a scalar.
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+intrinsic fn f(i32[], i32[]) -> i32[] = "add";
+intrinsic fn lt(u32, u32) -> bool = "icmp ult";
+intrinsic fn c() -> usize = "llvm.readcyclecounter";

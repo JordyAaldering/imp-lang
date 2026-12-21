@@ -1,0 +1,5 @@
+//! An axis pattern in a type must be a name, a number or `_`, not `>`.
+fn f(i32 x) -> i32 {
+    let i32[>] a = x;
+    a
+}

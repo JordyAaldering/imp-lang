@@ -1,0 +1,2 @@
+expected a tuple index, found Identifier("x")
+  at 4:7 `x`

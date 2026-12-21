@@ -1,0 +1,4 @@
+//! `while` takes three arguments: init, cond and update.
+fn f(i32 a) -> i32 {
+    while(a, g)
+}

@@ -1,0 +1,2 @@
+a while closure takes exactly one parameter, found 2
+  at 3:14 `|s, t| s`

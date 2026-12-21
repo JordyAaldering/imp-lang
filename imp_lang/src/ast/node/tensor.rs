@@ -11,7 +11,7 @@ use crate::{
         show::{ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     },
-    common::{index_vec::VarId},
+    common::index_vec::VarId,
 };
 
 /// `[body : lb <= iv < ub; ...]`: one or more partitions, never none.

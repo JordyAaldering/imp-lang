@@ -1,0 +1,4 @@
+//! A tuple result must be parenthesised: `a, b` is not an expression.
+fn f(i32 a, i32 b) -> (i32, i32) {
+    a, b
+}

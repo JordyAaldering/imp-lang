@@ -1,0 +1,4 @@
+//! A type must start with a known base type.
+fn f(boolean b) -> i32 {
+    1i32
+}

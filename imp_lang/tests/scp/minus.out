@@ -1,0 +1,7 @@
+let a = sub(x, -1i32);
+let b = neg(x);
+let c = -2147483648i32;
+let d = -9223372036854775808i64;
+let e = sub(y, 1u32);
+let g = -1.5f64;
+let h = neg(1i32);

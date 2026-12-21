@@ -1,0 +1,4 @@
+//! `i32[]` is the same type as `i32`, in a parameter and in a result.
+fn f(i32[] x) -> i32[] {
+    x
+}

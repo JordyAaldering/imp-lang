@@ -1,0 +1,4 @@
+//! The index vector of a comprehension holds plain index variables, not expressions.
+fn f(i32[n] a) -> i32[n] {
+    [a : [i, j + 1] < n]
+}

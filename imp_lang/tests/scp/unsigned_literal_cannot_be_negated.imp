@@ -1,0 +1,4 @@
+//! An unsigned literal cannot be negated; an unsuffixed integer is a `usize`, so `-1` is an error.
+fn f() -> i32 {
+    -1
+}

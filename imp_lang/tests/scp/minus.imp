@@ -1,0 +1,12 @@
+//! A `-` after an operand is subtraction; elsewhere it negates. A `-` directly before a
+//! signed or float literal is part of the literal.
+fn f(i32 x, u32 y) -> i32 {
+    let a = x - -1i32;
+    let b = -x;
+    let c = -2147483648i32;
+    let d = -9223372036854775808i64;
+    let e = y - 1u32;
+    let g = -1.5f64;
+    let h = -(1i32);
+    a
+}

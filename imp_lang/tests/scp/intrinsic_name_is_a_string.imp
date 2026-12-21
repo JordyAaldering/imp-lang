@@ -1,0 +1,2 @@
+//! The name of an intrinsic declaration is a string literal.
+intrinsic fn f(i32) -> i32 = add;

@@ -1,0 +1,8 @@
+//! A partition over an index vector of names gets a fresh index variable and one `let` per name,
+//! selecting that axis; `[]` adds no `let`s. A lower bound does not change this.
+fn f(usize m, usize n, usize x) -> usize[_] {
+    let a = [x : [i, j] < [m, n]];
+    let b = [let y = i; y : [1] <= [i] < [m]];
+    let c = [x : [] < []];
+    a
+}

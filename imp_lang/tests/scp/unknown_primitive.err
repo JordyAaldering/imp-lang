@@ -1,0 +1,2 @@
+unknown primitive `@foo` with 1 argument(s)
+  at 3:5 `@foo(a)`

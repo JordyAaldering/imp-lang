@@ -148,7 +148,7 @@ impl<I: Inv> CloneFresh<'_, I> {
 mod tests {
     use ustr::Ustr;
 
-use super::*;
+    use super::*;
     use crate::{
         ast::{
             Call, CallTarget, Closure, Cond, Const, Fold, Partition, Prf, Proj, Tensor, TypeState,
@@ -214,8 +214,7 @@ use super::*;
         // w = [b = @selVxA(iv, x); b : iv < x];
         // r = fold(x, |p, q| { s = f(p, q); s }, w);
         let mut vars = Vars::<Untyped>::new(FundefId::new(0));
-        let mut var =
-            |name: &str, kind| vars.fresh(Some(Ustr::from(name)), kind, Span::default());
+        let mut var = |name: &str, kind| vars.fresh(Some(Ustr::from(name)), kind, Span::default());
         let x = var("x", VarKind::Param(0));
         let c = var("c", VarKind::Local);
         let a = var("a", VarKind::Local);

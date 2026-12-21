@@ -72,7 +72,8 @@ message naming the invariant. The validators panic in the same way.
 ## Tests
 
 - Unit tests live next to the code in `#[cfg(test)] mod tests`. Use `parameterized` for tables.
-- `test_util::run_to(src, phase)` runs an IMP snippet through the pipeline with validation on
+  Tests of code snippets are golden cases in `imp_lang/tests/`: see [testing.md](testing.md).
+- For unit tests, `test_util::run_to(src, phase)` runs an IMP snippet through the pipeline with validation on
   and returns the `-b` text of that phase, or the diagnostics. `test_util::errors(src, phase)`
   returns only the diagnostic messages. Expected strings are written by hand.
 - `examples/` and `stdlib/` compile `.imp` files in `build.rs`. `examples/basics` is the

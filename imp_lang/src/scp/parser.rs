@@ -1260,3 +1260,146 @@ impl<'src> Parser<'src> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        ast::{
+            ParseCall, ParseExpr, ParseExprKind, ParsePattern, ParseProgram, ParseStmt, ParseTuple,
+        },
+        common::ty::{AxisPattern, Rank},
+        driver::Ctx,
+    };
+    use parameterized::parameterized;
+
+    fn parse(src: &str) -> ParseProgram {
+        crate::scp::scanparse(src, &Ctx::new("IMPtest")).unwrap()
+    }
+
+    /// The result expression of `fn f(i32 x) -> i32 { body }`.
+    fn parse_body(body: &str) -> ParseExpr {
+        let mut program = parse(&format!("fn f(i32 x) -> i32 {{ {body} }}"));
+        *program.fundefs.remove(0).body.ret
+    }
+
+    /// A call to `name` and its arguments.
+    fn call_args<'a>(e: &'a ParseExpr, name: &str) -> &'a [ParseExpr] {
+        match &e.kind {
+            ParseExprKind::Call(ParseCall { name: n, args }) if n.as_str() == name => args,
+            other => panic!("expected a call to {name}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rank_bound_is_minimum_axis_count() {
+        let program = parse("fn f(i32[d>2:shp] a, i32[_>0:_] b) -> i32 { 1i32 }");
+        let params = &program.fundefs[0].params;
+        let rank = |i: usize| match &params[i].ty.shape.0[..] {
+            [AxisPattern::Segment { rank, .. }] => rank.clone(),
+            other => panic!("expected one segment, got {other:?}"),
+        };
+        assert!(matches!(rank(0), Rank::Var { name: Some(d), min: 3 } if d.as_str() == "d"));
+        assert!(matches!(rank(1), Rank::Var { name: None, min: 1 }));
+        assert_eq!(params[0].ty.to_string(), "i32[d>2:shp]");
+        assert_eq!(params[1].ty.to_string(), "i32[_>0:_]");
+    }
+
+    #[test]
+    fn expression_spans_cover_the_source() {
+        let src = "fn f(i32 a) -> i32 { g(a) + 1i32 }";
+        let program = parse(src);
+        let fundef = &program.fundefs[0];
+        let ret = &fundef.body.ret;
+        assert_eq!(&src[ret.span.range()], "g(a) + 1i32");
+        let ParseExprKind::Call(ParseCall { args, .. }) = &ret.kind else {
+            panic!("expected a call")
+        };
+        assert_eq!(&src[args[0].span.range()], "g(a)");
+        assert_eq!(&src[fundef.params[0].span.range()], "i32 a");
+        assert_eq!(&src[fundef.span.range()], src);
+    }
+
+    /// A parenthesised operand's span includes its `(`, so the operator's span starts there.
+    #[parameterized(body = { "(a + b) * c", "(x)[0]", "(a)" })]
+    fn grouped_spans_start_at_the_paren(body: &str) {
+        let src = format!("fn f() -> i32 {{ {body} }}");
+        let ret = &parse(&src).fundefs[0].body.ret;
+        assert_eq!(&src[ret.span.range()], body);
+    }
+
+    #[test]
+    fn tuple_span_covers_the_parentheses() {
+        let src = "fn f() -> i32 { g((x, y)) }";
+        let ret = &parse(src).fundefs[0].body.ret;
+        let args = call_args(ret, "g");
+        assert!(
+            matches!(&args[0].kind, ParseExprKind::Tuple(ParseTuple { elems }) if elems.len() == 2)
+        );
+        assert_eq!(&src[args[0].span.range()], "(x, y)");
+    }
+
+    #[test]
+    fn ret_span_covers_the_return_type() {
+        let src = "fn f(i32 x) -> (i32, i32[_]) { (x, [x]) } fn g() -> i32[5] { [1i32] }";
+        let program = parse(src);
+        assert_eq!(&src[program.fundefs[0].ret_span.range()], "(i32, i32[_])");
+        assert_eq!(&src[program.fundefs[1].ret_span.range()], "i32[5]");
+    }
+
+    /// The `let` has the span of the whole statement; each binder that of its type and name.
+    #[test]
+    fn tuple_pattern_spans() {
+        let src = "fn f(i32 x) -> i32 { let (a, i32 bb) = f(x); a }";
+        let stmts = &parse(src).fundefs[0].body.stmts;
+        assert_eq!(stmts.len(), 1);
+        let ParseStmt::Let(l) = &stmts[0] else {
+            panic!("expected an assignment, got {:?}", stmts[0])
+        };
+        assert_eq!(&src[l.span.range()], "let (a, i32 bb) = f(x);");
+        assert_eq!(&src[l.rhs.span.range()], "f(x)");
+        let ParsePattern::Tuple { elems, span } = &l.pat else {
+            panic!("expected a tuple pattern, got {:?}", l.pat)
+        };
+        assert_eq!(&src[span.range()], "(a, i32 bb)");
+        assert_eq!(&src[elems[0].span.range()], "a");
+        assert_eq!(&src[elems[1].span.range()], "i32 bb");
+    }
+
+    /// Every statement of an index-vector expansion, and its parts, has the span of its name.
+    #[test]
+    fn index_vector_spans() {
+        let ret = parse_body("[0 : [ii, j] < [x, x]]");
+        let src = "fn f(i32 x) -> i32 { [0 : [ii, j] < [x, x]] }";
+        let ParseExprKind::Tensor(t) = ret.kind else {
+            panic!("expected a comprehension, got {ret:?}")
+        };
+        let stmts = &t.parts[0].body.stmts;
+        assert_eq!(stmts.len(), 2);
+        for (stmt, name) in stmts.iter().zip(["ii", "j"]) {
+            let ParseStmt::Let(l) = stmt else {
+                panic!("expected an assignment, got {stmt:?}")
+            };
+            assert_eq!(&src[l.span.range()], name);
+            assert_eq!(&src[l.rhs.span.range()], name);
+        }
+    }
+
+    /// A result starting with `(` is parsed once, so deep nesting of grouped conditionals
+    /// (exponential when the S7 parser re-parsed each group) stays fast.
+    #[test]
+    fn nested_parentheses_parse_in_one_pass() {
+        let depth = 30;
+        let mut body = "c".to_string();
+        for _ in 0..depth {
+            body = format!("(if c {{ ({body}) }} else {{ c }})");
+        }
+        let src = format!("fn f(bool c) -> bool {{ {body} }}");
+        let start = std::time::Instant::now();
+        parse(&src);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+}

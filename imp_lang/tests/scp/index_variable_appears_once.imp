@@ -1,0 +1,4 @@
+//! An index variable may appear only once in an index vector.
+fn f(i32[n] a) -> i32[n] {
+    [a : [i, i] < n]
+}

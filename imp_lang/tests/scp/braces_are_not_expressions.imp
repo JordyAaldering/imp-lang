@@ -1,0 +1,4 @@
+//! The old brace comprehension `{ e | i < n }` is not an expression.
+fn f() -> i32 {
+    { 1 | i < [3] }
+}

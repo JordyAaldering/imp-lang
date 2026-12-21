@@ -1,0 +1,5 @@
+//! A tuple pattern needs at least two elements, so `(a)` is not a pattern.
+fn f(i32 x) -> i32 {
+    let (a) = x;
+    a
+}

@@ -14,6 +14,12 @@ first. Markers:
   all stages.
 - **Open question**: an entry `Q<n> [open]` in a design doc's Questions section. Work that
   depends on an open question must not proceed.
+- **Golden case** *(proposed)*: a file `imp_lang/tests/<phase>/<case>.imp` with one expected
+  file, run by `tests/golden.rs`. See [testing.md](testing.md).
+- **Expected file** *(proposed)*: the `.out` or `.err` file of a golden case. It holds
+  patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`).
+- **Fragment** *(proposed)*: a maximal run of non-blank lines in an `.out` file. Fragments
+  must match in order.
 
 ## Compiler structure
 

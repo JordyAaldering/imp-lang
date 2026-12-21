@@ -1,0 +1,2 @@
+//! A body that ends before its closing brace is an error at the end of input.
+fn f() -> i32 { a

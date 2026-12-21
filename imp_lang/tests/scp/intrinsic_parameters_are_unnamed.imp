@@ -1,0 +1,2 @@
+//! The parameters of an intrinsic declaration are types only, without names.
+intrinsic fn f(i32 x) -> i32 = "add";

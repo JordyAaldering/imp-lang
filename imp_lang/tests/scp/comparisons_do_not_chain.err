@@ -1,0 +1,2 @@
+comparison operators do not chain; add parentheses
+  at 3:11 `<`

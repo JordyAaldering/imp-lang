@@ -1,0 +1,2 @@
+//! The string of an intrinsic declaration must be an LLVM intrinsic or instruction.
+intrinsic fn f(i32) -> i32 = "load";

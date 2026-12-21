@@ -1,0 +1,4 @@
+//! A keyword cannot be used as a parameter name.
+fn f(i32 intrinsic) -> i32 {
+    1i32
+}

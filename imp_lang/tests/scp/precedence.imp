@@ -1,0 +1,18 @@
+//! Operators bind by the usual precedence levels, and `%` binds like `*` and `/`. Operators,
+//! selection, projection and negation are sugar for calls.
+fn f(i32 a, i32 b, i32 c, i32 d, bool p, bool q, i32[_] arr, usize i, usize j) -> i32 {
+    let e1 = a + b * c - d;
+    let e2 = (a + b) * c;
+    let e3 = -arr[i] + !p;
+    let e4 = arr[i][j];
+    let e5 = a == b + c;
+    let e6 = p && q || p;
+    let e7 = a % b * c;
+    let e8 = a * b % c;
+    let e9 = a + b % c;
+    let t = (a, b);
+    let e10 = -t.0;
+    let e11 = arr[i].0;
+    let e12 = (a, b)[0];
+    a
+}

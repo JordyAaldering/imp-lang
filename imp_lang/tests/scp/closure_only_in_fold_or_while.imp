@@ -1,0 +1,5 @@
+//! A closure is only allowed as the function argument of `fold` or `while`.
+fn f(i32 a) -> i32 {
+    let f = |a, b| a;
+    a
+}

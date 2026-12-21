@@ -1,0 +1,4 @@
+//! A comprehension has a `:` after its body; `[let y = 1; y]` is an error.
+fn f() -> i32 {
+    [let y = 1; y]
+}

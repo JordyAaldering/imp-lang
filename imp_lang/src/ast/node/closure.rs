@@ -127,7 +127,7 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Closure<F> {
 #[cfg(test)]
 mod tests {
     use indexmap::IndexMap;
-use ustr::Ustr;
+    use ustr::Ustr;
 
     use super::*;
     use crate::{

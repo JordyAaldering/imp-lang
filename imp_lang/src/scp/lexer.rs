@@ -317,6 +317,7 @@ impl<'source> Iterator for Lexer<'source> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parameterized::parameterized;
 
     #[test]
     fn spans_are_byte_offsets() {
@@ -330,5 +331,24 @@ mod tests {
                 (Token::I32Value(3), Span::new(20, 24)),
             ]
         );
+    }
+
+    #[parameterized(src_and_expected = {
+        ("iffy", Token::Identifier(Ustr::from("iffy"))),
+        ("fnord", Token::Identifier(Ustr::from("fnord"))),
+        ("fold_sum", Token::Identifier(Ustr::from("fold_sum"))),
+        ("boolean", Token::Identifier(Ustr::from("boolean"))),
+        ("letter", Token::Identifier(Ustr::from("letter"))),
+        ("if", Token::If),
+        ("let", Token::Let),
+        ("fold", Token::Fold),
+        ("while", Token::While),
+        ("whilst", Token::Identifier(Ustr::from("whilst"))),
+        ("bool", Token::BoolType),
+    })]
+    fn keywords_are_whole_words(src_and_expected: (&str, Token)) {
+        let (src, expected) = src_and_expected;
+        let tokens: Vec<_> = Lexer::new(src).map(|(token, _)| token).collect();
+        assert_eq!(tokens, [expected]);
     }
 }

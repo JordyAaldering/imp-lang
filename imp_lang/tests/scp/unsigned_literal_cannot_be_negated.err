@@ -1,0 +1,2 @@
+an unsigned literal cannot be negative: `-1`
+  at 3:5 `-1`

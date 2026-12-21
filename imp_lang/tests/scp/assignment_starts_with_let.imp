@@ -1,0 +1,6 @@
+//! A binding starts with `let`: `b = a;` alone is not a statement.
+fn f(i32 x) -> i32 {
+    let a = x;
+    b = a;
+    b
+}

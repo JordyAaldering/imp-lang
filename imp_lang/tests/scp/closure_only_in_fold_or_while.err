@@ -1,0 +1,2 @@
+a closure is only allowed as the function argument of `fold` or `while`
+  at 3:13 `|`

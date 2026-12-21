@@ -1,0 +1,2 @@
+a fold closure takes exactly two parameters, found 1
+  at 3:13 `|a| a`

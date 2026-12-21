@@ -182,11 +182,7 @@ mod tests {
     #[test]
     fn fresh_ids_are_consecutive_and_unknown() {
         let mut vars = Vars::<Untyped>::new(FundefId::new(2));
-        let a = vars.fresh(
-            Some(Ustr::from("a")),
-            VarKind::Param(0),
-            Span::default(),
-        );
+        let a = vars.fresh(Some(Ustr::from("a")), VarKind::Param(0), Span::default());
         let t = vars.fresh(None, VarKind::Local, Span::default());
         assert_eq!((a.index(), t.index()), (0, 1));
         assert!(matches!(vars[t].ty, TypeState::Unknown));

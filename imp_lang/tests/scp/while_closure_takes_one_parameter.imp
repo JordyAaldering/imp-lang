@@ -1,0 +1,4 @@
+//! A while closure takes exactly one parameter.
+fn f(i32 a) -> i32 {
+    while(a, |s, t| s, h)
+}

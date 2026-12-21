@@ -1,0 +1,4 @@
+//! A tuple type needs at least two elements, so `(i32)` is not a type.
+fn f() -> (i32) {
+    1i32
+}

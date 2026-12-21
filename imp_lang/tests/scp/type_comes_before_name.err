@@ -1,0 +1,2 @@
+write `let T y = e;`: the type comes before the name
+  at 3:10 `:`

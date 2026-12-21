@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: scripts/snapshot.sh <dir>
-# Writes, for every program in stdlib/, examples/ and imp_lang/tests/snapshot/ and every
+# Writes, for every program in stdlib/, examples/ and the golden cases with an `.out` file
+# (imp_lang/tests/<phase>/<case>.imp) and every
 # phase, the `-b` output, stderr and exit code into <dir>/<program path with / as __>.<phase>,
 # and the same with `--debug-print` into <...>.dp.<phase>. <dir> must be empty or missing.
 # Compare two snapshots with `diff -r <dir1> <dir2>` to check that a change keeps the compiler's
@@ -36,6 +37,11 @@ while read -r prog; do
             n=$((n + 1))
         done
     done
-done < <(find stdlib examples imp_lang/tests/snapshot -name '*.imp' | sort)
+done < <({
+    find stdlib examples -name '*.imp'
+    find imp_lang/tests -mindepth 2 -maxdepth 2 -name '*.imp' | while read -r f; do
+        [[ ! -e "${f%.imp}.out" ]] || echo "$f"
+    done
+} | sort)
 ((n > 0)) || die "no files written"
 echo "snapshot: $n files in ${dir#"$ROOT"/}"

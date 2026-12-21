@@ -1,0 +1,5 @@
+//! A tuple projection index has no leading zeros.
+fn f(i32 a, i32 b) -> i32 {
+    let t = (a, b);
+    t.01
+}

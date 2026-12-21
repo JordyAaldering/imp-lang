@@ -1,0 +1,2 @@
+write `let (a, b) = e;`: a tuple pattern needs parentheses
+  at 3:10 `,`

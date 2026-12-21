@@ -1,0 +1,2 @@
+//! An intrinsic parameter is a rank-0 scalar of a base type, not an array.
+intrinsic fn f(f64[n]) -> f64 = "llvm.sqrt";

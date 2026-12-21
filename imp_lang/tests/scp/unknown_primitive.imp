@@ -1,0 +1,4 @@
+//! A `@` primitive must name a known primitive.
+fn f(i32 a) -> i32 {
+    @foo(a)
+}

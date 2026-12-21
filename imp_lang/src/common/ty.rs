@@ -384,8 +384,8 @@ impl<N: fmt::Display> fmt::Display for AxisPattern<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ustr::Ustr;
     use parameterized::parameterized;
+    use ustr::Ustr;
 
     #[parameterized(
         pair = {

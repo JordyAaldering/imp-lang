@@ -1,0 +1,4 @@
+//! The hole syntax `f(.., _, ..)` was removed; write a closure.
+fn f(i32 a) -> i32 {
+    fold(0, g(x, _, _), a)
+}

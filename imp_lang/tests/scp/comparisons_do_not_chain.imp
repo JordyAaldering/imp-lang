@@ -1,0 +1,4 @@
+//! Comparison operators are non-associative: `a < b < c` is an error, not `(a < b) < c`.
+fn f(i32 a, i32 b, i32 c) -> bool {
+    a < b < c
+}

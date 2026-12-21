@@ -5,7 +5,7 @@
 use ustr::Ustr;
 
 use super::ParseType;
-use crate::common::{span::Span};
+use crate::common::span::Span;
 use std::fmt;
 
 /// One name with an optional type annotation.

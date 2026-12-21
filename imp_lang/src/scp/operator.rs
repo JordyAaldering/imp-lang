@@ -145,8 +145,7 @@ impl Operator for Bop {
             And => 2,
             Lt | Le | Gt | Ge | Eq | Ne => 3,
             Add | Sub => 4,
-            Mod => 5,
-            Mul | Div => 6,
+            Mul | Div | Mod => 5,
         }
     }
 

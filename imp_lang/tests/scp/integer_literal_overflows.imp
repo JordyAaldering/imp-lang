@@ -1,0 +1,4 @@
+//! An integer literal that does not fit its type is an error.
+fn f() -> i32 {
+    99999999999i32
+}
