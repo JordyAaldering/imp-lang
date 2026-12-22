@@ -47,19 +47,6 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       ambiguous split (atp-segments F4 check). Return both errors from `derive`?
 - [ ] `Phase::CTP` still stands for "check type pattern". Rename it to `VTP`?
 
-## Types
-
-- [ ] User-defined types (UDTs) were removed (llvm-codegen Q28): the parser rejects an
-      identifier in base-type position. Reintroduce them with their own design.
-
-## Memory
-
-- [ ] Reference counting for array buffers (llvm-codegen Q32). Until then leaks are
-      accepted. Open ownership issues it must settle: `from_raw` frees with libc `free` a
-      buffer IMP may hand back from the host (only sound with the `System` allocator), and
-      a tuple result `(a, a)` (S21) returns one buffer twice. Once it exists, `@reshapeVxA`
-      (`cg/llvm/fundef.rs`) can share its operand's data instead of copying it.
-
 ## Overloading and dispatch
 
 - [ ] Reject ambiguous instances (doc/overloading.md), such as `foo(int[5] a, int[n] b)` with
@@ -96,33 +83,11 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Phases
 
-- [ ] `PARSE` diagnostic spans are narrow: the removed hole syntax `g(x, _, _)` points only at
-      `(`, and a closure outside `fold`/`while` points only at the first `|`, not at the whole
-      call or closure. `tests/parse/hole_syntax_was_removed.err` and
-      `closure_only_in_fold_or_while.err` pin the current spans (found in
-      parse-integration-tests S7 check).
-
-- [ ] `examples/stencil` `wrapping_stencil`: `(iv + ov - r) % shp` is `usize` arithmetic, so at
-      the edge (`iv + ov < r`) it wraps to `2^64 - k`, and `% shp` is then not the periodic
-      neighbour unless `shp` divides `2^64`. Write it as `(iv + ov + shp - r) % shp`
-      (found in llvm-codegen design).
-
-- [ ] `CF` folds only `u32` arithmetic (`add`, `sub`, `mul`, `div`).
-- [ ] `TI` does not check that a binary scalar primitive's operands share a base type
-      (`@ltSxS(i32, u32)`), that `@andSxS`/`@orSxS`/`@notS` get `bool`s, that
-      `@addSxS`/`@subSxS`/`@mulSxS`/`@divSxS`/`@modSxS`/`@negS` do not (llvm-codegen Q30;
-      `TI` already rejects a `bool` first operand of `@modSxS`, so only its second gets
-      through), or that a scalar primitive's operands are surely scalars
-      (`@addSxS(i32[d:s], i32)`). `CGL` panics on all four as an invariant violation; `TI`
-      should reject them (llvm-codegen S7, F7 and S9 checks).
 - [ ] `CGL` panics on nested array literals ("non-scalar literal elements in CGL (S22)")
       (found in atp-segments S7 check).
 - [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
       `Type` in `ast/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
       the cfg'd tests (ast-refactor F33 check, finding 2).
-- [ ] `PARSE` overflow edge cases (deferred, ast-refactor Q72): a rank bound `d>k` with
-      `k = usize::MAX` panics on `k + 1`; an overflowing literal outside an expression (for
-      example an extent) shows the token's Debug name instead of "does not fit its type".
 - [ ] Dependent return extents (`fn iota(usize n) -> usize[n]`) are accepted by `CTP` but
       lowered to `_`, so the dependency on the argument's value is lost (ast-refactor Q28, Q81).
 - [ ] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
@@ -194,35 +159,6 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       LLVM triple. Most agree, but some Rust triples are unknown to LLVM (`riscv64gc-*`, where
       LLVM wants `riscv64-*` plus target features) and `CGL` panics. Map Rust triples to LLVM
       triples (and CPU features) before cross-compiling to such targets (llvm-codegen S16).
-
-- [ ] Snapshot tests (for example with `insta`) of `-b` output per phase, before the AST
-      refactor.
-- [ ] End-to-end examples with asserted results: IMP programs compiled and run with their
-      results checked, beyond the unit tests and `examples/basics` (deferred from
-      ast-refactor).
-- [ ] A validator failure at a breakpoint prints twice on stderr: the default panic hook's
-      "thread 'main' panicked at ..." and then "error: validator failed after ...". The driver's
-      `catch_unwind` keeps the default hook. A temporary `panic::set_hook` would fix it, but the
-      hook is process-global, so it must not race with tests running in parallel (ast-refactor
-      S12 check, finding 6).
-- [ ] Move phases' `match`es in a parent hook to the per-node hooks added by ast-per-node
-      (Decision 12: out of scope there, because the refactor must not change behaviour):
-      `cg.rs` `Reached::visit_expr` (matches `Expr::Call`) to `visit_call`;
-      `opt/dead_code_removal.rs` `HasPrint::visit_stmt` to `visit_let` and `visit_debug_print`;
-      `tc/type_infer.rs` `visit_stmt_mut` (only handles `Stmt::Let`) to `visit_let_mut`.
-      `opt/constant_fold.rs` `visit_expr_mut` stays: it replaces the whole `Expr`.
-- [ ] CLAUDE.md points to `tutorial/` for human-readable explanations, but that directory does
-      not exist. Create it or drop the references (ast-per-node S12 check).
-- [ ] Four unit tests `include_str!` the raw `stdlib/src/stdlib.imp`, which is a minijinja
-      template since 72e32b7/0e60d20, so parsing stops at `{` ("expected a function definition,
-      found LBrace"): `parse::imp_files_parse`, `lower::imp_files_lower_and_validate`,
-      `tp::imp_files_pass_atp`, `tc::type_infer::stdlib_is_fully_typed_and_resolved`. They
-      should read the rendered stdlib (llvm-codegen F17).
-- [ ] Parse errors print a keyword token by its `Debug` name, e.g. "expected an identifier,
-      found Intrinsic" instead of "found `intrinsic`". Probably affects every keyword, so it
-      predates intrinsics (intrinsics F8 check, finding 3).
-      About 8 `imp_lang/tests/parse/*.err` files pin these names and must be updated when it is
-      fixed (scp-integration-tests check, finding 4).
 - [ ] A tuple parameter type does not parse: `fn f((i32, i32) t)` errors at 1:6. The `PARSE`
       golden cases use `let t = (a, b)` instead (scp-integration-tests check, finding 2).
 - [ ] Intrinsics: `freeze` is not supported, because inkwell 0.11 has no `build_freeze`. Call
