@@ -2,7 +2,7 @@ use super::*;
 
 use rstest::*;
 
-mod nd {
+mod expected {
     use ndarray::prelude::*;
 
     pub fn matrix(rows: usize, cols: usize) -> Array2<f64> {
@@ -22,13 +22,13 @@ mod nd {
 #[case::small(2, 0, 3)]
 #[case::large(7, 8, 9)]
 fn test_naive_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
-    let nd_a = nd::matrix(u, v);
+    let nd_a = expected::matrix(u, v);
     let a = matrix(u, v).unwrap();
 
     assert_eq!(nd_a.shape(), a.shape());
     assert_eq!(nd_a.as_slice().unwrap(), a.data());
 
-    let nd_b = nd::matrix(v, w);
+    let nd_b = expected::matrix(v, w);
     let b = matrix(v, w).unwrap();
 
     assert_eq!(nd_b.shape(), b.shape());
@@ -46,13 +46,13 @@ fn test_naive_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
 #[case::small(2, 0, 3)]
 #[case::large(7, 8, 9)]
 fn test_transpose_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
-    let nd_a = nd::matrix(u, v);
+    let nd_a = expected::matrix(u, v);
     let a = matrix(u, v).unwrap();
 
     assert_eq!(nd_a.shape(), a.shape());
     assert_eq!(nd_a.as_slice().unwrap(), a.data());
 
-    let nd_b = nd::matrix(v, w);
+    let nd_b = expected::matrix(v, w);
     let b = matrix(v, w).unwrap();
 
     assert_eq!(nd_b.shape(), b.shape());

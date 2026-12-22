@@ -2,7 +2,7 @@ use super::*;
 
 use rstest::*;
 
-mod nd {
+mod expected {
     use ndarray::prelude::*;
 
     pub fn binomial_weights(n: usize) -> Vec<f64> {
@@ -118,31 +118,31 @@ fn test_stencil(#[case] rows: usize, #[case] cols: usize, #[case] size: usize) {
     assert!(rows >= size);
     assert!(cols >= size);
 
-    let nd_row = nd::binomial_weights(size);
+    let nd_row = expected::binomial_weights(size);
     let row = binomial_weights(size).unwrap();
 
     assert_eq!(vec![nd_row.len()], row.shape());
     assert_eq!(nd_row.as_slice(), row.data());
 
-    let nd_kernel = nd::binomial_kernel(nd_row);
+    let nd_kernel = expected::binomial_kernel(nd_row);
     let kernel = outer_product(row).unwrap();
 
     assert_eq!(nd_kernel.shape(), kernel.shape());
     assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
 
-    let nd_kernel = nd::normalize(nd_kernel);
+    let nd_kernel = expected::normalize(nd_kernel);
     let kernel = normalize(kernel).unwrap();
 
     assert_eq!(nd_kernel.shape(), kernel.shape());
     assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
 
-    let nd_arr = nd::matrix(rows, cols);
+    let nd_arr = expected::matrix(rows, cols);
     let arr = matrix(rows, cols).unwrap();
 
     assert_eq!(nd_arr.shape(), arr.shape());
     assert_eq!(nd_arr.as_slice().unwrap(), arr.data());
 
-    let expected = nd::stencil(nd_arr, nd_kernel.view());
+    let expected = expected::stencil(nd_arr, nd_kernel.view());
     let actual = stencil(arr, kernel).unwrap();
 
     assert_eq!(expected.shape(), actual.shape());
@@ -159,31 +159,31 @@ fn test_wrapping_stencil(#[case] rows: usize, #[case] cols: usize, #[case] size:
     assert!(rows >= size);
     assert!(cols >= size);
 
-    let nd_row = nd::binomial_weights(size);
+    let nd_row = expected::binomial_weights(size);
     let row = binomial_weights(size).unwrap();
 
     assert_eq!(vec![nd_row.len()], row.shape());
     assert_eq!(nd_row.as_slice(), row.data());
 
-    let nd_kernel = nd::binomial_kernel(nd_row);
+    let nd_kernel = expected::binomial_kernel(nd_row);
     let kernel = outer_product(row).unwrap();
 
     assert_eq!(nd_kernel.shape(), kernel.shape());
     assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
 
-    let nd_kernel = nd::normalize(nd_kernel);
+    let nd_kernel = expected::normalize(nd_kernel);
     let kernel = normalize(kernel).unwrap();
 
     assert_eq!(nd_kernel.shape(), kernel.shape());
     assert_eq!(nd_kernel.as_slice().unwrap(), kernel.data());
 
-    let nd_arr = nd::matrix(rows, cols);
+    let nd_arr = expected::matrix(rows, cols);
     let arr = matrix(rows, cols).unwrap();
 
     assert_eq!(nd_arr.shape(), arr.shape());
     assert_eq!(nd_arr.as_slice().unwrap(), arr.data());
 
-    let expected = nd::wrapping_stencil(nd_arr, nd_kernel.view());
+    let expected = expected::wrapping_stencil(nd_arr, nd_kernel.view());
     let actual = wrapping_stencil(arr, kernel).unwrap();
 
     assert_eq!(expected.shape(), actual.shape());

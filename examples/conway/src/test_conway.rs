@@ -5,7 +5,7 @@ use std::{fs::File, path::Path};
 use ca_formats::rle::Rle;
 use rstest::*;
 
-mod ca {
+mod expected {
     pub fn step(xres: usize, yres: usize, arr: Vec<bool>) -> Vec<bool> {
         let mut next = vec![false; yres * xres];
 
@@ -69,7 +69,7 @@ fn test_conway(#[case] filename: &str) {
     assert_eq!(vec![yres, xres], actual.shape());
 
     for _ in 0..20 {
-        expected = ca::step(xres, yres, expected);
+        expected = expected::step(xres, yres, expected);
         actual = step(actual).unwrap();
 
         assert_eq!(vec![yres, xres], actual.shape());

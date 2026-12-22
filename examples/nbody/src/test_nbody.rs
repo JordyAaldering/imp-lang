@@ -1,6 +1,6 @@
 use super::*;
 
-mod nb {
+mod expected {
     use crate::planet::*;
 
     fn shift_mut_ref<'a, T>(r: &mut &'a mut [T]) -> Option<&'a mut T> {
@@ -183,14 +183,14 @@ fn test_nbody() {
     check_bodies(0, &expected, &pos, &vel, &mass);
 
     for i in 1..=10 {
-        nb::advance(&mut expected, 0.01);
+        expected::advance(&mut expected, 0.01);
         (pos, vel) = advance(pos, vel, mass.clone(), 0.01).unwrap();
 
         // We need sqrt in imp first
         check_bodies(i, &expected, &pos, &vel, &mass);
     }
 
-    let _nb_e = nb::energy(&expected);
+    let _nb_e = expected::energy(&expected);
     let _e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
     // TODO: imp returns -inf
     // assert!(
