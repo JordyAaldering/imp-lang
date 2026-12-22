@@ -77,7 +77,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 mod tests {
     use std::mem::MaybeUninit;
 
-    use imp_core::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, ImpArrayRaw};
 
     use crate::cg::llvm::test_jit::jit;
 

@@ -1,4 +1,4 @@
-//! # Runtime support (`imp_core::rt`)
+//! # Runtime support
 //!
 //! The functions that the IR emitted by `CGL` declares and calls: `imp_rt_fail` reports a
 //! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry (formatted by

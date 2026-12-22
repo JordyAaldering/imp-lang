@@ -20,7 +20,7 @@
 //! The frame and the cell length fail with `ShapeOverflow` (the array's shape) when their
 //! product overflows `usize`, which only an empty array's can.
 
-use imp_core::rt::FailKind;
+use imp::rt::FailKind;
 use inkwell::{
     IntPredicate,
     values::{IntValue, PointerValue, StructValue},
@@ -161,7 +161,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 mod tests {
     use std::mem::MaybeUninit;
 
-    use imp_core::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, ImpArrayRaw};
 
     use crate::cg::llvm::test_jit::{Jit, assert_aborts, jit};
 

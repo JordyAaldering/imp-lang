@@ -4,7 +4,7 @@
 # build.rs runs the compiler itself.
 source "$(dirname "$0")/lib.sh"
 
-if out=$(cargo check -q -p imp_lang -p imp_core --message-format short 2>&1); then
+if out=$(cargo check -q -p imp_lang -p imp --message-format short 2>&1); then
     echo "cargo check: ok"
 else
     echo "$out" | grep -E '^[^ ]+: error|^error' | head -n 30

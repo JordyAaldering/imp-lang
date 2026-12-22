@@ -4,7 +4,7 @@
 //! internal dispatch wrapper per family that some call reaches through `Callee::Wrapper`, and
 //! the internal `.dry` and `.shape` clones that dry runs need. The module carries the target's
 //! triple and data layout and declares the runtime it calls: `imp_rt_fail` and
-//! `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc`, which it reaches
+//! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc`, which it reaches
 //! through one internal helper, `imp.alloc`.
 //!
 //! **Runs:** after `DCR`, before `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.

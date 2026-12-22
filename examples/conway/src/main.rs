@@ -9,7 +9,7 @@ use std::{fs::File, path::PathBuf, thread, time::Duration};
 
 use ca_formats::rle::Rle;
 use clap::Parser;
-use imp_core::*;
+use imp::*;
 
 #[derive(Parser)]
 struct Args {

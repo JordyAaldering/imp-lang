@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 ca-formats = "0.3"
 clap = { version = "4.6", features = ["derive"] }
-imp_core = { path = "../../imp_core" }
+imp = { path = "../../imp" }
 
 [build-dependencies]
 imp_lang = { path = "../../imp_lang" }

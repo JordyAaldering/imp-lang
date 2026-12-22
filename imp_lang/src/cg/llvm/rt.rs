@@ -1,9 +1,9 @@
 //! The runtime that `CGL`'s code calls: the declarations of `imp_rt_fail`,
-//! `imp_rt_debug_print` (both in `imp_core::rt`) and libc `malloc`/`calloc` (D6), the
+//! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc` (D6), the
 //! `%ImpArrayRaw` type (D5), the module's one IR helper, `imp.alloc` (D7), and the emission of
 //! a `usize` multiplication through the `llvm.umul.with.overflow` intrinsic.
 
-use imp_core::rt::FailKind;
+use imp::rt::FailKind;
 use inkwell::{
     AddressSpace, IntPredicate,
     attributes::{Attribute, AttributeLoc},
@@ -18,7 +18,7 @@ use inkwell::{
 /// The name of the allocation helper.
 pub(super) const ALLOC: &str = "imp.alloc";
 
-/// `%ImpArrayRaw = type { iN len, iN dim, ptr shp, ptr data }`, `imp_core`'s `#[repr(C)]
+/// `%ImpArrayRaw = type { iN len, iN dim, ptr shp, ptr data }`, `imp`'s `#[repr(C)]
 /// ImpArrayRaw`. `len` is the element count, `dim` the rank.
 pub(super) fn raw_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> StructType<'ctx> {
     let raw_t = context.opaque_struct_type("ImpArrayRaw");

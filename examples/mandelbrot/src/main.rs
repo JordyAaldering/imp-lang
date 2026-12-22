@@ -4,7 +4,7 @@ mod view;
 
 include!(concat!(env!("OUT_DIR"), "/mandelbrot.rs"));
 
-use imp_core::*;
+use imp::*;
 use minifb::{Key, MouseButton, MouseMode, Window};
 
 use crate::view::*;

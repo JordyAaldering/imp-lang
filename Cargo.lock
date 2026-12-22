@@ -238,7 +238,7 @@ version = "0.1.0"
 dependencies = [
  "ca-formats",
  "clap",
- "imp_core",
+ "imp",
  "imp_lang",
  "rstest",
 ]
@@ -486,7 +486,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "imp_core"
+name = "imp"
 version = "0.1.0"
 
 [[package]]
@@ -498,7 +498,7 @@ dependencies = [
  "codespan-reporting",
  "env_logger",
  "fancy-regex",
- "imp_core",
+ "imp",
  "indexmap",
  "inkwell",
  "log",
@@ -694,7 +694,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "mandelbrot"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
  "minifb",
  "rstest",
@@ -705,7 +705,7 @@ name = "matmul"
 version = "0.1.0"
 dependencies = [
  "clap",
- "imp_core",
+ "imp",
  "imp_lang",
  "ndarray",
  "rstest",
@@ -786,7 +786,7 @@ dependencies = [
 name = "nbody"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
 ]
 
@@ -882,7 +882,7 @@ dependencies = [
 name = "perlin"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
 ]
 
@@ -1214,7 +1214,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 name = "stdlib"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
  "minijinja",
  "rstest",
@@ -1224,7 +1224,7 @@ dependencies = [
 name = "stencil"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
  "ndarray",
  "png",
@@ -1417,7 +1417,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "voronoi"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
  "minifb",
  "rstest",
@@ -1663,7 +1663,7 @@ checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 name = "xoshiro"
 version = "0.1.0"
 dependencies = [
- "imp_core",
+ "imp",
  "imp_lang",
 ]
 

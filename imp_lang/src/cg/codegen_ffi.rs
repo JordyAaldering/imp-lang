@@ -92,13 +92,13 @@ use crate::{
 /// Names that are Rust keywords and so cannot name a wrapper; they get a `_` suffix.
 const RUST_KEYWORDS: &[&str] = &["mod"];
 
-/// Keeps the `imp_core::rt` symbols that `CGL`'s object calls in the link (D6). A `static mut`,
+/// Keeps the `imp::rt` symbols that `CGL`'s object calls in the link (D6). A `static mut`,
 /// because a plain `static` of raw pointers is not `Sync`.
 const RT_REFS: &str = "
 #[used]
 static mut IMP_RT: [*const (); 2] = [
-    imp_core::rt::imp_rt_fail as _,
-    imp_core::rt::imp_rt_debug_print as _,
+    imp::rt::imp_rt_fail as _,
+    imp::rt::imp_rt_debug_print as _,
 ];
 ";
 
@@ -109,7 +109,7 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
         *families_named.entry(*name).or_default() += 1;
     }
 
-    let mut out = String::from("#[allow(unused_imports)]\nuse imp_core::*;\n");
+    let mut out = String::from("#[allow(unused_imports)]\nuse imp::*;\n");
     out.push_str(RT_REFS);
     let mut seen = HashSet::new();
     for t in names.tuples.iter().flatten() {

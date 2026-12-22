@@ -4,7 +4,7 @@ include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imp_core::*;
+    use imp::*;
     use rstest::*;
 
     #[rstest]

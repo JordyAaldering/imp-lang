@@ -19,7 +19,7 @@
 //! Limitation: a tuple result whose array elements share a buffer (`(a, a)`) is freed twice by
 //! the host, once per element (TODO.md, Q32, Q41).
 
-use imp_core::rt::{BaseCode, FailKind};
+use imp::rt::{BaseCode, FailKind};
 use inkwell::{
     AddressSpace, FloatPredicate, IntPredicate,
     attributes::{Attribute, AttributeLoc},
@@ -1461,7 +1461,7 @@ impl Kind {
 mod tests {
     use std::mem::MaybeUninit;
 
-    use imp_core::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, ImpArrayRaw};
 
     use crate::{
         Phase,
@@ -1492,7 +1492,7 @@ mod tests {
         unsafe { ImpArray::from_raw(out.assume_init()) }
     }
 
-    /// An `ImpArrayRaw` with any fields, laid out like `imp_core`'s, for arrays that no
+    /// An `ImpArrayRaw` with any fields, laid out like `imp`'s, for arrays that no
     /// `ImpArray` can make.
     #[repr(C)]
     struct FakeRaw {
@@ -1510,7 +1510,7 @@ mod tests {
     }
 
     /// One entry per `debug_print` on stderr: a scalar (also a `bool`, stored as one byte) and
-    /// a matrix, laid out by `imp_core::rt`. The calls run in a child process.
+    /// a matrix, laid out by `imp::rt`. The calls run in a child process.
     #[test]
     fn debug_print_writes_entries_to_stderr() {
         let src = "

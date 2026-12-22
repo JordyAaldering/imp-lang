@@ -1,5 +1,5 @@
 #[used]
 static mut IMP_RT: [*const (); 2] = [
-    imp_core::rt::imp_rt_fail as _,
-    imp_core::rt::imp_rt_debug_print as _,
+    imp::rt::imp_rt_fail as _,
+    imp::rt::imp_rt_debug_print as _,
 ];

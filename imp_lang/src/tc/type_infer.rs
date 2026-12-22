@@ -583,7 +583,7 @@ mod tests {
     /// wrapper, which aborts on lengths 3 and 4.
     #[test]
     fn unproven_shared_variable_is_checked_by_the_wrapper() {
-        use imp_core::ImpArray;
+        use imp::ImpArray;
 
         use crate::cg::llvm::test_jit::{assert_aborts, jit};
 
@@ -600,8 +600,8 @@ mod tests {
             "<input>:3: no UDF of `same` accepts these arguments",
             || {
                 type Usize2 = unsafe extern "C" fn(
-                    *const imp_core::ImpArrayRaw,
-                    *const imp_core::ImpArrayRaw,
+                    *const imp::ImpArrayRaw,
+                    *const imp::ImpArrayRaw,
                 ) -> usize;
                 let j = jit(src);
                 let g = unsafe { j.get::<Usize2>("IMP_g__i32_m__i32_k") };

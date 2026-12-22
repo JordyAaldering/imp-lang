@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-use imp_core::*;
+use imp::*;
 
 fn pixels_to_channels(pixels: &[u8], samples: usize, w: usize, h: usize) -> Vec<ImpArray<f64>> {
     (0..samples)

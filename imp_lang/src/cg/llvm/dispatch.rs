@@ -34,7 +34,7 @@
 //! }
 //! ```
 
-use imp_core::rt::FailKind;
+use imp::rt::FailKind;
 use inkwell::{
     AddressSpace, IntPredicate,
     basic_block::BasicBlock,
@@ -451,7 +451,7 @@ fn pass_or<'ctx>(g: &FunGen<'_, 'ctx>, ok: IntValue<'ctx>, next: BasicBlock<'ctx
 mod tests {
     use std::mem::MaybeUninit;
 
-    use imp_core::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, ImpArrayRaw};
 
     use crate::{
         Phase,

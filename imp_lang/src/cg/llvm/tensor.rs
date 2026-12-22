@@ -37,7 +37,7 @@
 //! partition's body, once: its value is the result. Where that value is a `usize` array, it
 //! may be `iv` itself, so there `iv` gets its buffers from `imp.alloc` instead.
 
-use imp_core::rt::FailKind;
+use imp::rt::FailKind;
 use inkwell::{
     AddressSpace, IntPredicate,
     basic_block::BasicBlock,
@@ -560,7 +560,7 @@ fn same_length(a: &Type<VarId>, b: &Type<VarId>) -> bool {
 mod tests {
     use std::mem::MaybeUninit;
 
-    use imp_core::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, ImpArrayRaw};
 
     use crate::{
         Phase,

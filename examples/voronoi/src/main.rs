@@ -2,7 +2,7 @@ include!(concat!(env!("OUT_DIR"), "/voronoi.rs"));
 
 use std::{f64::consts::TAU, thread, time::Duration};
 
-use imp_core::*;
+use imp::*;
 use minifb::{Window, WindowOptions};
 
 const WIDTH: usize = 320;

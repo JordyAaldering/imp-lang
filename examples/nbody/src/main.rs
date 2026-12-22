@@ -22,7 +22,7 @@ mod test_nbody;
 
 include!(concat!(env!("OUT_DIR"), "/nbody.rs"));
 
-use imp_core::*;
+use imp::*;
 
 use crate::planet::*;
 

@@ -4,7 +4,7 @@ mod test_matmul;
 include!(concat!(env!("OUT_DIR"), "/matmul.rs"));
 
 use clap::Parser;
-use imp_core::*;
+use imp::*;
 
 #[derive(Parser)]
 struct Args {
