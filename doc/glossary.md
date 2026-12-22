@@ -129,7 +129,7 @@ See [architecture.md](architecture.md) for how these fit together.
   (extents, ranks, shapes, argument values), and every bound holds. A failed condition is a
   non-match, so dispatch tries the next instance. Checked statically where shape (or value)
   knowledge proves it, otherwise at run time in every build. See
-  [overloading.md](overloading.md) and [design/atp-segments.md](design/atp-segments.md).
+  [design/atp-segments.md](design/atp-segments.md).
 - **Derivation rules** *(code: `derivation::derive`)*: the rules that compute pattern
   variables from argument ranks, shapes and values, by subtraction only, repeated as a
   foldfix: a `usize` argument used in a pattern is derived from its value; an argument's one
@@ -179,7 +179,7 @@ See [architecture.md](architecture.md) for how these fit together.
   than `int[d:shp]`, and `int[5]` than `int[n]`. Precision is judged over the whole
   signature, so shared pattern variables count: `foo(int[n] a, int[n] b)` is more precise than
   `foo(int[n] a, int[m] b)`. Overlapping instances are allowed when one is
-  more precise. See [overloading.md](overloading.md).
+  more precise. See [TUTORIAL.md](../TUTORIAL.md) section 10.
 - **Ambiguous instances**: two instances that overlap while neither is more precise, such as
   `foo(int[5] a, int[n] b)` and `foo(int[n] a, int[5] b)`. Rejected at compile time, unless a
   third instance covers exactly their overlap (here `foo(int[5] a, int[5] b)`).
@@ -213,7 +213,7 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `foldfun` is a
   closure or a bare function name or operator. `arr` may be any array expression, including a
-  tensor comprehension. See [fold.md](fold.md) and [design/fold-array.md](design/fold-array.md).
+  tensor comprehension. See [design/fold-array.md](design/fold-array.md).
 - **While**: `while(init, cond, update)`, a built-in construct that replaces the
   state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
   it is `false`. `cond` and `update` are one-parameter closures or bare function names. Formerly

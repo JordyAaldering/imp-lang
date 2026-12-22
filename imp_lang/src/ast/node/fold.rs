@@ -1,5 +1,4 @@
-//! `fold(neutral, |a, b| e, arr)`: folds a function over the cells of an array (doc/fold.md). In
-//! the flat form the function is a `Closure` (doc/design/closures.md).
+//! `fold(neutral, |a, b| e, arr)`: folds a function over the cells of an array.
 
 use super::{
     Block, Closure, Node, ParseClosure, ParseExpr, ParseNode, RebuildExprNode, RebuildNode,

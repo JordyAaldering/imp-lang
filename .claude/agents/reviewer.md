@@ -15,7 +15,7 @@ Your prompt is `Feature: <feature>. Review: design` or `... Review: plan`.
 
 - `scripts/section.sh <feature> Summary`, `Questions`, and the section under review. For a plan,
   also read `Design`, which the plan must implement.
-- doc/glossary.md, and the doc/*.md notes the section touches (such as overloading.md and fold.md).
+- doc/glossary.md, the doc/*.md notes the section touches, and the TUTORIAL.md sections on the features it touches.
 - For a plan: doc/architecture.md, `scripts/phases.sh`, and `scripts/phase-docs.sh` for the phases
   it touches. Check claims about the code with `scripts/fn-doc.sh` or Grep rather than whole files.
 

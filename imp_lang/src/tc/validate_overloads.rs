@@ -21,10 +21,6 @@
 //!
 //! Compares every UDF of a family with the family's first one, and reports a mismatch at the
 //! later UDF.
-//!
-//! ## Limitations
-//!
-//! - Does not reject ambiguous UDFs (see doc/overloading.md). `SO` panics on some of them.
 
 use crate::{
     ast::{Inv, Program},

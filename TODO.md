@@ -49,7 +49,7 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Overloading and dispatch
 
-- [ ] Reject ambiguous instances (doc/overloading.md), such as `foo(int[5] a, int[n] b)` with
+- [ ] Reject ambiguous instances (TUTORIAL.md section 10), such as `foo(int[5] a, int[n] b)` with
       `foo(int[n] a, int[5] b)`. Today `SO` panics through `expect` instead of reporting an
       error, and only for the cases it can see.
 - [ ] `SO` compares precision per argument using shape knowledge only. That ignores shared
@@ -68,7 +68,7 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       instances). `sort_by` may panic on that since Rust 1.81. Use a topological sort of the
       "more precise than" relation instead.
 - [ ] Accept an ambiguous pair when a third instance covers exactly their overlap (decided,
-      see doc/overloading.md). Not implemented.
+      see TUTORIAL.md section 10). Not implemented.
 - [ ] Symbolic segment bindings (ast-refactor Q52): a call's result type does not keep the
       caller's segment pattern variables, so `a + b` with `a, b: usize[d:shp]` is typed
       `usize[_:_]`, not `usize[d:shp]`. A segment binds only to a fully known shape. Belongs to
@@ -110,7 +110,7 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 - [ ] `TI` folds: the cells are checked against the neutral's type (`rules::fold_cells`), but
       each call result only against the current (possibly widened) accumulator. So neutral
       `i32[5]`, a first result `i32[_]`, then a result `i32[6]` is accepted: sound for dispatch,
-      but looser than doc/fold.md's `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`. The
+      but looser than the intended `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`. The
       `type_infer.rs` header and `fold` doc should say which type each is checked against
       (ast-refactor F27 check, finding 1).
 - [ ] Comprehension coverage is not checked (tensor-partitions Q2, Q6, Q7): an element that no
