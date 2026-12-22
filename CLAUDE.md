@@ -35,8 +35,7 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 - Phases: `parse/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
   overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
 - `imp_core/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
-  `stdlib/`, `examples/`: IMP sources compiled by `build.rs`. `scripts/test.sh` runs
-  `examples/basics` and `examples/cells`.
+  `stdlib/`, `examples/`: IMP sources compiled by `build.rs`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).

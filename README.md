@@ -64,9 +64,9 @@ The goal is not to replace Rust, but to complement it: use Rust for the applicat
 
 # Project structure
 
-| Directory  | Description |
-|------------|-------------|
-| `imp`      | The imp runtime library, used by the generated code and by the host application to provide the imp data structures. |
+| Directory | Description |
+|---|---|
+| `imp` | The imp runtime library, used by the generated code and by the host application to provide the imp data structures. |
 | `imp_lang` | The imp compiler. |
-| `stdlib`   | The imp standard library, providing common functions and types. |
+| `stdlib` | The imp standard library, providing common functions and types. |
 | `examples` | Example programs demonstrating the use of imp, also used as system tests. |

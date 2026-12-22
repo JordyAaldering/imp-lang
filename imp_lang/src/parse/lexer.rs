@@ -345,7 +345,7 @@ mod tests {
     #[case("while", Token::While)]
     #[case("whilst", Token::Identifier(Ustr::from("whilst")))]
     #[case("bool", Token::BoolType)]
-    fn keywords_are_whole_words( #[case] src: &str, #[case] expected: Token) {
+    fn keywords_are_whole_words(#[case] src: &str, #[case] expected: Token) {
         let tokens: Vec<_> = Lexer::new(src).map(|(token, _)| token).collect();
         assert_eq!(tokens, [expected]);
     }

@@ -1,6 +1,6 @@
 # Testing
 
-There are three levels of tests. Run all of them with `scripts/test.sh`.
+There are three levels of tests. `scripts/test.sh` runs the unit tests and the golden cases.
 
 1. **Unit tests** live next to the code in `#[cfg(test)] mod tests`. They test internal
    logic and state that the public API cannot show, such as the spans the parser builds. They

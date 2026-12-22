@@ -44,10 +44,7 @@ pub fn jit_with(src: &str, ctx: Ctx) -> Jit {
         .create_jit_execution_engine(OptimizationLevel::None)
         .unwrap_or_else(|e| panic!("cannot create the JIT: {}", e.to_string()));
     let runtime = [
-        (
-            "imp_rt_fail",
-            imp::rt::imp_rt_fail as *const () as usize,
-        ),
+        ("imp_rt_fail", imp::rt::imp_rt_fail as *const () as usize),
         (
             "imp_rt_debug_print",
             imp::rt::imp_rt_debug_print as *const () as usize,
