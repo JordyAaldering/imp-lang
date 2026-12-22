@@ -1,6 +1,6 @@
 //! The runtime that `CGL`'s code calls: the declarations of `imp_rt_fail`,
-//! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc` (D6), the
-//! `%ImpArrayRaw` type (D5), the module's one IR helper, `imp.alloc` (D7), and the emission of
+//! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc`, the
+//! `%ImpArrayRaw` type, the module's one IR helper, `imp.alloc`, and the emission of
 //! a `usize` multiplication through the `llvm.umul.with.overflow` intrinsic.
 
 use imp::rt::FailKind;
@@ -53,7 +53,7 @@ pub(super) fn umul_with_overflow<'ctx>(
     (product.into_int_value(), overflowed.into_int_value())
 }
 
-/// Declares the runtime functions that generated code calls (D6, D7) and defines `imp.alloc`.
+/// Declares the runtime functions that generated code calls and defines `imp.alloc`.
 /// `usize` is the target's pointer-sized integer; Rust's `bool` parameter is `i1 zeroext`.
 pub(super) fn declare_runtime<'ctx>(
     context: &'ctx Context,

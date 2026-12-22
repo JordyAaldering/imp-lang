@@ -101,7 +101,7 @@ fn compile(options: &Options) -> ExitCode {
 }
 
 /// Prints the breakpoint's `show` text to `out`. A validator failure is a compiler bug: it goes
-/// to `err` and the exit status is 1 (Q64).
+/// to `err` and the exit status is 1.
 fn report_breakpoint(
     text: &str,
     validator_failed: Option<&str>,

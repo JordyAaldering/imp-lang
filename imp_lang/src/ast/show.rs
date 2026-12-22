@@ -11,7 +11,7 @@
 //! `name=variable` (`n=n#2`); the body annotations follow the fundef, one `// annotation:` line
 //! each. Blocks are laid out as in `show_parse`.
 //!
-//! `show` never panics on a malformed program, so `-b` can show what the validator rejects (Q63).
+//! `show` never panics on a malformed program, so `-b` can show what the validator rejects.
 //! An out-of-range id prints as a placeholder: `?v12`, `?fundef7`, `?family3`. In debug builds, a
 //! `VarId` owned by another fundef prints as `?v12@fundef1`, whatever its index.
 //!
@@ -22,7 +22,7 @@
 //! `show_parse` prints an AST as IMP-like source, for `-b` on the phases that produce one.
 //! Calls are printed by name (`add(a, b)`, not `a + b`), constants with their type suffix
 //! except `usize` and `bool` (`0i32`, `0`), annotations in the `let` syntax (`let i32 a = x;`),
-//! a tuple as `(x, y)` and a projection as `t.0` (Q76), and a non-empty shape prelude as a
+//! a tuple as `(x, y)` and a projection as `t.0`, and a non-empty shape prelude as a
 //! `// prelude` block before a `// body` block. A tuple pattern prints as written
 //! (`let (a, i32 b) = e;`). A projection's operand is parenthesised unless it is a name, a call
 //! or a tuple, so the text parses back (`(t.0).1`, not `t.0.1`, which lexes `0.1` as a real). A block without
@@ -199,7 +199,7 @@ pub(crate) fn show_with<I: ShowInv>(
     printer.out
 }
 
-/// The state of `show` for one fundef. Node files print through its methods (Q4).
+/// The state of `show` for one fundef. Node files print through its methods.
 pub(crate) struct Printer<'a, I: ShowInv> {
     p: &'a Program<I>,
     vars: &'a Vars<I>,
@@ -831,7 +831,7 @@ fn g@0(usize[_] x: usize[3]) -> usize[3] {
         assert_eq!(show(&p), expected);
     }
 
-    /// Two partitions (D9): `;` and a newline after the first, the later one a level deeper,
+    /// Two partitions: `;` and a newline after the first, the later one a level deeper,
     /// starting after the `;` when its body has statements; each `iv` with its own type.
     #[test]
     fn show_typed_prints_several_partitions() {
@@ -936,7 +936,7 @@ pub fn show_parse(program: &ParseProgram) -> String {
     p.out
 }
 
-/// The state of `show_parse`. Node files print through its methods (Q4).
+/// The state of `show_parse`. Node files print through its methods.
 #[derive(Default)]
 pub(crate) struct ParsePrinter {
     out: String,

@@ -9,9 +9,9 @@
 //!
 //! A family returning a tuple returns a `#[repr(C)]` struct named after its layout: one field
 //! per element, a scalar where every UDF returns a scalar there, otherwise an `ImpArrayRaw`
-//! (`IMP_tuple__i32_arr__i32`, Q95). Families with the same layout share the struct.
+//! (`IMP_tuple__i32_arr__i32`). Families with the same layout share the struct.
 //!
-//! Every name is unique across UDFs, wrappers and tuple structs (Q98). The mangling alone can
+//! Every name is unique across UDFs, wrappers and tuple structs. The mangling alone can
 //! clash (`n_5` and `n, 5`, `d1` and `d>9`, a UDF named `tuple`, a zero-parameter family's UDF
 //! and wrapper), so on a clash the later name gets the first free suffix `_2`, `_3`, ...:
 //! UDFs come first in `FundefId` order, then wrappers, then tuple structs, in family order.
@@ -90,7 +90,7 @@ pub fn link_names(p: &Program<Typed>) -> LinkNames {
     }
 }
 
-/// `name`, or on a clash with a name in `used` the first free `name_2`, `name_3`, ... (Q98).
+/// `name`, or on a clash with a name in `used` the first free `name_2`, `name_3`, ....
 fn unique(used: &mut HashSet<String>, name: String) -> String {
     let name = if used.contains(&name) {
         (2..)
@@ -177,7 +177,7 @@ fn mangle_axis(f: &Fundef<Typed>, axis: &AxisPattern<VarId>) -> String {
 fn var_name(f: &Fundef<Typed>, v: VarId) -> String {
     let (name, _) = (f.pattern_vars.iter())
         .find(|&(_, &var)| var == v)
-        .expect("a parameter type names only the fundef's pattern variables (Q28)");
+        .expect("a parameter type names only the fundef's pattern variables");
     name.to_string()
 }
 
@@ -280,7 +280,7 @@ fn h(i32 x) -> i32 { x }
         assert_eq!(n.tuples[family(&p, "h")], None);
     }
 
-    /// Q98: each clash of the mangling gets a suffix on the later name.
+    /// Each clash of the mangling gets a suffix on the later name.
     #[test]
     fn clashing_names_get_a_suffix() {
         let p = typed(

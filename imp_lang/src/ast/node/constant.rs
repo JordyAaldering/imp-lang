@@ -41,7 +41,7 @@ impl fmt::Display for Const {
 }
 
 /// A constant with a type suffix unless the type is `usize` or `bool`. Most constants lex back
-/// as themselves (a negative one through Q73), but not all: NaN and infinity do not lex (Q69).
+/// as themselves (a negative one as a negative literal), but not all: NaN and infinity do not lex.
 pub(crate) fn constant(c: &Const) -> String {
     match c {
         Const::Bool(_) | Const::Usize(_) => c.to_string(),
@@ -60,7 +60,7 @@ impl ParseNode for Const {
         p.write(&constant(self));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self) {}
 }
 
@@ -83,7 +83,7 @@ impl<I: Inv> Node<I> for Const {
         p.write(&constant(self));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

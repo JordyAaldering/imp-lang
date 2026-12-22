@@ -5,7 +5,7 @@
 //!
 //! **Runs:** after `CF`. **Input:** `Program<Typed>`.
 //! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a
-//! `DebugPrint` (Q12), or it defines a pattern variable (Q28). Every `DebugPrint` is kept.
+//! `DebugPrint`, or it defines a pattern variable. Every `DebugPrint` is kept.
 //!
 //! ## Examples
 //!
@@ -17,11 +17,11 @@
 //! ## Edge cases
 //!
 //! - A dead `Let` whose comprehension or conditional contains a `debug_print` is kept, with
-//!   the print; dead `Let`s inside it are still removed (Q12).
+//!   the print; dead `Let`s inside it are still removed.
 //! - A use inside a nested block keeps the outer definition alive: `VarId`s are unique per
 //!   fundef, so one `used` table serves every block.
 //! - A tuple is one value: it is live if any projection of it is live.
-//! - Runtime failures are not roots: dead code that would fail is removed, as in SaC (Q22).
+//! - Runtime failures are not roots: dead code that would fail is removed, as in SaC.
 //! - A deleted `Let` keeps its `VarInfo` in `vars` (never compacted).
 //!
 //! ## Implementation

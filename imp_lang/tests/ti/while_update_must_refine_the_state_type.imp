@@ -1,4 +1,4 @@
-//! Q8, Q18: `update` keeps every constant and pattern variable of the state type.
+//! `update` keeps every constant and pattern variable of the state type.
 //! Was: type_infer.rs::while_update_must_refine_the_state_type
 fn ok(i32[n] a, i32[_] b, bool c) -> i32[_] {
     let x = while(a, |x| c, |x| x);

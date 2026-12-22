@@ -1,4 +1,4 @@
-//! The derivation rules of type patterns (atp-segments Design): from a signature's parameter
+//! The derivation rules of type patterns: from a signature's parameter
 //! types, which measure of the arguments defines each pattern variable, and the match
 //! conditions a call must pass, as ordered `Test`s. Shared by `CTP` (errors), `ATP` (prelude),
 //! `TI` (static matching) and `dispatch_plan` (run-time matching), so they cannot disagree.
@@ -43,16 +43,16 @@
 //! - An `AxisRef` is a boundary between axes: `Front(k)` has `k` axes before it, `Back(k)` has
 //!   `k` axes after it. An extent is read from the axis that starts at its boundary, so
 //!   `Back(1)` is the last axis.
-//! - A `Len` is a constant plus the values of measures (ast-refactor Q95). As a number, a
+//! - A `Len` is a constant plus the values of measures. As a number, a
 //!   `Rank` or `Extent` measure is its value and a `Segment` its length.
-//! - A parameter used in a pattern is a value occurrence (atp-segments Q21): `Value(p)` is the
+//! - A parameter used in a pattern is a value occurrence: `Value(p)` is the
 //!   value of a rank-0 `usize` parameter, `Elems(p)` the elements of a rank-1 one, and its
 //!   length as a number.
 //! - `EqualNum` compares two measures as numbers. `EqualVec` compares two segments or `Elems` as
 //!   shapes: their lengths first, and shapes of unequal lengths are unequal.
-//! - `LenGe(len, k)`: the value of `len` is at least `k` (ast-refactor Q96).
-//! - `Test::display` shows a test in source terms for `TI`'s "no matching instance" message
-//!   (D9): a rank is `dim(a)`, an extent `shape(a)[i]`, a segment `shape(a)[i..j]`, and a
+//! - `LenGe(len, k)`: the value of `len` is at least `k`.
+//! - `Test::display` shows a test in source terms for `TI`'s "no matching instance" message:
+//!   a rank is `dim(a)`, an extent `shape(a)[i]`, a segment `shape(a)[i..j]`, and a
 //!   `Back(l)` boundary `dim(a) - l`.
 //! - The tests are evaluated in order, as a short-circuit `&&` chain. A read of an argument's
 //!   extents or segments, also inside a `Len`, comes after its rank test or after a `RankGe`
@@ -61,7 +61,7 @@
 //!
 //! ## Implementation
 //!
-//! A fixpoint over the Design's rules 2-5: passes over the arguments, left to right, until a
+//! A fixpoint over the derivation rules: passes over the arguments, left to right, until a
 //! pass changes nothing. A pass places an argument's items from the front while their ranks are
 //! known: an extent has rank 1, `k:s` rank `k`, `r:s` the definition of `r`, or else of `s` read
 //! as a number. When every item is placed, the argument gets `RankEq`. When exactly one item
@@ -76,14 +76,14 @@
 //! (`foo(i32[n] a, usize n)`), the value occurrence is checked against it.
 //!
 //! Before the fixpoint, a name used both as a number (an extent or a rank) and as a shape is a
-//! `Clash` (D10), so a number is never compared as a shape or the other way around. Then a
-//! parameter used in a pattern whose type does not fit its use is a `Value` error (D10): a
+//! `Clash`, so a number is never compared as a shape or the other way around. Then a
+//! parameter used in a pattern whose type does not fit its use is a `Value` error: a
 //! number must be a `usize` scalar, a shape a `usize` vector, and no parameter may be in its
 //! own pattern. So a value is read only from data of the type its read assumes, without
 //! relying on `CTP`.
 //!
 //! A pattern variable's first placed occurrence is its definition, and records its measure in
-//! `defs`. A later extent occurrence adds `EqualNum`, a later shape occurrence `EqualVec` (Q30).
+//! `defs`. A later extent occurrence adds `EqualNum`, a later shape occurrence `EqualVec`.
 //! A later rank occurrence adds no test: the segment's rank was taken from the definition, so
 //! its length is the variable's value by construction. If the segment's shape variable has
 //! another length, `EqualVec` catches it by comparing the lengths first. A rank variable's
@@ -104,7 +104,7 @@
 //! - `c(i32[n] a, i32[_:n] b)` is a `Clash`: `n` is a number in `a` and a shape in `b`.
 //! - `foo(usize[3] v, i32[v] a)` and `foo(usize[_:_] v, i32[_:v] a)` are `Value` errors: `v` is
 //!   not a scalar, or not surely a vector. A vector is one extent axis or one segment of
-//!   constant rank 1, as in `CTP`'s return-type rules (Q81).
+//!   constant rank 1, as in `CTP`'s return-type rules.
 
 use std::{collections::HashMap, hash::Hash};
 
@@ -1182,7 +1182,7 @@ mod tests {
         ok_values("foo(i32[_:v] a, usize[k] v)");
     }
 
-    /// D10: a parameter in its own pattern, or whose type does not fit its use, is a `Value`
+    /// A parameter in its own pattern, or whose type does not fit its use, is a `Value`
     /// error, so no value is read from data of another type.
     #[test]
     fn misfit_value_parameters() {

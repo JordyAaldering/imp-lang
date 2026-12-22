@@ -1,5 +1,5 @@
-//! `|x, y| { body }`: a closure, the function argument of a built-in construct such as `fold`
-//! (doc/design/closures.md). It is a child node, not an expression: it only exists inside its
+//! `|x, y| { body }`: a closure, the function argument of a built-in construct such as `fold`.
+//! It is a child node, not an expression: it only exists inside its
 //! construct, and `CGL` inlines its body. A use of an outer variable inside the body is a plain
 //! use (no capture list).
 
@@ -14,7 +14,7 @@ use crate::{
     common::{index_vec::VarId, span::Span},
 };
 
-/// `|a, i32 b| body`: the parse form. A parameter is a binder with an optional annotation (Q3). An expression body is a block without statements.
+/// `|a, i32 b| body`: the parse form. A parameter is a binder with an optional annotation. An expression body is a block without statements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseClosure {
     pub params: Vec<ParsePattern>,
@@ -56,7 +56,7 @@ impl ParseNode for ParseClosure {
 }
 
 impl<I: Inv> Node<I> for Closure<I> {
-    /// Defines each parameter in order, then `body` through `visit_block` (D2).
+    /// Defines each parameter in order, then `body` through `visit_block`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Closure { params, body } = self;
         for p in params {
@@ -95,7 +95,7 @@ impl<I: Inv> Node<I> for Closure<I> {
         p.close_block(body);
     }
 
-    /// None: no checks of its own (Q13). The `Validator` scopes the parameters in
+    /// None: no checks of its own. The `Validator` scopes the parameters in
     /// `visit_closure`.
     fn validate(&self, _: &mut Validator<'_, I>)
     where

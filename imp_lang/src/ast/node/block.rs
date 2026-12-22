@@ -108,7 +108,7 @@ impl<I: Inv> Node<I> for Block<I> {
         }
     }
 
-    /// None: its statements and `ret` are checked through the `Validator`'s hooks (Q13).
+    /// None: its statements and `ret` are checked through the `Validator`'s hooks.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

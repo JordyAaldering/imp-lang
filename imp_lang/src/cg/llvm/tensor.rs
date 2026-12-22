@@ -1,4 +1,4 @@
-//! Comprehensions in `CGL` (D9, D10).
+//! Comprehensions in `CGL`.
 //!
 //! The bounds of every partition are checked first: a bound must be a vector (`BoundRank`),
 //! `lb` and `ub` must have one length (`BoundLength`), and every partition's `ub` the first's
@@ -18,13 +18,12 @@
 //!   extents and segments with a shape variable, gives the cell shape from the fundef's
 //!   pattern variables, and the result is allocated up front, also when no body runs.
 //! - Any other is allocated **lazily**: the first body that runs allocates the result from
-//!   its cell's shape. If no body runs, the first partition's body is dry-run (D11,
-//!   `clone.rs`) with `iv` all zeros, and the zero-filled result is allocated from the shape
+//!   its cell's shape. If no body runs, the first partition's body is dry-run (`clone.rs`) with `iv` all zeros, and the zero-filled result is allocated from the shape
 //!   of its value.
 //!
 //! With `ctx.checks`, every cell whose body type is not AKS is compared with the result's
 //! cell shape, else `CellShape`; a closed cell too, since `TI` does not prove the pattern
-//! variables of return types (Q92). Without, a different shape is undefined behaviour.
+//! variables of return types. Without, a different shape is undefined behaviour.
 //!
 //! A partition whose `iv` has a static length gets one loop per axis; any other one flat loop
 //! over its number of indices, unravelled into `iv` in row-major order. Either loop counts
@@ -136,7 +135,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.assign(lhs, self.raw(len, dim, shp, data).into(), false);
     }
 
-    /// A comprehension whose cells are not all surely scalars (D10), stored in `lhs`'s slot.
+    /// A comprehension whose cells are not all surely scalars, stored in `lhs`'s slot.
     /// `frame` is the frame shape and its rank, `single` whether its one partition has no `lb`.
     /// The result is built in an entry-block `%ImpArrayRaw` slot: allocated up front when the
     /// cell is closed, otherwise by the first body that runs, from that cell's shape. Each
@@ -204,7 +203,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             });
         }
         if closed.is_none() {
-            // No body ran: the cell shape comes from a dry run of the first partition (D11).
+            // No body ran: the cell shape comes from a dry run of the first partition.
             let (dry_bb, cont_bb) = self.branch_if_null(self.result_data(result), "dry");
             self.builder.position_at_end(dry_bb);
             let cell = self.dry_run(&t.parts[0], bounds[0].n);
@@ -272,7 +271,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.build_store(result, raw).unwrap();
     }
 
-    /// The shape and rank of a closed cell type (D10), computed from the fundef's pattern
+    /// The shape and rank of a closed cell type, computed from the fundef's pattern
     /// variables, which are always in scope; `None` if `cell`'s normal form has an extent `_`
     /// or a segment without a shape variable.
     fn closed_cell_shape(&mut self, cell: &Type<VarId>) -> Option<Slice<'ctx>> {
@@ -573,7 +572,7 @@ mod tests {
     type Out1<A> = unsafe extern "C" fn(*mut ImpArrayRaw, A);
     type Out2<A, B> = unsafe extern "C" fn(*mut ImpArrayRaw, A, B);
 
-    /// The array that `call` writes through the out-pointer it is given (D4), as its shape
+    /// The array that `call` writes through the out-pointer it is given, as its shape
     /// and data.
     fn out<T: Copy>(call: impl FnOnce(*mut ImpArrayRaw)) -> (Vec<usize>, Vec<T>) {
         let mut out = MaybeUninit::uninit();
@@ -852,7 +851,7 @@ mod tests {
         ctx
     }
 
-    /// The Design's cell examples, over the `SEL` instances, with a rank-2 `colsum`. `rows` and
+    /// Cell examples over the `SEL` instances, with a rank-2 `colsum`. `rows` and
     /// `colsum` have the closed cell `i32[n]`; `whole` is one cell.
     fn cells() -> String {
         format!(
@@ -1050,7 +1049,7 @@ mod tests {
     }
 
     /// An empty frame whose closed cell has an overflowing element count still aborts with
-    /// `ShapeOverflow` (Q43): `mk`'s result type `i32[usize::MAX, 2]` is closed, and its body
+    /// `ShapeOverflow`: `mk`'s result type `i32[usize::MAX, 2]` is closed, and its body
     /// never runs.
     #[test]
     fn closed_cell_overflow_in_empty_frame_aborts() {
@@ -1075,7 +1074,7 @@ mod tests {
         );
     }
 
-    /// With `ctx.checks`, a closed cell is checked too (Q92): `bad` claims `i32[k]` but
+    /// With `ctx.checks`, a closed cell is checked too: `bad` claims `i32[k]` but
     /// returns an `i32[3]`, so `g([1, 2])` builds a cell of shape `[3]` where `[2]` was
     /// expected.
     #[test]
@@ -1096,7 +1095,7 @@ mod tests {
         );
     }
 
-    /// With `ctx.checks`, cells of different shapes abort with `CellShape` (Q12): `g(0)` is
+    /// With `ctx.checks`, cells of different shapes abort with `CellShape`: `g(0)` is
     /// an `i32[2]`, `g(1)` an `i32[3]`.
     #[test]
     fn cell_shape_aborts() {

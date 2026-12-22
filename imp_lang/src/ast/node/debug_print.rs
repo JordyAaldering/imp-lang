@@ -35,7 +35,7 @@ impl ParseNode for ParseDebugPrint {
         p.write(&format!("debug_print({var});\n"));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self) {}
 }
 
@@ -70,7 +70,7 @@ impl<I: Inv> Node<I> for DebugPrint {
         p.write(&format!("debug_print({});\n", p.var(*var)));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

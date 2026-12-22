@@ -1,6 +1,6 @@
 //! `fn f(i32[n] v) -> i32 { .. }`: a function definition, its parameters and their types.
 //!
-//! Per-fundef access (Q20): `each_fundef_mut` hands every fundef to a phase with its borrows
+//! Per-fundef access: `each_fundef_mut` hands every fundef to a phase with its borrows
 //! already split, so the phase can walk `body` while it reads or adds `vars`.
 
 use indexmap::IndexMap;
@@ -79,7 +79,7 @@ impl ParseFundef {
         p.write("}\n");
     }
 
-    /// A tuple return type has at least two types (Q76); then the shape prelude and the body.
+    /// A tuple return type has at least two types; then the shape prelude and the body.
     /// Panics on a broken rule.
     pub(crate) fn validate(&self) {
         if let ValueType::Tuple(types) = &self.ret {
@@ -144,7 +144,7 @@ pub struct Fundef<I: Inv> {
     pub vars: Vars<I>,
     /// The signature's pattern variables (`n`, `d`, `shp`) and the variable defining each.
     pub pattern_vars: IndexMap<Ustr, VarId>,
-    /// Body annotations, until `TI` proves them (Q32).
+    /// Body annotations, until `TI` proves them.
     pub annotations: I::Annotations,
     /// Starts with the former shape prelude.
     pub body: Block<I>,
@@ -257,7 +257,7 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Fundef<F> {
     }
 }
 
-/// A parameter with its declared type pattern, which never changes (Q40). The inferred type is
+/// A parameter with its declared type pattern, which never changes. The inferred type is
 /// `VarInfo::ty`.
 #[derive(Clone, Debug)]
 pub struct Param {

@@ -90,7 +90,7 @@ impl<I: Inv> Node<I> for Cond<I> {
         p.close_block(els);
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

@@ -53,7 +53,7 @@ impl ParseNode for ParseFold {
 }
 
 impl<I: Inv> Node<I> for Fold<I> {
-    /// Uses `neutral`, uses `arr`, then `fun` through `visit_closure` (D2).
+    /// Uses `neutral`, uses `arr`, then `fun` through `visit_closure`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Fold { neutral, fun, arr } = self;
         v.visit_use(*neutral);
@@ -81,7 +81,7 @@ impl<I: Inv> Node<I> for Fold<I> {
         }
     }
 
-    /// `fold(neutral, |acc, cell| { .. }, arr)`: the closure in its block layout (D12).
+    /// `fold(neutral, |acc, cell| { .. }, arr)`: the closure in its block layout.
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,

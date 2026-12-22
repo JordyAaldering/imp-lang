@@ -28,7 +28,7 @@
 //! ## Limitations
 //!
 //! - A mock: it only compares the shape knowledge of each parameter, not the actual extents or
-//!   repeated pattern variables, and the comparator is not a total order (TODO.md).
+//!   repeated pattern variables, and the comparator is not a total order.
 //! - Panics when two UDFs have no clear ordering instead of reporting a diagnostic.
 
 use std::cmp::Ordering;

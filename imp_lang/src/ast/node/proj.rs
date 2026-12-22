@@ -1,4 +1,4 @@
-//! `t.0`: element `index` of a tuple (Q76).
+//! `t.0`: element `index` of a tuple.
 
 use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
@@ -69,7 +69,7 @@ impl<I: Inv> Node<I> for Proj {
         p.write(&format!("{}.{index}", p.var(*tuple)));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

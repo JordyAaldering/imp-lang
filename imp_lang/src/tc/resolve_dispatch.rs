@@ -3,7 +3,7 @@
 //! Turns `Program<Untyped>` into `Program<Typed>` by applying what `TI` stored in the program:
 //! every `TypeState::Known` type becomes the variable's type, every `CallTarget` becomes its
 //! resolved `Callee` (a UDF, or its family's dispatch wrapper), and the proven body annotations are
-//! dropped (Q32). It decides nothing itself, so it cannot fail.
+//! dropped. It decides nothing itself, so it cannot fail.
 //!
 //! **Runs:** after `TI`, before `CF`. **Input:** `Program<Untyped>` for which `TI` returned `Ok`.
 //! **Establishes:** `Program<Typed>`: every var has a `ValueType`, every call has a `Callee`, and

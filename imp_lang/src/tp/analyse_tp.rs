@@ -26,7 +26,7 @@
 //! - Checking occurrences (`i32[n,n]`) are not in the prelude: dispatch checks them before
 //!   the body runs.
 //! - Wildcards (`_`, `_:_`) and constant extents define nothing.
-//! - A parameter used in a pattern (a value occurrence, D7) defines nothing: it is in scope
+//! - A parameter used in a pattern (a value occurrence) defines nothing: it is in scope
 //!   already. `t(usize[k] shp, i32[k:shp, _:_] a)` assigns only `k`. A count read from a
 //!   parameter is the parameter, or `@selVxA([0], @shapeA(p))` for the length of a vector.
 //! - A measure equal to the definition of a number variable assigned earlier is read from
@@ -41,7 +41,7 @@
 //! ## Implementation
 //!
 //! Per fundef, `derive` gives each variable's defining measure in `defs`, in an order where
-//! each reads only earlier ones. `Prelude` turns a measure into an expression (D6): a number
+//! each reads only earlier ones. `Prelude` turns a measure into an expression: a number
 //! (`@dimA`, an extent of `@shapeA`, or a segment's length) or, for a variable used as a
 //! segment's shape, a slice `@takeSxV(count, @dropSxV(start, @shapeA(a)))`. A `Back(l)`
 //! boundary is `@subSxS(@dimA(a), l)`. Return types are not inspected. Never reports an
@@ -90,7 +90,7 @@ fn analyse_fundef(fundef: &mut ParseFundef) {
     for (&name, m) in &d.defs {
         let span = prelude.params[arg_of(m)].span;
         if prelude.params.iter().any(|p| p.name == name) {
-            // A parameter defines nothing (D7), but a measure equal to it reads the parameter.
+            // A parameter defines nothing, but a measure equal to it reads the parameter.
             if !shapes.contains(&name) {
                 prelude.numbers.push((name, m.clone()));
             }

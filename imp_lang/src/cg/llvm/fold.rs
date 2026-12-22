@@ -3,7 +3,7 @@
 //! The accumulator, `lhs`'s slot, starts as the neutral element. One flat loop runs over the
 //! frame, the product of the array's leading `rank(arr) - rank(neutral)` extents. Per cell, the
 //! accumulator and the cell go into the closure's two parameter slots, its body is emitted
-//! inline, and its result is stored back as the accumulator: no call (Q1). Ranks known from the
+//! inline, and its result is stored back as the accumulator: no call. Ranks known from the
 //! types are constants, others are read at run time.
 //!
 //! A cell that is surely a scalar (`rules::fold_cells`, as in `TI`) is loaded directly; any
@@ -16,7 +16,7 @@
 //! Unless the neutral is surely a scalar, a split check runs before the loop, also for an
 //! empty frame: it fails with `FoldSplit` (the array's shape, the neutral's) if the array's
 //! rank is below the neutral's or a trailing extent differs. It runs even when `fold_cells`
-//! proves the split, as long as `ATP` may bind pattern variables at the wrong axis (TODO.md).
+//! proves the split, as long as `ATP` may bind pattern variables at the wrong axis.
 //! The frame and the cell length fail with `ShapeOverflow` (the array's shape) when their
 //! product overflows `usize`, which only an empty array's can.
 
@@ -39,7 +39,7 @@ use crate::{
 impl<'ctx> FunGen<'_, 'ctx> {
     /// A fold, its accumulator in `lhs`'s slot. Per cell, the accumulator and the cell are
     /// assigned to the closure's two parameters, its body is emitted inline, and its result is
-    /// the new accumulator (Q1). `span` locates the split check.
+    /// the new accumulator. `span` locates the split check.
     pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Typed>, span: Span) {
         self.assign(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
@@ -189,7 +189,7 @@ mod tests {
         raw(shape, vec![1; n])
     }
 
-    /// The array that `call` writes through the out-pointer it is given (D4), as its shape
+    /// The array that `call` writes through the out-pointer it is given, as its shape
     /// and data.
     fn out(call: impl FnOnce(*mut ImpArrayRaw)) -> (Vec<usize>, Vec<i32>) {
         let mut out = MaybeUninit::uninit();
@@ -314,7 +314,7 @@ mod tests {
         );
     }
 
-    /// The cell parameter is the meet of the cell and the neutral (Q15): `foo` takes two
+    /// The cell parameter is the meet of the cell and the neutral: `foo` takes two
     /// `i32[5]`, so it is chosen for the cell `i32[m]`, which the split check proves is `[5]`. This covers code generation only; the typing
     /// is tested in `tc/type_infer.rs`.
     #[test]

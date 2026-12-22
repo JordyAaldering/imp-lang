@@ -70,7 +70,7 @@ impl<I: Inv> Node<I> for Array {
         p.write(&format!("[{}]", p.vars(elems)));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

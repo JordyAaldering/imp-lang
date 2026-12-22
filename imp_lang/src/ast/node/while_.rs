@@ -1,5 +1,5 @@
-//! `while(init, cond, update)`: iterates `update` on a state while `cond` holds
-//! (doc/design/while.md). In the flat form `cond` and `update` are `Closure`s, as the function
+//! `while(init, cond, update)`: iterates `update` on a state while `cond` holds.
+//! In the flat form `cond` and `update` are `Closure`s, as the function
 //! of a `Fold` is.
 
 use super::{
@@ -56,7 +56,7 @@ impl ParseNode for ParseWhile {
 }
 
 impl<I: Inv> Node<I> for While<I> {
-    /// Uses `init`, then `cond`, then `update`, each through `visit_closure` (D1).
+    /// Uses `init`, then `cond`, then `update`, each through `visit_closure`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let While { init, cond, update } = self;
         v.visit_use(*init);

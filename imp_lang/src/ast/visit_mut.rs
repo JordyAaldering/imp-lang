@@ -1,6 +1,6 @@
-//! `VisitMut`: an in-place traversal of a flat-form body, starting at a `Block` (Q20). It may
+//! `VisitMut`: an in-place traversal of a flat-form body, starting at a `Block`. It may
 //! replace any node through `&mut`, substitute uses (`visit_use_mut`), and insert or delete
-//! statements (`rewrite_stmt`, Q21).
+//! statements (`rewrite_stmt`).
 //!
 //! Same hooks, order and use/def list as `Visit` (`visit.rs`): every node has a hook
 //! (`visit_proj_mut`, ...) whose default calls the node's `Node::walk_mut` (`node/*.rs`).
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::common::index_vec::VarId;
 
-/// One hook per node (Q9). Each default calls the node's `Node::walk_mut`, fully qualified
+/// One hook per node. Each default calls the node's `Node::walk_mut`, fully qualified
 /// (Decision 10), as in `Visit`.
 pub trait VisitMut<I: Inv> {
     fn visit_block_mut(&mut self, n: &mut Block<I>) {
@@ -24,7 +24,7 @@ pub trait VisitMut<I: Inv> {
     }
 
     /// Called by `Block::walk_mut` for each statement in order, with the block's new statement
-    /// list. Default: visit `s` and push it. Push more to insert, push nothing to delete (Q21).
+    /// list. Default: visit `s` and push it. Push more to insert, push nothing to delete.
     fn rewrite_stmt(&mut self, mut s: Stmt<I>, out: &mut Vec<Stmt<I>>) {
         self.visit_stmt_mut(&mut s);
         out.push(s);

@@ -42,6 +42,8 @@ programs, write `.imp` files under `$TMPDIR` only and run them with
   empty arrays, AUD/AKD inputs, overloads, and how a failure reaches the host.
 - Plan: are all of the step's files and "Done when" criteria met? Is anything unplanned changed?
 - `//!` headers and `///` method docs match doc/conventions.md and match the code.
+- Comments stand alone: no references to design questions or decisions (`Qn`, `Dn`), to
+  `doc/` or `TODO.md`, or to how a choice was reached.
 - Tests cover the edge cases, and would fail if the feature broke.
 - Traversal design: are `visit_*`/`rewrite_stmt`/`rebuild_*` overrides minimal? Is state reset
   per fundef? Are the invariant's (`Untyped`/`Typed`) assumptions stated? Is the flat form

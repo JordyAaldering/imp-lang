@@ -193,7 +193,7 @@ impl<I: Inv> Node<I> for Tensor<I> {
 }
 
 impl<I: Inv> Node<I> for Partition<I> {
-    /// Uses `lb` (if any) and `ub`, defines `iv`, then `body` through `visit_block` (Q85).
+    /// Uses `lb` (if any) and `ub`, defines `iv`, then `body` through `visit_block`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Partition { iv, lb, ub, body } = self;
         if let Some(lb) = lb {
@@ -215,7 +215,7 @@ impl<I: Inv> Node<I> for Partition<I> {
         v.visit_block_mut(body);
     }
 
-    /// Copies the fields in walk order (Q85): `lb`, `ub`, then the def `iv`, then `body`.
+    /// Copies the fields in walk order: `lb`, `ub`, then the def `iv`, then `body`.
     fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
         let Partition { iv, lb, ub, body } = self;
         Partition {
@@ -239,7 +239,7 @@ impl<I: Inv> Node<I> for Partition<I> {
         self.show_line(p);
     }
 
-    /// None: no checks of its own (Q13). The `Validator` scopes `iv` in `visit_partition`.
+    /// None: no checks of its own. The `Validator` scopes `iv` in `visit_partition`.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

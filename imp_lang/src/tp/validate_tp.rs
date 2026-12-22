@@ -6,9 +6,9 @@
 //! **Runs:** after `PARSE`, before `ATP`. **Input:** `ast::ParseProgram`. Only signatures are
 //! inspected. **Establishes:** every signature's parameter patterns derive (`derive` returns
 //! `Ok`); no pattern variable is both a number and a shape, in the parameter and return types
-//! together (Q33); a parameter in a pattern is not in its own pattern, and is named only where
+//! together; a parameter in a pattern is not in its own pattern, and is named only where
 //! its value fits: a rank-0 `usize` parameter as an extent or a segment's rank, a rank-1
-//! `usize` parameter as a segment's shape (D10, Q81, Q82).
+//! `usize` parameter as a segment's shape.
 //!
 //! ## Examples
 //!
@@ -17,44 +17,44 @@
 //! fn bar(i32[n] a, i32[_:n] b) -> i32     // rejected: `n` is a number and a shape
 //! fn baz(i32[a, n] a) -> i32              // rejected: `a` is in its own pattern
 //! fn h(i32[d1:s1, d2:s2] a, usize[d1] b)  // accepted: `b` defines `d1`, so `a` splits
-//! fn r(usize n, i32[n] a) -> i32          // accepted: a value occurrence of `n` (D7)
-//! fn cat(i32[n] a, i32[m] b) -> i32[o]    // accepted: `o` is a return-only variable (Q6)
+//! fn r(usize n, i32[n] a) -> i32          // accepted: a value occurrence of `n`
+//! fn cat(i32[n] a, i32[m] b) -> i32[o]    // accepted: `o` is a return-only variable
 //! ```
 //!
 //! ## Edge cases
 //!
 //! - Every element type of a tuple return type is checked.
 //! - An ambiguous split is reported once per parameter that keeps a segment of underived rank,
-//!   at that parameter, naming the rank variables of its underived segments (Q32), or "a
+//!   at that parameter, naming the rank variables of its underived segments, or "a
 //!   segment" when they are anonymous (`i32[_:_, _:_] a`).
-//! - A position counts from the front until a segment is subtracted (Design rule 3, Q31), so
+//! - A position counts from the front until a segment is subtracted, so
 //!   `fn f(i32[d:s, n:t, n] a)` is an ambiguous split naming `d, n`, although `n` is the last
 //!   axis.
 //! - A name used both as a number and as a shape is reported once, at the first parameter at
 //!   which both uses have occurred, or at the return type when it takes the return type to
-//!   clash (Q33): `fn f(i32[d:s] a) -> i32[d:d]` and `fn h(i32[n] a) -> i32[d:d]`. A
-//!   parameter name in the return type is left to the Q81 checks. A parameter name with a
-//!   misuse error gets no clash error (Q39): `fn f(usize n, i32[n] a, i32[_:n] b)` reports
+//!   clash: `fn f(i32[d:s] a) -> i32[d:d]` and `fn h(i32[n] a) -> i32[d:d]`. A
+//!   parameter name in the return type is left to the parameter-name checks below. A parameter name with a
+//!   misuse error gets no clash error: `fn f(usize n, i32[n] a, i32[_:n] b)` reports
 //!   only that `n` is not a vector.
-//! - The return type may use return-only variables and `_:_` (Q6): it is static information.
-//! - A parameter in its own pattern is rejected (D10): `fn f(usize[n] n)`. A parameter named
+//! - The return type may use return-only variables and `_:_`: it is static information.
+//! - A parameter in its own pattern is rejected: `fn f(usize[n] n)`. A parameter named
 //!   in another parameter's pattern is checked like one in the return type (below), and
 //!   reported at the parameter whose type names it, once per name there:
 //!   `fn f(i32 n, i32[n] a)` ("is used as an extent but is not `usize`"). These are the
 //!   signatures `derive` rejects with `DeriveError::Value`, with a message per misuse. Should
 //!   the two rule sets drift apart, a `Value` error with no misuse reported gets a fallback
 //!   error per parameter ("does not fit its use in a type pattern").
-//! - The return type may name a parameter for its value (Q81): `fn f(usize n) -> usize[n]`,
+//! - The return type may name a parameter for its value: `fn f(usize n) -> usize[n]`,
 //!   `fn f(usize n, i32[d:s] a) -> i32[n:s]` and `fn f(usize[o] sv, i32[o:s] a) -> i32[o:sv]`
 //!   are accepted. A rank-1 parameter is one whose type is exactly one extent axis or exactly
-//!   one segment of constant rank 1 (`usize[1:s] sv`). `LOWER` turns such a name into `_`
-//!   (Q28), so the dependency is lost. Other uses are rejected once per name at the return
+//!   one segment of constant rank 1 (`usize[1:s] sv`). `LOWER` turns such a name into `_`,
+//!  so the dependency is lost. Other uses are rejected once per name at the return
 //!   type, each with its own message: a non-scalar as an extent or a rank
 //!   (`fn f(i32[n] x) -> i32[x]`: "is used as an extent but is not a scalar"), and a
 //!   non-vector as a shape (`fn f(usize n, i32[d:s] a) -> i32[d:n]`: "is used as a shape but
 //!   is not a vector").
-//! - A parameter used as an extent, a rank or a segment's shape must have base type `usize`
-//!   (Q82): `fn f(f32 n) -> i32[n]` ("is used as an extent but is not `usize`") and
+//! - A parameter used as an extent, a rank or a segment's shape must have base type `usize`:
+//!  `fn f(f32 n) -> i32[n]` ("is used as an extent but is not `usize`") and
 //!   `fn f(i32[o] sv, i32[o:s] a) -> i32[o:sv]` ("is used as a shape but is not `usize`") are
 //!   rejected. A parameter of the wrong rank gets only the rank message, not also this one.
 //!
@@ -63,7 +63,7 @@
 //! Calls `derive` on the parameter types and turns its error into diagnostics: one per
 //! underived parameter at that parameter, one per clashing name that is not a misused parameter
 //! at the parameter found by `clash_span`. `return_clashes` adds the names that clash only with
-//! the return types counted, reported at the return type. The own-pattern and Q81/Q82 checks
+//! the return types counted, reported at the return type. The own-pattern and parameter-name checks
 //! walk the types by name, and report a misused parameter name at the parameter whose type
 //! names it, or at the return type (`ParseFundef::ret_span`).
 //!
@@ -145,8 +145,7 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
                 ));
             }
         }
-        // A misused parameter's clash follows from the misuse, so only the misuse is reported
-        // (Q39).
+        // A misused parameter's clash follows from the misuse, so only the misuse is reported.
         Err(DeriveError::Clash(names)) => {
             for name in names.into_iter().filter(|name| !misused.contains(name)) {
                 diags.push(Diagnostic::error(
@@ -193,7 +192,7 @@ fn clash_message(name: Ustr) -> String {
     )
 }
 
-/// The pattern variables that the return types `ret_types` make a clash (Q33): used both as
+/// The pattern variables that the return types `ret_types` make a clash: used both as
 /// a number and as a shape once the return types are counted, but not in the parameter types
 /// alone (`derive` reports those). In order of first use. Parameter names are skipped: their
 /// use in the return type is checked by `misused_params`.
@@ -241,7 +240,7 @@ fn clash_span(fundef: &ParseFundef, name: Ustr) -> Span {
     unreachable!("`derive` reports a clash only for a name used both ways")
 }
 
-/// How a type misuses a parameter name (Q81).
+/// How a type misuses a parameter name.
 #[derive(Clone, Copy)]
 enum Misuse {
     /// As an extent, but the parameter is not a scalar.
@@ -250,11 +249,11 @@ enum Misuse {
     Shape,
     /// As a segment's rank, but the parameter is not a scalar.
     Rank,
-    /// As an extent, but the parameter's base type is not `usize` (Q82).
+    /// As an extent, but the parameter's base type is not `usize`.
     ExtentNotUsize,
-    /// As a segment's shape, but the parameter's base type is not `usize` (Q82).
+    /// As a segment's shape, but the parameter's base type is not `usize`.
     ShapeNotUsize,
-    /// As a segment's rank, but the parameter's base type is not `usize` (Q82).
+    /// As a segment's rank, but the parameter's base type is not `usize`.
     RankNotUsize,
 }
 
@@ -277,7 +276,7 @@ impl Misuse {
     }
 }
 
-/// The parameter names that type `ty` uses where their value does not fit (Q81, Q82),
+/// The parameter names that type `ty` uses where their value does not fit,
 /// in order, with repeats. Allowed: a rank-0 `usize` parameter as an extent or a segment's
 /// rank, a rank-1 `usize` parameter (exactly one extent axis, or exactly one segment of
 /// constant rank 1) as a segment's shape. A wrong rank is reported instead of a wrong base

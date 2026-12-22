@@ -4,7 +4,7 @@
 //! every UDF, and one safe `pub fn` per family. That function evaluates the family's
 //! `dispatch_plan` on the argument shapes and calls the exported symbol of the first UDF whose
 //! tests pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`. The calls follow
-//! `CGL`'s thunk ABI (D4).
+//! `CGL`'s thunk ABI.
 //!
 //! **Runs:** last, after `OBJ`. **Input:** `Program<Typed>`; names from `link_names`.
 //! **Output:** a `.rs` file that the host `include!`s (see `examples/basics/src/main.rs`).
@@ -36,7 +36,7 @@
 //!   array result works the same way, and a scalar UDF result is wrapped with
 //!   `ImpArray::scalar`.
 //! - Every family dispatches, also one with a single UDF: a shape its UDF does not accept
-//!   gives `Err(ImpError::NoMatchingUdf)` rather than reaching the UDF unchecked (Q101).
+//!   gives `Err(ImpError::NoMatchingUdf)` rather than reaching the UDF unchecked.
 //! - Parameters are named `arg0`, `arg1`, ..., since the UDFs of one family may name them
 //!   differently.
 //! - A UDF whose plan has no tests (such as `g(i32[_:_] a)`, or no parameters) is tested with
@@ -45,11 +45,11 @@
 //!   its rank test: the scalar itself at a scalar position (`std::slice::from_ref(&arg0)`),
 //!   else `arg0.data()`. `Value` is `data<i>[0]`, `Elems` the slice, and its number its length.
 //!   A value can be any `usize`, so a sum is `checked_add(..)?`, and a condition with one runs
-//!   in a closure, `(|| Some(..))() == Some(true)`: an overflow is no match, not a panic (Q9).
+//!   in a closure, `(|| Some(..))() == Some(true)`: an overflow is no match, not a panic.
 //! - A tuple result is a Rust tuple. The thunk fills the family's `#[repr(C)]` tuple struct
 //!   (fields `f0`, `f1`, ..., laid out as in `link_names`), and each `ImpArrayRaw` field is
 //!   converted with `ImpArray::from_raw`.
-//! - The thunk ABI (Q24): a scalar by value; an array argument as `*const ImpArrayRaw` to a
+//! - The thunk ABI: a scalar by value; an array argument as `*const ImpArrayRaw` to a
 //!   raw bound just before the call (`let a0 = arg0.into_raw()`; the callee owns its
 //!   buffers); an array result (also one that may be a scalar, `T[_:_]`) or a tuple result
 //!   through an out-pointer `out` as the first parameter, filled into a `MaybeUninit`. The
@@ -92,7 +92,7 @@ use crate::{
 /// Names that are Rust keywords and so cannot name a wrapper; they get a `_` suffix.
 const RUST_KEYWORDS: &[&str] = &["mod"];
 
-/// Keeps the `imp::rt` symbols that `CGL`'s object calls in the link (D6). A `static mut`,
+/// Keeps the `imp::rt` symbols that `CGL`'s object calls in the link. A `static mut`,
 /// because a plain `static` of raw pointers is not `Sync`.
 const RT_REFS: &str = "
 #[used]
@@ -141,7 +141,7 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
                 tuple_of(&names, FamilyId::new(fam)).name.clone()
             }
         };
-        // D4: an array or tuple result is written through an out-pointer, the first parameter.
+        // An array or tuple result is written through an out-pointer, the first parameter.
         let ret = if !scalar_result(&f.ret) {
             params.insert(0, format!("out: *mut {ret}"));
             String::new()
@@ -205,7 +205,7 @@ fn scalar(ty: &Type<VarId>) -> bool {
     ty.is_array() == Some(false)
 }
 
-/// Whether a UDF result is a plain scalar, which `CGL`'s thunk returns by value (D4).
+/// Whether a UDF result is a plain scalar, which `CGL`'s thunk returns by value.
 fn scalar_result(ret: &ValueType) -> bool {
     matches!(ret, ValueType::Array(ty) if scalar(ty))
 }
@@ -220,7 +220,7 @@ fn rust_type(base: &BaseType, scalar: bool) -> String {
 }
 
 /// The safe Rust function of `fam`: one `if` per UDF of its plan, then `Err`. The calls follow
-/// `CGL`'s thunk ABI (D4).
+/// `CGL`'s thunk ABI.
 fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str) -> String {
     let ((name, sig), udfs) = p
         .families
@@ -294,7 +294,7 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
             cond.join(" && ")
         };
         // A sum is checked with `?` (`len`), so its condition runs in a closure, where an
-        // overflow gives `None`: no match (Q9).
+        // overflow gives `None`: no match.
         let cond = if sums {
             format!("(|| Some({cond}))() == Some(true)")
         } else {
@@ -444,7 +444,7 @@ fn measure_reads(m: &Measure, read: &mut Reads) {
 }
 
 /// A `Len` as a Rust expression: its constant plus its measures. A sum uses `checked_add` and
-/// `?`, since a value occurrence can be any `usize` (Q9).
+/// `?`, since a value occurrence can be any `usize`.
 fn len(l: &Len) -> String {
     let mut parts = l.plus.iter().map(num);
     let first = match parts.next() {

@@ -1,20 +1,18 @@
 //! The typing and dispatch rules, independent of the invariant, so a later phase can apply
-//! them again on `Program<Typed>` (Q23).
+//! them again on `Program<Typed>`.
 //!
 //! - `type_of` types every expression except `Call`, `Fold` and `While`, from its operands' types.
-//! - `bind` evaluates a UDF's `derive` tests on the argument types (static matching, D8).
+//! - `bind` evaluates a UDF's `derive` tests on the argument types (static matching).
 //!   `can_match` and `surely_matches` read the result, and `failure` names the first test
-//!   proven false (Q13, D9). `resolve` picks a `Callee` from a family with them, and
-//!   `type_of_call` types the call by substituting the bindings into the UDF's return type
-//!   (Q25).
+//!   proven false. `resolve` picks a `Callee` from a family with them, and
+//!   `type_of_call` types the call by substituting the bindings into the UDF's return type.
 //! - `join` is the least precise common type, used for conditionals, dispatch wrappers and a
 //!   fold's accumulator; `meet_type` is the most precise one, used for comprehension cells
-//!   and literal elements (D10); `provably_differs` tells when two types cannot be one (Q91).
+//!   and literal elements; `provably_differs` tells when two types cannot be one.
 //! - `fold_cells` splits a folded array into cells of the neutral element's rank, typing a cell
 //!   and telling whether the split is proven, for `TI` and again for `CGL`'s cells.
-//! - `satisfies` proves a body annotation (Q32), and a declared return type after
-//!   `erase_pattern_vars` (Q92). `refines` proves a `while`'s `update` keeps its state type
-//!   (Q8, Q18).
+//! - `satisfies` proves a body annotation, and a declared return type after
+//!   `erase_pattern_vars`. `refines` proves a `while`'s `update` keeps its state type.
 //!
 //! ## Binding
 //!
@@ -35,34 +33,34 @@
 //! of the same argument `VarId` (`foo(a, a)`). Two shapes are equal when they are the same read,
 //! or have equal lengths and every axis is proven equal; unequal lengths or two different
 //! constants on one axis are false. A sum that overflows `usize` (a large value) is false, as
-//! in the back ends. `can_match` is "no test is false", `surely_matches` (Q34)
-//! "every test is true". Substitution (Q17) gives each variable the most precise value among its
+//! in the back ends. `can_match` is "no test is false", `surely_matches`
+//! "every test is true". Substitution gives each variable the most precise value among its
 //! occurrences, which is sound because the UDF runs only when they are all equal. A parameter
-//! named in the return type (D7) has its value among them: `iota(usize n) -> usize[n]` called
-//! on `5` is `usize[5]`. Segments are not tracked symbolically (Q52): a caller's own segment
+//! named in the return type has its value among them: `iota(usize n) -> usize[n]` called
+//! on `5` is `usize[5]`. Segments are not tracked symbolically: a caller's own segment
 //! variables never reach a binding. In a substituted return type, a segment of known rank `k`
 //! and unknown shape becomes `k` `_` axes, so a type has one normal form. `normal_form` puts the
 //! declared parameter types and the annotations in that form too.
 //!
-//! `satisfies` does not derive, since an erased type (`i32[_:_,_:_]`) often has no derivation
-//! (D12): it checks the base type, a rank proven to fit, and each constant extent of the
+//! `satisfies` does not derive, since an erased type (`i32[_:_,_:_]`) often has no derivation:
+//! it checks the base type, a rank proven to fit, and each constant extent of the
 //! annotation, read from the front of the type or, after a segment of variable rank, from its
 //! back.
 //!
 //! ## Comprehensions
 //!
 //! The leading axes of a comprehension come from its partitions' upper bounds: one `_` per
-//! element when some bound's type has a constant length. Given `Defs` (Q90), when every upper
+//! element when some bound's type has a constant length. Given `Defs`, when every upper
 //! bound is defined by an `Array`, axis `d` is the max of the `ub`s' elements `d` when all are
 //! `usize` constants, that variable when all are the same pattern variable, else `_`. So
-//! `[.. : iv < [n]]` is `[n]`. The cell is the meet of the partitions' bodies (D10):
+//! `[.. : iv < [n]]` is `[n]`. The cell is the meet of the partitions' bodies:
 //! all cells have one shape, so each axis takes the most precise extent any body shows. The
 //! elements of an array literal `[a, b]` meet the same way. Where the meet picked one extent
 //! over another that is not proven equal, `CGL` checks the cells at run time.
 //!
 //! ## Limitations
 //!
-//! - Proofs are syntactic (Q34).
+//! - Proofs are syntactic.
 //! - `@shapeA` gives `usize[k]` only when the rank is known.
 //! - `@modSxS` checks only the first operand's base type, like the other arithmetic
 //!   primitives; it must be an integer type.
@@ -70,16 +68,16 @@
 //!   `@andSxS`, `@orSxS` and `@notS` do not check that theirs are `bool`, the arithmetic
 //!   primitives (`@addSxS` .. `@modSxS`, `@negS`) do not reject `bool`s (a `bool` first
 //!   operand of `@modSxS` is rejected, so only its second gets through), and no scalar
-//!   primitive rejects an operand that may be an array. `CGL` asserts all four (TODO.md).
+//!   primitive rejects an operand that may be an array. `CGL` asserts all four.
 //! - `@reshapeVxA(shp, a)` gives `k` axes of `_` only when the length `k` of `shp` is a
 //!   constant, and `_:_` otherwise; the extents are never known. The element counts are not
 //!   checked here; `CGL` checks them at run time under `--checks`.
 //! - `@takeSxV(n, v)` gives `T[n]` only when `Defs` shows `n` is a `usize` constant or a
 //!   pattern variable, and `@dropSxV(n, v)` gives `T[m - n]` only when both `n` and `v`'s
 //!   length `m` are constants; otherwise `T[_]`. A constant count above a constant length
-//!   is an error (Q26); a count or length not known here is checked by `CGL` at run time
+//!   is an error; a count or length not known here is checked by `CGL` at run time
 //!   under `--checks`. An operand of unknown rank is accepted, and `CGL` takes its length
-//!   from its element count, so one that is not a vector at run time is not caught (Q27).
+//!   from its element count, so one that is not a vector at run time is not caught.
 
 use indexmap::IndexMap;
 use ustr::Ustr;
@@ -108,7 +106,7 @@ pub enum TypeError {
         cell: Type<VarId>,
         neutral: Type<VarId>,
     },
-    /// Two bodies of a comprehension provably differ (Q12, `tensor_type`): `first` is the
+    /// Two bodies of a comprehension provably differ (`tensor_type`): `first` is the
     /// earlier one in source order. `TI` is the only place that formats the message, as for
     /// `CellsDiffer`; `TypeError::at` panics on it.
     BodiesDiffer {
@@ -183,8 +181,8 @@ impl Def {
     }
 }
 
-/// What a fundef's variables are defined as, for the leading axes of a comprehension (Q90) and
-/// the values of call arguments (D8). A mutating phase fills `defs` as it passes each `Let`, so
+/// What a fundef's variables are defined as, for the leading axes of a comprehension and
+/// the values of call arguments. A mutating phase fills `defs` as it passes each `Let`, so
 /// it never borrows the body.
 pub struct Defs<'a> {
     pub defs: VarMap<Def>,
@@ -202,7 +200,7 @@ impl Defs<'_> {
         }
     }
 
-    /// Argument `v` of type `ty`, with what its definition shows of its value (D8).
+    /// Argument `v` of type `ty`, with what its definition shows of its value.
     pub fn arg<'t>(&self, v: VarId, ty: &'t Type<VarId>) -> Arg<'t> {
         Arg {
             var: Some(v),
@@ -372,8 +370,8 @@ fn prf_type<'a>(
     })
 }
 
-/// `[x, y, ..]`: one more leading axis on the `meet_type` of the elements (D10), which must not
-/// provably differ (`ElementsDiffer`). `[]` is `usize[0]` (Q54).
+/// `[x, y, ..]`: one more leading axis on the `meet_type` of the elements, which must not
+/// provably differ (`ElementsDiffer`). `[]` is `usize[0]`.
 fn array_type<'a>(
     elems: &[VarId],
     arr: impl Fn(VarId) -> Result<&'a Type<VarId>, TypeError>,
@@ -415,7 +413,7 @@ pub fn iv_type(ub: &Type<VarId>) -> Type<VarId> {
 
 /// The type of `p`'s upper bound, after checking that both bounds are arrays, that neither's
 /// rank provably differs from 1 (a known rank other than 1, or a minimum rank above 1), and that
-/// their lengths do not provably differ (two different constants, Q109).
+/// their lengths do not provably differ (two different constants).
 pub fn bounds<'a, I: Inv>(
     p: &Partition<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
@@ -450,11 +448,11 @@ pub fn bounds<'a, I: Inv>(
 /// The type of a comprehension: one axis per element of the upper bounds (when some `ub`'s
 /// length is a constant `k`), followed by the cell's axes; otherwise `_:_`. Each partition's
 /// bounds are checked by `bounds`, and all bounds of all partitions must not have two
-/// different constant lengths (Q8). The bodies must not provably differ (Q12, `BodiesDiffer`);
-/// the cell is their `meet_type` (D10). Leading axis `d` is `_`, unless `defs` shows every `ub` is
+/// different constant lengths. The bodies must not provably differ (`BodiesDiffer`);
+/// the cell is their `meet_type`. Leading axis `d` is `_`, unless `defs` shows every `ub` is
 /// defined by an `Array`: then it is the max of their elements `d` when all are constants, the
-/// pattern variable when all are the same one (Q90), else `_`. A tuple-valued body is not
-/// supported yet (Q75).
+/// pattern variable when all are the same one, else `_`. A tuple-valued body is not
+/// supported yet.
 pub fn tensor_type<'a, I: Inv>(
     t: &Tensor<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
@@ -463,7 +461,7 @@ pub fn tensor_type<'a, I: Inv>(
     let ubs = (t.parts.iter())
         .map(|p| bounds(p, &ty))
         .collect::<Result<Vec<_>, _>>()?;
-    // Q8: the constant lengths of all bounds, `lb` before `ub`, in source order.
+    // The constant lengths of all bounds, `lb` before `ub`, in source order.
     let mut lengths = Vec::new();
     for (p, ub) in t.parts.iter().zip(&ubs) {
         let lb = p.lb.map(|lb| array(ty(lb))).transpose()?;
@@ -551,7 +549,7 @@ pub struct Cells {
     /// The type of one cell.
     pub ty: Type<VarId>,
     /// Whether every cell is proven to have the neutral element's shape, so the run-time split
-    /// check could be skipped (`CGL` still emits it, TODO.md).
+    /// check could be skipped (`CGL` still emits it).
     pub proven: bool,
 }
 
@@ -660,7 +658,7 @@ pub fn join_type(a: &Type<VarId>, b: &Type<VarId>) -> Option<Type<VarId>> {
 }
 
 /// The most precise type that `a` and `b` may both have, for cells and literal elements, which
-/// must all have one shape (D10); `None` when they provably differ. Identical patterns stay.
+/// must all have one shape; `None` when they provably differ. Identical patterns stay.
 /// When both ranks are known, each axis takes the more precise extent (a constant over a
 /// pattern variable over `_`; two different pattern variables keep `a`'s). Otherwise the one
 /// whose rank is known wins, else `a`.
@@ -693,7 +691,7 @@ pub fn meet_type(a: &Type<VarId>, b: &Type<VarId>) -> Option<Type<VarId>> {
 }
 
 /// Whether `a` and `b` provably differ: in base type, in rank where both are known, or in two
-/// constant extents of one axis (Q91).
+/// constant extents of one axis.
 pub fn provably_differs(a: &Type<VarId>, b: &Type<VarId>) -> bool {
     if a.base != b.base {
         return true;
@@ -745,7 +743,7 @@ pub fn normal_form<N: Clone>(ty: &Type<N>) -> Type<N> {
     Type::new(ty.base.clone(), axes)
 }
 
-/// A declared return type as an annotation, for checking a body's type (Q92): a pattern
+/// A declared return type as an annotation, for checking a body's type: a pattern
 /// variable extent becomes `_`, a segment of variable rank becomes `_:_` (its bound dropped),
 /// and a segment of constant rank loses its shape variable. Only the base type, constant ranks
 /// and constant extents are left to prove.
@@ -773,7 +771,7 @@ pub fn erase_pattern_vars(ty: &Type<VarId>) -> Type<Never> {
     Type::new(ty.base.clone(), axes)
 }
 
-/// Whether `ty` is proven to be at least as precise as the annotation `ann` (D12): same base
+/// Whether `ty` is proven to be at least as precise as the annotation `ann`: same base
 /// type, rank proven to fit, and every constant extent of `ann` a constant extent of `ty`. An
 /// extent is read from the front while the ranks of `ann` before it are constant, else from
 /// the back; one between two segments of variable rank is not proven.
@@ -836,7 +834,7 @@ fn axis_pos(ranks: &[Option<usize>], i: usize) -> Option<Pos> {
     }
 }
 
-/// Whether a value of type `r` is proven to have the state type `s` of a `while` (D7), after
+/// Whether a value of type `r` is proven to have the state type `s` of a `while`, after
 /// `update`: tuples component-wise, arrays when `r` keeps every constant and pattern variable
 /// that `s` shows, so only `_` is refined. A segment of `s` that names a rank or shape variable
 /// is proven only by an identical type.
@@ -864,7 +862,7 @@ fn refines_array(r: &Type<VarId>, s: &Type<VarId>) -> bool {
             } | AxisPattern::Segment { shp: Some(_), .. }
         )
     });
-    // `erase_pattern_vars` drops minimum ranks (Q92), so `s`'s is proven here.
+    // `erase_pattern_vars` drops minimum ranks, so `s`'s is proven here.
     let min_rank = ArgView::of(&Arg::unknown(&r)).min_rank();
     if named || !satisfies(&r, &erase_pattern_vars(&s)) || min_rank < s.shape.min_rank() {
         return false;
@@ -938,7 +936,7 @@ impl Num {
 enum Truth {
     True,
     Unknown,
-    /// The values that differ, for the "no matching instance" message (D9): `2 < 3`.
+    /// The values that differ, for the "no matching instance" message: `2 < 3`.
     False(String),
 }
 
@@ -1010,7 +1008,7 @@ fn known_axes(elems: &[ArgElem]) -> Option<Vec<Extent<VarId>>> {
         .collect()
 }
 
-/// A call argument, as the caller knows it (D8).
+/// A call argument, as the caller knows it.
 #[derive(Clone, Debug)]
 pub struct Arg<'a> {
     /// The caller's variable; `None` when the argument is not a variable of the caller.
@@ -1093,11 +1091,11 @@ impl ArgView {
     }
 }
 
-/// A callee's derivation evaluated on the argument types (D8).
+/// A callee's derivation evaluated on the argument types.
 #[derive(Clone, Debug)]
 pub struct Match {
     args: Vec<ArgView>,
-    /// The callee's parameter variables, which a return type may name (Q17, D7).
+    /// The callee's parameter variables, which a return type may name.
     params: Vec<VarId>,
     /// Every occurrence of each callee pattern variable in the parameter patterns.
     occurrences: IndexMap<VarId, Vec<Measure>>,
@@ -1139,12 +1137,12 @@ impl Match {
         !(self.tests.iter()).any(|(_, truth)| matches!(truth, Truth::False(_)))
     }
 
-    /// Every test is proven (Q34).
+    /// Every test is proven.
     pub fn surely_matches(&self) -> bool {
         (self.tests.iter()).all(|(_, truth)| *truth == Truth::True)
     }
 
-    /// The first test proven false, with the values that differ (D9).
+    /// The first test proven false, with the values that differ.
     pub fn failure(&self) -> Option<(&Test, &str)> {
         self.tests.iter().find_map(|(t, truth)| match truth {
             Truth::False(values) => Some((t, values.as_str())),
@@ -1152,7 +1150,7 @@ impl Match {
         })
     }
 
-    /// `v` read as a number: the most precise value among its occurrences (Q17), `_` if it
+    /// `v` read as a number: the most precise value among its occurrences, `_` if it
     /// has none. A parameter's value is one of them.
     pub fn extent(&self, v: VarId) -> Extent<VarId> {
         let value = self.param(v).map(Measure::Value);
@@ -1318,7 +1316,7 @@ impl Match {
                 Num::new(len.map_or(Extent::Any, Extent::Const), origin)
             }
             Measure::Value(a) => Num::new(self.args[*a].value.clone(), None),
-            // As a number, `Elems` is the vector's length (D2).
+            // As a number, `Elems` is the vector's length.
             Measure::Elems(a) => self.number(&Measure::Extent(*a, AxisRef::Front(Len::default()))),
         }
     }
@@ -1338,7 +1336,7 @@ impl Match {
 }
 
 /// The family's UDFs that can match, in order, up to the first that surely matches (the
-/// selectable set of Q45); and whether that one was found.
+/// selectable set); and whether that one was found.
 fn selectable(family: FamilyId, sigs: &Signatures, args: &[Arg]) -> (Vec<FundefId>, bool) {
     let mut udfs = Vec::new();
     for &udf in &sigs.families[family] {
@@ -1354,7 +1352,7 @@ fn selectable(family: FamilyId, sigs: &Signatures, args: &[Arg]) -> (Vec<FundefI
 }
 
 /// The callee of a call to `family`: `None` when no UDF can match, `Udf` when exactly one is
-/// selectable and it surely matches (Q34), otherwise the family's dispatch wrapper.
+/// selectable and it surely matches, otherwise the family's dispatch wrapper.
 pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[Arg]) -> Option<Callee> {
     match selectable(family, sigs, args) {
         (udfs, _) if udfs.is_empty() => None,
@@ -1366,8 +1364,8 @@ pub fn resolve(family: FamilyId, sigs: &Signatures, args: &[Arg]) -> Option<Call
     }
 }
 
-/// The type of a call to `target`: the UDF's return type with its bindings substituted (Q25),
-/// or for a dispatch wrapper the join of the selectable UDFs' (Q45). Panics on a wrapper with
+/// The type of a call to `target`: the UDF's return type with its bindings substituted,
+/// or for a dispatch wrapper the join of the selectable UDFs'. Panics on a wrapper with
 /// no selectable UDF, which `resolve` never returns.
 pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[Arg]) -> ValueType {
     let ret = |udf: FundefId| {
@@ -1387,7 +1385,7 @@ pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[Arg]) -> ValueTy
     }
 }
 
-/// `ret` in the caller's space (Q25): each pattern variable becomes its binding, or unknown.
+/// `ret` in the caller's space: each pattern variable becomes its binding, or unknown.
 fn substitute(ret: &ValueType, m: &Match) -> ValueType {
     match ret {
         ValueType::Array(ty) => ValueType::Array(substitute_type(ty, m)),
@@ -1770,7 +1768,7 @@ mod tests {
         assert_eq!(typed(Prf::DropSxV(0, 3)).unwrap(), "f64[2]");
         assert_eq!(typed(Prf::DropSxV(0, 4)).unwrap(), "f64[_]");
         assert_eq!(typed(Prf::DropSxV(1, 3)).unwrap(), "f64[_]");
-        // A constant count above a constant length is an error (Q26), equal is not.
+        // A constant count above a constant length is an error, equal is not.
         assert_eq!(
             message(typed(Prf::TakeSxV(9, 3))),
             "`@takeSxV` count 7 is above the vector length 5"
@@ -1870,12 +1868,12 @@ mod tests {
         assert_eq!(typed(&[(2, 6), (2, 6)]).unwrap(), "i32[v5]");
         assert_eq!(typed(&[(2, 6), (3, 6)]).unwrap(), "i32[_]");
         assert_eq!(typed(&[(3, 6), (4, 6)]).unwrap(), "i32[_]");
-        // Q8: bounds of different constant lengths.
+        // Bounds of different constant lengths.
         assert_eq!(
             message(typed(&[(2, 6), (0, 6)])),
             "the bounds of a comprehension must have equal lengths, but they have lengths 1 and 2"
         );
-        // Q12: bodies that provably differ; the cell is the meet of the bodies.
+        // Bodies that provably differ; the cell is the meet of the bodies.
         assert_eq!(
             typed(&[(2, 6), (2, 7)]),
             Err(TypeError::BodiesDiffer {
@@ -1891,7 +1889,7 @@ mod tests {
                 other: ty(I32, &[Some(6)]),
             })
         );
-        // D10: the cell is the meet of the bodies.
+        // The cell is the meet of the bodies.
         assert_eq!(typed(&[(2, 8), (2, 9)]).unwrap(), "i32[v5,v5]");
         assert_eq!(typed(&[(2, 9), (2, 14)]).unwrap(), "i32[v5,5]");
         assert_eq!(typed(&[(2, 13), (2, 14)]).unwrap(), "i32[v5,5]");
@@ -2231,7 +2229,7 @@ mod tests {
         assert!(!satisfies(&ty(F64, &[None]), &ann(&[None])));
     }
 
-    /// D12: `sel`'s body `i32[o:oshp, i:ishp]` against its erased return type `i32[_:_,_:_]`,
+    /// `sel`'s body `i32[o:oshp, i:ishp]` against its erased return type `i32[_:_,_:_]`,
     /// which does not derive; a constant extent is read from the front or the back.
     #[test]
     fn satisfies_two_segments_and_back_extents() {
@@ -2396,8 +2394,8 @@ fn g(i32[_] x, i32[_,_] y, i32[5] z) -> i32 { 0i32 }",
             let callee = resolve(foo, &sigs, &a).unwrap();
             (callee, shown(g, &type_of_call(&callee, &sigs, &a)))
         };
-        // Q45: `foo(i32[5])` may match, `foo(i32[n])` surely does and shadows `foo(i32[d:s])`
-        // (the test plan's `foo(i32[_:_])`; `CTP` rejects `_:_` in a return type).
+        // `foo(i32[5])` may match, `foo(i32[n])` surely does and shadows `foo(i32[d:s])`
+        // (not `foo(i32[_:_])`: `CTP` rejects `_:_` in a return type).
         assert_eq!(call(0), (Callee::Wrapper(foo), "i32[_]".to_owned()));
         assert_eq!(call(1), (udf(&p, "foo", 2), "i32[_,_]".to_owned()));
         assert_eq!(call(2), (udf(&p, "foo", 0), "i32[5]".to_owned()));
@@ -2431,7 +2429,7 @@ fn g(i32[_] a, i32[_] b, i32[k] c, i32[5] d, i32[3] e) -> i32 { 0i32 }",
         assert_eq!(call(&[0, 1]), Some(Callee::Wrapper(foo)));
         assert_eq!(call(&[3, 3]), Some(udf(&p, "foo", 0)));
         assert_eq!(call(&[3, 4]), None);
-        // Q25: `n` becomes the caller's `k`.
+        // `n` becomes the caller's `k`.
         let a = args(g, &[2, 2]);
         let callee = resolve(foo, &sigs, &a).unwrap();
         assert_eq!(callee, udf(&p, "foo", 0));

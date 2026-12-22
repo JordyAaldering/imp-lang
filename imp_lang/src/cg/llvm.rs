@@ -29,7 +29,7 @@
 //!   `resolve` cannot fail here.
 //! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
 //!   body; arrays by pointer; an array result (also one that may be a scalar, `T[d:s]`)
-//!   through an out-pointer, the first parameter (Q24). A tuple result goes through an
+//!   through an out-pointer, the first parameter. A tuple result goes through an
 //!   out-pointer to the family's `#[repr(C)]` tuple struct (`link_names`): a field is an
 //!   `%ImpArrayRaw` unless every UDF of the family returns a scalar there, and a `bool`
 //!   field is one byte.
@@ -41,7 +41,7 @@
 //! - `bool` array elements are one byte, like Rust's `bool`.
 //! - An array literal of `k` elements that are not all surely scalars has the shape `[k] ++`
 //!   the first element's shape, and each element's data is copied (a scalar is boxed first);
-//!   an element count that overflows fails with `ShapeOverflow` (D10).
+//!   an element count that overflows fails with `ShapeOverflow`.
 //! - With `ctx.checks`: a selection whose index length is not the rank or that lies outside
 //!   the shape fails with `OutOfBounds`, and so does a `@takeSxV`/`@dropSxV` count above the
 //!   vector's length; `@reshapeVxA` to another element count fails with `ReshapeCount`; an
@@ -54,8 +54,8 @@
 //! - `@reshapeVxA` copies its operand's data, so the result never shares a buffer with it;
 //!   `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
-//!   float comparisons with NaN are `false` except `!=`, so `x != 0.0` is `true` for NaN (Q10,
-//!   Q15, Q19). Conversions are intrinsics (`sitofp`, `llvm.fptosi.sat`, ...), not primitives.
+//!   float comparisons with NaN are `false` except `!=`, so `x != 0.0` is `true` for NaN.
+//!   Conversions are intrinsics (`sitofp`, `llvm.fptosi.sat`, ...), not primitives.
 //! - `TI` does not yet reject some ill-typed scalar primitives; each panics as an invariant
 //!   violation (`fundef.rs`, `check_operands`): an operand that is not surely a scalar, a
 //!   binary primitive whose operands differ in base type, `@andSxS`/`@orSxS`/`@notS` on a
@@ -66,7 +66,7 @@
 //!   message and the IR.
 //! - `debug_print` (only with `ctx.debug_print`, which `LOWER` applies) calls
 //!   `imp_rt_debug_print` with `<file>:<line>` and one value per tuple element; a scalar is
-//!   passed as a rank-0 array whose data is a stack slot. The runtime formats the entry (D13).
+//!   passed as a rank-0 array whose data is a stack slot. The runtime formats the entry.
 //! - Comprehensions (`tensor.rs`): partitions in reverse source order, zero-fill unless one
 //!   partition without `lb`, extents clamped to 0, `iv < []` running once. The bound checks
 //!   (`BoundRank`, `BoundLength`, `PartitionLength`) are always on, unless the types show
@@ -75,18 +75,18 @@
 //!   closed (its shape follows from pattern variables) and else by the first body that runs;
 //!   with `ctx.checks`, a cell whose type is not AKS is compared with the result's cell shape
 //!   (`CellShape`). An empty space whose cell is not closed gets the cell shape from a dry
-//!   run of the first partition's body (D11), zero-filled.
+//!   run of the first partition's body, zero-filled.
 //! - Dry mode (`clone.rs`): a selection outside the array yields zero without a load and is
 //!   not checked, `debug_print` emits nothing, and a call goes to the callee's `.shape` clone
 //!   when only its result's shape is used, else to its `.dry` clone. All other checks and
-//!   aborts stay, so a dry run can abort (Q18).
+//!   aborts stay, so a dry run can abort.
 //! - A dispatch wrapper calls the first UDF of its `dispatch_plan` whose tests pass, else fails
 //!   with `NoMatchingUdf` at the call site. A family reached only through `Callee::Udf` gets
 //!   no wrapper. A wrapper's parameters and result are scalars where every UDF of the family
 //!   has a scalar (`scalar_positions`), so only mixed positions are boxed; a tuple result is a
 //!   struct following the same rule per element. A value occurrence reads the argument's data
 //!   after its rank test: the scalar, `data[0]` of a boxed scalar, or a vector's elements. A sum
-//!   of measures that overflows fails its test (Q9).
+//!   of measures that overflows fails its test.
 //! - Folds (`fold.rs`): one flat loop over the frame, the closure's body inlined per cell
 //!   (no call); a non-scalar cell is a copy of its part of the array, not a view, so it may
 //!   escape. Unless the neutral is surely a scalar, the split is checked before the loop, also
@@ -94,7 +94,7 @@
 //!   fails with `ShapeOverflow`.
 //! - Whiles (`while_.rs`): one loop over the lhs slot, which holds the state; `cond` and
 //!   `update` are inlined, not called. The `update` result is converted to the state's
-//!   representation. A `while` that never stops hangs (Q7).
+//!   representation. A `while` that never stops hangs.
 //!
 //! ## Implementation
 //!

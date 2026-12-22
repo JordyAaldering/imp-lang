@@ -1,5 +1,5 @@
-//! UDFs in `CGL`: every UDF's internal `.body` and its exported thunk (D4), and the
-//! statements and expressions of a body (D5), including the scalar primitives (D8), the array
+//! UDFs in `CGL`: every UDF's internal `.body` and its exported thunk, and the
+//! statements and expressions of a body, including the scalar primitives, the array
 //! primitives, array literals, tuples and projections, and an intrinsic declaration's body (an
 //! LLVM call or instruction on scalars, P9).
 //!
@@ -17,7 +17,7 @@
 //! surely scalars (`check_operands`).
 //!
 //! Limitation: a tuple result whose array elements share a buffer (`(a, a)`) is freed twice by
-//! the host, once per element (TODO.md, Q32, Q41).
+//! the host, once per element.
 
 use imp::rt::{BaseCode, FailKind};
 use inkwell::{
@@ -75,13 +75,13 @@ pub(super) struct Cx<'a, 'ctx> {
 pub(super) struct Udf<'ctx> {
     /// `<link name>.body`: internal, `fastcc`, natural LLVM types.
     pub body: FunctionValue<'ctx>,
-    /// `<link name>`: exported, C calling convention, the host ABI (D4).
+    /// `<link name>`: exported, C calling convention, the host ABI.
     pub thunk: FunctionValue<'ctx>,
 }
 
 impl<'ctx> Cx<'_, 'ctx> {
     /// The LLVM type of a value of type `ty` in a register; a tuple is a struct of its
-    /// elements' types (D5).
+    /// elements' types.
     pub(super) fn value_type(&self, ty: &ValueType) -> BasicTypeEnum<'ctx> {
         match ty {
             ValueType::Array(ty) => self.array_type(ty),
@@ -101,7 +101,7 @@ impl<'ctx> Cx<'_, 'ctx> {
         }
     }
 
-    /// The LLVM type of a family's `#[repr(C)]` tuple struct `t` (D4): per field an
+    /// The LLVM type of a family's `#[repr(C)]` tuple struct `t`: per field an
     /// `%ImpArrayRaw` or the scalar as in memory (`bool` as `i8`), so it has `repr(C)`'s
     /// layout under the target's data layout.
     fn tuple_struct_type(&self, t: &TupleStruct) -> StructType<'ctx> {
@@ -161,7 +161,7 @@ impl<'ctx> Cx<'_, 'ctx> {
         self.usize_t.const_int(n, false)
     }
 
-    /// What a `.shape` clone returns (D11): `{ iN dim, ptr shp }`.
+    /// What a `.shape` clone returns: `{ iN dim, ptr shp }`.
     pub(super) fn shape_t(&self) -> StructType<'ctx> {
         let ptr_t = self.context.ptr_type(AddressSpace::default());
         (self.context).struct_type(&[self.usize_t.into(), ptr_t.into()], false)
@@ -174,7 +174,7 @@ impl<'ctx> Cx<'_, 'ctx> {
 }
 
 /// Adds the `.body` and the thunk of `f`, named after its link name `name`, without bodies.
-/// The thunk follows the host ABI (D4): a scalar parameter or result by value (`bool` as
+/// The thunk follows the host ABI: a scalar parameter or result by value (`bool` as
 /// `i1 zeroext`, like Rust's `bool` in C), an array parameter as a pointer to an
 /// `%ImpArrayRaw`, and an array or tuple result through an out-pointer, the first parameter.
 pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str) -> Udf<'ctx> {
@@ -224,7 +224,7 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str
 
 /// Emits the `.body` of `f` and its thunk, which loads its array arguments, passes its
 /// arguments on, and returns the result or stores it through the out-pointer. A tuple result
-/// is stored into `tuple`, the struct of `f`'s family (D4), each element boxed where the
+/// is stored into `tuple`, the struct of `f`'s family, each element boxed where the
 /// family's field is an array but `f`'s element is surely a scalar.
 pub(super) fn emit_udf<'ctx>(
     cx: &Cx<'_, 'ctx>,
@@ -271,8 +271,8 @@ pub(super) fn emit_udf<'ctx>(
     }
 }
 
-/// Emits `f` into `function`: its `.body`, or with `clone` that clone of it, in dry mode
-/// (D11). A `.shape` clone returns only its result's shape.
+/// Emits `f` into `function`: its `.body`, or with `clone` that clone of it, in dry mode.
+/// A `.shape` clone returns only its result's shape.
 pub(super) fn emit_body<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
@@ -315,7 +315,7 @@ pub(super) struct FunGen<'a, 'ctx> {
     pub(super) builder: Builder<'ctx>,
     /// The type and the entry-block alloca of every variable, by `VarId::index`.
     slots: Vec<(BasicTypeEnum<'ctx>, PointerValue<'ctx>)>,
-    /// Dry mode (D11): guarded selections, no `debug_print`, calls to clones.
+    /// Dry mode: guarded selections, no `debug_print`, calls to clones.
     pub(super) dry: bool,
     /// In dry mode, the variable whose value is used only for its shape, if any: a call that
     /// defines it goes to a `.shape` clone.
@@ -373,7 +373,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         }
     }
 
-    /// `debug_print(var)` (D13): calls `imp_rt_debug_print` with `span`'s `<file>:<line>` as
+    /// `debug_print(var)`: calls `imp_rt_debug_print` with `span`'s `<file>:<line>` as
     /// the header and one `ImpRtVal` per value, one per element if `var` is a tuple. A scalar
     /// is passed as a rank-0 array whose data is a stack slot. `LOWER` keeps the statement
     /// only with `ctx.debug_print`. Nothing in dry mode.
@@ -470,7 +470,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
     }
 
     /// A call of the callee's `.body` or its family's dispatch wrapper, or in dry mode of a
-    /// clone, the `.shape` clone if `lhs` is `shape_var` (D11); `span` is the call site that a
+    /// clone, the `.shape` clone if `lhs` is `shape_var`; `span` is the call site that a
     /// failed dispatch reports.
     fn call(&mut self, lhs: VarId, c: &Call<Typed>, span: Span) {
         let args: Vec<_> = (c.args.iter())
@@ -529,7 +529,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
 
     /// Branches on `c.cond`; each branch stores its result in `lhs`'s slot (boxed or unboxed
     /// as `lhs` needs) and jumps to the join block, where emission continues. If `lhs` is
-    /// `shape_var`, so is each branch's result where possible (D11).
+    /// `shape_var`, so is each branch's result where possible.
     fn cond(&mut self, lhs: VarId, c: &Cond<Typed>) {
         let shape = self.shape_var == Some(lhs);
         let context = self.cx.context;
@@ -599,8 +599,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
 
     /// Invariant: the operands of a scalar primitive are surely scalars, those of a binary
     /// one have the same base type, those of `@andSxS`, `@orSxS` and `@notS` are `bool`, and
-    /// those of the arithmetic primitives (`@addSxS` .. `@modSxS`, `@negS`) are not `bool`
-    /// (Q30). `TI` does not check these yet (TODO.md); without this, such a program would
+    /// those of the arithmetic primitives (`@addSxS` .. `@modSxS`, `@negS`) are not `bool`.
+    /// `TI` does not check these yet; without this, such a program would
     /// give wrong IR or a verifier failure.
     fn check_operands(&self, prf: &Prf<VarId>) {
         use Prf::*;
@@ -656,7 +656,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         }
     }
 
-    /// The value of a scalar primitive (D8). The first operand's base
+    /// The value of a scalar primitive. The first operand's base
     /// type picks the signed, unsigned or float instruction; `bool` is unsigned. Panics when
     /// the operands break `check_operands`'s invariant.
     fn prf(&self, prf: &Prf<VarId>) -> BasicValueEnum<'ctx> {
@@ -705,8 +705,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
     }
 
     /// `+`, `-`, `*`, `/`, `%`. Integers wrap (no `nsw`/`nuw`) and `/`, `%` truncate; a zero
-    /// divisor, signed `MIN / -1` and signed `MIN % -1` are undefined, so there is no guard
-    /// (Q15, Q19, Q29).
+    /// divisor, signed `MIN / -1` and signed `MIN % -1` are undefined, so there is no guard.
     fn arith(&self, prf: &Prf<VarId>, x: VarId, y: VarId) -> BasicValueEnum<'ctx> {
         use Prf::*;
         let b = &self.builder;
@@ -834,7 +833,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// `value` of base type `base`, converted from a scalar or an `%ImpArrayRaw`
     /// (`from_scalar`) to one (`to_scalar`): boxed into a fresh rank-0 array, or unboxed to its
-    /// one element. Unboxing assumes rank 0, which typing has proven (D5).
+    /// one element. Unboxing assumes rank 0, which typing has proven.
     pub(super) fn represent(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -896,7 +895,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// Stores `tuple`, of element types `elems`, through `out`, a pointer to the family's
-    /// tuple struct `t` (D4): each element boxed or unboxed to its field, a `bool` as `i8`.
+    /// tuple struct `t`: each element boxed or unboxed to its field, a `bool` as `i8`.
     fn store_tuple(
         &self,
         out: PointerValue<'ctx>,
@@ -994,7 +993,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.build_store(ptr, value).unwrap();
     }
 
-    /// `count` elements of `base` from `imp.alloc` (D7), zero-filled if `zeroed`.
+    /// `count` elements of `base` from `imp.alloc`, zero-filled if `zeroed`.
     pub(super) fn alloc(
         &self,
         count: IntValue<'ctx>,
@@ -1172,8 +1171,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// `@selVxA(idx, arr)`: the element of `arr` at the row-major flat index of `idx`. With
     /// `ctx.checks`, `idx`'s length must be `arr`'s rank and every index below its extent,
-    /// else `OutOfBounds` (Q11); without, such an index is undefined behaviour. In dry mode,
-    /// such an index instead yields a zero without a load, and nothing is checked (D11).
+    /// else `OutOfBounds`; without, such an index is undefined behaviour. In dry mode,
+    /// such an index instead yields a zero without a load, and nothing is checked.
     fn sel(&mut self, idx: VarId, arr: VarId, span: Span) -> BasicValueEnum<'ctx> {
         let base = self.base(arr).clone();
         let (idx, arr) = (self.raw_of(idx), self.raw_of(arr));
@@ -1241,7 +1240,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// `@reshapeVxA(shp, arr)`: a copy of `arr`'s data under a copy of `shp`. The data is
-    /// copied, not shared, so freeing both the operand and the result is no double free (Q32).
+    /// copied, not shared, so freeing both the operand and the result is no double free.
     /// With `ctx.checks`, the element count of `shp` must be `arr`'s, else `ReshapeCount`;
     /// without, a different count is undefined behaviour. The count saturates at `usize::MAX`,
     /// which no array's element count reaches. It has its own product loop rather than
@@ -1342,12 +1341,12 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.assign(lhs, self.raw(k, one, shp, data).into(), false);
     }
 
-    /// An array literal of `k` elements that are not all surely scalars (D10), stored in
+    /// An array literal of `k` elements that are not all surely scalars, stored in
     /// `lhs`'s slot: shape `[k] ++ shape(elems[0])`, each element's data copied in order (a
     /// scalar is boxed first). A shape whose element count overflows fails with
     /// `ShapeOverflow`. With `ctx.checks`, every later element whose shape `TI` has not
     /// proven equal to the first's (both AKS) is compared with it, else `CellShape` at
-    /// `span`; without, a different shape is undefined behaviour (Q12).
+    /// `span`; without, a different shape is undefined behaviour.
     fn array_of_cells(&mut self, lhs: VarId, elems: &[VarId], span: Span) {
         let base = self.base(lhs).clone();
         let first = self.raw_of(elems[0]);
@@ -1485,7 +1484,7 @@ mod tests {
         ctx
     }
 
-    /// The array that `call` writes through the out-pointer it is given (D4).
+    /// The array that `call` writes through the out-pointer it is given.
     unsafe fn out<T: Copy>(call: impl FnOnce(*mut ImpArrayRaw)) -> ImpArray<T> {
         let mut out = MaybeUninit::uninit();
         call(out.as_mut_ptr());
@@ -1565,7 +1564,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// The tuple struct of a `(i32[_], i32)` family (D4).
+    /// The tuple struct of a `(i32[_], i32)` family.
     #[repr(C)]
     struct ArrI32 {
         f0: ImpArrayRaw,
@@ -1782,7 +1781,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// Integer `+`, `-`, `*` and `@negS` wrap (D8).
+    /// Integer `+`, `-`, `*` and `@negS` wrap.
     #[test]
     fn integer_arithmetic_wraps() {
         let j = jit("
@@ -1807,7 +1806,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// Signed `/` and `%` truncate (Q19); unsigned ones treat the top bit as a value bit.
+    /// Signed `/` and `%` truncate; unsigned ones treat the top bit as a value bit.
     #[test]
     fn division_truncates_and_follows_signedness() {
         let j = jit("
@@ -1846,7 +1845,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// Float to integer saturates like Rust's `as` (Q16).
+    /// Float to integer saturates like Rust's `as`.
     #[test]
     fn float_to_integer_saturates() {
         let j = jit(r#"
@@ -1959,7 +1958,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         ir("fn f(u32 a) -> bool { @notS(a) }");
     }
 
-    /// `@addSxS` on `bool`s would be `add i1`, which is `xor` (Q30).
+    /// `@addSxS` on `bool`s would be `add i1`, which is `xor`.
     #[test]
     #[should_panic(expected = "invariant violated: `@addSxS` does not take `bool` operands")]
     fn add_of_bools_panics() {
@@ -2108,7 +2107,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// Literals of non-scalar elements (D10): `pairs` from the Design, cells whose shape is
+    /// Literals of non-scalar elements: `pairs`, cells whose shape is
     /// known only at run time, empty cells, and a scalar boxed next to an any-rank element.
     #[test]
     fn literals_of_cells() {
@@ -2150,7 +2149,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// With `ctx.checks`, literal elements of different shapes abort with `CellShape` (Q12).
+    /// With `ctx.checks`, literal elements of different shapes abort with `CellShape`.
     #[test]
     fn literal_cell_shape_aborts() {
         assert_aborts(
@@ -2248,7 +2247,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 (r.shape(), r.data()),
                 (&[3, 2][..], &[1, 2, 3, 4, 5, 6][..])
             );
-            // The argument's buffers are its own, so freeing it too is no double free (Q32).
+            // The argument's buffers are its own, so freeing it too is no double free.
             let a = ImpArray::<i32>::from_raw(a);
             assert_eq!(a.data(), &[1, 2, 3, 4, 5, 6][..]);
         }
@@ -2294,7 +2293,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         assert_eq!((r.shape(), r.data()), (&[0][..], &[][..]));
     }
 
-    /// With `ctx.checks`, a count above the length aborts with `OutOfBounds` (Q24).
+    /// With `ctx.checks`, a count above the length aborts with `OutOfBounds`.
     #[test]
     fn take_past_the_end_aborts() {
         assert_aborts(
@@ -2400,7 +2399,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// With `ctx.checks`, an index outside the shape aborts with the `Let`'s line (Q11).
+    /// With `ctx.checks`, an index outside the shape aborts with the `Let`'s line.
     #[test]
     fn out_of_bounds_selection_aborts() {
         assert_aborts(
@@ -2472,7 +2471,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     }
 
     /// `@shapeA` of an array whose rank is far too large: a valid byte count that `malloc`
-    /// cannot satisfy fails with `AllocFailed`, one that overflows with `AllocOverflow` (D7).
+    /// cannot satisfy fails with `AllocFailed`, one that overflows with `AllocOverflow`.
     fn shape_of_rank(dim: usize) {
         let j = jit("fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }");
         let fake = FakeRaw {
@@ -2538,7 +2537,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         fn sqrt_neg() -> f64 { sqrt(-1f64) }
     "#;
 
-    /// Every row of the Design's call table that IMP literals can express.
+    /// Every intrinsic call form that IMP literals can express.
     #[test]
     fn intrinsic_call_table() {
         let j = jit(INTRINSICS);

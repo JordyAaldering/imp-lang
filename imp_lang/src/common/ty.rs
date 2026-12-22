@@ -1,7 +1,7 @@
 //! Types and type patterns, shared by both forms of the AST.
 //!
 //! `Type<N>` is generic over how a pattern variable is named: `Symbol` in the parse form, `VarId`
-//! in the flat form, and `Never` where no pattern variable may occur (body annotations, Q43).
+//! in the flat form, and `Never` where no pattern variable may occur (body annotations).
 //! `map_vars` and `try_map_vars` convert between them. `ValueType` adds flat tuples of arrays.
 
 use std::fmt;
@@ -62,7 +62,7 @@ pub enum Extent<N> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rank<N> {
     Const(usize),
-    /// `min` is the minimum number of axes: k+1 for `d>k`, 0 for an unbounded `d` (Q68).
+    /// `min` is the minimum number of axes: k+1 for `d>k`, 0 for an unbounded `d`.
     Var {
         name: Option<N>,
         min: usize,

@@ -6,7 +6,7 @@
 //! turns diagnostics into `Stop::Errors`, runs the representation's validator, and stops at the
 //! `-b` breakpoint with the representation's `show` text. At the breakpoint, `show` is taken
 //! before validating, and a validator failure is returned next to that text instead of
-//! panicking (Q64).
+//! panicking.
 
 use std::{
     fs, io,
@@ -173,7 +173,7 @@ impl Driver {
 
     /// Validates `p` and stops at the breakpoint. At the breakpoint, `show` runs first and a
     /// validator panic is caught and returned in `validator_failed`, so `-b` still shows a
-    /// malformed representation (Q63, Q64). Catching the panic needs `panic = "unwind"`: a
+    /// malformed representation. Catching the panic needs `panic = "unwind"`: a
     /// Cargo profile with `panic = "abort"` would abort here instead.
     fn leave<R: Repr>(&self, phase: Phase, p: &R) -> Result<(), Stop> {
         let validate = cfg!(debug_assertions) || self.ctx.validate;

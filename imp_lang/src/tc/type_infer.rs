@@ -2,7 +2,7 @@
 //!
 //! Gives every variable a type, resolves every call to a UDF or to its family's dispatch
 //! wrapper, and proves the body annotations. Uses the shared rules in `tc::rules`, so a later
-//! phase can re-type on `Program<Typed>` (Q23).
+//! phase can re-type on `Program<Typed>`.
 //!
 //! **Runs:** after `SO`, before `DR`. **Input:** `Program<Untyped>`, families sorted by `SO`.
 //! **Establishes** (when it returns `Ok`): every `VarInfo::ty` is `Known`, every
@@ -12,7 +12,7 @@
 //!
 //! ```imp
 //! // foo(i32[5]), foo(i32[n]), foo(i32[_:_]); x: i32[_]
-//! let r = foo(x);     // Wrapper(foo), r: i32[_]  (join of i32[5] and i32[n], Q45)
+//! let r = foo(x);     // Wrapper(foo), r: i32[_]  (join of i32[5] and i32[n])
 //! // only foo(i32[n] a, i32[n] b); a: i32[_]
 //! let s = foo(a, a);  // Udf(foo#0), s: as foo's return with n := a's extent
 //! let i32[5] y = x;  // error: annotation not proven
@@ -29,18 +29,18 @@
 //! - A `while`'s state type `S` is its `init`'s type, and both closures' parameters get `S`.
 //!   `cond`'s result must be a `bool` scalar. `update`'s result must provably be `S`
 //!   (`rules::refines`): same base types and arity, every constant and pattern variable of `S`
-//!   kept, only `_` refined (Q3, Q8, Q18). There is no widening, so each body is walked once.
+//!   kept, only `_` refined. There is no widening, so each body is walked once.
 //!   An `init` that failed types the parameters `Error` and walks both bodies. Otherwise the
 //!   `while` has type `S` even when a check fails, and a body result that is `Error` is not
 //!   checked, so one mistake gives one diagnostic.
-//! - A tuple operand of anything but `Proj` is an error (Q26), and so is a tuple element
-//!   that is itself a tuple. `Proj` of a non-tuple, or past the arity, is an error (Q76).
+//! - A tuple operand of anything but `Proj` is an error, and so is a tuple element
+//!   that is itself a tuple. `Proj` of a non-tuple, or past the arity, is an error.
 //! - A `Cond`'s type is the join of its branches; differing base types or tuple arity are an
 //!   error.
 //! - A call whose name and argument base types match no family is an error ("no function"),
-//!   and so is a call that no UDF of the family can match ("no matching instance", Q13). The
+//!   and so is a call that no UDF of the family can match ("no matching instance"). The
 //!   message lists each UDF's signature with its first test proven false and the values that
-//!   differ: `` `sel(usize[o] idx, ..)` needs `dim(arr) >= shape(idx)[0]` (2 < 3) `` (D9).
+//!   differ: `` `sel(usize[o] idx, ..)` needs `dim(arr) >= shape(idx)[0]` (2 < 3) ``.
 //! - A fold splits its array by the neutral element's rank (`rules::fold_cells`): the cells
 //!   are the trailing `rank(neutral)` axes, typed as far as the array's type shows them
 //!   (`T[_:_]` when the neutral's rank is not known). A tuple
@@ -48,22 +48,22 @@
 //!   array's known rank, and a cell extent that provably differs from the neutral's. Anything
 //!   else is checked at run time by `CGL`.
 //! - A fold's closure is typed in place: its first parameter has the accumulator type, its
-//!   second the `meet_type` of the neutral's type and the cell type from `fold_cells` (Q15),
+//!   second the `meet_type` of the neutral's type and the cell type from `fold_cells`,
 //!   which the split check guarantees at run time. A fold that fails before that types its
 //!   parameters `Error` and walks the body once.
-//! - A call argument carries what `defs` shows of its value (D8): a `usize` constant, the
+//! - A call argument carries what `defs` shows of its value: a `usize` constant, the
 //!   caller's own pattern variable, or an array literal of them. So `r(3, a)` with
 //!   `r(usize n, i32[n] a)` and `a: i32[3]` resolves to the UDF, and `iota(5)` with
-//!   `iota(usize n) -> usize[n]` is `usize[5]` (Q17).
-//! - A tuple-valued comprehension body is not supported yet (Q75).
+//!   `iota(usize n) -> usize[n]` is `usize[5]`.
+//! - A tuple-valued comprehension body is not supported yet.
 //! - A comprehension's `lb` and `ub` whose lengths are two different constants are an
-//!   error (Q109). Lengths not known equal are checked at run time by `CGL`.
+//!   error. Lengths not known equal are checked at run time by `CGL`.
 //! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
 //!   above 1) is an error. A bound whose rank is not known is checked at run time by `CGL`.
 //! - The bounds of all partitions of a comprehension must have equal lengths: two different
-//!   constants are an error, other lengths are checked at run time by `CGL` (Q8).
+//!   constants are an error, other lengths are checked at run time by `CGL`.
 //! - The bodies of a comprehension's partitions must not provably differ in base type, rank or
-//!   a constant extent (Q12); the cell is their `meet_type` (D10): `i32[2]` and `i32[n]` give
+//!   a constant extent; the cell is their `meet_type`: `i32[2]` and `i32[n]` give
 //!   `i32[2]`, checked at run time by `CGL`.
 //! - The elements of an array literal must not provably differ either; the element type is
 //!   their `meet_type`, so `[a, b]` with `a: i32[2]`, `b: i32[n]` is `i32[2,2]`. The error
@@ -71,9 +71,9 @@
 //! - A comprehension's leading extent on axis `d` is the max of the partitions' `ub` elements
 //!   when all are constants, the pattern variable when all are the same one, else `_`.
 //! - The accumulator starts as the neutral element's type. A function result that provably
-//!   differs from it (base type, rank, a constant extent) is an error (Q93). The cell is met
-//!   with the neutral and never widens the accumulator (Q15, Q94); a less precise result
-//!   widens the accumulator to the join and the body is typed again, until stable (Q91). Only
+//!   differs from it (base type, rank, a constant extent) is an error. The cell is met
+//!   with the neutral and never widens the accumulator; a less precise result
+//!   widens the accumulator to the join and the body is typed again, until stable. Only
 //!   the last iteration's diagnostics are kept.
 //! - An `Intrinsic` (the body of an intrinsic declaration) has the scalar type of its `ret`;
 //!   its parameters already have their declared scalar types (`rules::type_of`).
@@ -101,12 +101,12 @@
 //! ## Limitations
 //!
 //! - `refines` proves a named segment of `S` only by an identical type.
-//! - Proofs are syntactic (Q34), and segments are not tracked symbolically (Q52): calls on
+//! - Proofs are syntactic, and segments are not tracked symbolically: calls on
 //!   values of unknown rank usually go through a dispatch wrapper.
 //! - A body's type is checked against the declared return type only after
-//!   `erase_pattern_vars` (Q92): base type, tuple arity, constant ranks and constant extents.
+//!   `erase_pattern_vars`: base type, tuple arity, constant ranks and constant extents.
 //!   A pattern variable is not compared, so `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` passes.
-//! - Inherits `SO`'s ordering limits (TODO.md).
+//! - Inherits `SO`'s ordering limits.
 
 use indexmap::IndexMap;
 use ustr::Ustr;
@@ -219,7 +219,7 @@ pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnosti
 }
 
 /// Why the body's type `body` does not prove the declared return type `ret`, checked per tuple
-/// element like an annotation, after `erase_pattern_vars` (Q92).
+/// element like an annotation, after `erase_pattern_vars`.
 fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Option<String> {
     let pairs: Vec<_> = match (body, ret) {
         (ValueType::Array(b), ValueType::Array(r)) => vec![(b, r)],
@@ -268,7 +268,7 @@ fn show_value_type(vars: &Vars<Untyped>, ty: &ValueType) -> String {
     }
 }
 
-/// A UDF's parameter names and its signature as written, for "no matching instance" (D9).
+/// A UDF's parameter names and its signature as written, for "no matching instance".
 struct UdfText {
     params: Vec<Ustr>,
     sig: String,
@@ -307,7 +307,7 @@ struct TypeInfer<'a> {
 
 impl TypeInfer<'_> {
     /// `v`'s type, or `Err(())` if its typing failed. Panics if `v` is not typed yet, which the
-    /// walk order rules out (Q85).
+    /// walk order rules out.
     fn ty(&self, v: VarId) -> Result<&ValueType, ()> {
         match &self.vars[v].ty {
             TypeState::Known(ty) => Ok(ty),
@@ -359,7 +359,7 @@ impl TypeInfer<'_> {
         }
     }
 
-    /// A `while` types its closures in place (D6). With `S` the type of `init`, both parameters
+    /// A `while` types its closures in place. With `S` the type of `init`, both parameters
     /// get `S`, `cond`'s body must be a `bool` scalar and `update`'s body must refine `S`
     /// (`rules::refines`). Each body is walked once. The `while` has type `S` even when a check
     /// fails, and a body result that is `Error` is not checked, so one mistake gives one
@@ -418,7 +418,7 @@ impl TypeInfer<'_> {
         };
         let Some(callee) = resolve(family, self.sigs, args) else {
             let types: Vec<String> = args.iter().map(|a| show_type(self.vars, a.ty)).collect();
-            // Q13, D9: each UDF with its first test that the argument types prove false.
+            // Each UDF with its first test that the argument types prove false.
             let reasons: Vec<String> = (self.sigs.families[family].iter())
                 .map(|&udf| {
                     let m = bind(&self.sigs.fundefs[udf], args);
@@ -442,13 +442,13 @@ impl TypeInfer<'_> {
         Ok(type_of_call(&callee, self.sigs, args))
     }
 
-    /// A fold types its closure in place (D9). The first parameter is the accumulator, which
+    /// A fold types its closure in place. The first parameter is the accumulator, which
     /// starts as the neutral element's type; the second is the meet of the cell from
-    /// `fold_cells` and the neutral (Q15), where `fold_cells` also rejects a split that
+    /// `fold_cells` and the neutral, where `fold_cells` also rejects a split that
     /// provably fails. The body is walked, and its result is joined
-    /// with the accumulator: a result that provably differs from it is an error (Q93), a less
-    /// precise one widens the accumulator and the body is walked again until stable (Q91). Only
-    /// the last walk's diagnostics are kept. The cell never widens the accumulator (Q94). A
+    /// with the accumulator: a result that provably differs from it is an error, a less
+    /// precise one widens the accumulator and the body is walked again until stable. Only
+    /// the last walk's diagnostics are kept. The cell never widens the accumulator. A
     /// fold that fails before the loop types its parameters `Error` and walks the body once.
     fn fold(&mut self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
         let &[acc_var, cell_var] = &fold.fun.params[..] else {
@@ -612,11 +612,11 @@ mod tests {
 
     #[test]
     fn return_type_pattern_variables_are_not_compared() {
-        // A known gap (Q92): `n` is erased to `_`, so an `i32[m]` body passes.
+        // A known gap: `n` is erased to `_`, so an `i32[m]` body passes.
         typed("fn f(i32[n] a, i32[m] b) -> i32[n] { b }");
     }
 
-    /// Known gap (Q92, TODO.md): the declared-return check drops minimum ranks.
+    /// Known gap: the declared-return check drops minimum ranks.
     #[test]
     fn return_type_check_drops_its_minimum_rank() {
         typed("fn f() -> i32[_>0:_] { 5i32 }");

@@ -7,15 +7,15 @@
 //! destination `Vars`, with a copy of its `VarInfo`. Uses of those defs and the `VarId`s inside
 //! the copied types are renamed to match. Variables defined outside the block are renamed by
 //! the starting map `outer`: when inlining, the caller maps the callee's parameters (including
-//! parameters that are pattern variables, `fn f(usize n)`) to its own values for them (Q25);
+//! parameters that are pattern variables, `fn f(usize n)`) to its own values for them;
 //! when unrolling, `outer` is empty. A pattern variable defined by a prelude `Let` is a def of
 //! the block and is copied fresh, so it never goes in `outer`; in debug builds a key of `outer`
 //! that is also a def of the block panics. An outer variable not in `outer` is left alone. Body
-//! annotations are off-tree and not copied (Q32).
+//! annotations are off-tree and not copied.
 //!
 //! Each node copies itself (`Node::clone_fresh`) through `CloneFresh`, which holds the renaming
 //! state, and `defs` finds nested blocks through `Node::blocks`, so neither names an `Expr`
-//! variant (Q18).
+//! variant.
 
 use super::{
     inv::Inv,

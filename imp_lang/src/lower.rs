@@ -25,18 +25,18 @@
 //! ## Edge cases
 //!
 //! - A parameter named in a signature type is a pattern variable bound to the parameter's own
-//!   `VarId` (Q21): `iota(usize n) -> usize[n]` keeps `n`. A return-only variable becomes `_`
-//!   (or an unknown segment): a flat-form type may name only `pattern_vars` (Q28).
+//!   `VarId`: `iota(usize n) -> usize[n]` keeps `n`. A return-only variable becomes `_`
+//!   (or an unknown segment): a flat-form type may name only `pattern_vars`.
 //! - A body annotation that names any variable is an error: pattern variables in annotations
-//!   are not supported yet (Q43); locals are never allowed (Q35). A name counts as a pattern
+//!   are not supported yet; locals are never allowed. A name counts as a pattern
 //!   variable only while it still resolves to that pattern variable, so a shadowing local or
 //!   a copy (`let m = n;`) gets the "local" message.
 //! - A copy `let y = x` binds the name, so a variable may have several source names; it keeps the
 //!   first.
 //! - A `debug_print` of an unbound name is reported even when the print is dropped.
 //! - A closure is its own scope: each parameter is a fresh `ClosureParam` variable, which may
-//!   shadow an outer name and be shadowed by a `let` in the body (Q7). Its annotation is
-//!   recorded like a body annotation (Q9). A use of an outer variable is a plain use: there is
+//!   shadow an outer name and be shadowed by a `let` in the body. Its annotation is
+//!   recorded like a body annotation. A use of an outer variable is a plain use: there is
 //!   no capture list. A tuple pattern parameter `|(t, v)|` is a fresh unnamed `ClosureParam`
 //!   whose `Proj`s start the body, with `TupleArity` on it; `|_|` is an unnamed parameter.
 //! - A duplicate parameter name (`fn f(i32 x, i32 x)`, `|x, x|`) is reported at the second
@@ -152,7 +152,7 @@ impl Lower<'_> {
             let v = self.let_(l, &mut stmts);
             self.pattern_vars.insert(name, v);
         }
-        // D7: a parameter named in a signature type is the pattern variable of that name.
+        // A parameter named in a signature type is the pattern variable of that name.
         let mut named = HashSet::new();
         f.ret.map_vars(|name| named.insert(*name));
         for p in &f.params {
@@ -196,7 +196,7 @@ impl Lower<'_> {
     }
 
     /// Resolves a signature type: a name in `pattern_vars` becomes its `VarId`, any other name
-    /// becomes `_`, an unknown rank, or an unknown shape (Q28).
+    /// becomes `_`, an unknown rank, or an unknown shape.
     fn signature_type(&self, ty: &ast::ParseType) -> Type<VarId> {
         let pattern_var = |name: &Ustr| self.pattern_vars.get(name).copied();
         let axes = (ty.shape.0.iter())
@@ -262,7 +262,7 @@ impl Lower<'_> {
     /// Binds the names of `pat` to the value in `value`, which `span` (the whole `let`) defines.
     /// A binder `y` binds `y` to `value`: if `value` is a fresh temporary (`is_fresh`) it takes
     /// the name `y`, so no copy is made. A tuple pattern binds each name to a new `Let` of
-    /// `Proj(value, i)`, with the span of the name. Annotations are recorded for `TI` (Q32): a
+    /// `Proj(value, i)`, with the span of the name. Annotations are recorded for `TI`: a
     /// `TupleArity` on `value` for the pattern, and a type for each typed element. An element
     /// `_` emits nothing unless it has a type, which `TI` then checks. Duplicate names in a tuple
     /// pattern are reported.
@@ -324,7 +324,7 @@ impl Lower<'_> {
         }
     }
 
-    /// Records the annotation `ty` on `var`, or reports the first name in it (Q35, Q43), as
+    /// Records the annotation `ty` on `var`, or reports the first name in it, as
     /// part of a `what`. A name counts as a local when it resolves to a variable other than its
     /// pattern variable.
     fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &str) {
@@ -493,7 +493,7 @@ impl Lower<'_> {
         }
     }
 
-    /// Binds `name` to `v` in the innermost scope. `_` binds nothing (D3).
+    /// Binds `name` to `v` in the innermost scope. `_` binds nothing.
     fn bind(&mut self, name: Ustr, v: VarId) {
         if name == "_" {
             return;
@@ -530,7 +530,7 @@ impl Lower<'_> {
     }
 }
 
-/// The name a variable keeps: `_` binds nothing, so it has none (D3).
+/// The name a variable keeps: `_` binds nothing, so it has none.
 fn var_name(name: Ustr) -> Option<Ustr> {
     (name != "_").then_some(name)
 }

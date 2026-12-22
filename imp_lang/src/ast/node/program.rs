@@ -31,7 +31,7 @@ pub type BaseSignature = Vec<BaseType>;
 #[derive(Clone, Debug)]
 pub struct Program<I: Inv> {
     pub fundefs: IndexVec<FundefId, Fundef<I>>,
-    /// The overload families and their UDFs, in source order until `SO` sorts them (Q41).
+    /// The overload families and their UDFs, in source order until `SO` sorts them.
     /// A `FamilyId` is an index into this map.
     pub families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>>,
 }

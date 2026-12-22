@@ -2,7 +2,7 @@
 //!
 //! What the code generators share, so they cannot disagree: `link_names` names every UDF, every
 //! family's dispatch wrapper and every tuple struct, and `dispatch_plan` lists the tests that
-//! select a UDF of a family at runtime (Q38). `Reached` finds the families that need a dispatch
+//! select a UDF of a family at runtime. `Reached` finds the families that need a dispatch
 //! wrapper, and `scalar_positions` says where a family's values are plain scalars across UDFs.
 //! `llvm_op` resolves an intrinsic declaration against LLVM, and `validate_intrinsics` (`VI`)
 //! checks every declaration with it. `llvm` (`CGL`) emits the LLVM IR, `object` (`OBJ`) the

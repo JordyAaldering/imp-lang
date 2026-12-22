@@ -1,5 +1,5 @@
 //! `Rebuild`: a by-value traversal of a whole program that converts it from invariant `F` to
-//! invariant `T` (Q7). `DR` is a `Rebuild<Untyped, Typed>`.
+//! invariant `T`. `DR` is a `Rebuild<Untyped, Typed>`.
 //!
 //! The required methods are exactly the slots whose type changes between invariants
 //! (`rebuild_var_type`, `rebuild_callee`, `rebuild_annotations`), so the compiler forces every
@@ -9,7 +9,7 @@
 //! Every node has a hook (`rebuild_proj`, ...) whose default calls the node's
 //! `RebuildNode::rebuild` or `RebuildExprNode::rebuild` (`node/*.rs`), so an override can work
 //! before or after it, or replace it. `Program` and `Fundef` have hooks too. Nodes destructure
-//! every field without `..` (Q10); nodes that do not depend on the invariant (`Array`, `Tuple`,
+//! every field without `..`; nodes that do not depend on the invariant (`Array`, `Tuple`,
 //! `Proj`, `Const`, `Prf<VarId>`, `Intrinsic<VarId>`, `DebugPrint`) rebuild to themselves.
 //! `FundefId`s and `VarId`s are kept: fundefs are rebuilt in order, and `rebuild_fundef`
 //! rebuilds `vars` (in `VarId` order) before `body`. Statements are rebuilt in order. The
@@ -25,7 +25,7 @@ use super::{
 };
 use crate::common::index_vec::VarId;
 
-/// The three slot methods, then one hook per node (Q14). Each default calls the node's rebuild,
+/// The three slot methods, then one hook per node. Each default calls the node's rebuild,
 /// fully qualified (Decision 10): a non-generic node such as `Proj` implements
 /// `RebuildExprNode<F, T>` for every `F` and `T`.
 pub trait Rebuild<F: Inv, T: Inv> {
@@ -230,7 +230,7 @@ mod tests {
 
     /// Every node is reached through its own hook, from `rebuild_program` on.
     /// `ALL_HOOKS` comes from the macro's own list, so a hook missing from the macro is not
-    /// checked (the gap accepted in Q5).
+    /// checked.
     #[test]
     fn every_hook_is_reached() {
         let mut h = Hooks::default();

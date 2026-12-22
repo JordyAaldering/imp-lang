@@ -1,7 +1,7 @@
 //! The JIT harness for `CGL` tests: `jit(src)` runs `src` through the pipeline to `CGL`,
 //! optimises the IR with O2 as `OBJ` does, and loads it into an MCJIT `ExecutionEngine` with
-//! the `imp_rt_*` symbols mapped to `imp::rt`. Tests call the thunks through the host ABI
-//! (D4). `assert_aborts` runs a test that should abort in a child process, `child_stderr` one
+//! the `imp_rt_*` symbols mapped to `imp::rt`. Tests call the thunks through the host ABI.
+//! `assert_aborts` runs a test that should abort in a child process, `child_stderr` one
 //! whose stderr a test checks.
 
 use inkwell::{

@@ -40,6 +40,13 @@ module begins with a `//!` header in this shape:
 Keep the header to what a reader needs before opening the code, around 30 to 80 lines.
 `scripts/phase-docs.sh` prints all headers, so they are also the agents' map of the compiler.
 
+## Comments stand alone
+
+Code comments and docs (`//!`, `///`, `//`, also in `.imp` tests and panic messages) describe
+the code as it is. They do not cite design questions or decisions (`Q12`, `D4`, "Design rule
+3", "the test plan"), files in `doc/` or `TODO.md`, or how a choice was reached. State the rule
+or the reason itself: "no call", not "no call (Q1)". A known gap is stated as a limitation.
+
 ## Traversals
 
 - Implement `Visit` (read-only), `VisitMut` (in place) or `Rebuild` (to another invariant),

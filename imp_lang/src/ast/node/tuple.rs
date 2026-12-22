@@ -1,4 +1,4 @@
-//! `(a, b)`: a tuple (Q24, Q76).
+//! `(a, b)`: a tuple.
 
 use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
 use crate::{
@@ -17,7 +17,7 @@ pub struct ParseTuple {
     pub elems: Vec<ParseExpr>,
 }
 
-/// Builds an N-tuple (Q24).
+/// Builds an N-tuple.
 #[derive(Clone, Debug)]
 pub struct Tuple {
     pub elems: Vec<VarId>,
@@ -31,7 +31,7 @@ impl ParseNode for ParseTuple {
         p.write(")");
     }
 
-    /// At least two elements (Q76), then each element.
+    /// At least two elements, then each element.
     fn validate(&self) {
         assert!(self.elems.len() >= 2, "a tuple has at least two elements");
         self.elems.iter().for_each(ParseNode::validate);
@@ -71,7 +71,7 @@ impl<I: Inv> Node<I> for Tuple {
         p.write(&format!("({})", p.vars(elems)));
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

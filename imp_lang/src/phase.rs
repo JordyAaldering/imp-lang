@@ -104,7 +104,7 @@ macro_rules! phase_log {
 pub(crate) use phase_log;
 
 /// Fresh names for one run of a phase: the phase name plus a counter (`__parse1`, `__parse2`, ...).
-/// Clashes with user names are not prevented yet (ast-refactor Q76).
+/// Clashes with user names are not prevented yet.
 pub struct PhaseId {
     phase: Phase,
     id: usize,

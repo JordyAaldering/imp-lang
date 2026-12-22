@@ -1,15 +1,15 @@
-//! `Visit`: a read-only traversal of a flat-form body, starting at a `Block` (Q20).
+//! `Visit`: a read-only traversal of a flat-form body, starting at a `Block`.
 //!
 //! Every node has a hook (`visit_proj`, ...) whose default calls the node's `Node::walk`
 //! (`node/*.rs`), so an override can work before or after the walk (`n.walk(self)`), or
-//! replace it. Walks destructure every node without `..` (Q10); the one exception is `Prf`,
+//! replace it. Walks destructure every node without `..`; the one exception is `Prf`,
 //! whose walk goes through `Prf::operands`, itself an exhaustive match. Every `VarId` field is
 //! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
 //! `Prf`, `Intrinsic`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
 //! `Fold::neutral`, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
 //! `Let::lhs`, `Partition::iv` and `Closure::params`. Parameters are not in the `Block`.
 //!
-//! Order (a contract later phases rely on, Q85): a `Let`'s rhs before its `lhs`; a
+//! Order (a contract later phases rely on): a `Let`'s rhs before its `lhs`; a
 //! comprehension's partitions in source order, each its `lb`, `ub`, then `iv`, then its body;
 //! a fold's `neutral`, then `arr`, then its closure (the parameters as defs, then the body); a
 //! block's statements in order, then its `ret`.
@@ -23,7 +23,7 @@ use super::{
 };
 use crate::common::index_vec::VarId;
 
-/// One hook per node (Q9). Each default calls the node's `Node::walk`, fully qualified
+/// One hook per node. Each default calls the node's `Node::walk`, fully qualified
 /// (Decision 10): a non-generic node such as `Proj` implements `Node<I>` for every `I`.
 pub trait Visit<I: Inv> {
     fn visit_block(&mut self, n: &Block<I>) {

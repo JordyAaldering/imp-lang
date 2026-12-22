@@ -11,13 +11,13 @@
 //! `ast/node/` holds one file per node with every form of it and everything that depends only
 //! on that node: walks, rebuild, fresh clone, printing, and node-local checks. `ast/` holds what
 //! spans all nodes: the node traits (`node.rs`), the traversals (`visit.rs`, `visit_mut.rs`,
-//! `rebuild.rs`, with the Q85 order contract in `visit.rs`), the printers (`show.rs`), the
+//! `rebuild.rs`, with the walk-order contract in `visit.rs`), the printers (`show.rs`), the
 //! validator (`validate.rs`), `defs` and `clone_block_fresh` (`clone.rs`), and `Vars`.
 //!
 //! Adding an `Expr` node: a variant in `Expr` and `ParseExprKind`, a node file, one arm per
 //! operation in `node/expr.rs` for both forms (each missing arm is then a compile error), one
 //! hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`, and a `mod` line and re-export
-//! in `node.rs`. After that, only the phases that treat it specially (doc/architecture.md).
+//! in `node.rs`. After that, only the phases that treat it specially.
 
 #[allow(dead_code)] // no phase copies a body or reads `defs` yet; the flat-form tests do
 mod clone;

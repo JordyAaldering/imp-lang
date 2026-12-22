@@ -1,4 +1,4 @@
-//! Dry runs and their clones in `CGL` (D11).
+//! Dry runs and their clones in `CGL`.
 //!
 //! When no body of a comprehension runs and its cell is not closed, the cell shape comes from
 //! a **dry run**: the first partition's body, emitted a second time after the loops, in **dry
@@ -6,7 +6,7 @@
 //! slots, and only the shape of its result is kept. In dry mode:
 //!
 //! - `@selVxA` yields a zero of the element type, without a load, when the index has the wrong
-//!   length or lies outside the shape; its `OutOfBounds` check is off (Q14, Q18).
+//!   length or lies outside the shape; its `OutOfBounds` check is off.
 //! - `debug_print` emits nothing.
 //! - A call goes to a clone of its callee instead: `<name>.shape` when the call's result is
 //!   used only for its shape (`FunGen::shape_var`), `<name>.dry` otherwise. `<name>` is the
@@ -138,7 +138,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// The variable whose value is used only for its shape when only the shape of `b`'s value
-    /// is (D11): `b`'s result, if it is not surely a scalar and `b`'s last statement defines
+    /// is: `b`'s result, if it is not surely a scalar and `b`'s last statement defines
     /// it, so that no other statement reads it.
     pub(super) fn shape_position(&self, b: &Block<Typed>) -> Option<VarId> {
         match b.stmts.last() {
@@ -177,7 +177,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         shape
     }
 
-    /// Dry-runs `p`'s body (D11) with `iv` all zeros of length `n`, and returns the shape and
+    /// Dry-runs `p`'s body with `iv` all zeros of length `n`, and returns the shape and
     /// rank of its result.
     pub(super) fn dry_run(&mut self, p: &Partition<Typed>, n: IntValue<'ctx>) -> Slice<'ctx> {
         let iv_data = self.alloc(n, &BaseType::Usize, true);
@@ -245,7 +245,7 @@ mod tests {
     type Out1<A> = unsafe extern "C" fn(*mut ImpArrayRaw, A);
     type Out2<A, B> = unsafe extern "C" fn(*mut ImpArrayRaw, A, B);
 
-    /// The shape of the array that `call` writes through the out-pointer it is given (D4).
+    /// The shape of the array that `call` writes through the out-pointer it is given.
     fn shape_of(call: impl FnOnce(*mut ImpArrayRaw)) -> Vec<usize> {
         let mut out = MaybeUninit::uninit();
         call(out.as_mut_ptr());
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(shape_of(|o| unsafe { g.call(o, false, &a()) }), [0, 2, 2]);
     }
 
-    /// An abort in a dry run aborts (Q18): `x[iv]` reads 0 from the empty `x`, so the inner
+    /// An abort in a dry run aborts: `x[iv]` reads 0 from the empty `x`, so the inner
     /// bound is `[usize::MAX]`, whose allocation overflows.
     #[test]
     fn dry_run_that_aborts() {

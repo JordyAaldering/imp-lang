@@ -59,10 +59,10 @@ use super::{
 };
 use crate::common::index_vec::VarId;
 
-/// A flat-form node: everything reachable from a `Block` (Q17).
+/// A flat-form node: everything reachable from a `Block`.
 pub trait Node<I: Inv>: Sized {
     /// Visits every `VarId` field once, as a use or a def, and every child node through its
-    /// `Visit` hook, in the Q85 order (`visit.rs`). Each impl documents its own order.
+    /// `Visit` hook, in the walk order of `visit.rs`. Each impl documents its own order.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V);
 
     /// As `walk`, in the same order, through the `VisitMut` hooks. Uses are passed by `&mut`,
@@ -82,14 +82,14 @@ pub trait Node<I: Inv>: Sized {
 
     /// Checks of this node alone, never recursing: the `Validator`'s walk reaches the children,
     /// and checks scoping and single definition itself. Calls `v.fail` on a broken rule (a
-    /// compiler bug). Required, so that every node states whether it has checks (Q13).
+    /// compiler bug). Required, so that every node states whether it has checks.
     fn validate(&self, v: &mut Validator<'_, I>)
     where
         I: ValidateInv;
 
     /// The blocks directly nested in this node's expression: `Cond`'s `then` and `els`,
     /// the `body` of a `Partition` or of each of a `Tensor`'s partitions. `Stmt` and `Let`
-    /// forward to their rhs; every other node has none. Used by `defs` (Q18).
+    /// forward to their rhs; every other node has none. Used by `defs`.
     fn blocks(&self) -> Vec<&Block<I>>;
 }
 
@@ -123,6 +123,6 @@ pub trait ParseNode {
     fn show(&self, p: &mut ParsePrinter);
 
     /// Checks of this node, then of its children through their `validate`. Panics on a broken
-    /// rule (a compiler bug). Required, so that every node states whether it has checks (Q13).
+    /// rule (a compiler bug). Required, so that every node states whether it has checks.
     fn validate(&self);
 }

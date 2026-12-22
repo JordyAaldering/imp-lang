@@ -20,7 +20,7 @@ pub trait Inv {
     type Callee: Clone + Debug;
 
     /// `Fundef::annotations`. Untyped: `Vec<Annotation>`; Typed: `()`, because `TI` has proven
-    /// them all (Q32).
+    /// them all.
     type Annotations: Clone + Debug;
 
     /// Renames the `VarId`s inside a variable's type with `f`, for `clone_block_fresh`.
@@ -73,7 +73,7 @@ pub enum TypeState {
 }
 
 /// `Udf`: call this UDF's UDF wrapper (today, the UDF itself). `Wrapper`: the family's dispatch
-/// wrapper (Q15, Q46).
+/// wrapper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callee {
     Udf { family: FamilyId, udf: FundefId },
@@ -87,7 +87,7 @@ pub struct CallTarget {
     pub resolved: Option<Callee>,
 }
 
-/// A body annotation, still to be proven by `TI` (Q32).
+/// A body annotation, still to be proven by `TI`.
 #[derive(Clone, Debug)]
 pub struct Annotation {
     pub var: VarId,
@@ -99,9 +99,9 @@ pub struct Annotation {
 #[derive(Clone, Debug)]
 pub enum AnnotationKind {
     /// The variable's type is at least as precise as this one. It cannot name a pattern
-    /// variable, because `Never` is uninhabited (Q43).
+    /// variable, because `Never` is uninhabited.
     Type(Type<Never>),
     /// The variable is a tuple of exactly this many components: the arity of a tuple pattern
-    /// (`let (a, b) = e;`), which the `Proj`s that `LOWER` emits cannot check (Q19).
+    /// (`let (a, b) = e;`), which the `Proj`s that `LOWER` emits cannot check.
     TupleArity(usize),
 }

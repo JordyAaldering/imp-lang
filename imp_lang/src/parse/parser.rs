@@ -77,7 +77,7 @@ fn index_lets(iv: Ustr, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
 }
 
 /// A literal that may be negative: a signed integer or a real number. `-` directly before one
-/// is part of the constant, not a negation call (Q73).
+/// is part of the constant, not a negation call.
 fn is_signed_literal(token: &Token) -> bool {
     use Token::*;
     matches!(
@@ -87,7 +87,7 @@ fn is_signed_literal(token: &Token) -> bool {
 }
 
 /// An unsigned literal: `usize` (including a bare integer), `u32` or `u64`. `-` directly before
-/// one is a parse error (Q73).
+/// one is a parse error.
 fn is_unsigned_literal(token: &Token) -> bool {
     use Token::*;
     matches!(
@@ -558,7 +558,7 @@ impl<'src> Parser<'src> {
     /// An array literal or a comprehension. The choice is made once, after the first
     /// expression: statements before it, or a `:` after it, make a comprehension, so
     /// `[a, b : i < n]` is an error at `:`. A `;` always separates two partitions: there is no
-    /// trailing `;` (Q10). A comprehension body does not get `parse_body`'s missing-`let`
+    /// trailing `;`. A comprehension body does not get `parse_body`'s missing-`let`
     /// diagnostic, since `:` legitimately ends it.
     fn parse_bracket(&mut self) -> ParseResult<ParseExpr> {
         let span_from = self.expect(Token::LSquare)?;
@@ -904,8 +904,8 @@ impl<'src> Parser<'src> {
     /// <foldfun> = <closure> | <id> | <binop> | <prf>
     /// ```
     ///
-    /// A bare function `g` becomes the closure `|__parse1, __parse2| g(__parse1, __parse2)` (Q13), a
-    /// primitive `@p` the same with `@p(..)` (Q14). Every part has the span of the name. A `(`
+    /// A bare function `g` becomes the closure `|__parse1, __parse2| g(__parse1, __parse2)`, a
+    /// primitive `@p` the same with `@p(..)`. Every part has the span of the name. A `(`
     /// after it is an error: the hole syntax `f(.., _, ..)` was removed. A closure must take
     /// exactly two parameters.
     fn parse_fold_fun(&mut self) -> ParseResult<ParseClosure> {
@@ -1164,7 +1164,7 @@ impl<'src> Parser<'src> {
     /// <type> = <basetype> ("[" (<axis> ("," <axis>)*)? "]")?
     /// ```
     ///
-    /// `i32[]` is the same as `i32` (Q18).
+    /// `i32[]` is the same as `i32`.
     fn parse_type(&mut self) -> ParseResult<(ParseType, Span)> {
         let (base, span_from) = self.parse_basetype()?;
 
@@ -1195,7 +1195,7 @@ impl<'src> Parser<'src> {
     /// ```
     ///
     /// `d>k:shp` has at least k+1 axes, so it is stored as `Rank::Var { min: k + 1 }`; `>=` is
-    /// rejected (Q68).
+    /// rejected.
     fn parse_axis(&mut self) -> ParseResult<AxisPattern<Ustr>> {
         let (token, span) = self.next()?;
         let pattern = match token {

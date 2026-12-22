@@ -1,4 +1,4 @@
-//! Dispatch wrappers in `CGL` (D12). Every family that some call reaches through
+//! Dispatch wrappers in `CGL`. Every family that some call reaches through
 //! `Callee::Wrapper` (`Reached`) gets one internal `fastcc` function, named by `link_names`. It
 //! evaluates the family's `dispatch_plan` in order, each UDF's tests as a short-circuit chain,
 //! and returns the result of the first UDF whose tests all pass, calling its `.body`. If none
@@ -16,14 +16,14 @@
 //! wrapper unboxes an array position for a UDF that takes a scalar there (its rank test has
 //! proven rank 0) and boxes such a UDF's scalar result, per element for a tuple result.
 //!
-//! A wrapper's `.dry` and `.shape` clones (D11, `clone.rs`) run the same tests and call the
+//! A wrapper's `.dry` and `.shape` clones (`clone.rs`) run the same tests and call the
 //! same clone of the UDF they pick; a `.shape` clone returns that UDF's `{ dim, shp }` as is.
 //!
 //! A value occurrence (`r(usize n, i32[n] a)`) reads the argument's data, after its rank test:
 //! `Value` is the plain scalar at a scalar position and `data[0]` of the boxed scalar
 //! otherwise; `Elems` is the data of a vector, compared element by element like a segment, and
 //! its length is its first extent. A value can be any `usize`, so a `Len` is summed with
-//! `llvm.uadd.with.overflow`, and a sum that overflows fails the test (Q9).
+//! `llvm.uadd.with.overflow`, and a sum that overflows fails the test.
 //!
 //! ```llvm
 //! ; foo(i32[5] a), foo(i32[n] a), and a call `foo(x)` with `x: i32[m]`
@@ -120,7 +120,7 @@ pub(super) fn declare_wrapper<'ctx>(
 
 /// Emits the body of `fam`'s wrapper into `function`: per UDF of the plan, its tests, each
 /// jumping to the next UDF when it fails, then the call; after the last UDF, `NoMatchingUdf`.
-/// With `clone`, `function` is that clone of the wrapper (D11): it calls the same clone of
+/// With `clone`, `function` is that clone of the wrapper: it calls the same clone of
 /// each UDF, and a `.shape` clone returns the shape as it gets it.
 pub(super) fn emit_wrapper<'ctx>(
     cx: &Cx<'_, 'ctx>,
@@ -202,7 +202,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// converted to the wrapper's representation; `span` is the call site. The result is
     /// stored in `lhs`'s slot. An argument that the wrapper takes as a scalar but that is not
     /// surely one must have rank 0; otherwise no UDF accepts it, and the call fails with
-    /// `NoMatchingUdf` before it is unboxed (D12).
+    /// `NoMatchingUdf` before it is unboxed.
     pub(super) fn call_wrapper(
         &mut self,
         lhs: VarId,
@@ -345,7 +345,7 @@ impl<'ctx> Shapes<'ctx> {
     }
 
     /// A `Len`: its constant plus its measures. A sum that overflows jumps to `next`: a value
-    /// occurrence can be any `usize`, and no argument has that many axes (Q9).
+    /// occurrence can be any `usize`, and no argument has that many axes.
     fn len(&self, g: &FunGen<'_, 'ctx>, l: &Len, next: BasicBlock<'ctx>) -> IntValue<'ctx> {
         let add = Intrinsic::find("llvm.uadd.with.overflow")
             .and_then(|i| i.get_declaration(g.cx.module, &[g.cx.usize_t.into()]))
@@ -483,7 +483,7 @@ mod tests {
         raw(shape, vec![0; n])
     }
 
-    /// The array that `call` writes through the out-pointer it is given (D4), as its shape
+    /// The array that `call` writes through the out-pointer it is given, as its shape
     /// and data.
     fn out(call: impl FnOnce(*mut ImpArrayRaw)) -> (Vec<usize>, Vec<i32>) {
         let mut out = MaybeUninit::uninit();
@@ -626,7 +626,7 @@ mod tests {
     }
 
     /// A value in a sum (`1 + n` axes) that overflows matches no UDF, rather than wrapping
-    /// around to a small rank (Q9).
+    /// around to a small rank.
     #[test]
     fn value_sum_overflow_does_not_match() {
         let j = jit("

@@ -4,8 +4,7 @@
 //! exactly one of `<case>.out` (compilation stops at `<phase>` without errors; the file holds
 //! fragments of the `show` text, then optional negative lines) or `<case>.err` (compilation
 //! fails at or before `<phase>`; the file holds the diagnostic summary). Directives in the
-//! `.imp` header block (`//@ flags: checks, debug_print`) set compile flags. See
-//! `doc/testing.md` for the format.
+//! `.imp` header block (`//@ flags: checks, debug_print`) set compile flags.
 //!
 //! **Runs:** `cargo test -p imp_lang --test golden`; `IMP_CASE=<phase>/<substr>` limits the run.
 //! **Establishes:** every case is compiled with `validate` on and its directive flags; a bad

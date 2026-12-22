@@ -21,9 +21,9 @@
 //!
 //! ## Edge cases
 //!
-//! - `"llvm.sqrt.f64"`: rejected as mangled; the compiler adds the suffix (Q2).
+//! - `"llvm.sqrt.f64"`: rejected as mangled; the compiler adds the suffix.
 //! - `usize` is the target's pointer width, as in `CGL`.
-//! - Target-specific intrinsics pass; a target without them aborts inside LLVM (Q12).
+//! - Target-specific intrinsics pass; a target without them aborts inside LLVM.
 //! - `i32` and `u32` are the same LLVM type, so `"add"` on `(i32, u32)` is accepted.
 //!
 //! ## Implementation

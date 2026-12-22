@@ -1,4 +1,4 @@
-//! A typed `_` element keeps its projection and annotation, so `TI` checks it (Q22): the
+//! A typed `_` element keeps its projection and annotation, so `TI` checks it: the
 //! annotation `u32` contradicts the element's `i32`.
 //! Was: lower.rs::typed_wildcard_element_is_checked (TI half)
 fn p(i32 x) -> (i32, i32) { (x, x) }

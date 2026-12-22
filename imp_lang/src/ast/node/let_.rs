@@ -51,7 +51,7 @@ impl ParseNode for ParseLet {
 }
 
 impl<I: Inv> Node<I> for Let<I> {
-    /// `rhs` through `visit_expr`, then defines `lhs` (Q85: the rhs before the lhs).
+    /// `rhs` through `visit_expr`, then defines `lhs` (the rhs before the lhs).
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Let { lhs, rhs, span: _ } = self;
         v.visit_expr(rhs);
@@ -65,7 +65,7 @@ impl<I: Inv> Node<I> for Let<I> {
         v.visit_def_mut(*lhs);
     }
 
-    /// Copies `rhs` before the def `lhs`, in walk order (Q85).
+    /// Copies `rhs` before the def `lhs`, in walk order.
     fn clone_fresh(&self, c: &mut CloneFresh<'_, I>) -> Self {
         let Let { lhs, rhs, span } = self;
         let rhs = rhs.clone_fresh(c);
@@ -88,7 +88,7 @@ impl<I: Inv> Node<I> for Let<I> {
         p.write(";\n");
     }
 
-    /// None: no checks of its own (Q13).
+    /// None: no checks of its own.
     fn validate(&self, _: &mut Validator<'_, I>)
     where
         I: ValidateInv,

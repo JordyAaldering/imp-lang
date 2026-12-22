@@ -16,11 +16,11 @@
 //! - **use in scope**: a use is defined earlier in the same block or an enclosing one; an `iv`
 //!   only inside its comprehension and a closure parameter only inside its closure; a
 //!   parameter everywhere. So every used variable is defined.
-//! - **pattern variable defined**: every `pattern_vars` entry keeps its definition (Q28), as a
+//! - **pattern variable defined**: every `pattern_vars` entry keeps its definition, as a
 //!   parameter or a `Let` at the body's top level: it is in scope at the end of the body.
 //! - **types name only pattern variables**: every `VarId` in a parameter type, the return type
-//!   or a `VarInfo::ty` is a `pattern_vars` entry (Q28). A `VarId` in a type is not a use.
-//! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined (Q32).
+//!   or a `VarInfo::ty` is a `pattern_vars` entry. A `VarId` in a type is not a use.
+//! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined.
 //! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
 //!   only for a `CallTarget` that `TI` has resolved.
 //! - **argument count** (`Typed`): a `Call` has as many arguments as the UDF has parameters, or
@@ -44,10 +44,10 @@
 //! scope: `visit_block`, `visit_partition` and `visit_closure` open a scope and close it after
 //! the walk, so an `iv` is in scope only in its own partition's body, a closure parameter only
 //! in its closure, and a block's `Let`s go out of scope at the end of their region. The walk
-//! order (Q85: a `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
+//! order (a `Let`'s rhs before its lhs) makes `x = f(x)` a use out of scope.
 //!
 //! The parse form has two checks, in its node files: a `ParseTuple` and a tuple return type
-//! (`ParseFundef`) have at least two elements (Q76). Its `validate` recurses by itself, since
+//! (`ParseFundef`) have at least two elements. Its `validate` recurses by itself, since
 //! the parse form has no traversal; `impl Repr for ParseProgram` only calls into it. A broken
 //! check panics with a plain message, not a named rule.
 

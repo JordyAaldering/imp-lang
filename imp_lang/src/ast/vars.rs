@@ -1,5 +1,5 @@
 //! The variables of one fundef. `Vars` mints every `VarId`, stamping it with its owner in debug
-//! builds (Q56). Variables are never removed, so side tables keyed by `VarId` stay valid.
+//! builds. Variables are never removed, so side tables keyed by `VarId` stay valid.
 
 use std::ops::{Index, IndexMut};
 
@@ -63,7 +63,7 @@ impl<I: Inv> Vars<I> {
     }
 
     /// `v`'s info, or `None` if `v` is out of range or (in debug builds) owned by another
-    /// fundef. For code that must not panic on a malformed program, such as `show` (Q63).
+    /// fundef. For code that must not panic on a malformed program, such as `show`.
     pub fn get(&self, v: VarId) -> Option<&VarInfo<I>> {
         // `VarId::owner()` exists only in debug builds.
         #[cfg(debug_assertions)]
