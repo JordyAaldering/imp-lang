@@ -130,7 +130,7 @@ mod tests {
         span::Span,
         ty::{AxisPattern, BaseType, Extent, Type},
     };
-    use parameterized::parameterized;
+    use rstest::*;
 
     fn param(axes: Vec<AxisPattern<VarId>>) -> Param {
         Param {
@@ -140,11 +140,9 @@ mod tests {
         }
     }
 
-    #[parameterized(
-        p1 = { vec![AxisPattern::Extent(Extent::Const(1))] },
-        p2 = { vec![AxisPattern::Extent(Extent::Any)] },
-    )]
-    fn test_sort_overload(p1: Vec<AxisPattern<VarId>>, p2: Vec<AxisPattern<VarId>>) {
+    #[rstest]
+    #[case(vec![AxisPattern::Extent(Extent::Const(1))], vec![AxisPattern::Extent(Extent::Any)])]
+    fn test_sort_overload(#[case] p1: Vec<AxisPattern<VarId>>, #[case] p2: Vec<AxisPattern<VarId>>) {
         let a_params = vec![param(p1)];
         let b_params = vec![param(p2)];
 

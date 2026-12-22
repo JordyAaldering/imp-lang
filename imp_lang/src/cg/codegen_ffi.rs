@@ -11,7 +11,7 @@
 //!
 //! ## Examples
 //!
-//! ```rust,ignore
+//! ```txt
 //! // foo(i32[5] a), foo(i32[n] a)
 //! pub fn foo(arg0: ImpArray<i32>) -> Result<usize, ImpError> {
 //!     let shp0: &[usize] = arg0.shape();

@@ -384,30 +384,26 @@ impl<N: fmt::Display> fmt::Display for AxisPattern<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parameterized::parameterized;
+    use rstest::*;
     use ustr::Ustr;
 
-    #[parameterized(
-        pair = {
-            (ShapeKnowledge::AKV, ShapeKnowledge::AKS(vec![1, 2])),
-            (ShapeKnowledge::AKV, ShapeKnowledge::AKD(3)),
-            (ShapeKnowledge::AKV, ShapeKnowledge::AUDGN(2)),
-            (ShapeKnowledge::AKV, ShapeKnowledge::AUD),
-            (ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![1, 2, 3])),
-            (ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![1, 3])),
-            (ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![3, 2])),
-            (ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKD(3)),
-            (ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AUDGN(2)),
-            (ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AUD),
-            (ShapeKnowledge::AKD(3), ShapeKnowledge::AKD(4)),
-            (ShapeKnowledge::AKD(3), ShapeKnowledge::AUDGN(2)),
-            (ShapeKnowledge::AKD(3), ShapeKnowledge::AUD),
-            (ShapeKnowledge::AUDGN(2), ShapeKnowledge::AUDGN(3)),
-            (ShapeKnowledge::AUDGN(2), ShapeKnowledge::AUD),
-        }
-    )]
-    fn test_shape_knowledge_a_lt_b(pair: (ShapeKnowledge, ShapeKnowledge)) {
-        let (l, r) = pair;
+    #[rstest]
+    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AKS(vec![1, 2]))]
+    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AKD(3))]
+    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AUDGN(2))]
+    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AUD)]
+    #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![1, 2, 3]))]
+    #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![1, 3]))]
+    #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![3, 2]))]
+    #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKD(3))]
+    #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AUDGN(2))]
+    #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AUD)]
+    #[case(ShapeKnowledge::AKD(3), ShapeKnowledge::AKD(4))]
+    #[case(ShapeKnowledge::AKD(3), ShapeKnowledge::AUDGN(2))]
+    #[case(ShapeKnowledge::AKD(3), ShapeKnowledge::AUD)]
+    #[case(ShapeKnowledge::AUDGN(2), ShapeKnowledge::AUDGN(3))]
+    #[case(ShapeKnowledge::AUDGN(2), ShapeKnowledge::AUD)]
+    fn test_shape_knowledge_a_lt_b(#[case] l: ShapeKnowledge, #[case] r: ShapeKnowledge) {
         assert!(l < r);
         assert!(r > l);
         assert!(l != r);

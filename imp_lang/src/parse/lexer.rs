@@ -317,7 +317,7 @@ impl<'source> Iterator for Lexer<'source> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parameterized::parameterized;
+    use rstest::*;
 
     #[test]
     fn spans_are_byte_offsets() {
@@ -333,21 +333,19 @@ mod tests {
         );
     }
 
-    #[parameterized(src_and_expected = {
-        ("iffy", Token::Identifier(Ustr::from("iffy"))),
-        ("fnord", Token::Identifier(Ustr::from("fnord"))),
-        ("fold_sum", Token::Identifier(Ustr::from("fold_sum"))),
-        ("boolean", Token::Identifier(Ustr::from("boolean"))),
-        ("letter", Token::Identifier(Ustr::from("letter"))),
-        ("if", Token::If),
-        ("let", Token::Let),
-        ("fold", Token::Fold),
-        ("while", Token::While),
-        ("whilst", Token::Identifier(Ustr::from("whilst"))),
-        ("bool", Token::BoolType),
-    })]
-    fn keywords_are_whole_words(src_and_expected: (&str, Token)) {
-        let (src, expected) = src_and_expected;
+    #[rstest]
+    #[case("iffy", Token::Identifier(Ustr::from("iffy")))]
+    #[case("fnord", Token::Identifier(Ustr::from("fnord")))]
+    #[case("fold_sum", Token::Identifier(Ustr::from("fold_sum")))]
+    #[case("boolean", Token::Identifier(Ustr::from("boolean")))]
+    #[case("letter", Token::Identifier(Ustr::from("letter")))]
+    #[case("if", Token::If)]
+    #[case("let", Token::Let)]
+    #[case("fold", Token::Fold)]
+    #[case("while", Token::While)]
+    #[case("whilst", Token::Identifier(Ustr::from("whilst")))]
+    #[case("bool", Token::BoolType)]
+    fn keywords_are_whole_words( #[case] src: &str, #[case] expected: Token) {
         let tokens: Vec<_> = Lexer::new(src).map(|(token, _)| token).collect();
         assert_eq!(tokens, [expected]);
     }

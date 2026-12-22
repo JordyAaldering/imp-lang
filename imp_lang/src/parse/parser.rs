@@ -1270,7 +1270,7 @@ mod tests {
         common::ty::{AxisPattern, Rank},
         driver::Ctx,
     };
-    use parameterized::parameterized;
+    use rstest::*;
 
     fn parse(src: &str) -> ParseProgram {
         crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap()
@@ -1320,8 +1320,11 @@ mod tests {
     }
 
     /// A parenthesised operand's span includes its `(`, so the operator's span starts there.
-    #[parameterized(body = { "(a + b) * c", "(x)[0]", "(a)" })]
-    fn grouped_spans_start_at_the_paren(body: &str) {
+    #[rstest]
+    #[case("(a)")]
+    #[case("(x)[0]")]
+    #[case("(a + b) * c")]
+    fn grouped_spans_start_at_the_paren(#[case] body: &str) {
         let src = format!("fn f() -> i32 {{ {body} }}");
         let ret = &parse(&src).fundefs[0].body.ret;
         assert_eq!(&src[ret.span.range()], body);
