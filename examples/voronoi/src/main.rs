@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod test_voronoi;
+
 include!(concat!(env!("OUT_DIR"), "/voronoi.rs"));
 
 use std::{f64::consts::TAU, thread, time::Duration};
