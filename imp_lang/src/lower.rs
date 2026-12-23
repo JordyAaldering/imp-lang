@@ -55,11 +55,13 @@
 //! stack of `Symbol → VarId` environments follows the nested blocks; the parameters, the
 //! prelude and the body's top level share the outermost one. `lower_expr`
 //! returns the `VarId` holding the expression's value, appending `Let`s. Errors are collected
-//! as diagnostics; lowering continues with a fresh variable.
+//! as `LowerError`s with their spans, which `lower` turns into diagnostics; lowering continues
+//! with a fresh variable.
 
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
+use thiserror::Error;
 use ustr::Ustr;
 
 use crate::{
@@ -79,12 +81,47 @@ use crate::{
     phase::phase_log,
 };
 
+/// Why a name or binding in the source is rejected. `lower` turns each into a diagnostic at
+/// its span.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+enum LowerError {
+    #[error("`_` is not allowed as a function parameter")]
+    WildcardParam,
+    /// Of a fundef or a closure.
+    #[error("duplicate parameter `{0}`")]
+    DuplicateParam(Ustr),
+    #[error("duplicate name `{0}` in a tuple pattern")]
+    DuplicatePatternName(Ustr),
+    /// A local `name` in a type annotation; `what` names the annotation.
+    #[error("`{name}` in a {what}: extents must be constants or wildcards")]
+    LocalInAnnotation { name: Ustr, what: &'static str },
+    /// A pattern variable `name` in a type annotation; `what` names the annotation.
+    #[error("pattern variable `{name}` in a {what}: not supported yet")]
+    PatternVarInAnnotation { name: Ustr, what: &'static str },
+    #[error("`_` binds nothing and cannot be used")]
+    WildcardUse,
+    #[error("`{0}` is not defined")]
+    Undefined(Ustr),
+}
+
 /// Lowers every fundef, in source order, and groups them into families by name and base
 /// signature.
 pub fn lower(program: ast::ParseProgram, ctx: &Ctx) -> Result<Program<Untyped>, Vec<Diagnostic>> {
+    lower_program(program, ctx).map_err(|errors| {
+        (errors.into_iter())
+            .map(|(e, span)| Diagnostic::error(span, e.to_string()))
+            .collect()
+    })
+}
+
+/// `lower`, with every error it finds, in source order.
+fn lower_program(
+    program: ast::ParseProgram,
+    ctx: &Ctx,
+) -> Result<Program<Untyped>, Vec<(LowerError, Span)>> {
     let mut fundefs = IndexVec::new();
     let mut families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> = IndexMap::new();
-    let mut diags = Vec::new();
+    let mut errors = Vec::new();
     for fundef in program.fundefs {
         let id = FundefId::new(fundefs.len());
         let signature = fundef.params.iter().map(|p| p.ty.base.clone()).collect();
@@ -98,14 +135,14 @@ pub fn lower(program: ast::ParseProgram, ctx: &Ctx) -> Result<Program<Untyped>, 
             pattern_vars: IndexMap::new(),
             annotations: Vec::new(),
             debug_print: ctx.debug_print,
-            diags: &mut diags,
+            errors: &mut errors,
         };
         fundefs.push(lower.fundef(fundef));
     }
-    if diags.is_empty() {
+    if errors.is_empty() {
         Ok(Program { fundefs, families })
     } else {
-        Err(diags)
+        Err(errors)
     }
 }
 
@@ -117,7 +154,7 @@ struct Lower<'a> {
     pattern_vars: IndexMap<Ustr, VarId>,
     annotations: Vec<Annotation>,
     debug_print: bool,
-    diags: &'a mut Vec<Diagnostic>,
+    errors: &'a mut Vec<(LowerError, Span)>,
 }
 
 impl Lower<'_> {
@@ -127,15 +164,10 @@ impl Lower<'_> {
         let param_vars: Vec<VarId> = (f.params.iter().enumerate())
             .map(|(i, p)| {
                 if p.name == "_" {
-                    self.diags.push(Diagnostic::error(
-                        p.span,
-                        "`_` is not allowed as a function parameter",
-                    ));
+                    self.errors.push((LowerError::WildcardParam, p.span));
                 } else if self.find(p.name).is_some() {
-                    self.diags.push(Diagnostic::error(
-                        p.span,
-                        format!("duplicate parameter `{}`", p.name),
-                    ));
+                    self.errors
+                        .push((LowerError::DuplicateParam(p.name), p.span));
                 }
                 let v = self.vars.fresh(var_name(p.name), VarKind::Param(i), p.span);
                 self.bind(p.name, v);
@@ -300,10 +332,8 @@ impl Lower<'_> {
                     }
 
                     if b.name != "_" && !seen.insert(b.name) {
-                        self.diags.push(Diagnostic::error(
-                            b.span,
-                            format!("duplicate name `{}` in a tuple pattern", b.name),
-                        ));
+                        let error = LowerError::DuplicatePatternName(b.name);
+                        self.errors.push((error, b.span));
                     }
 
                     let var = self.vars.fresh(var_name(b.name), VarKind::Local, b.span);
@@ -327,7 +357,7 @@ impl Lower<'_> {
     /// Records the annotation `ty` on `var`, or reports the first name in it, as
     /// part of a `what`. A name counts as a local when it resolves to a variable other than its
     /// pattern variable.
-    fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &str) {
+    fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &'static str) {
         match ty.try_map_vars(|name| Err::<Never, Ustr>(*name)) {
             Ok(ty) => self.annotations.push(Annotation {
                 var,
@@ -338,12 +368,12 @@ impl Lower<'_> {
                 let is_local = self
                     .find(name)
                     .is_some_and(|v| self.pattern_vars.get(&name) != Some(&v));
-                let msg = if is_local {
-                    format!("`{name}` in a {what}: extents must be constants or wildcards")
+                let error = if is_local {
+                    LowerError::LocalInAnnotation { name, what }
                 } else {
-                    format!("pattern variable `{name}` in a {what}: not supported yet")
+                    LowerError::PatternVarInAnnotation { name, what }
                 };
-                self.diags.push(Diagnostic::error(span, msg));
+                self.errors.push((error, span));
             }
         }
     }
@@ -421,10 +451,8 @@ impl Lower<'_> {
                         .last()
                         .is_some_and(|scope| scope.contains_key(&p.name))
                     {
-                        self.diags.push(Diagnostic::error(
-                            p.span,
-                            format!("duplicate parameter `{}`", p.name),
-                        ));
+                        self.errors
+                            .push((LowerError::DuplicateParam(p.name), p.span));
                     }
                     let v = self
                         .vars
@@ -516,15 +544,11 @@ impl Lower<'_> {
     /// variable, so lowering can continue.
     fn lookup(&mut self, name: Ustr, span: Span) -> VarId {
         if name == "_" {
-            self.diags.push(Diagnostic::error(
-                span,
-                "`_` binds nothing and cannot be used",
-            ));
+            self.errors.push((LowerError::WildcardUse, span));
             return self.vars.fresh(None, VarKind::Local, span);
         }
         self.find(name).unwrap_or_else(|| {
-            self.diags
-                .push(Diagnostic::error(span, format!("`{name}` is not defined")));
+            self.errors.push((LowerError::Undefined(name), span));
             self.vars.fresh(Some(name), VarKind::Local, span)
         })
     }
@@ -563,14 +587,14 @@ mod tests {
         };
         use indexmap::IndexMap;
 
-        let mut diags = Vec::new();
+        let mut errors = Vec::new();
         let lower = Lower {
             vars: Vars::new(FundefId::new(0)),
             env: Vec::new(),
             pattern_vars: IndexMap::new(),
             annotations: Vec::new(),
             debug_print: false,
-            diags: &mut diags,
+            errors: &mut errors,
         };
         let k = ustr::Ustr::from("k");
         let ty = Type::new(
@@ -618,5 +642,58 @@ fn f(usize x) -> usize { x }";
             ("f".to_owned(), vec![BaseType::Usize], vec![2]),
         ];
         assert_eq!(families, expected);
+    }
+
+    #[test]
+    fn errors_are_collected_in_source_order() {
+        use super::LowerError;
+        use crate::common::span::Span;
+
+        let src = "fn f(i32 _, i32 x, i32 x) -> i32 { let (a, a) = (x, x); y }";
+        let ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
+        let Err(errors) = super::lower_program(ast, &Ctx::new("IMPtest")) else {
+            panic!("lowering succeeds");
+        };
+        let a = ustr::Ustr::from("a");
+        let expected = vec![
+            (LowerError::WildcardParam, Span::new(5, 10)),
+            (LowerError::DuplicateParam("x".into()), Span::new(19, 24)),
+            (LowerError::DuplicatePatternName(a), Span::new(43, 44)),
+            (LowerError::Undefined("y".into()), Span::new(56, 57)),
+        ];
+        assert_eq!(errors, expected);
+    }
+
+    #[test]
+    fn annotation_closure_and_wildcard_errors() {
+        use super::LowerError;
+        use crate::common::span::Span;
+
+        let src = "fn f(i32[m] x) -> i32 { let k = 1; let i32[m] c = x; let i32[k] e = x; \
+                   let s = fold(0i32, |a, a| a, [x]); _ }";
+        let ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
+        let Err(errors) = super::lower_program(ast, &Ctx::new("IMPtest")) else {
+            panic!("lowering succeeds");
+        };
+        let what = "body annotation";
+        let expected = vec![
+            (
+                LowerError::PatternVarInAnnotation {
+                    name: "m".into(),
+                    what,
+                },
+                Span::new(35, 52),
+            ),
+            (
+                LowerError::LocalInAnnotation {
+                    name: "k".into(),
+                    what,
+                },
+                Span::new(53, 70),
+            ),
+            (LowerError::DuplicateParam("a".into()), Span::new(94, 95)),
+            (LowerError::WildcardUse, Span::new(106, 107)),
+        ];
+        assert_eq!(errors, expected);
     }
 }
