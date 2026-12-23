@@ -1,0 +1,8 @@
+//! A case in a phase directory stops after the last pass of the phase: `resolve_dispatch` has run.
+fn foo(i32[5] a) -> i32[5] { a }
+fn foo(i32[n] a) -> i32[n] { a }
+fn foo(i32[d:s] a) -> i32[d:s] { a }
+fn g(i32[_] x) -> i32[_] {
+    let i32[_] y = foo(x);
+    y
+}

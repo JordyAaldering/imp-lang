@@ -2,7 +2,9 @@
 //!
 //! Every pass directory holds cases: `tests/<phase>/<pass>/` for a pass of a phase with several
 //! passes (`tests/typecheck/type_infer/` for `typecheck::type_infer`), `tests/<phase>/` for a
-//! phase with one pass (`tests/lower/`). A case is `<case>.imp` with exactly one of `<case>.out`
+//! phase with one pass (`tests/lower/`). A case file directly in the directory of a phase with
+//! several passes (`tests/typecheck/<case>.imp`) stops after the last pass of the phase, as
+//! `-b typecheck` does. A case is `<case>.imp` with exactly one of `<case>.out`
 //! (compilation stops after the pass without errors; the file holds fragments of the `show`
 //! text, then optional negative lines) or `<case>.err` (compilation fails at or before the
 //! pass; the file holds the diagnostic summary). Directives in the
@@ -900,8 +902,9 @@ mod runner {
         entries
     }
 
-    /// The pass directories under `root` (relative paths with their pass), and one message per
-    /// entry that is not a pass directory or a phase directory holding them.
+    /// The directories under `root` (relative paths with the pass their cases stop after), and
+    /// one message per entry that is not a pass directory or a phase directory holding them. A
+    /// phase directory with several passes is listed too, with the last pass of the phase.
     fn pass_dirs(root: &Path) -> (Vec<(String, Pass)>, Vec<String>) {
         let mut dirs = Vec::new();
         let mut errors = Vec::new();
@@ -912,12 +915,16 @@ mod runner {
             }
             if let Some(pass) = pass_of(&name) {
                 dirs.push((name, pass));
-            } else if Pass::ALL.iter().any(|&p| p.phase() == name) {
+            } else if let Some(last) = Pass::ALL.into_iter().rfind(|&p| p.phase() == name) {
+                dirs.push((name.clone(), last));
                 for (sub, is_dir) in entries(&root.join(&name)) {
+                    if !is_dir {
+                        continue; // a phase-level case file, found by `discover`
+                    }
                     let rel = format!("{name}/{sub}");
                     match pass_of(&rel) {
-                        Some(pass) if is_dir => dirs.push((rel, pass)),
-                        _ => errors.push(format!("{rel}: not a pass directory")),
+                        Some(pass) => dirs.push((rel, pass)),
+                        None => errors.push(format!("{rel}: not a pass directory")),
                     }
                 }
             } else {
@@ -934,7 +941,11 @@ mod runner {
         let mut failures = Vec::new();
         let mut ran = 0;
         for (rel, pass) in dirs {
-            let (cases, errors) = discover(&entries(&root.join(&rel)));
+            // A phase directory holds its own cases and, as subdirectories, its pass directories.
+            let phase_level = dir_of(pass) != rel;
+            let mut files = entries(&root.join(&rel));
+            files.retain(|(_, is_dir)| !(phase_level && *is_dir));
+            let (cases, errors) = discover(&files);
             discovery.extend(errors.into_iter().map(|e| format!("{rel}/{e}")));
             for case in cases {
                 let id = format!("{rel}/{}", case.stem);

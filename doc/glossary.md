@@ -15,7 +15,8 @@ first. Markers:
 - **Open question**: an entry `Q<n> [open]` in a design doc's Questions section. Work that
   depends on an open question must not proceed.
 - **Golden case** *(proposed)*: a file `<case>.imp` in a pass directory
-  (`imp_lang/tests/<phase>/<pass>/`) with one expected file, run by `tests/golden.rs`. See
+  (`imp_lang/tests/<phase>/<pass>/`) with one expected file, run by `tests/golden.rs`. A case
+  directly in a phase directory stops after the phase's last pass. See
   [testing.md](testing.md).
 - **Expected file** *(proposed)*: the `.out` or `.err` file of a golden case. It holds
   patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`).
@@ -36,8 +37,8 @@ See [architecture.md](architecture.md) for how these fit together.
   enum (`Typecheck`). `-b <phase>` stops after its last pass, `-d <phase>` traces all its
   passes.
 - **Pass**: one call in `lib.rs::compile`, a value of `Pass`. Named `<phase>::<pass>`
-  (`typecheck::type_infer`), or just `<phase>` in a phase with one pass (`lower`). Its function
-  is `<phase>::<pass>` too, in `<phase>/<pass>.rs`.
+  (`typecheck::type_infer`), or just `<phase>` in a phase with one pass (`lower`). A pass in a
+  multi-pass phase lives in its own module, `<phase>/<pass>.rs`.
 - **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the flat
   form. A pass may run several traversals, or none.
 - **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the

@@ -23,8 +23,6 @@ pub enum Pass {
     Typecheck(Typecheck),
     Optimise(Optimise),
     Codegen(Codegen),
-    /// Print AST structure
-    Show,
 }
 
 /// The passes of the `typepattern` phase, on the parse form.
@@ -73,7 +71,7 @@ pub enum Codegen {
 
 impl Pass {
     /// Every pass, in pipeline order.
-    pub const ALL: [Pass; 16] = [
+    pub const ALL: [Pass; 15] = [
         Pass::Read,
         Pass::Parse,
         Pass::Typepattern(Typepattern::Validate),
@@ -89,7 +87,6 @@ impl Pass {
         Pass::Codegen(Codegen::Llvm),
         Pass::Codegen(Codegen::Object),
         Pass::Codegen(Codegen::Ffi),
-        Pass::Show,
     ];
 
     /// The name of the pass's phase, the first part of `name`.
@@ -102,7 +99,6 @@ impl Pass {
             Self::Typecheck(_) => "typecheck",
             Self::Optimise(_) => "optimise",
             Self::Codegen(_) => "codegen",
-            Self::Show => "show",
         }
     }
 
@@ -129,7 +125,6 @@ impl Pass {
             Self::Codegen(C::Llvm) => "codegen::llvm",
             Self::Codegen(C::Object) => "codegen::object",
             Self::Codegen(C::Ffi) => "codegen::ffi",
-            Self::Show => "show",
         }
     }
 

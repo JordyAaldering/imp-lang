@@ -131,7 +131,7 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       (fold-array, Performance model).
 - [ ] `codegen::ffi` does not check generated Rust function names for clashes (`foo_i32` from
       overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98
-      solved for link names (ast-refactor S20, listed under Limitations in `codegen_ffi.rs`).
+      solved for link names (ast-refactor S20, listed under Limitations in `codegen/ffi.rs`).
 - [ ] `codegen::ffi`: a position that is a scalar in every UDF still gets `let shp0: &[usize] =
       &[];` and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
 - [ ] `codegen::llvm` repeats its bound checks: an always-true `BoundLength` comparison of a length
@@ -167,8 +167,6 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 - [ ] `codegen::test_util::typed` repeats the pipeline of `compile` up to
       `typecheck::resolve_dispatch` (and skips `typecheck::validate_intrinsics`). A driver call that
       returns the `Program` after a pass would replace it.
-- [ ] `Pass::Show` ("Print AST structure") is never run by `compile`, so `-b show` never stops.
-      Remove it, or give it a meaning.
 - [ ] Generate `compile` from `Pass` instead of writing one line per pass by hand. Hard part: the
       passes have different shapes (in place, by value, emit) and representations, so this needs
       a typed table or a macro. Is it possible at all without losing the types?
