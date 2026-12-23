@@ -207,16 +207,17 @@ See [architecture.md](architecture.md) for how these fit together.
   is empty.
 - **Closure**: an anonymous function `|a, b| body`, where `body` is an
   expression or a block. Closures are second-class: a closure may appear only directly as the
-  function argument of a built-in construct (`fold`, later `while`). It is always inlined
+  function argument of a built-in construct (`fold`, `while`). It is always inlined
   where the construct calls it, so no closure value exists at run time. It may use every
   variable in scope (captures). See [design/closures.md](design/closures.md).
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `foldfun` is a
-  closure or a bare function name or operator. `arr` may be any array expression, including a
+  closure or a bare function name, primitive or operator. `arr` may be any array expression, including a
   tensor comprehension. See [design/fold-array.md](design/fold-array.md).
 - **While**: `while(init, cond, update)`, a built-in construct that replaces the
   state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
-  it is `false`. `cond` and `update` are one-parameter closures or bare function names. Formerly
+  it is `false`. `cond` and `update` are one-parameter closures or bare function names,
+  primitives or unary operators (`-` is `neg`). Formerly
   called foldfix or fixpoint. See [design/while.md](design/while.md).
 - **State**: the value that a `while` carries from one iteration to the next: one
   array or a flat tuple of arrays, with exactly `init`'s static type.

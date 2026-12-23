@@ -901,30 +901,24 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <foldfun> = <closure> | <id> | <binop> | <prf>
+    /// <funarg> = <closure> | <id> | <prf> | <binop> | <unop>
     /// ```
     ///
-    /// A bare function `g` becomes the closure `|__parse1, __parse2| g(__parse1, __parse2)`, a
-    /// primitive `@p` the same with `@p(..)`. Every part has the span of the name. A `(`
-    /// after it is an error: the hole syntax `f(.., _, ..)` was removed. A closure must take
-    /// exactly two parameters.
-    fn parse_fold_fun(&mut self) -> ParseResult<ParseClosure> {
+    /// A function argument of `fold` (`arity` 2, called `fold`) or `while` (`arity` 1). A
+    /// closure must take exactly `arity` parameters. A bare function `g` becomes the closure
+    /// `|__parse1, .., __parseN| g(__parse1, .., __parseN)` with `arity` fresh parameters, a
+    /// primitive `@p` the same with `@p(..)`. A bare operator is read with `arity` operands: a
+    /// binary operator when `arity` is 2 (`-` is `sub`), a unary one when it is 1 (`-` is
+    /// `neg`). Every part has the span of the name. A `(` after it is an error: the hole
+    /// syntax `f(.., _, ..)` was removed.
+    fn parse_fun_arg(&mut self, arity: usize, what: &str) -> ParseResult<ParseClosure> {
         let (token, span) = self.next()?;
         if token == Token::Bar {
             let closure = self.parse_closure(span)?;
-            if let Some(ParsePattern::Tuple { span, .. }) = closure
-                .params
-                .iter()
-                .find(|p| matches!(p, ParsePattern::Tuple { .. }))
-            {
-                return Err(Diagnostic::error(
-                    *span,
-                    "a fold closure parameter cannot be a tuple pattern",
-                ));
-            }
-            if closure.params.len() != 2 {
+            if closure.params.len() != arity {
+                let expected = if arity == 1 { "one parameter" } else { "two parameters" };
                 let msg = format!(
-                    "a fold closure takes exactly two parameters, found {}",
+                    "a {what} closure takes exactly {expected}, found {}",
                     closure.params.len()
                 );
                 return Err(Diagnostic::error(closure.span, msg));
@@ -940,10 +934,13 @@ impl<'src> Parser<'src> {
             Token::Identifier(name) => Bare::Call(name),
             Token::Prf(name) => Bare::Prf(name),
             token => {
-                let op: Bop = (&token)
-                    .try_into()
-                    .map_err(|_| unexpected("a fold function", &token, span))?;
-                Bare::Call(Ustr::from(op.symbol()))
+                let op = match arity {
+                    1 => TryInto::<Uop>::try_into(&token).map(Uop::symbol),
+                    2 => TryInto::<Bop>::try_into(&token).map(Bop::symbol),
+                    _ => Err(()),
+                };
+                let op = op.map_err(|_| unexpected(&format!("a {what} function"), &token, span))?;
+                Bare::Call(Ustr::from(op))
             }
         };
 
@@ -954,24 +951,29 @@ impl<'src> Parser<'src> {
             ));
         }
 
-        let a = Ustr::from(&self.fresh.next());
-        let b = Ustr::from(&self.fresh.next());
-        let params = [a, b].map(|name| {
-            ParsePattern::Binder(ParseBinder {
-                name,
-                ty: None,
-                span,
+        let names: Vec<Ustr> = (0..arity)
+            .map(|_| Ustr::from(&self.fresh.next()))
+            .collect();
+        let params = names
+            .iter()
+            .map(|&name| {
+                ParsePattern::Binder(ParseBinder {
+                    name,
+                    ty: None,
+                    span,
+                })
             })
-        });
-        let args: Vec<ParseExpr> = [a, b]
-            .map(|name| expr(ParseExprKind::Var(name), span))
-            .into();
+            .collect();
+        let args = names
+            .iter()
+            .map(|&name| expr(ParseExprKind::Var(name), span))
+            .collect();
         let body = match bare {
             Bare::Call(name) => ParseExprKind::Call(ParseCall { name, args }),
             Bare::Prf(name) => ParseExprKind::Prf(Self::prf(&name, args, span)?),
         };
         Ok(ParseClosure {
-            params: params.into(),
+            params,
             body: ParseBlock {
                 stmts: Vec::new(),
                 ret: Box::new(expr(body, span)),
@@ -1012,7 +1014,7 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <fold> = "fold" "(" <expr> "," <foldfun> "," <expr> ")"
+    /// <fold> = "fold" "(" <expr> "," <funarg> "," <expr> ")"
     /// ```
     fn parse_fold(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
         self.expect(Token::LParen)?;
@@ -1020,7 +1022,7 @@ impl<'src> Parser<'src> {
         let neutral = self.parse_expr(None::<Bop>)?;
         self.expect(Token::Comma)?;
 
-        let fun = self.parse_fold_fun()?;
+        let fun = self.parse_fun_arg(2, "fold")?;
         self.expect(Token::Comma)?;
 
         let arr = self.parse_expr(None::<Bop>)?;
@@ -1036,54 +1038,7 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <whilefun> = <closure> | <id>
-    /// ```
-    ///
-    /// A bare function `g` becomes the closure `|__parseN| g(__parseN)`, at the span of the name.
-    /// A closure must take exactly one parameter, a binder or a tuple pattern.
-    fn parse_while_fun(&mut self) -> ParseResult<ParseClosure> {
-        let (token, span) = self.next()?;
-        match token {
-            Token::Bar => {
-                let closure = self.parse_closure(span)?;
-                if closure.params.len() != 1 {
-                    let msg = format!(
-                        "a while closure takes exactly one parameter, found {}",
-                        closure.params.len()
-                    );
-                    return Err(Diagnostic::error(closure.span, msg));
-                }
-                Ok(closure)
-            }
-            Token::Identifier(name) => {
-                let param = Ustr::from(&self.fresh.next());
-                let params = vec![ParsePattern::Binder(ParseBinder {
-                    name: param,
-                    ty: None,
-                    span,
-                })];
-                let call = ParseExprKind::Call(ParseCall {
-                    name,
-                    args: vec![expr(ParseExprKind::Var(param), span)],
-                });
-                Ok(ParseClosure {
-                    params,
-                    body: ParseBlock {
-                        stmts: Vec::new(),
-                        ret: Box::new(expr(call, span)),
-                    },
-                    span,
-                })
-            }
-            _ => Err(Diagnostic::error(
-                span,
-                "a `while` function must be a closure or a function name: write `|x| -x`",
-            )),
-        }
-    }
-
-    /// ```bnf
-    /// <while> = "while" "(" <expr> "," <whilefun> "," <whilefun> ")"
+    /// <while> = "while" "(" <expr> "," <funarg> "," <funarg> ")"
     /// ```
     ///
     /// Exactly three arguments.
@@ -1102,9 +1057,9 @@ impl<'src> Parser<'src> {
             None => Err(arity(p.eof)),
         };
         comma(self)?;
-        let cond = self.parse_while_fun()?;
+        let cond = self.parse_fun_arg(1, "while")?;
         comma(self)?;
-        let update = self.parse_while_fun()?;
+        let update = self.parse_fun_arg(1, "while")?;
         let span_to = match self.lexer.peek() {
             Some((Token::RParen, _)) => self.next()?.1,
             Some((_, span)) => return Err(arity(*span)),

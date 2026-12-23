@@ -74,6 +74,10 @@ was renamed to `while.md` when the construct became `while` (Q1, Q12).
   Anywhere a name is bound: `|_| e`, `|(_, _)|`, `let _ = e;`, `let (_, b) = e;`.
 - Q17 [answered] (second design review, finding 5) Which operators may be bare `cond` or
   `update` names? (asked in: design) → None: function names only. Write `|x| -x`.
+  *Reversed later (quick task, merging `parse_fold_fun` and `parse_while_fun` into
+  `parse_fun_arg`):* a bare operator is read with as many operands as the closure takes, so in
+  `while` `-` is `neg` and `!` is `not`. Bare `@prf` is allowed too, and `fold` closures may
+  use tuple patterns (type inference rejects them, since a fold value is never a tuple).
 - Q18 [answered] The Design said inferred extents are symbolic (`a ++ b` gives `i32[n+m]`), but
   an extent is only a constant, a pattern variable, or `_`, so `a ++ a` is `i32[_]` (stdlib
   `cat` returns `usize[o]`, `o` return-only). Fix the Design in place, or send it back?
@@ -181,6 +185,7 @@ let       ::= 'let' (binder | tuple_pat) '=' expr ';'
   code since IMP is pure). A name that starts with `_`, such as `_delta`, is an ordinary name.
 - A bare function name `g` means `|s| g(s)` (Q5). Unlike in `fold`, operators may not be bare
   (Q17), because with one operand `-` could mean negation or subtraction. Write `|x| -x`.
+  *(Later reversed: a bare operator is read with one operand, so `-` is `neg`. See Q17.)*
   For a tuple state
   that is a call with one tuple argument, which is a type error, because arguments are never
   tuples. So bare names are only useful with an array state.
@@ -205,6 +210,7 @@ doc/design/tensor-brackets.md (finished designs: update their examples or add a 
 the glossary. No `.imp` source in `examples/` or `stdlib/` uses either old form.
   A plain `let t = e;` still binds the whole tuple, taken apart with `t.0`.
 - A `fold` closure cannot use a tuple pattern, because a fold accumulator is never a tuple.
+  *(Later: the parser allows it, and type inference rejects it. See Q17.)*
 
 ### State and typing
 
@@ -371,7 +377,8 @@ fn halve_while_big(f64[2] v) -> f64[2] {
 - `while` with a number of arguments other than three.
 - `while` used as a bare function name (`fold(n, while, a)`), or as the name of a variable,
   parameter, or function (it is a keyword).
-- A bare operator as `cond` or `update` (Q17).
+- A bare operator as `cond` or `update` (Q17). *(Later: only one that is not unary, such as
+  `+`. See Q17.)*
 - `cond` or `update` with a parameter count other than one.
 - A one-element pattern `(t)`, a duplicate name in a tuple pattern (`|(x, x)|`,
   `let (x, x) = e;`), or a tuple type on a name parameter (Q11).

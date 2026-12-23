@@ -1,4 +1,5 @@
-//! A while function is a closure or a function name; an operator is an error.
+//! A while function is a closure, a name, a primitive or a unary operator; a binary-only operator
+//! is an error.
 fn f(i32 a) -> i32 {
     while(a, +, h)
 }

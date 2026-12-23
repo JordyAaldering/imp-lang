@@ -1,4 +1,0 @@
-//! A fold closure parameter cannot be a tuple pattern.
-fn f(i32 a) -> i32 {
-    fold(0, |(t, v)| t, a)
-}

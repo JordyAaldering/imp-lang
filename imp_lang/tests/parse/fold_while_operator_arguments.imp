@@ -1,5 +1,6 @@
 //! A bare operator, primitive or function name given to `fold` or `while` becomes a closure with
-//! fresh parameters. An explicit closure is kept, and `||` inside it is the operator `or`.
+//! fresh parameters, one per operand (`-` is `neg` in `while`). A fold closure may take a tuple
+//! pattern. An explicit closure is kept, and `||` inside it is the operator `or`.
 fn f(i32 x, i32[_] a, bool[_] c, i32 z, usize n, i32[2] v) -> i32 {
     let s1 = fold(0, +, a);
     let s2 = fold(false, ||, c);
@@ -11,5 +12,8 @@ fn f(i32 x, i32[_] a, bool[_] c, i32 z, usize n, i32[2] v) -> i32 {
     let s8 = while(v, |i32[2] s| true, |i32[2] s| s);
     let s9 = fold(0i32, |x, y| fold(x, |u, v| u + v, y), z);
     let s10 = fold(0, +, [a[iv] : iv < n]);
+    let s11 = while(c, !, @notS);
+    let s12 = while(x, |s| true, -);
+    let s13 = fold(0, |(t, v), w| t, a);
     a
 }

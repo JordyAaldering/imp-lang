@@ -1,2 +1,2 @@
-a `while` function must be a closure or a function name: write `|x| -x`
-  at 3:14 `+`
+expected a while function, found Add
+  at 4:14 `+`
