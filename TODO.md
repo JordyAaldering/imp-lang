@@ -16,14 +16,6 @@ At that point, considerable effort should be put in:
 7. Start refactoring the actual code, lots it AI generated and not yet carefully checked, so it is likely that lots of unnecessary decisions have been made. We have to bite the bullet here and manually check everything.
 8. Now, `main` should be a stable, human-verified target, and we can start adding new features and optimisations again.
 
-## Use crates
-
-`cucumber` for BDD-style tests: rejected, golden files are used instead (doc/testing.md).
-
-Use `quote` (and `prettyplease`) for generating the Rust code, rather than using raw strings?
-
-`thiserror` for more convenient and consistent error messages.
-
 ## Other notes
 
 LLVM codegen documentation says it is IEEE-compliant.
@@ -170,6 +162,8 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       whether or not one is an intrinsic (intrinsics plan review, finding 3).
 - [ ] `scripts/run.sh` cannot open a relative file path when run from another directory
       (integration-tests S4 check).
+- [ ] CLAUDE.md's Layout names the runtime crate `imp_core/`, but its directory and crate name
+      are `imp/` (noticed in thiserror design).
 - [ ] CLAUDE.md's Layout names the runtime crate `imp_core/`, but its directory and crate name
       are `imp/` (noticed in thiserror design).
 - [ ] Golden `.out` fragments match in order, so an IR (`cgl`) case pins the order in which LLVM

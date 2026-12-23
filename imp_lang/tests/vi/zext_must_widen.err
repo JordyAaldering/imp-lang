@@ -1,2 +1,2 @@
-invalid intrinsic: `zext` must widen an integer (declared `(i64) -> i32` for `zext`)
+invalid intrinsic `zext` of type `(i64) -> i32`: it must widen an integer
   at 3:1 `intrinsic fn d(i64) -> i32 = "zext";`

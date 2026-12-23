@@ -1,6 +1,6 @@
 # thiserror
 
-**Stage:** design
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary

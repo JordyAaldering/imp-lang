@@ -1,2 +1,2 @@
-invalid intrinsic: `llvm.readcyclecounter` is not pure: it lacks `memory(none)` (declared `() -> u64`)
+invalid intrinsic `llvm.readcyclecounter` of type `() -> u64`: it is not pure, it lacks `memory(none)`
   at 3:1 `intrinsic fn r() -> u64 = "llvm.readcyclecounter";`

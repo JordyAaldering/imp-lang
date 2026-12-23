@@ -12,6 +12,7 @@
 
 use std::fmt;
 
+use thiserror::Error;
 use ustr::Ustr;
 
 use super::ty::BaseType;
@@ -193,49 +194,65 @@ fn lookup<T: Copy>(table: &[(&str, T)], s: &str) -> Option<T> {
     table.iter().find(|(n, _)| *n == s).map(|(_, t)| *t)
 }
 
+/// Why [`LlvmOp::parse`] rejects the string of an intrinsic declaration.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum LlvmOpParseError {
+    #[error("whitespace is only allowed as the single space of `icmp <pred>` and `fcmp <pred>`")]
+    Whitespace,
+    #[error("expected an LLVM intrinsic name after `llvm.`")]
+    MissingIntrinsicName,
+    #[error("unexpected `{0}` in an LLVM intrinsic name")]
+    UnexpectedChar(char),
+    #[error("an LLVM intrinsic name has an empty segment (`..` or a trailing `.`)")]
+    EmptySegment,
+    /// After `icmp` or `fcmp`.
+    #[error("expected a predicate after `{0}`")]
+    MissingPredicate(&'static str),
+    #[error("`{0}` is not an integer comparison predicate")]
+    NotIntPred(String),
+    #[error("`{0}` is not a float comparison predicate")]
+    NotFloatPred(String),
+    #[error("`{0}` is neither an LLVM intrinsic (`llvm.<name>`) nor a supported instruction")]
+    Unknown(String),
+}
+
 impl LlvmOp {
     /// Parses the string of an intrinsic declaration. See the module docs for the grammar.
-    pub fn parse(s: &str) -> Result<LlvmOp, String> {
+    pub fn parse(s: &str) -> Result<LlvmOp, LlvmOpParseError> {
         let cmp = s
             .strip_prefix("icmp ")
             .map(|p| ("icmp", p))
             .or_else(|| s.strip_prefix("fcmp ").map(|p| ("fcmp", p)));
         let operand = cmp.map_or(s, |(_, p)| p);
         if operand.contains(char::is_whitespace) {
-            return Err(
-                "whitespace is only allowed as the single space of `icmp <pred>` and `fcmp <pred>`"
-                    .to_string(),
-            );
+            return Err(LlvmOpParseError::Whitespace);
         }
         if let Some(rest) = s.strip_prefix("llvm.") {
             return if rest.is_empty() {
-                Err("expected an LLVM intrinsic name after `llvm.`".to_string())
+                Err(LlvmOpParseError::MissingIntrinsicName)
             } else if let Some(c) = rest
                 .chars()
                 .find(|c| !(c.is_ascii_alphanumeric() || *c == '.' || *c == '_'))
             {
-                Err(format!("unexpected `{c}` in an LLVM intrinsic name"))
+                Err(LlvmOpParseError::UnexpectedChar(c))
             } else if rest.split('.').any(str::is_empty) {
-                Err(
-                    "an LLVM intrinsic name has an empty segment (`..` or a trailing `.`)"
-                        .to_string(),
-                )
+                Err(LlvmOpParseError::EmptySegment)
             } else {
                 Ok(LlvmOp::Intrinsic(Ustr::from(s)))
             };
         }
         if let Some((kind, pred)) = cmp {
             if pred.is_empty() {
-                return Err(format!("expected a predicate after `{kind}`"));
+                return Err(LlvmOpParseError::MissingPredicate(kind));
             }
             return if kind == "icmp" {
                 lookup(&INT_PREDS, pred)
                     .map(|p| LlvmOp::Instr(Instr::ICmp(p)))
-                    .ok_or_else(|| format!("`{pred}` is not an integer comparison predicate"))
+                    .ok_or_else(|| LlvmOpParseError::NotIntPred(pred.to_string()))
             } else {
                 lookup(&FLOAT_PREDS, pred)
                     .map(|p| LlvmOp::Instr(Instr::FCmp(p)))
-                    .ok_or_else(|| format!("`{pred}` is not a float comparison predicate"))
+                    .ok_or_else(|| LlvmOpParseError::NotFloatPred(pred.to_string()))
             };
         }
         let instr = match s {
@@ -245,11 +262,9 @@ impl LlvmOp {
                 .map(Instr::Bin)
                 .or_else(|| lookup(&CAST_OPS, s).map(Instr::Cast)),
         };
-        instr.map(LlvmOp::Instr).ok_or_else(|| {
-            format!(
-                "`{s}` is neither an LLVM intrinsic (`llvm.<name>`) nor a supported instruction"
-            )
-        })
+        instr
+            .map(LlvmOp::Instr)
+            .ok_or_else(|| LlvmOpParseError::Unknown(s.to_string()))
     }
 }
 
@@ -324,16 +339,71 @@ impl ScalarTy {
     }
 }
 
+/// The typing rule of LangRef that a declared signature violates, as [`Instr::check`] reports
+/// it. The message names no types and reads after the instruction: "it takes two operands".
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum InstrError {
+    #[error("it takes one operand")]
+    OneOperand,
+    #[error("it takes two operands")]
+    TwoOperands,
+    #[error("it takes three operands")]
+    ThreeOperands,
+    /// A binary operation whose operands and result are not all of one type.
+    #[error("its operands and result must have the same type")]
+    OperandsAndResultDiffer,
+    /// `fneg` whose operand and result types differ.
+    #[error("its operand and result must have the same type")]
+    OperandAndResultDiffer,
+    /// A comparison whose operand types differ.
+    #[error("both operands must have the same type")]
+    OperandsDiffer,
+    /// A float binary operation or `fcmp` on integers.
+    #[error("it needs float operands")]
+    NeedsFloatOperands,
+    /// An integer binary operation or `icmp` on floats.
+    #[error("it needs integer operands")]
+    NeedsIntOperands,
+    /// `fneg` on an integer.
+    #[error("it needs a float operand")]
+    NeedsFloatOperand,
+    /// `trunc`.
+    #[error("it must narrow an integer")]
+    NarrowInt,
+    /// `zext` or `sext`.
+    #[error("it must widen an integer")]
+    WidenInt,
+    /// `fptrunc`.
+    #[error("it must narrow a float")]
+    NarrowFloat,
+    /// `fpext`.
+    #[error("it must widen a float")]
+    WidenFloat,
+    /// `fptoui` or `fptosi`.
+    #[error("it casts a float to an integer")]
+    FloatToInt,
+    /// `uitofp` or `sitofp`.
+    #[error("it casts an integer to a float")]
+    IntToFloat,
+    /// `bitcast`.
+    #[error("its operand and result must have equal bit width")]
+    BitWidthDiffers,
+    #[error("a comparison returns `bool`")]
+    ComparisonNotBool,
+    #[error("it takes `(bool, T, T) -> T`")]
+    SelectType,
+}
+
 impl Instr {
     /// LangRef's typing rule for this instruction, applied to a declared signature. The error
-    /// is only the reason of the violated rule, naming no types; the caller formats the message
-    /// from the declared types.
-    pub fn check(&self, args: &[ScalarTy], ret: ScalarTy) -> Result<(), String> {
+    /// is only the violated rule, naming no types; the caller formats the message from the
+    /// declared types.
+    pub fn check(&self, args: &[ScalarTy], ret: ScalarTy) -> Result<(), InstrError> {
         let arity = |n: usize| args.len() == n;
-        let reason = match self {
-            Instr::Bin(_) | Instr::ICmp(_) | Instr::FCmp(_) if !arity(2) => "takes two operands",
-            Instr::FNeg | Instr::Cast(_) if !arity(1) => "takes one operand",
-            Instr::Select if !arity(3) => "takes three operands",
+        let error = match self {
+            Instr::Bin(_) | Instr::ICmp(_) | Instr::FCmp(_) if !arity(2) => InstrError::TwoOperands,
+            Instr::FNeg | Instr::Cast(_) if !arity(1) => InstrError::OneOperand,
+            Instr::Select if !arity(3) => InstrError::ThreeOperands,
             Instr::Bin(op) => {
                 let float = matches!(
                     op,
@@ -341,12 +411,12 @@ impl Instr {
                 );
                 let (a, b) = (args[0], args[1]);
                 if a != b || a != ret {
-                    "both operands and the result must have the same type"
+                    InstrError::OperandsAndResultDiffer
                 } else if a.is_float() != float {
                     if float {
-                        "a float operation needs float operands"
+                        InstrError::NeedsFloatOperands
                     } else {
-                        "an integer operation needs integer operands"
+                        InstrError::NeedsIntOperands
                     }
                 } else {
                     return Ok(());
@@ -354,9 +424,9 @@ impl Instr {
             }
             Instr::FNeg => {
                 if args[0] != ret {
-                    "the operand and the result must have the same type"
+                    InstrError::OperandAndResultDiffer
                 } else if !ret.is_float() {
-                    "`fneg` needs a float operand"
+                    InstrError::NeedsFloatOperand
                 } else {
                     return Ok(());
                 }
@@ -376,45 +446,40 @@ impl Instr {
                     return Ok(());
                 }
                 match op {
-                    CastOp::Trunc => "`trunc` must narrow an integer",
-                    CastOp::ZExt => "`zext` must widen an integer",
-                    CastOp::SExt => "`sext` must widen an integer",
-                    CastOp::FPTrunc => "`fptrunc` must narrow a float",
-                    CastOp::FPExt => "`fpext` must widen a float",
-                    CastOp::FPToUI | CastOp::FPToSI => {
-                        "`fptosi`/`fptoui` cast a float to an integer"
-                    }
-                    CastOp::UIToFP | CastOp::SIToFP => {
-                        "`sitofp`/`uitofp` cast an integer to a float"
-                    }
-                    CastOp::BitCast => "`bitcast` needs operand and result of equal bit width",
+                    CastOp::Trunc => InstrError::NarrowInt,
+                    CastOp::ZExt | CastOp::SExt => InstrError::WidenInt,
+                    CastOp::FPTrunc => InstrError::NarrowFloat,
+                    CastOp::FPExt => InstrError::WidenFloat,
+                    CastOp::FPToUI | CastOp::FPToSI => InstrError::FloatToInt,
+                    CastOp::UIToFP | CastOp::SIToFP => InstrError::IntToFloat,
+                    CastOp::BitCast => InstrError::BitWidthDiffers,
                 }
             }
             Instr::ICmp(_) | Instr::FCmp(_) => {
                 let int = matches!(self, Instr::ICmp(_));
                 if args[0] != args[1] {
-                    "both operands must have the same type"
+                    InstrError::OperandsDiffer
                 } else if args[0].is_int() != int {
                     if int {
-                        "`icmp` needs integer operands"
+                        InstrError::NeedsIntOperands
                     } else {
-                        "`fcmp` needs float operands"
+                        InstrError::NeedsFloatOperands
                     }
                 } else if ret != ScalarTy::I1 {
-                    "a comparison returns `bool`"
+                    InstrError::ComparisonNotBool
                 } else {
                     return Ok(());
                 }
             }
             Instr::Select => {
                 if args[0] != ScalarTy::I1 || args[1] != args[2] || args[1] != ret {
-                    "`select` takes (bool, T, T) -> T"
+                    InstrError::SelectType
                 } else {
                     return Ok(());
                 }
             }
         };
-        Err(reason.to_string())
+        Err(error)
     }
 }
 
@@ -506,7 +571,7 @@ mod tests {
     fn parse_names_missing_predicate() {
         for kind in ["icmp", "fcmp"] {
             let e = LlvmOp::parse(&format!("{kind} ")).unwrap_err();
-            assert_eq!(e, format!("expected a predicate after `{kind}`"));
+            assert_eq!(e, LlvmOpParseError::MissingPredicate(kind));
         }
     }
 
@@ -521,46 +586,83 @@ mod tests {
             "icmp ult nsw",
             "fneg x",
         ] {
-            let e = LlvmOp::parse(s).unwrap_err();
-            assert!(e.contains("whitespace"), "{s:?}: {e}");
+            assert_eq!(LlvmOp::parse(s), Err(LlvmOpParseError::Whitespace), "{s:?}");
         }
     }
 
+    use InstrError::*;
+
+    /// A violation of each typing rule of `Instr::check`, with the expected error. Every
+    /// `InstrError` variant occurs; add a case for a new variant.
+    const CHECK_CASES: [(Instr, &[ScalarTy], ScalarTy, InstrError); 21] = [
+        (Instr::Bin(BinOp::Add), &[I32], I32, TwoOperands),
+        (Instr::FNeg, &[F64, F64], F64, OneOperand),
+        (Instr::Select, &[I1, F64], F64, ThreeOperands),
+        (
+            Instr::Bin(BinOp::Add),
+            &[I32, I64],
+            I32,
+            OperandsAndResultDiffer,
+        ),
+        (Instr::Bin(BinOp::Add), &[F32, F32], F32, NeedsIntOperands),
+        (
+            Instr::Bin(BinOp::FAdd),
+            &[I32, I32],
+            I32,
+            NeedsFloatOperands,
+        ),
+        (Instr::FNeg, &[I32], I32, NeedsFloatOperand),
+        (Instr::ICmp(IntPred::Ult), &[F32, F32], I1, NeedsIntOperands),
+        (
+            Instr::FCmp(FloatPred::Olt),
+            &[I32, I32],
+            I1,
+            NeedsFloatOperands,
+        ),
+        (
+            Instr::ICmp(IntPred::Ult),
+            &[I32, I32],
+            I32,
+            ComparisonNotBool,
+        ),
+        (Instr::Cast(CastOp::ZExt), &[I64], I32, WidenInt),
+        (Instr::Cast(CastOp::FPToSI), &[I32], I32, FloatToInt),
+        (Instr::Select, &[I32, F64, F64], F64, SelectType),
+        (Instr::Cast(CastOp::BitCast), &[I32], I64, BitWidthDiffers),
+        (Instr::FNeg, &[F32], F64, OperandAndResultDiffer),
+        (Instr::ICmp(IntPred::Ult), &[I32, I64], I1, OperandsDiffer),
+        (Instr::Cast(CastOp::Trunc), &[I32], I64, NarrowInt),
+        (Instr::Cast(CastOp::SExt), &[I64], I32, WidenInt),
+        (Instr::Cast(CastOp::FPTrunc), &[F32], F64, NarrowFloat),
+        (Instr::Cast(CastOp::FPExt), &[F64], F32, WidenFloat),
+        (Instr::Cast(CastOp::SIToFP), &[F64], F64, IntToFloat),
+    ];
+
     #[test]
-    fn check_reasons_differ_per_rule() {
-        let cases: [(Instr, &[ScalarTy], ScalarTy); 21] = [
-            (Instr::Bin(BinOp::Add), &[I32], I32),
-            (Instr::FNeg, &[F64, F64], F64),
-            (Instr::Select, &[I1, F64], F64),
-            (Instr::Bin(BinOp::Add), &[I32, I64], I32),
-            (Instr::Bin(BinOp::Add), &[F32, F32], F32),
-            (Instr::Bin(BinOp::FAdd), &[I32, I32], I32),
-            (Instr::FNeg, &[I32], I32),
-            (Instr::ICmp(IntPred::Ult), &[F32, F32], I1),
-            (Instr::FCmp(FloatPred::Olt), &[I32, I32], I1),
-            (Instr::ICmp(IntPred::Ult), &[I32, I32], I32),
-            (Instr::Cast(CastOp::ZExt), &[I64], I32),
-            (Instr::Cast(CastOp::FPToSI), &[I32], I32),
-            (Instr::Select, &[I32, F64, F64], F64),
-            (Instr::Cast(CastOp::BitCast), &[I32], I64),
-            (Instr::FNeg, &[F32], F64),
-            (Instr::ICmp(IntPred::Ult), &[I32, I64], I1),
-            (Instr::Cast(CastOp::Trunc), &[I32], I64),
-            (Instr::Cast(CastOp::SExt), &[I64], I32),
-            (Instr::Cast(CastOp::FPTrunc), &[F32], F64),
-            (Instr::Cast(CastOp::FPExt), &[F64], F32),
-            (Instr::Cast(CastOp::SIToFP), &[F64], F64),
-        ];
-        let reasons: Vec<String> = cases
-            .iter()
-            .map(|(i, a, r)| i.check(a, *r).unwrap_err())
-            .collect();
-        for (i, a) in reasons.iter().enumerate() {
-            for b in &reasons[i + 1..] {
-                assert_ne!(a, b);
+    fn check_names_the_violated_rule() {
+        for (instr, args, ret, expected) in CHECK_CASES {
+            assert_eq!(instr.check(args, ret), Err(expected), "{instr}");
+        }
+    }
+
+    /// The caller adds the declared types, so a reason must not name any. Distinct variants
+    /// have distinct reasons.
+    #[test]
+    fn check_reasons_name_no_types() {
+        let mut variants: Vec<InstrError> = Vec::new();
+        for (.., v) in CHECK_CASES {
+            if !variants.contains(&v) {
+                variants.push(v);
             }
+        }
+        let reasons: Vec<String> = variants.iter().map(ToString::to_string).collect();
+        for (i, reason) in reasons.iter().enumerate() {
+            assert!(
+                !reasons[i + 1..].contains(reason),
+                "shared reason: {reason}"
+            );
             for ty in ["i1", "i32", "i64", "f32", "f64", "double"] {
-                assert!(!a.contains(ty), "{a}");
+                assert!(!reason.contains(ty), "{reason}");
             }
         }
     }

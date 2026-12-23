@@ -276,7 +276,7 @@ impl<'src> Parser<'src> {
         let Token::Str(op) = token else {
             return Err(unexpected("a string", &token, str_span));
         };
-        let op = LlvmOp::parse(&op).map_err(|msg| Diagnostic::error(str_span, msg))?;
+        let op = LlvmOp::parse(&op).map_err(|e| Diagnostic::error(str_span, e.to_string()))?;
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
 

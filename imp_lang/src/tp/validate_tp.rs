@@ -65,7 +65,8 @@
 //! at the parameter found by `clash_span`. `return_clashes` adds the names that clash only with
 //! the return types counted, reported at the return type. The own-pattern and parameter-name checks
 //! walk the types by name, and report a misused parameter name at the parameter whose type
-//! names it, or at the return type (`ParseFundef::ret_span`).
+//! names it, or at the return type (`ParseFundef::ret_span`). Every message is a
+//! `PatternError`.
 //!
 //! ## Limitations
 //!
@@ -75,6 +76,7 @@
 
 use std::collections::HashSet;
 
+use thiserror::Error;
 use ustr::Ustr;
 
 use crate::{
@@ -99,6 +101,40 @@ pub fn validate_tp(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Dia
     if diags.is_empty() { Ok(()) } else { Err(diags) }
 }
 
+/// Why a signature's type patterns are rejected.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+enum PatternError {
+    #[error("parameter `{0}` occurs in its own pattern")]
+    OwnPattern(Ustr),
+    #[error("parameter `{var}` is used as {misuse}")]
+    Misused { var: Ustr, misuse: Misuse },
+    /// `vars` are the rank variables of the parameter's underived segments; empty when they
+    /// are anonymous.
+    #[error("ambiguous split of `{param}`: the rank of {} cannot be derived", underived(.vars))]
+    AmbiguousSplit { param: Ustr, vars: Vec<Ustr> },
+    #[error("pattern variable `{0}` is used both as a number (an extent or a rank) and as a shape")]
+    Clash(Ustr),
+    /// A parameter `derive` rejects that no misuse check reported.
+    #[error("parameter `{0}` does not fit its use in a type pattern")]
+    Misfit(Ustr),
+}
+
+impl PatternError {
+    fn at(self, span: Span) -> Diagnostic {
+        Diagnostic::error(span, self.to_string())
+    }
+}
+
+/// The underived segments of an ambiguous split: their rank variables, or "a segment".
+fn underived(vars: &[Ustr]) -> String {
+    if vars.is_empty() {
+        "a segment".to_string()
+    } else {
+        let names: Vec<_> = vars.iter().map(|v| format!("`{v}`")).collect();
+        names.join(", ")
+    }
+}
+
 fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
     phase_log!("validating type patterns of {}", fundef.name);
 
@@ -109,14 +145,11 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
         let mut reported = HashSet::new();
         if pattern_uses(&param.ty).any(|(var, _)| var == param.name) {
             reported.insert(param.name);
-            diags.push(Diagnostic::error(
-                param.span,
-                format!("parameter `{}` occurs in its own pattern", param.name),
-            ));
+            diags.push(PatternError::OwnPattern(param.name).at(param.span));
         }
         for (var, misuse) in misused_params(&param.ty, fundef) {
             if reported.insert(var) {
-                diags.push(Diagnostic::error(param.span, misuse.message(var)));
+                diags.push(PatternError::Misused { var, misuse }.at(param.span));
             }
         }
         misused.extend(reported);
@@ -130,28 +163,17 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
         Err(DeriveError::Underived(underived)) => {
             for (arg, vars) in underived.args {
                 let param = &fundef.params[arg];
-                let what = if vars.is_empty() {
-                    "a segment".to_string()
-                } else {
-                    let names: Vec<_> = vars.iter().map(|v| format!("`{v}`")).collect();
-                    names.join(", ")
+                let error = PatternError::AmbiguousSplit {
+                    param: param.name,
+                    vars,
                 };
-                diags.push(Diagnostic::error(
-                    param.span,
-                    format!(
-                        "ambiguous split of `{}`: the rank of {what} cannot be derived",
-                        param.name
-                    ),
-                ));
+                diags.push(error.at(param.span));
             }
         }
         // A misused parameter's clash follows from the misuse, so only the misuse is reported.
         Err(DeriveError::Clash(names)) => {
             for name in names.into_iter().filter(|name| !misused.contains(name)) {
-                diags.push(Diagnostic::error(
-                    clash_span(fundef, name),
-                    clash_message(name),
-                ));
+                diags.push(PatternError::Clash(name).at(clash_span(fundef, name)));
             }
         }
         // Reported above, with a message per misuse. The fallback covers a misfit that those
@@ -162,10 +184,7 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
                     let param = (fundef.params.iter())
                         .find(|p| p.name == name)
                         .expect("`derive` names misfit parameters");
-                    diags.push(Diagnostic::error(
-                        param.span,
-                        format!("parameter `{name}` does not fit its use in a type pattern"),
-                    ));
+                    diags.push(PatternError::Misfit(name).at(param.span));
                 }
             }
         }
@@ -176,20 +195,14 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
         ValueType::Tuple(types) => types.as_slice(),
     };
     for name in return_clashes(fundef, ret_types, &param_names) {
-        diags.push(Diagnostic::error(fundef.ret_span, clash_message(name)));
+        diags.push(PatternError::Clash(name).at(fundef.ret_span));
     }
     let mut reported = HashSet::new();
     for (var, misuse) in ret_types.iter().flat_map(|ty| misused_params(ty, fundef)) {
         if reported.insert(var) {
-            diags.push(Diagnostic::error(fundef.ret_span, misuse.message(var)));
+            diags.push(PatternError::Misused { var, misuse }.at(fundef.ret_span));
         }
     }
-}
-
-fn clash_message(name: Ustr) -> String {
-    format!(
-        "pattern variable `{name}` is used both as a number (an extent or a rank) and as a shape"
-    )
 }
 
 /// The pattern variables that the return types `ret_types` make a clash: used both as
@@ -240,40 +253,28 @@ fn clash_span(fundef: &ParseFundef, name: Ustr) -> Span {
     unreachable!("`derive` reports a clash only for a name used both ways")
 }
 
-/// How a type misuses a parameter name.
-#[derive(Clone, Copy)]
+/// How a type misuses a parameter name. The message completes "parameter `n` is used as";
+/// it derives `Error` only for its `Display`, and is reported as `PatternError::Misused`.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 enum Misuse {
     /// As an extent, but the parameter is not a scalar.
+    #[error("an extent but is not a scalar")]
     Extent,
     /// As a segment's shape, but the parameter is not a vector.
+    #[error("a shape but is not a vector")]
     Shape,
     /// As a segment's rank, but the parameter is not a scalar.
+    #[error("a rank but is not a scalar")]
     Rank,
     /// As an extent, but the parameter's base type is not `usize`.
+    #[error("an extent but is not `usize`")]
     ExtentNotUsize,
     /// As a segment's shape, but the parameter's base type is not `usize`.
+    #[error("a shape but is not `usize`")]
     ShapeNotUsize,
     /// As a segment's rank, but the parameter's base type is not `usize`.
+    #[error("a rank but is not `usize`")]
     RankNotUsize,
-}
-
-impl Misuse {
-    fn message(self, var: Ustr) -> String {
-        match self {
-            Misuse::Extent => format!("parameter `{var}` is used as an extent but is not a scalar"),
-            Misuse::Shape => format!("parameter `{var}` is used as a shape but is not a vector"),
-            Misuse::Rank => format!("parameter `{var}` is used as a rank but is not a scalar"),
-            Misuse::ExtentNotUsize => {
-                format!("parameter `{var}` is used as an extent but is not `usize`")
-            }
-            Misuse::ShapeNotUsize => {
-                format!("parameter `{var}` is used as a shape but is not `usize`")
-            }
-            Misuse::RankNotUsize => {
-                format!("parameter `{var}` is used as a rank but is not `usize`")
-            }
-        }
-    }
 }
 
 /// The parameter names that type `ty` uses where their value does not fit,

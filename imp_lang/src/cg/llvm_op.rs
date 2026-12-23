@@ -15,7 +15,8 @@
 //! the signature agrees. Intrinsics with an `immarg` parameter, or that are not `memory(none)`,
 //! `willreturn` and `nounwind`, are rejected.
 //!
-//! Errors name the reason only. The caller formats the declared types.
+//! Errors ([`ResolveError`]) give the reason only. The caller names the intrinsic and formats
+//! the declared types.
 //!
 //! [`build_instr`] emits an instruction of a declaration, mapping our opcode and predicate
 //! enums to inkwell's. The operands are not checked again: `VI` ran `Instr::check`.
@@ -30,6 +31,7 @@ use inkwell::{
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
     values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, InstructionOpcode},
 };
+use thiserror::Error;
 
 use crate::common::llvm_op::{BinOp, CastOp, FloatPred, Instr, IntPred, ScalarTy};
 
@@ -44,6 +46,31 @@ pub struct Resolved {
     pub overload_types: Vec<ScalarTy>,
 }
 
+/// Why [`resolve`] rejects an LLVM intrinsic for a declared signature. The message reads after
+/// the intrinsic's name and declared type.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum ResolveError {
+    #[error("LLVM has no such intrinsic")]
+    Unknown,
+    /// The name carries a type suffix; `base` is the name without it.
+    #[error("the name is mangled; write `{base}`, the compiler adds the type suffix")]
+    Mangled { base: String },
+    #[error("LLVM has no overload of this type")]
+    NoOverload,
+    /// Parameter `param`, counted from 1, is `immarg`.
+    #[error("parameter {param} is `immarg`, which is not supported")]
+    Immarg { param: u32 },
+    /// The declaration lacks these function attributes.
+    #[error("it is not pure, it lacks {}", ticked(.lacks))]
+    Impure { lacks: Vec<&'static str> },
+}
+
+/// `names` in backticks, separated by commas.
+fn ticked(names: &[&str]) -> String {
+    let ticked: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    ticked.join(", ")
+}
+
 /// The LLVM type of a scalar type.
 pub fn llvm_type<'ctx>(ctx: ContextRef<'ctx>, t: ScalarTy) -> BasicTypeEnum<'ctx> {
     match t {
@@ -56,14 +83,13 @@ pub fn llvm_type<'ctx>(ctx: ContextRef<'ctx>, t: ScalarTy) -> BasicTypeEnum<'ctx
 }
 
 /// Resolves `name` (an unmangled LLVM intrinsic name) for the signature `args -> ret`.
-pub fn resolve(name: &str, args: &[ScalarTy], ret: ScalarTy) -> Result<Resolved, String> {
-    let id = LlvmIntrinsic::find(name).ok_or_else(|| format!("unknown LLVM intrinsic `{name}`"))?;
+pub fn resolve(name: &str, args: &[ScalarTy], ret: ScalarTy) -> Result<Resolved, ResolveError> {
+    let id = LlvmIntrinsic::find(name).ok_or(ResolveError::Unknown)?;
     let is_prefix = |end: usize| LlvmIntrinsic::find(&name[..end]) == Some(id);
     if let Some((i, _)) = name.match_indices('.').find(|&(i, _)| is_prefix(i)) {
-        let base = &name[..i];
-        return Err(format!(
-            "`{name}` is mangled: write `{base}`; the compiler adds the type suffix"
-        ));
+        return Err(ResolveError::Mangled {
+            base: name[..i].to_string(),
+        });
     }
 
     let mut slots = vec![ret];
@@ -90,12 +116,12 @@ pub fn resolve(name: &str, args: &[ScalarTy], ret: ScalarTy) -> Result<Resolved,
                 mangled,
                 overload_types,
             };
-            check_pure(name, &r)?;
+            check_pure(&r)?;
             return Ok(r);
         }
         tried.push(mangled);
     }
-    Err(format!("the signature does not agree with `{name}`"))
+    Err(ResolveError::NoOverload)
 }
 
 /// Declares the resolved intrinsic in `module`, or returns its existing declaration.
@@ -259,7 +285,7 @@ fn probe(mangled: &str, args: &[ScalarTy], ret: ScalarTy) -> bool {
 
 /// Rejects `immarg` parameters, and a declaration that is not `memory(none)`, `willreturn` and
 /// `nounwind`, in a declaration made the way `CGL` makes it.
-fn check_pure(name: &str, r: &Resolved) -> Result<(), String> {
+fn check_pure(r: &Resolved) -> Result<(), ResolveError> {
     let ctx = Context::create();
     let module = ctx.create_module("purity");
     let ctx = module.get_context();
@@ -278,9 +304,7 @@ fn check_pure(name: &str, r: &Resolved) -> Result<(), String> {
         if f.get_enum_attribute(AttributeLoc::Param(k), immarg)
             .is_some()
         {
-            return Err(format!(
-                "parameter {k} of `{name}` is `immarg`, which is not supported"
-            ));
+            return Err(ResolveError::Immarg { param: k + 1 });
         }
     }
     let has = |attr: &str| {
@@ -291,20 +315,17 @@ fn check_pure(name: &str, r: &Resolved) -> Result<(), String> {
     };
     let mut lacks = Vec::new();
     if has("memory").map(|a| a.get_enum_value()) != Some(0) {
-        lacks.push("`memory(none)`".to_string());
+        lacks.push("memory(none)");
     }
     for attr in ["willreturn", "nounwind"] {
         if has(attr).is_none() {
-            lacks.push(format!("`{attr}`"));
+            lacks.push(attr);
         }
     }
     if lacks.is_empty() {
         Ok(())
     } else {
-        Err(format!(
-            "`{name}` is not pure: it lacks {}",
-            lacks.join(", ")
-        ))
+        Err(ResolveError::Impure { lacks })
     }
 }
 
@@ -357,30 +378,25 @@ mod tests {
     #[test]
     fn rejects_bad_declarations() {
         let err = |name, args: &[ScalarTy], ret| resolve(name, args, ret).unwrap_err();
-        assert_eq!(
-            err("llvm.nosuch", &[F64], F64),
-            "unknown LLVM intrinsic `llvm.nosuch`"
-        );
-        assert_eq!(
-            err("llvm.sqrt", &[I32], I32),
-            "the signature does not agree with `llvm.sqrt`"
-        );
+        assert_eq!(err("llvm.nosuch", &[F64], F64), ResolveError::Unknown);
+        assert_eq!(err("llvm.sqrt", &[I32], I32), ResolveError::NoOverload);
         assert_eq!(
             err("llvm.sqrt.f64", &[F64], F64),
-            "`llvm.sqrt.f64` is mangled: write `llvm.sqrt`; the compiler adds the type suffix"
+            ResolveError::Mangled {
+                base: "llvm.sqrt".to_string()
+            }
         );
         assert_eq!(
             err("llvm.ctlz", &[I32, I1], I32),
-            "parameter 1 of `llvm.ctlz` is `immarg`, which is not supported"
+            ResolveError::Immarg { param: 2 }
         );
         assert_eq!(
             err("llvm.readcyclecounter", &[], I64),
-            "`llvm.readcyclecounter` is not pure: it lacks `memory(none)`"
+            ResolveError::Impure {
+                lacks: vec!["memory(none)"]
+            }
         );
-        assert_eq!(
-            err("llvm.sqrt", &[F64, F64], F64),
-            "the signature does not agree with `llvm.sqrt`"
-        );
+        assert_eq!(err("llvm.sqrt", &[F64, F64], F64), ResolveError::NoOverload);
     }
 
     /// Emits every opcode and predicate of the parse tables through `build_instr`, each in its

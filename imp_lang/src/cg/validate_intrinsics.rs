@@ -13,7 +13,7 @@
 //!
 //! ```imp
 //! intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";            // ok: llvm.sqrt.f64
-//! intrinsic fn b(i32) -> i32 = "llvm.sqrt";               // error: signature does not agree
+//! intrinsic fn b(i32) -> i32 = "llvm.sqrt";               // error: no overload of this type
 //! intrinsic fn e(u32, bool) -> u32 = "llvm.ctlz";         // error: immarg parameter
 //! intrinsic fn r() -> u64 = "llvm.readcyclecounter";      // error: not pure
 //! intrinsic fn d(i64) -> i32 = "zext";                    // error: zext must widen
@@ -31,15 +31,16 @@
 //! No traversal: a loop over fundefs with `Fundef::intrinsic()`. Instructions use the pure
 //! rules in `common::llvm_op`. Intrinsics use `cg::llvm_op::resolve`, which probes candidate
 //! mangled names in scratch modules with LLVM's verifier, so a wrong overload type list never
-//! reaches `get_declaration`. Both return only a reason; the message adds the declared IMP
-//! types. Errors are at the fundef's span.
+//! reaches `get_declaration`. Both return only a reason; the message adds the operation and
+//! the declared IMP types: ``invalid intrinsic `zext` of type `(i64) -> i32`: it must widen an
+//! integer``. Errors are at the fundef's span.
 //!
 //! ## Limitations
 //!
 //! - Assumes every overload slot of a scalar signature is one signature position (true for
 //!   LLVM's scalar intrinsics); otherwise it falsely rejects, never crashes.
 //! - The probe passes zero for every argument. An intrinsic whose verifier rejects 0 for an
-//!   `immarg` gets "signature does not agree" instead of the `immarg` message.
+//!   `immarg` gets "no overload of this type" instead of the `immarg` message.
 
 use super::{llvm::target_machine, llvm_op::resolve};
 use crate::{
@@ -67,19 +68,18 @@ pub fn validate_intrinsics<I: Inv>(p: &mut Program<I>, ctx: &Ctx) -> Result<(), 
         let args: Vec<ScalarTy> = params.iter().map(|b| ScalarTy::of(b, bits)).collect();
         let ret = ScalarTy::of(&i.ret, bits);
         let checked = match &i.op {
-            LlvmOp::Instr(instr) => instr.check(&args, ret),
-            LlvmOp::Intrinsic(name) => resolve(name.as_str(), &args, ret).map(|_| ()),
+            LlvmOp::Instr(instr) => instr.check(&args, ret).map_err(|e| e.to_string()),
+            LlvmOp::Intrinsic(name) => (resolve(name.as_str(), &args, ret))
+                .map(drop)
+                .map_err(|e| e.to_string()),
         };
         if let Err(reason) = checked {
             let shown: Vec<String> = params.iter().map(|b| b.to_string()).collect();
-            let op = match &i.op {
-                LlvmOp::Instr(instr) => format!(" for `{instr}`"),
-                LlvmOp::Intrinsic(_) => String::new(),
-            };
             diags.push(Diagnostic::error(
                 f.span,
                 format!(
-                    "invalid intrinsic: {reason} (declared `({}) -> {}`{op})",
+                    "invalid intrinsic `{}` of type `({}) -> {}`: {reason}",
+                    i.op,
                     shown.join(", "),
                     i.ret
                 ),
