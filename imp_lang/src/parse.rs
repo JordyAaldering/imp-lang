@@ -21,8 +21,10 @@
 //! After a `(`, the first expression is parsed once: a `,` makes it a tuple, a `)` a grouping;
 //! either then continues as the left operand of any operators after it. `operator.rs` holds the
 //! precedence table.
-//! Parsing stops at the first error, which is returned as one diagnostic.
+//! Parsing stops at the first error. The parser returns it as a `ParseError` (`error.rs`) with
+//! its span, which `scanparse` turns into one diagnostic.
 
+mod error;
 mod lexer;
 mod operator;
 mod parser;
@@ -32,5 +34,5 @@ use crate::{ast::ParseProgram, diag::Diagnostic, driver::Ctx};
 pub fn scanparse(src: &str, _ctx: &Ctx) -> Result<ParseProgram, Vec<Diagnostic>> {
     parser::Parser::new(src)
         .parse_program()
-        .map_err(|d| vec![d])
+        .map_err(|(e, span)| vec![Diagnostic::error(span, e.to_string())])
 }

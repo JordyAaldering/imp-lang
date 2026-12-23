@@ -2,7 +2,7 @@ use std::iter::Peekable;
 
 use ustr::Ustr;
 
-use super::{lexer::*, operator::*};
+use super::{error::ParseError, lexer::*, operator::*};
 
 use crate::{
     ast::*,
@@ -11,7 +11,6 @@ use crate::{
         span::Span,
         ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
     },
-    diag::Diagnostic,
     phase::{Phase, PhaseId, phase_log},
 };
 
@@ -24,10 +23,11 @@ pub struct Parser<'src> {
     fresh: PhaseId,
 }
 
-type ParseResult<T> = Result<T, Diagnostic>;
+type ParseResult<T> = Result<T, (ParseError, Span)>;
 
-fn unexpected(expected: &str, token: Token, span: Span) -> Diagnostic {
-    Diagnostic::error(span, format!("expected {expected}, found {token}"))
+fn unexpected(expected: impl ToString, found: Token, span: Span) -> (ParseError, Span) {
+    let expected = expected.to_string();
+    ParseError::Unexpected { expected, found }.at(span)
 }
 
 fn expr(kind: ParseExprKind, span: Span) -> ParseExpr {
@@ -41,11 +41,10 @@ fn index_lets(iv: Ustr, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
     let mut stmts = Vec::with_capacity(names.len());
     for (axis, name) in names.into_iter().enumerate() {
         let ParseExprKind::Var(lhs) = name.kind else {
-            return Err(Diagnostic::error(name.span, "expected an index variable"));
+            return Err(ParseError::NotAnIndexVar.at(name.span));
         };
         if lhs != "_" && seen.contains(&lhs) {
-            let msg = format!("index variable `{lhs}` appears twice in the index vector");
-            return Err(Diagnostic::error(name.span, msg));
+            return Err(ParseError::IndexVarTwice(lhs).at(name.span));
         }
         seen.push(lhs);
 
@@ -139,7 +138,7 @@ impl<'src> Parser<'src> {
         if token == expected {
             Ok(span)
         } else {
-            Err(unexpected(&expected.to_string(), token, span))
+            Err(unexpected(expected, token, span))
         }
     }
 
@@ -147,7 +146,7 @@ impl<'src> Parser<'src> {
     fn next(&mut self) -> ParseResult<(Token, Span)> {
         let eof = self.eof;
         self.next_or_eof()?
-            .ok_or_else(|| Diagnostic::error(eof, "unexpected end of input"))
+            .ok_or_else(|| ParseError::UnexpectedEof.at(eof))
     }
 
     /// Consumes the next token, `None` at the end of the input, or reports a lex error.
@@ -155,7 +154,7 @@ impl<'src> Parser<'src> {
         self.lexer
             .next()
             .transpose()
-            .map_err(|(e, span)| Diagnostic::error(span, e.to_string()))
+            .map_err(|(e, span)| ParseError::Lex(e).at(span))
     }
 
     /// ```bnf
@@ -286,7 +285,7 @@ impl<'src> Parser<'src> {
         let Token::Str(op) = token else {
             return Err(unexpected("a string", token, str_span));
         };
-        let op = LlvmOp::parse(&op).map_err(|e| Diagnostic::error(str_span, e.to_string()))?;
+        let op = LlvmOp::parse(&op).map_err(|e| ParseError::LlvmOp(e).at(str_span))?;
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
 
@@ -322,15 +321,14 @@ impl<'src> Parser<'src> {
     /// A type of an intrinsic declaration: a rank-0 scalar of a base type (`i32[]` counts).
     /// Anything else, a `(` included, is an error at that type.
     fn parse_scalar(&mut self) -> ParseResult<(ParseType, Span)> {
-        const MSG: &str = "an intrinsic's parameters and result are scalars of a base type";
         if let Some((Token::LParen, span)) = self.peek() {
-            return Err(Diagnostic::error(span, MSG));
+            return Err(ParseError::IntrinsicNotScalar.at(span));
         }
         let (ty, span) = self.parse_type()?;
         if ty.shape.0.is_empty() {
             Ok((ty, span))
         } else {
-            Err(Diagnostic::error(span, MSG))
+            Err(ParseError::IntrinsicNotScalar.at(span))
         }
     }
 
@@ -348,10 +346,7 @@ impl<'src> Parser<'src> {
                 Ok(p.parse_type()?.0)
             })?;
         if types.len() < 2 {
-            return Err(Diagnostic::error(
-                span,
-                "a tuple type has at least two elements",
-            ));
+            return Err(ParseError::TupleTypeArity.at(span));
         }
         Ok((ValueType::Tuple(types), span))
     }
@@ -379,11 +374,9 @@ impl<'src> Parser<'src> {
     fn parse_body(&mut self) -> ParseResult<ParseBlock> {
         let stmts = self.parse_stmts()?;
         let ret = self.parse_expr(None::<Bop>)?;
-        let msg = match self.peek() {
-            Some((Token::Assign | Token::Colon, _)) => "an assignment starts with `let`",
-            Some((Token::Comma, _)) => {
-                "an assignment starts with `let`; a tuple result needs parentheses, `(a, b)`"
-            }
+        let error = match self.peek() {
+            Some((Token::Assign | Token::Colon, _)) => ParseError::AssignWithoutLet,
+            Some((Token::Comma, _)) => ParseError::AssignOrTupleWithoutParens,
             _ => {
                 return Ok(ParseBlock {
                     stmts,
@@ -391,7 +384,7 @@ impl<'src> Parser<'src> {
                 });
             }
         };
-        Err(Diagnostic::error(ret.span, msg))
+        Err(error.at(ret.span))
     }
 
     /// ```bnf
@@ -457,16 +450,10 @@ impl<'src> Parser<'src> {
         let pat = self.parse_pattern()?;
         match self.peek() {
             Some((Token::Comma, span)) => {
-                return Err(Diagnostic::error(
-                    span,
-                    "write `let (a, b) = e;`: a tuple pattern needs parentheses",
-                ));
+                return Err(ParseError::TuplePatternWithoutParens.at(span));
             }
             Some((Token::Colon, span)) => {
-                return Err(Diagnostic::error(
-                    span,
-                    "write `let T y = e;`: the type comes before the name",
-                ));
+                return Err(ParseError::TypeAfterName.at(span));
             }
             _ => {}
         }
@@ -489,10 +476,7 @@ impl<'src> Parser<'src> {
         let elems = self.parse_items(Token::Comma, Self::parse_binder)?;
         let span = span_from.to(self.expect(Token::RParen)?);
         if elems.len() < 2 {
-            return Err(Diagnostic::error(
-                span,
-                "a tuple pattern needs at least two elements",
-            ));
+            return Err(ParseError::TuplePatternArity.at(span));
         }
         Ok(ParsePattern::Tuple { elems, span })
     }
@@ -657,10 +641,7 @@ impl<'src> Parser<'src> {
                 iv
             }
             _ => {
-                return Err(Diagnostic::error(
-                    index.span,
-                    "expected an index variable or a vector of index variables",
-                ));
+                return Err(ParseError::NotAnIndex.at(index.span));
             }
         };
 
@@ -687,7 +668,9 @@ impl<'src> Parser<'src> {
                 }
             }
             Token::Sub
-                if self.peek().is_some_and(|(token, _)| is_signed_literal(token)) =>
+                if self
+                    .peek()
+                    .is_some_and(|(token, _)| is_signed_literal(token)) =>
             {
                 let (literal, span_to) = self.next()?;
                 let span = span_from.to(span_to);
@@ -697,15 +680,14 @@ impl<'src> Parser<'src> {
                 )
             }
             Token::Sub
-                if self.peek().is_some_and(|(token, _)| is_unsigned_literal(token)) =>
+                if self
+                    .peek()
+                    .is_some_and(|(token, _)| is_unsigned_literal(token)) =>
             {
                 let (_, span_to) = self.next()?;
                 let span = span_from.to(span_to);
-                let msg = format!(
-                    "an unsigned literal cannot be negative: `{}`",
-                    &self.src[span.range()]
-                );
-                return Err(Diagnostic::error(span, msg));
+                let text = self.src[span.range()].to_string();
+                return Err(ParseError::NegativeUnsigned(text).at(span));
             }
             token if is_signed_literal(token) => expr(
                 ParseExprKind::Const(self.signed_const(token, false, span_from)?),
@@ -718,10 +700,7 @@ impl<'src> Parser<'src> {
             Token::U64Value(v) => expr(ParseExprKind::Const(Const::U64(v)), span_from),
             Token::LParen => self.parse_paren(span_from)?,
             Token::Bar => {
-                return Err(Diagnostic::error(
-                    span_from,
-                    "a closure is only allowed as the function argument of `fold` or `while`",
-                ));
+                return Err(ParseError::MisplacedClosure.at(span_from));
             }
             token => {
                 let op = token
@@ -760,11 +739,8 @@ impl<'src> Parser<'src> {
     /// after the sign is known, so `-2147483648i32` fits and `2147483648i32` does not.
     fn signed_const(&self, literal: Token, negative: bool, span: Span) -> ParseResult<Const> {
         let overflow = || {
-            let msg = format!(
-                "integer literal `{}` does not fit its type",
-                &self.src[span.range()]
-            );
-            Diagnostic::error(span, msg)
+            let text = self.src[span.range()].to_string();
+            ParseError::SignedOverflow(text).at(span)
         };
         let constant = match literal {
             Token::I32Value(m) => {
@@ -817,8 +793,8 @@ impl<'src> Parser<'src> {
         };
         let text = &self.src[span_to.range()];
         if text.len() > 1 && text.starts_with('0') {
-            let msg = format!("a tuple index has no leading zeros: `{text}`");
-            return Err(Diagnostic::error(span_to, msg));
+            let text = text.to_string();
+            return Err(ParseError::TupleIndexLeadingZero(text).at(span_to));
         }
         let span = tuple.span.to(span_to);
         let kind = ParseExprKind::Proj(ParseProj {
@@ -890,8 +866,11 @@ impl<'src> Parser<'src> {
             ("negS", 1) => NegS(arg()),
             ("notS", 1) => NotS(arg()),
             _ => {
-                let msg = format!("unknown primitive `@{name}` with {arity} argument(s)");
-                return Err(Diagnostic::error(span, msg));
+                return Err(ParseError::UnknownPrimitive {
+                    name: Ustr::from(name),
+                    arity,
+                }
+                .at(span));
             }
         };
 
@@ -910,18 +889,18 @@ impl<'src> Parser<'src> {
     /// binary operator when `arity` is 2 (`-` is `sub`), a unary one when it is 1 (`-` is
     /// `neg`). Every part has the span of the name. A `(` after it is an error: the hole
     /// syntax `f(.., _, ..)` was removed.
-    fn parse_fun_arg(&mut self, arity: usize, what: &str) -> ParseResult<ParseClosure> {
-        debug_assert!(arity == 1 || arity == 2, "fold and while functions take 1 or 2 operands");
+    fn parse_fun_arg(&mut self, arity: usize, what: &'static str) -> ParseResult<ParseClosure> {
+        debug_assert!(
+            arity == 1 || arity == 2,
+            "fold and while functions take 1 or 2 operands"
+        );
         let (token, span) = self.next()?;
         if token == Token::Bar {
             let closure = self.parse_closure(span)?;
             if closure.params.len() != arity {
-                let expected = if arity == 1 { "one parameter" } else { "two parameters" };
-                let msg = format!(
-                    "a {what} closure takes exactly {expected}, found {}",
-                    closure.params.len()
-                );
-                return Err(Diagnostic::error(closure.span, msg));
+                let found = closure.params.len();
+                let error = ParseError::ClosureArity { what, arity, found };
+                return Err(error.at(closure.span));
             }
             return Ok(closure);
         }
@@ -934,35 +913,21 @@ impl<'src> Parser<'src> {
             Token::Identifier(name) => Bare::Call(name),
             Token::Prf(name) => Bare::Prf(name),
             token => {
-                let (op, kind) = if arity == 1 {
-                    (TryInto::<Uop>::try_into(token).map(Uop::symbol), "unary")
+                let op = if arity == 1 {
+                    TryInto::<Uop>::try_into(token).map(Uop::symbol)
                 } else {
-                    (TryInto::<Bop>::try_into(token).map(Bop::symbol), "binary")
+                    TryInto::<Bop>::try_into(token).map(Bop::symbol)
                 };
-                let op = op.map_err(|_| {
-                    let msg = format!(
-                        "a {what} function must be a closure, a function name, a primitive or a \
-                         {kind} operator"
-                    );
-                    Diagnostic::error(span, msg)
-                })?;
+                let op = op.map_err(|_| ParseError::BadFunArg { what, arity }.at(span))?;
                 Bare::Call(Ustr::from(op))
             }
         };
 
         if let Some((Token::LParen, paren)) = self.peek() {
-            let hint = if arity == 1 {
-                "|a| f(.., a, ..)"
-            } else {
-                "|a, b| f(.., a, .., b)"
-            };
-            let msg = format!("the hole syntax `f(.., _, ..)` was removed: write `{hint}`");
-            return Err(Diagnostic::error(paren, msg));
+            return Err(ParseError::HoleSyntax { arity }.at(paren));
         }
 
-        let names: Vec<Ustr> = (0..arity)
-            .map(|_| Ustr::from(&self.fresh.next()))
-            .collect();
+        let names: Vec<Ustr> = (0..arity).map(|_| Ustr::from(&self.fresh.next())).collect();
         let params = names
             .iter()
             .map(|&name| {
@@ -1052,12 +1017,7 @@ impl<'src> Parser<'src> {
     ///
     /// Exactly three arguments.
     fn parse_while(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
-        let arity = |span| {
-            Diagnostic::error(
-                span,
-                "`while` takes three arguments: `while(init, cond, update)`",
-            )
-        };
+        let arity = |span| ParseError::WhileArity.at(span);
         self.expect(Token::LParen)?;
         let init = self.parse_expr(None::<Bop>)?;
         let comma = |p: &mut Self| match p.next_or_eof()? {
@@ -1110,9 +1070,9 @@ impl<'src> Parser<'src> {
 
         let binds_tighter = match previous {
             None => true,
-            Some(previous) => previous.precedes(op).map_err(|NonAssociative| {
-                Diagnostic::error(span, "comparison operators do not chain; add parentheses")
-            })?,
+            Some(previous) => previous
+                .precedes(op)
+                .map_err(|NonAssociative| ParseError::ChainedComparison.at(span))?,
         };
 
         if binds_tighter {
@@ -1176,9 +1136,7 @@ impl<'src> Parser<'src> {
             Token::Identifier(id) => {
                 let name = pattern_var(id);
                 if let Some(ge) = self.matches(Token::Ge) {
-                    let msg =
-                        "a rank bound is written `d>k` (at least k+1 axes); `>=` is not allowed";
-                    return Err(Diagnostic::error(ge, msg));
+                    return Err(ParseError::RankBoundGe.at(ge));
                 } else if self.matches(Token::Gt).is_some() {
                     let k = match self.next()? {
                         (Token::NatValue(k), _) => k,
@@ -1226,14 +1184,39 @@ impl<'src> Parser<'src> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Parser, Span};
     use crate::{
         ast::{
             ParseCall, ParseExpr, ParseExprKind, ParsePattern, ParseProgram, ParseStmt, ParseTuple,
         },
         common::ty::{AxisPattern, Rank},
         driver::Ctx,
+        parse::{error::ParseError, lexer::LexError},
     };
     use rstest::*;
+
+    /// The error of parsing `fn f(i32 x) -> i32 { body }`, with its span relative to `body`.
+    fn body_error(body: &str) -> (ParseError, Span) {
+        const PREFIX: &str = "fn f(i32 x) -> i32 { ";
+        let src = format!("{PREFIX}{body} }}");
+        let (error, span) = Parser::new(&src).parse_program().unwrap_err();
+        let start = PREFIX.len() as u32;
+        (error, Span::new(span.lo - start, span.hi - start))
+    }
+
+    #[rstest]
+    #[case("x, y", ParseError::AssignOrTupleWithoutParens, (0, 1))]
+    #[case("@foo(x)", ParseError::UnknownPrimitive { name: "foo".into(), arity: 1 }, (0, 7))]
+    #[case("x < x < x", ParseError::ChainedComparison, (6, 7))]
+    #[case("fold(x, |a| a)", ParseError::ClosureArity { what: "fold", arity: 2, found: 1 }, (8, 13))]
+    #[case("x $", ParseError::Lex(LexError::UnexpectedCharacter('$')), (2, 3))]
+    fn errors_have_their_variant_and_span(
+        #[case] body: &str,
+        #[case] expected: ParseError,
+        #[case] (start, end): (u32, u32),
+    ) {
+        assert_eq!(body_error(body), (expected, Span::new(start, end)));
+    }
 
     fn parse(src: &str) -> ParseProgram {
         crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap()
