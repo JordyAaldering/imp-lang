@@ -1,0 +1,5 @@
+pub fn type_(arg0: i32)
+
+Err(ImpError::NoMatchingUdf {
+    function: "type",
+})

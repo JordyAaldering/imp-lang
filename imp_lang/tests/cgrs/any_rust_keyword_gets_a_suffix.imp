@@ -1,0 +1,2 @@
+//! Every strict or reserved Rust keyword, not only `mod`, gets a `_` suffix.
+fn type(i32 a) -> i32 { a }

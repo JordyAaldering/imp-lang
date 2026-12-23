@@ -170,5 +170,7 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       whether or not one is an intrinsic (intrinsics plan review, finding 3).
 - [ ] `scripts/run.sh` cannot open a relative file path when run from another directory
       (integration-tests S4 check).
+- [ ] CLAUDE.md's Layout names the runtime crate `imp_core/`, but its directory and crate name
+      are `imp/` (noticed in thiserror design).
 - [ ] Golden `.out` fragments match in order, so an IR (`cgl`) case pins the order in which LLVM
       emits functions. Add an unordered-fragment form (integration-tests F8 check).

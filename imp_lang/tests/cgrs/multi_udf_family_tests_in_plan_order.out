@@ -6,7 +6,9 @@ if shp0.len() == 1 {
     let a0 = arg0.into_raw();
     let r = unsafe { IMP_foo__i32_n(&a0) };
 
-Err(ImpError::NoMatchingUdf { function: "foo" })
+Err(ImpError::NoMatchingUdf {
+    function: "foo",
+})
 
 pub fn foo_i32_i32(
 
@@ -14,6 +16,8 @@ if shp0.len() == 1 && shp1.len() == 1 && shp0[0] == shp1[0] {
 
 if shp1.len() == shp0.len() && shp0[0..(shp0.len() - 0)] == shp1[0..shp0.len()] {
 
-Err(ImpError::NoMatchingUdf { function: "foo" })
+Err(ImpError::NoMatchingUdf {
+    function: "foo",
+})
 
 {{!}} >= 0

@@ -21,14 +21,16 @@
 //!         return Ok(r);
 //!     }
 //!     ...
-//!     Err(ImpError::NoMatchingUdf { function: "foo" })
+//!     Err(ImpError::NoMatchingUdf {
+//!         function: "foo",
+//!     })
 //! }
 //! ```
 //!
 //! ## Edge cases
 //!
 //! - The function is named `<name>`, or `<name>_<base sig>` (`void` for no parameters) when
-//!   the name has several families. A name in `RUST_KEYWORDS` (such as `mod`) gets a `_`
+//!   the name has several families. A Rust keyword (`RUST_KEYWORDS`, such as `mod`) gets a `_`
 //!   suffix (`mod_`); `NoMatchingUdf` still reports the IMP name.
 //! - A parameter position that is surely a scalar in every UDF of the family
 //!   (`scalar_positions`) is exposed as `T`, any other as `ImpArray<T>`; a scalar UDF
@@ -59,6 +61,10 @@
 //!
 //! ## Implementation
 //!
+//! Every item is built as a `quote!` token stream, which is parsed into a `syn::File` and
+//! printed with `prettyplease`. Every emitted name is a valid identifier and, after the `_`
+//! suffix, not a keyword, so the parse cannot fail.
+//!
 //! Families in family order. The `extern "C"` block declares the UDFs in `FundefId` order; a
 //! family function tests them in `dispatch_plan` order. Each argument's shape that some test of
 //! the plan reads is bound once as `shp<i>` (`&[]` for a scalar position), and likewise its data
@@ -71,10 +77,11 @@
 //!
 //! - A generated name may clash with another family's (`foo_i32` for `foo(i32)` next to
 //!   `foo(u32)`, and a UDF named `foo_i32`, or `mod_` next to `mod`); this is not checked.
-//!   Only the Rust keywords in `RUST_KEYWORDS` are escaped.
 
 use std::collections::{HashMap, HashSet};
 
+use proc_macro2::{Ident, Literal, Span, TokenStream};
+use quote::{format_ident, quote};
 use ustr::Ustr;
 
 use crate::{
@@ -89,18 +96,15 @@ use crate::{
     driver::Ctx,
 };
 
-/// Names that are Rust keywords and so cannot name a wrapper; they get a `_` suffix.
-const RUST_KEYWORDS: &[&str] = &["mod"];
-
-/// Keeps the `imp::rt` symbols that `CGL`'s object calls in the link. A `static mut`,
-/// because a plain `static` of raw pointers is not `Sync`.
-const RT_REFS: &str = "
-#[used]
-static mut IMP_RT: [*const (); 2] = [
-    imp::rt::imp_rt_fail as _,
-    imp::rt::imp_rt_debug_print as _,
+/// The strict and reserved Rust keywords (edition 2024), which cannot name a wrapper; they get
+/// a `_` suffix. Weak keywords such as `union` are valid function names.
+const RUST_KEYWORDS: &[&str] = &[
+    "Self", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue",
+    "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if",
+    "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub",
+    "ref", "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof",
+    "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
-";
 
 pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let names = link_names(p);
@@ -109,89 +113,120 @@ pub fn codegen_ffi(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnos
         *families_named.entry(*name).or_default() += 1;
     }
 
-    let mut out = String::from("#[allow(unused_imports)]\nuse imp::*;\n");
-    out.push_str(RT_REFS);
     let mut seen = HashSet::new();
-    for t in names.tuples.iter().flatten() {
-        if seen.insert(&t.name) {
-            out.push('\n');
-            out.push_str(&tuple_struct(t));
-        }
-    }
+    let tuples: Vec<TokenStream> = (names.tuples.iter().flatten())
+        .filter(|t| seen.insert(&t.name))
+        .map(tuple_struct)
+        .collect();
 
-    out.push_str("\nunsafe extern \"C\" {\n");
-    for (id, f) in p.fundefs.iter_enumerated() {
-        let mut params: Vec<String> = (f.params.iter().enumerate())
+    let decls = p.fundefs.iter_enumerated().map(|(id, f)| {
+        let mut params: Vec<TokenStream> = (f.params.iter().enumerate())
             .map(|(i, param)| {
+                let arg = format_ident!("arg{i}");
                 if !scalar(&param.ty) {
-                    format!("arg{i}: *const ImpArrayRaw")
+                    quote! { #arg: *const ImpArrayRaw }
                 } else {
-                    format!("arg{i}: {}", param.ty.rs_str())
+                    let ty = ident(&param.ty.rs_str());
+                    quote! { #arg: #ty }
                 }
             })
             .collect();
         let ret = match &f.ret {
-            ValueType::Array(ty) => ty.rs_str(),
+            ValueType::Array(ty) => ident(&ty.rs_str()),
             ValueType::Tuple(_) => {
                 let fam = (p
                     .families
                     .values()
                     .position(|members| members.contains(&id)))
                 .expect("every UDF is in a family");
-                tuple_of(&names, FamilyId::new(fam)).name.clone()
+                ident(&tuple_of(&names, FamilyId::new(fam)).name)
             }
         };
+        let udf = ident(&names.udfs[id]);
         // An array or tuple result is written through an out-pointer, the first parameter.
-        let ret = if !scalar_result(&f.ret) {
-            params.insert(0, format!("out: *mut {ret}"));
-            String::new()
+        if !scalar_result(&f.ret) {
+            params.insert(0, quote! { out: *mut #ret });
+            quote! { fn #udf(#(#params),*); }
         } else {
-            format!(" -> {ret}")
-        };
-        out.push_str(&format!(
-            "    fn {}({}){ret};\n",
-            names.udfs[id],
-            params.join(", ")
-        ));
-    }
-    out.push_str("}\n");
+            quote! { fn #udf(#(#params),*) -> #ret; }
+        }
+    });
 
-    for (fam, ((name, sig), _)) in p.families.iter().enumerate() {
-        let fn_name = if families_named[name] > 1 {
-            let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
-            let bases = if bases.is_empty() {
-                "void".to_string()
+    let fns = p
+        .families
+        .iter()
+        .enumerate()
+        .map(|(fam, ((name, sig), _))| {
+            let fn_name = if families_named[name] > 1 {
+                let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
+                let bases = if bases.is_empty() {
+                    "void".to_string()
+                } else {
+                    bases.join("_")
+                };
+                format!("{name}_{bases}")
+            } else if RUST_KEYWORDS.contains(&name.as_str()) {
+                format!("{name}_")
             } else {
-                bases.join("_")
+                name.to_string()
             };
-            format!("{name}_{bases}")
-        } else if RUST_KEYWORDS.contains(&name.as_str()) {
-            format!("{name}_")
-        } else {
-            name.to_string()
-        };
-        out.push('\n');
-        out.push_str(&family_fn(p, &names, FamilyId::new(fam), &fn_name));
-    }
-    Ok(out)
+            family_fn(p, &names, FamilyId::new(fam), &ident(&fn_name))
+        });
+
+    // `IMP_RT` keeps the `imp::rt` symbols that `CGL`'s object calls in the link. A
+    // `static mut`, because a plain `static` of raw pointers is not `Sync`.
+    let file = quote! {
+        #[allow(unused_imports)]
+        use imp::*;
+
+        #[used]
+        static mut IMP_RT: [*const (); 2] = [
+            imp::rt::imp_rt_fail as _,
+            imp::rt::imp_rt_debug_print as _,
+        ];
+
+        #(#tuples)*
+
+        unsafe extern "C" {
+            #(#decls)*
+        }
+
+        #(#fns)*
+    };
+    let file = syn::parse2(file).expect("codegen_ffi emits a valid Rust file");
+    Ok(prettyplease::unparse(&file))
+}
+
+/// `s` as a Rust identifier. `Ident::new` panics if `s` is not one, but accepts a keyword,
+/// which only fails when the file is parsed; see `RUST_KEYWORDS`.
+fn ident(s: &str) -> Ident {
+    Ident::new(s, Span::call_site())
+}
+
+/// `n` as an unsuffixed integer literal.
+fn lit(n: usize) -> Literal {
+    Literal::usize_unsuffixed(n)
 }
 
 /// The `#[repr(C)]` struct a tuple result is returned in.
-fn tuple_struct(t: &TupleStruct) -> String {
-    let mut out = format!(
-        "#[repr(C)]\n#[allow(non_camel_case_types)]\nstruct {} {{\n",
-        t.name
-    );
-    for (i, field) in t.fields.iter().enumerate() {
+fn tuple_struct(t: &TupleStruct) -> TokenStream {
+    let name = ident(&t.name);
+    let fields = t.fields.iter().enumerate().map(|(i, field)| {
+        let f = format_ident!("f{i}");
         let ty = if field.array {
-            "ImpArrayRaw".to_string()
+            ident("ImpArrayRaw")
         } else {
-            field.base.rs_str()
+            ident(&field.base.rs_str())
         };
-        out.push_str(&format!("    f{i}: {ty},\n"));
+        quote! { #f: #ty }
+    });
+    quote! {
+        #[repr(C)]
+        #[allow(non_camel_case_types)]
+        struct #name {
+            #(#fields),*
+        }
     }
-    out.push_str("}\n");
-    out
 }
 
 fn tuple_of(names: &LinkNames, fam: FamilyId) -> &TupleStruct {
@@ -211,17 +246,18 @@ fn scalar_result(ret: &ValueType) -> bool {
 }
 
 /// `T`, or `ImpArray<T>` unless `scalar`.
-fn rust_type(base: &BaseType, scalar: bool) -> String {
+fn rust_type(base: &BaseType, scalar: bool) -> TokenStream {
+    let base = ident(&base.rs_str());
     if scalar {
-        base.rs_str()
+        quote! { #base }
     } else {
-        format!("ImpArray<{}>", base.rs_str())
+        quote! { ImpArray<#base> }
     }
 }
 
 /// The safe Rust function of `fam`: one `if` per UDF of its plan, then `Err`. The calls follow
 /// `CGL`'s thunk ABI.
-fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str) -> String {
+fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ident) -> TokenStream {
     let ((name, sig), udfs) = p
         .families
         .get_index(fam.index())
@@ -236,20 +272,17 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
     let ret_ty = match first {
         ValueType::Array(ty) => rust_type(&ty.base, scalar_ret),
         ValueType::Tuple(_) => {
-            let fields: Vec<String> = (tuple_of(names, fam).fields.iter())
-                .map(|field| rust_type(&field.base, !field.array))
-                .collect();
-            format!("({})", fields.join(", "))
+            let fields = (tuple_of(names, fam).fields.iter())
+                .map(|field| rust_type(&field.base, !field.array));
+            quote! { (#(#fields),*) }
         }
     };
 
-    let params: Vec<String> = (sig.iter().enumerate())
-        .map(|(i, base)| format!("arg{i}: {}", rust_type(base, scalar_args[i])))
-        .collect();
-    let mut out = format!(
-        "pub fn {fn_name}({}) -> Result<{ret_ty}, ImpError> {{\n",
-        params.join(", ")
-    );
+    let params = sig.iter().enumerate().map(|(i, base)| {
+        let arg = format_ident!("arg{i}");
+        let ty = rust_type(base, scalar_args[i]);
+        quote! { #arg: #ty }
+    });
     // Bind only the shapes and data some test reads, so the generated Rust has no unused
     // variable: `read` is the union of the UDFs' reads.
     let mut read = Reads::default();
@@ -268,116 +301,166 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &str
             (udf, tests, reads.sums)
         })
         .collect();
+    let mut binds = Vec::new();
     for (i, &s) in scalar_args.iter().enumerate() {
+        let arg = format_ident!("arg{i}");
         if read.shapes.contains(&i) {
-            let shp = if s {
-                "&[]".to_string()
+            let shp = shp(i);
+            let val = if s {
+                quote! { &[] }
             } else {
-                format!("arg{i}.shape()")
+                quote! { #arg.shape() }
             };
-            out.push_str(&format!("    let shp{i}: &[usize] = {shp};\n"));
+            binds.push(quote! { let #shp: &[usize] = #val; });
         }
         if read.data.contains(&i) {
-            let data = if s {
-                format!("std::slice::from_ref(&arg{i})")
+            let data = data(i);
+            let val = if s {
+                quote! { std::slice::from_ref(&#arg) }
             } else {
-                format!("arg{i}.data()")
+                quote! { #arg.data() }
             };
-            out.push_str(&format!("    let data{i}: &[usize] = {data};\n"));
+            binds.push(quote! { let #data: &[usize] = #val; });
         }
     }
-    for (udf, tests, sums) in plan {
-        let cond: Vec<String> = tests.iter().map(test).collect();
+    let branches = plan.into_iter().map(|(udf, tests, sums)| {
+        let cond: Vec<TokenStream> = tests.iter().map(test).collect();
         let cond = if cond.is_empty() {
-            "true".to_string()
+            quote! { true }
         } else {
-            cond.join(" && ")
+            quote! { #(#cond)&&* }
         };
         // A sum is checked with `?` (`len`), so its condition runs in a closure, where an
         // overflow gives `None`: no match.
         let cond = if sums {
-            format!("(|| Some({cond}))() == Some(true)")
+            quote! { (|| Some(#cond))() == Some(true) }
         } else {
             cond
         };
         let f = &p.fundefs[udf];
         // An array argument is passed by pointer to a raw bound before the call.
         let mut raws = Vec::new();
-        let mut args: Vec<String> = (f.params.iter().enumerate())
-            .map(|(i, param)| match (scalar_args[i], scalar(&param.ty)) {
-                (true, _) => format!("arg{i}"),
-                (false, true) => format!("arg{i}.unwrap_scalar()"),
-                (false, false) => {
-                    raws.push(format!("        let a{i} = arg{i}.into_raw();\n"));
-                    format!("&a{i}")
+        let mut args: Vec<TokenStream> = (f.params.iter().enumerate())
+            .map(|(i, param)| {
+                let arg = format_ident!("arg{i}");
+                match (scalar_args[i], scalar(&param.ty)) {
+                    (true, _) => quote! { #arg },
+                    (false, true) => quote! { #arg.unwrap_scalar() },
+                    (false, false) => {
+                        let raw = format_ident!("a{i}");
+                        raws.push(quote! { let #raw = #arg.into_raw(); });
+                        quote! { &#raw }
+                    }
                 }
             })
             .collect();
         let out_ptr = !scalar_result(&f.ret);
         if out_ptr {
-            args.insert(0, "out.as_mut_ptr()".to_string());
+            args.insert(0, quote! { out.as_mut_ptr() });
         }
         let result = match &f.ret {
             ValueType::Array(ty) => match (scalar(ty), scalar_ret) {
-                (true, true) => "r".to_string(),
-                (true, false) => "ImpArray::scalar(r)".to_string(),
-                (false, _) => format!("unsafe {{ ImpArray::<{}>::from_raw(r) }}", ty.base.rs_str()),
+                (true, true) => quote! { r },
+                (true, false) => quote! { ImpArray::scalar(r) },
+                (false, _) => {
+                    let base = ident(&ty.base.rs_str());
+                    quote! { unsafe { ImpArray::<#base>::from_raw(r) } }
+                }
             },
             ValueType::Tuple(_) => {
-                let fields: Vec<String> = (tuple_of(names, fam).fields.iter().enumerate())
-                    .map(|(i, field)| {
-                        if field.array {
-                            format!(
-                                "unsafe {{ ImpArray::<{}>::from_raw(r.f{i}) }}",
-                                field.base.rs_str()
-                            )
-                        } else {
-                            format!("r.f{i}")
-                        }
-                    })
-                    .collect();
-                format!("({})", fields.join(", "))
+                let fields = (tuple_of(names, fam).fields.iter().enumerate()).map(|(i, field)| {
+                    let f = format_ident!("f{i}");
+                    if field.array {
+                        let base = ident(&field.base.rs_str());
+                        quote! { unsafe { ImpArray::<#base>::from_raw(r.#f) } }
+                    } else {
+                        quote! { r.#f }
+                    }
+                });
+                quote! { (#(#fields),*) }
             }
         };
-        out.push_str(&format!("    if {cond} {{\n"));
-        out.extend(raws);
-        let call = format!("{}({})", names.udfs[udf], args.join(", "));
-        if out_ptr {
-            out.push_str("        let mut out = std::mem::MaybeUninit::uninit();\n");
-            out.push_str(&format!("        unsafe {{ {call} }};\n"));
-            out.push_str("        let r = unsafe { out.assume_init() };\n");
+        let udf = ident(&names.udfs[udf]);
+        let call = quote! { #udf(#(#args),*) };
+        let call = if out_ptr {
+            quote! {
+                let mut out = std::mem::MaybeUninit::uninit();
+                unsafe { #call };
+                let r = unsafe { out.assume_init() };
+            }
         } else {
-            out.push_str(&format!("        let r = unsafe {{ {call} }};\n"));
+            quote! { let r = unsafe { #call }; }
+        };
+        quote! {
+            if #cond {
+                #(#raws)*
+                #call
+                return Ok(#result);
+            }
         }
-        out.push_str(&format!("        return Ok({result});\n"));
-        out.push_str("    }\n");
+    });
+    let name = name.as_str();
+    quote! {
+        pub fn #fn_name(#(#params),*) -> Result<#ret_ty, ImpError> {
+            #(#binds)*
+            #(#branches)*
+            Err(ImpError::NoMatchingUdf { function: #name })
+        }
     }
-    out.push_str(&format!(
-        "    Err(ImpError::NoMatchingUdf {{ function: \"{name}\" }})\n}}\n"
-    ));
-    out
+}
+
+/// `shp<arg>`.
+fn shp(arg: usize) -> Ident {
+    format_ident!("shp{arg}")
+}
+
+/// `data<arg>`.
+fn data(arg: usize) -> Ident {
+    format_ident!("data{arg}")
 }
 
 /// A dispatch test as a Rust condition on the `shp<i>` and `data<i>` slices.
-fn test(t: &Test) -> String {
+fn test(t: &Test) -> TokenStream {
     match t {
-        Test::RankEq(arg, l) => format!("shp{arg}.len() == {}", len(l)),
-        Test::RankGe(arg, l) => format!("shp{arg}.len() >= {}", len(l)),
-        Test::LenGe(l, k) => format!("{} >= {k}", len(l)),
-        Test::ExtentEq { arg, axis, value } => format!("shp{arg}[{}] == {value}", pos(*arg, axis)),
+        Test::RankEq(arg, l) => {
+            let (shp, l) = (shp(*arg), len(l));
+            quote! { #shp.len() == #l }
+        }
+        Test::RankGe(arg, l) => {
+            let (shp, l) = (shp(*arg), len(l));
+            quote! { #shp.len() >= #l }
+        }
+        Test::LenGe(l, k) => {
+            let (l, k) = (len(l), lit(*k));
+            quote! { #l >= #k }
+        }
+        Test::ExtentEq { arg, axis, value } => {
+            let (shp, pos, value) = (shp(*arg), pos(*arg, axis), lit(*value));
+            quote! { #shp[#pos] == #value }
+        }
         // Slices of different lengths are unequal, so this also compares the lengths.
-        Test::EqualVec(x, y) => format!("{} == {}", vector(x), vector(y)),
-        Test::EqualNum(x, y) => format!("{} == {}", num(x), num(y)),
+        Test::EqualVec(x, y) => {
+            let (x, y) = (vector(x), vector(y));
+            quote! { #x == #y }
+        }
+        Test::EqualNum(x, y) => {
+            let (x, y) = (num(x), num(y));
+            quote! { #x == #y }
+        }
     }
 }
 
 /// A vector measure as a Rust slice: a segment of `shp<i>`, or all of `data<i>`.
-fn vector(m: &Measure) -> String {
+fn vector(m: &Measure) -> TokenStream {
     match m {
         Measure::Segment { arg, start, end } => {
-            format!("shp{arg}[{}..{}]", pos(*arg, start), pos(*arg, end))
+            let (shp, start, end) = (shp(*arg), pos(*arg, start), pos(*arg, end));
+            quote! { #shp[#start..#end] }
         }
-        Measure::Elems(arg) => format!("data{arg}[..]"),
+        Measure::Elems(arg) => {
+            let data = data(*arg);
+            quote! { #data[..] }
+        }
         _ => unreachable!("EqualVec compares two segments or parameters"),
     }
 }
@@ -445,14 +528,20 @@ fn measure_reads(m: &Measure, read: &mut Reads) {
 
 /// A `Len` as a Rust expression: its constant plus its measures. A sum uses `checked_add` and
 /// `?`, since a value occurrence can be any `usize`.
-fn len(l: &Len) -> String {
+fn len(l: &Len) -> TokenStream {
     let mut parts = l.plus.iter().map(num);
     let first = match parts.next() {
         Some(first) if l.axes == 0 => first,
-        Some(first) => format!("{}usize.checked_add({first})?", l.axes),
-        None => return l.axes.to_string(),
+        Some(first) => {
+            let axes = Literal::usize_suffixed(l.axes);
+            quote! { #axes.checked_add(#first)? }
+        }
+        None => {
+            let axes = lit(l.axes);
+            return quote! { #axes };
+        }
     };
-    parts.fold(first, |sum, part| format!("{sum}.checked_add({part})?"))
+    parts.fold(first, |sum, part| quote! { #sum.checked_add(#part)? })
 }
 
 /// Whether `len` renders `l` as a `checked_add` sum: two or more terms.
@@ -461,22 +550,38 @@ fn is_sum(l: &Len) -> bool {
 }
 
 /// The axis index of a boundary of `arg`.
-fn pos(arg: usize, r: &AxisRef) -> String {
+fn pos(arg: usize, r: &AxisRef) -> TokenStream {
     match r {
         AxisRef::Front(l) => len(l),
-        AxisRef::Back(l) => format!("(shp{arg}.len() - {})", len(l)),
+        AxisRef::Back(l) => {
+            let (shp, l) = (shp(arg), len(l));
+            quote! { (#shp.len() - #l) }
+        }
     }
 }
 
 /// A measure as a number; a segment's number is its length.
-fn num(m: &Measure) -> String {
+fn num(m: &Measure) -> TokenStream {
     match m {
-        Measure::Rank(arg) => format!("shp{arg}.len()"),
-        Measure::Extent(arg, r) => format!("shp{arg}[{}]", pos(*arg, r)),
-        Measure::Segment { arg, start, end } => {
-            format!("({} - {})", pos(*arg, end), pos(*arg, start))
+        Measure::Rank(arg) => {
+            let shp = shp(*arg);
+            quote! { #shp.len() }
         }
-        Measure::Value(arg) => format!("data{arg}[0]"),
-        Measure::Elems(arg) => format!("data{arg}.len()"),
+        Measure::Extent(arg, r) => {
+            let (shp, pos) = (shp(*arg), pos(*arg, r));
+            quote! { #shp[#pos] }
+        }
+        Measure::Segment { arg, start, end } => {
+            let (start, end) = (pos(*arg, start), pos(*arg, end));
+            quote! { (#end - #start) }
+        }
+        Measure::Value(arg) => {
+            let data = data(*arg);
+            quote! { #data[0] }
+        }
+        Measure::Elems(arg) => {
+            let data = data(*arg);
+            quote! { #data.len() }
+        }
     }
 }

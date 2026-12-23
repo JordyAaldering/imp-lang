@@ -9,5 +9,7 @@ pub fn inc(arg0: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {
         let r = unsafe { out.assume_init() };
         return Ok(unsafe { ImpArray::<i32>::from_raw(r) });
     }
-    Err(ImpError::NoMatchingUdf { function: "inc" })
+    Err(ImpError::NoMatchingUdf {
+        function: "inc",
+    })
 }
