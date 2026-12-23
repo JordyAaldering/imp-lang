@@ -17,8 +17,8 @@ script starts with a usage comment. Output is kept short because agents read it.
 
 | Script | Description |
 |---|---|
-| `phases.sh` | Compiler phases in pipeline order, with their module and one-line purpose. |
-| `phase-docs.sh <PHASE>...` | Full `//!` header of the given phases (e.g. `TI DR`). |
+| `phases.sh` | Compiler passes in pipeline order, with their module and one-line purpose. |
+| `phase-docs.sh <name>...` | Full `//!` header of the given passes or phases (e.g. `typecheck::type_infer typecheck`). |
 | `file-doc.sh <file-or-dir>...` | `//!` module docs of the given files, or of every `.rs` file in a directory. |
 | `fn-doc.sh <name> [<file-or-dir>]` | `///` docs and signature of every function with this name (default: `imp_lang/src`). |
 
@@ -28,8 +28,8 @@ script starts with a usage comment. Output is kept short because agents read it.
 |---|---|
 | `check.sh` | `cargo check` of the compiler crates, printing errors only. |
 | `test.sh` | Tests of `imp_lang` and `imp` (unit tests and golden cases), printing a summary and failures only. |
-| `run.sh <file.imp> [<PHASE>]` | Compile a program and print the AST or code after a phase (default `CGL`, the LLVM IR). Applies the `//@ flags` directives. |
-| `snapshot.sh <dir>` | `-b` output, stderr and exit code of every program (stdlib, examples and the golden cases that have an `.out` file) for every phase, with and without `--debug-print`, one file each, into an empty `<dir>`. Compare with `diff -r`. |
+| `run.sh <file.imp> [<pass>]` | Compile a program and print the AST or code after a pass, or after the last pass of a phase (default `codegen::llvm`, the LLVM IR). Applies the `//@ flags` directives. |
+| `snapshot.sh <dir>` | `-b` output, stderr and exit code of every program (stdlib, examples and the golden cases that have an `.out` file) for every pass, with and without `--debug-print`, one file each, into an empty `<dir>`. Compare with `diff -r`. |
 | `changes.sh` | Uncommitted changes relative to `HEAD` (read-only git). |
 
 `lib.sh` holds shared helpers and is sourced by the other scripts, not run directly.

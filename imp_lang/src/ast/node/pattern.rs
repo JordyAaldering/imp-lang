@@ -1,5 +1,5 @@
 //! Binding patterns of the parse form: the left side of a `let` and the parameters of a
-//! closure. The flat form has no patterns: `LOWER` expands them (`bind_pattern`), so every
+//! closure. The flat form has no patterns: `lower` expands them (`bind_pattern`), so every
 //! `Let` defines one variable.
 
 use super::prelude::*;

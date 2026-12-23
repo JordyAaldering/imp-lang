@@ -1,12 +1,13 @@
-//! # Lowering (`LOWER`)
+//! # Lowering (`lower`)
 //!
 //! Translates the parse form into the flat form: resolves names to `VarId`s, flattens nested
 //! expressions so every operand is a variable, and gives every definition its own variable (SSA).
 //! In IMP these are one walk, because there are no loops, only nested regions. Also builds the
 //! overload families, turns the shape prelude into ordinary statements, and records the body
-//! annotations for `TI` to prove.
+//! annotations for `typecheck::type_infer` to prove.
 //!
-//! **Runs:** after `ATP`, before `VI`. **Input:** `ast::ParseProgram`.
+//! **Runs:** after `typepattern::analyse`, before `typecheck::validate_intrinsics`. **Input:**
+//! `ast::ParseProgram`.
 //! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
 //! **Establishes:** the AST validator's rules; `pattern_vars` holds every pattern variable of
 //! the signature, including the parameters named in it; types name only `pattern_vars`; no
@@ -44,9 +45,9 @@
 //! - `_` binds nothing wherever a name is bound (`let`, closure parameters, tuple pattern
 //!   elements, comprehension index names): the variable keeps no name, and an untyped `_`
 //!   element emits no `Proj`. A typed one (`let (u32 _, b) = e;`) keeps its `Proj` and
-//!   annotation, so `TI` checks it, and `DCR` removes the `Proj`. `let _ = e;` still lowers
-//!   `e`. `_` may repeat. A use of `_` as a value is an error. `_` as a fundef parameter is
-//!   an error.
+//!   annotation, so `typecheck::type_infer` checks it, and `optimise::dead_code_removal` removes
+//!   the `Proj`. `let _ = e;` still lowers `e`. `_` may repeat. A use of `_` as a value is an
+//!   error. `_` as a fundef parameter is an error.
 //!
 //! ## Implementation
 //!
@@ -279,10 +280,10 @@ impl Lower<'_> {
     /// Binds the names of `pat` to the value in `value`, which `span` (the whole `let`) defines.
     /// A binder `y` binds `y` to `value`: if `value` is a fresh temporary (`is_fresh`) it takes
     /// the name `y`, so no copy is made. A tuple pattern binds each name to a new `Let` of
-    /// `Proj(value, i)`, with the span of the name. Annotations are recorded for `TI`: a
-    /// `TupleArity` on `value` for the pattern, and a type for each typed element. An element
-    /// `_` emits nothing unless it has a type, which `TI` then checks. Duplicate names in a tuple
-    /// pattern are reported.
+    /// `Proj(value, i)`, with the span of the name. Annotations are recorded for
+    /// `typecheck::type_infer`: a `TupleArity` on `value` for the pattern, and a type for each
+    /// typed element. An element `_` emits nothing unless it has a type, which
+    /// `typecheck::type_infer` then checks. Duplicate names in a tuple pattern are reported.
     fn bind_pattern(
         &mut self,
         pat: ast::ParsePattern,
@@ -556,8 +557,8 @@ mod tests {
     use crate::driver::Driver;
     use crate::prelude::*;
 
-    /// An unknown rank name becomes an unnamed rank with the same minimum. `CTP` rejects it in
-    /// source, so the type is built by hand.
+    /// An unknown rank name becomes an unnamed rank with the same minimum. `typepattern::validate`
+    /// rejects it in source, so the type is built by hand.
     #[test]
     fn unknown_rank_name_becomes_unnamed() {
         use super::Lower;
@@ -601,7 +602,7 @@ fn f(i32[5] x) -> i32[5] { x }
 fn f(usize x) -> usize { x }";
         let mut d = Driver::new(Ctx::new("IMPtest"), None);
         let ast = crate::parse::scanparse(src, &d.ctx).unwrap();
-        let p = d.run_into(Phase::LOWER, ast, super::lower).ok().unwrap();
+        let p = d.run_into(Pass::Lower, ast, super::lower).ok().unwrap();
         let families: Vec<_> = (p.families.iter())
             .map(|((name, sig), udfs)| {
                 (

@@ -1,5 +1,7 @@
-//! The invariants of the flat form: what changes between `Program<Untyped>` (from `LOWER` to `TI`)
-//! and `Program<Typed>` (from `DR` on). `TI` fills the `Untyped` slots, and `DR` unwraps them.
+//! The invariants of the flat form: what changes between `Program<Untyped>` (from `lower` to
+//! `typecheck::type_infer`) and `Program<Typed>` (from `typecheck::resolve_dispatch` on).
+//! `typecheck::type_infer` fills the `Untyped` slots, and `typecheck::resolve_dispatch` unwraps
+//! them.
 
 use std::fmt::Debug;
 
@@ -14,19 +16,19 @@ pub trait Inv {
     /// The callee of a `Call`. Untyped: `CallTarget`; Typed: `Callee`.
     type Callee: Clone + Debug;
 
-    /// `Fundef::annotations`. Untyped: `Vec<Annotation>`; Typed: `()`, because `TI` has proven
-    /// them all.
+    /// `Fundef::annotations`. Untyped: `Vec<Annotation>`; Typed: `()`, because
+    /// `typecheck::type_infer` has proven them all.
     type Annotations: Clone + Debug;
 
     /// Renames the `VarId`s inside a variable's type with `f`, for `clone_block_fresh`.
     fn map_var_type(ty: &Self::VarType, f: impl FnMut(VarId) -> VarId) -> Self::VarType;
 }
 
-/// From `LOWER` up to `TI`: types and callees are still being inferred.
+/// From `lower` up to `typecheck::type_infer`: types and callees are still being inferred.
 #[derive(Clone, Copy, Debug)]
 pub struct Untyped;
 
-/// From `DR` on: every variable has a type and every call a callee.
+/// From `typecheck::resolve_dispatch` on: every variable has a type and every call a callee.
 #[derive(Clone, Copy, Debug)]
 pub struct Typed;
 
@@ -75,14 +77,14 @@ pub enum Callee {
     Wrapper(FamilyId),
 }
 
-/// `Untyped::Callee`: the called name, and the callee once `TI` has resolved it.
+/// `Untyped::Callee`: the called name, and the callee once `typecheck::type_infer` has resolved it.
 #[derive(Clone, Debug)]
 pub struct CallTarget {
     pub name: Ustr,
     pub resolved: Option<Callee>,
 }
 
-/// A body annotation, still to be proven by `TI`.
+/// A body annotation, still to be proven by `typecheck::type_infer`.
 #[derive(Clone, Debug)]
 pub struct Annotation {
     pub var: VarId,
@@ -97,6 +99,6 @@ pub enum AnnotationKind {
     /// variable, because `Never` is uninhabited.
     Type(Type<Never>),
     /// The variable is a tuple of exactly this many components: the arity of a tuple pattern
-    /// (`let (a, b) = e;`), which the `Proj`s that `LOWER` emits cannot check.
+    /// (`let (a, b) = e;`), which the `Proj`s that `lower` emits cannot check.
     TupleArity(usize),
 }

@@ -1,6 +1,6 @@
 //! # Runtime support
 //!
-//! The functions that the IR emitted by `CGL` declares and calls: `imp_rt_fail` reports a
+//! The functions that the IR emitted by `codegen::llvm` declares and calls: `imp_rt_fail` reports a
 //! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry (formatted by
 //! `rt::print`). Both write to stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the
 //! matching codes, so the numbering is shared by construction.

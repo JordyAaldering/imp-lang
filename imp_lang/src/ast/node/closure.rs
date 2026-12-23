@@ -1,7 +1,7 @@
 //! `|x, y| { body }`: a closure, the function argument of a built-in construct such as `fold`.
 //! It is a child node, not an expression: it only exists inside its
-//! construct, and `CGL` inlines its body. A use of an outer variable inside the body is a plain
-//! use (no capture list).
+//! construct, and `codegen::llvm` inlines its body. A use of an outer variable inside the body is a
+//! plain use (no capture list).
 
 use super::prelude::*;
 use super::{ParseBlock, ParsePattern};

@@ -12,7 +12,7 @@ and where the design itself is weak.
 
 Do not change any file in the repository and do not use git commands that write. To try
 programs, write `.imp` files under `$TMPDIR` only and run them with
-`scripts/run.sh <file> <PHASE>`.
+`scripts/run.sh <file> <pass>`.
 
 ## Your prompt
 
@@ -28,8 +28,8 @@ programs, write `.imp` files under `$TMPDIR` only and run them with
 
 1. `scripts/section.sh <feature> Design`, then `Questions`, then `Plan`.
 2. `scripts/changes.sh`, then `git diff HEAD -- <files>`, and read untracked new files whole.
-3. `scripts/phase-docs.sh <PHASE>...` for the touched phases. Read surrounding source only where
-   the diff depends on it.
+3. `scripts/phase-docs.sh <pass-or-phase>...` for the touched passes. Read surrounding source
+   only where the diff depends on it.
 4. Form your findings. Run `scripts/test.sh`, and run the Design's examples where possible.
    The project is not stable, so failures in code the change does not touch are expected. Do
    not report them as findings; mention them as pre-existing.

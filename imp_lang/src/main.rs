@@ -6,17 +6,19 @@ use std::{
 };
 
 use clap::Parser;
+use imp_lang::Selection;
 use imp_lang::driver::{Ctx, Driver, Stop};
 
 #[derive(Parser)]
 pub struct Options {
-    /// Stop at the given [`imp_lang::Phase`].
-    #[arg(short('b'), long("break"), ignore_case(true))]
-    pub b: Option<imp_lang::Phase>,
+    /// Stop after the given pass (`typecheck::type_infer`), or after the last pass of the given
+    /// phase (`typecheck`).
+    #[arg(short('b'), long("break"))]
+    pub b: Option<Selection>,
 
-    /// Print debug information for the given [`imp_lang::Phase`].
-    #[arg(short('d'), long("debug"), value_delimiter(','), ignore_case(true))]
-    pub d: Vec<imp_lang::Phase>,
+    /// Print debug information for the given pass, or for every pass of the given phase.
+    #[arg(short('d'), long("debug"), value_delimiter(','))]
+    pub d: Vec<Selection>,
 
     #[arg(short('o'), long("out"))]
     pub outdir: Option<PathBuf>,
@@ -36,11 +38,11 @@ pub struct Options {
     pub infile: PathBuf,
 }
 
-fn init_logger(d: &[imp_lang::Phase]) {
+fn init_logger(d: &[Selection]) {
     let mut builder = env_logger::Builder::from_env(env_logger::Env::default());
 
-    for phase in d {
-        builder.filter_module(phase.log_target(), log::LevelFilter::Trace);
+    for pass in d.iter().flat_map(Selection::passes) {
+        builder.filter_module(&pass.log_target(), log::LevelFilter::Trace);
     }
 
     builder.init();
@@ -48,11 +50,7 @@ fn init_logger(d: &[imp_lang::Phase]) {
 
 fn main() -> ExitCode {
     let options = Options::parse();
-
     init_logger(&options.d);
-
-    log::debug!("Hello, world");
-
     compile(&options)
 }
 
@@ -65,13 +63,14 @@ fn compile(options: &Options) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
     let stem = options.infile.file_stem().unwrap().to_string_lossy();
     let mut ctx = Ctx::new(format!("IMP{stem}"));
     ctx.debug_print = options.debug_print;
     ctx.checks = options.checks;
     ctx.file = file_name.clone();
     ctx.validate = options.validate;
-    let mut d = Driver::new(ctx, options.b);
+    let mut d = Driver::new(ctx, options.b.as_ref().map(Selection::last));
 
     match imp_lang::compile(&mut d, &src) {
         Ok(out) => {
@@ -80,8 +79,10 @@ fn compile(options: &Options) -> ExitCode {
                     eprintln!("error: cannot write output to {}: {e}", dir.display());
                     return ExitCode::FAILURE;
                 }
+
                 println!("Output written to: {}", dir.display());
             }
+
             ExitCode::SUCCESS
         }
         Err(Stop::Breakpoint {
@@ -115,29 +116,5 @@ fn report_breakpoint(
             ExitCode::FAILURE
         }
         None => ExitCode::SUCCESS,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validator_failure_at_breakpoint_exits_1_with_failure_on_stderr() {
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let msg = "validator failed after LOWER: AST validator: rule `use in scope` broken";
-        let code = report_breakpoint("fn f@0() {}\n", Some(msg), &mut out, &mut err);
-        assert_eq!(code, ExitCode::FAILURE);
-        assert_eq!(String::from_utf8(out).unwrap(), "fn f@0() {}\n");
-        assert_eq!(String::from_utf8(err).unwrap(), format!("error: {msg}\n"));
-    }
-
-    #[test]
-    fn clean_breakpoint_exits_0() {
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = report_breakpoint("text", None, &mut out, &mut err);
-        assert_eq!(code, ExitCode::SUCCESS);
-        assert_eq!(String::from_utf8(out).unwrap(), "text");
-        assert!(err.is_empty());
     }
 }

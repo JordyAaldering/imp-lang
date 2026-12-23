@@ -14,7 +14,7 @@ Your prompt gives a feature name and a step id (`S3`, or a fix step such as `F1`
 
 1. `scripts/section.sh <feature> Plan` and `scripts/section.sh <feature> Questions`.
    Read the Design section only if the step needs language semantics the plan does not spell out.
-2. `scripts/phase-docs.sh <PHASE>...` for the phases the step touches.
+2. `scripts/phase-docs.sh <pass-or-phase>...` for the phases the step touches.
 3. Then read only the source files the step lists, plus what you need to understand them.
 
 ## Rules

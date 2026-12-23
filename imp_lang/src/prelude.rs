@@ -8,7 +8,7 @@ pub(crate) use crate::{
     },
     diag::Diagnostic,
     driver::Ctx,
-    phase::{Phase, phase_log},
+    phase::{Codegen, Optimise, Pass, Typecheck, Typepattern, phase_log},
 };
 
 #[allow(unused_imports)]

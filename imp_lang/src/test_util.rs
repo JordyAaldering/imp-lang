@@ -1,4 +1,4 @@
-//! Test helpers: run an IMP snippet through the pipeline up to a phase.
+//! Test helpers: run an IMP snippet through the pipeline up to a pass.
 
 use crate::prelude::*;
 use crate::{
@@ -6,16 +6,16 @@ use crate::{
     driver::{Driver, Stop},
 };
 
-/// Runs `src` to `phase` with validation on, and returns the `show` text at that phase, or the
-/// diagnostics of the phase that failed. Panics if the validator fails.
-pub fn run_to(src: &str, phase: Phase) -> Result<String, Vec<Diagnostic>> {
-    run_to_with(src, phase, Ctx::new("IMPtest"))
+/// Runs `src` to `pass` with validation on, and returns the `show` text after that pass, or the
+/// diagnostics of the pass that failed. Panics if the validator fails.
+pub fn run_to(src: &str, pass: Pass) -> Result<String, Vec<Diagnostic>> {
+    run_to_with(src, pass, Ctx::new("IMPtest"))
 }
 
 /// `run_to` with `ctx` (for example, with `checks` on); validation is turned on.
-pub fn run_to_with(src: &str, phase: Phase, mut ctx: Ctx) -> Result<String, Vec<Diagnostic>> {
+pub fn run_to_with(src: &str, pass: Pass, mut ctx: Ctx) -> Result<String, Vec<Diagnostic>> {
     ctx.validate = true;
-    let mut d = Driver::new(ctx, Some(phase));
+    let mut d = Driver::new(ctx, Some(pass));
     match compile(&mut d, src) {
         Err(Stop::Breakpoint {
             text,
@@ -26,6 +26,6 @@ pub fn run_to_with(src: &str, phase: Phase, mut ctx: Ctx) -> Result<String, Vec<
             ..
         }) => panic!("{msg}"),
         Err(Stop::Errors(diags)) => Err(diags),
-        Ok(_) => panic!("the pipeline did not stop at {phase:?}"),
+        Ok(_) => panic!("the pipeline did not stop at {pass}"),
     }
 }

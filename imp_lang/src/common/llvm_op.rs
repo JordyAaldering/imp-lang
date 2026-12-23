@@ -1,7 +1,7 @@
 //! LLVM operations an intrinsic declaration may name, and the typing rules of instructions.
 //!
 //! This module is LLVM-free: opcodes, predicates, and scalar types are our own enums, so the
-//! AST does not depend on inkwell. `cg::llvm_op` maps them to LLVM.
+//! AST does not depend on inkwell. `codegen::llvm_op` maps them to LLVM.
 //!
 //! [`LlvmOp::parse`] implements the string grammar of an intrinsic declaration exactly: an
 //! LLVM intrinsic name without type suffix (`llvm.` and more), an opcode, or `icmp <pred>` /

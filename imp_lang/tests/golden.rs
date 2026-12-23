@@ -1,12 +1,14 @@
 //! # Golden-file tests
 //!
-//! Every directory `tests/<phase>/` (the lowercase `-b` name) holds cases: `<case>.imp` with
-//! exactly one of `<case>.out` (compilation stops at `<phase>` without errors; the file holds
-//! fragments of the `show` text, then optional negative lines) or `<case>.err` (compilation
-//! fails at or before `<phase>`; the file holds the diagnostic summary). Directives in the
+//! Every pass directory holds cases: `tests/<phase>/<pass>/` for a pass of a phase with several
+//! passes (`tests/typecheck/type_infer/` for `typecheck::type_infer`), `tests/<phase>/` for a
+//! phase with one pass (`tests/lower/`). A case is `<case>.imp` with exactly one of `<case>.out`
+//! (compilation stops after the pass without errors; the file holds fragments of the `show`
+//! text, then optional negative lines) or `<case>.err` (compilation fails at or before the
+//! pass; the file holds the diagnostic summary). Directives in the
 //! `.imp` header block (`//@ flags: checks, debug_print`) set compile flags.
 //!
-//! **Runs:** `cargo test -p imp_lang --test golden`; `IMP_CASE=<phase>/<substr>` limits the run.
+//! **Runs:** `cargo test -p imp_lang --test golden`; `IMP_CASE=<dir>/<substr>` limits the run.
 //! **Establishes:** every case is compiled with `validate` on and its directive flags; a bad
 //! directive, a validator failure, a panic, a wrong expected-file kind, or a mismatch fails
 //! that case only; all failures are reported before the test fails.
@@ -631,13 +633,12 @@ mod pattern {
 }
 
 mod runner {
-    //! Discovery, running and reporting. Directories of `tests/` are phases, files are grouped
-    //! into cases, and each case is compiled up to its phase and matched against its expected
-    //! file.
+    //! Discovery, running and reporting. Directories of `tests/` are passes (see the crate
+    //! header), files are grouped into cases, and each case is compiled up to its pass and
+    //! matched against its expected file.
 
     use super::pattern::{match_err, match_out};
-    use clap::ValueEnum;
-    use imp_lang::Phase;
+    use imp_lang::Pass;
     use imp_lang::driver::{Ctx, Driver, Stop};
     use imp_lang::{compile, diag::Diagnostic};
     use std::collections::BTreeMap;
@@ -652,14 +653,14 @@ mod runner {
         Err,
     }
 
-    /// A case found in a phase directory.
+    /// A case found in a pass directory.
     #[derive(Debug, PartialEq, Eq)]
     pub struct Case {
         pub stem: String,
         pub kind: Kind,
     }
 
-    /// Groups the entries `(file name, is a directory)` of one phase directory into cases.
+    /// Groups the entries `(file name, is a directory)` of one pass directory into cases.
     /// Returns the cases and one message per problem, both sorted by name.
     pub fn discover(entries: &[(String, bool)]) -> (Vec<Case>, Vec<String>) {
         let mut errors = Vec::new();
@@ -838,8 +839,8 @@ mod runner {
     }
 
     /// The first `.out` or `.err` problem, as a case failure.
-    fn run_case(root: &Path, phase: Phase, case: &Case) -> Result<(), String> {
-        let dir = root.join(phase.name());
+    fn run_case(root: &Path, rel: &str, pass: Pass, case: &Case) -> Result<(), String> {
+        let dir = root.join(rel);
         let imp = dir.join(format!("{}.imp", case.stem));
         let ext = if case.kind == Kind::Out { "out" } else { "err" };
         let read =
@@ -852,8 +853,8 @@ mod runner {
         ctx.validate = true;
         ctx.checks = flags.checks;
         ctx.debug_print = flags.debug_print;
-        ctx.file = format!("{}/{}.imp", phase.name(), case.stem);
-        let mut driver = Driver::new(ctx, Some(phase));
+        ctx.file = format!("{rel}/{}.imp", case.stem);
+        let mut driver = Driver::new(ctx, Some(pass));
         let result =
             catch_unwind(AssertUnwindSafe(|| compile(&mut driver, &src))).map_err(panic_message)?;
         match result {
@@ -874,52 +875,74 @@ mod runner {
                     Kind::Out => Err(format!("wrong kind: expected no errors; summary:\n{text}")),
                 }
             }
-            Ok(_) => Err(format!("the pipeline did not stop at {}", phase.name())),
+            Ok(_) => Err(format!("the pipeline did not stop at {pass}")),
         }
     }
 
-    /// Runs every case under `root` whose `<phase>/<stem>` contains `filter`. Returns the
-    /// number of cases run, the discovery errors, and one report per failed case.
+    /// The pass directory of `pass`, relative to `tests/`: its name with `::` as `/`.
+    fn dir_of(pass: Pass) -> String {
+        pass.name().replace("::", "/")
+    }
+
+    /// The entries `(name, is a directory)` of `dir`, sorted by name.
+    fn entries(dir: &Path) -> Vec<(String, bool)> {
+        let mut entries: Vec<(String, bool)> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|e| e.unwrap())
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.file_type().unwrap().is_dir(),
+                )
+            })
+            .collect();
+        entries.sort();
+        entries
+    }
+
+    /// The pass directories under `root` (relative paths with their pass), and one message per
+    /// entry that is not a pass directory or a phase directory holding them.
+    fn pass_dirs(root: &Path) -> (Vec<(String, Pass)>, Vec<String>) {
+        let mut dirs = Vec::new();
+        let mut errors = Vec::new();
+        let pass_of = |rel: &str| Pass::ALL.into_iter().find(|&p| dir_of(p) == rel);
+        for (name, is_dir) in entries(root) {
+            if !is_dir {
+                continue;
+            }
+            if let Some(pass) = pass_of(&name) {
+                dirs.push((name, pass));
+            } else if Pass::ALL.iter().any(|&p| p.phase() == name) {
+                for (sub, is_dir) in entries(&root.join(&name)) {
+                    let rel = format!("{name}/{sub}");
+                    match pass_of(&rel) {
+                        Some(pass) if is_dir => dirs.push((rel, pass)),
+                        _ => errors.push(format!("{rel}: not a pass directory")),
+                    }
+                }
+            } else {
+                errors.push(format!("{name}: not a phase name"));
+            }
+        }
+        (dirs, errors)
+    }
+
+    /// Runs every case under `root` whose `<dir>/<stem>` contains `filter`. Returns the number
+    /// of cases run, the discovery errors, and one report per failed case.
     pub fn run_all(root: &Path, filter: Option<&str>) -> (usize, Vec<String>, Vec<String>) {
-        let mut discovery = Vec::new();
+        let (dirs, mut discovery) = pass_dirs(root);
         let mut failures = Vec::new();
         let mut ran = 0;
-        let mut dirs: Vec<_> = std::fs::read_dir(root)
-            .unwrap_or_else(|e| panic!("{}: {e}", root.display()))
-            .map(|e| e.unwrap())
-            .filter(|e| e.file_type().unwrap().is_dir())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        dirs.sort();
-        for name in dirs {
-            let Some(phase) = Phase::value_variants()
-                .iter()
-                .copied()
-                .find(|p| p.name() == name)
-            else {
-                discovery.push(format!("{name}: not a phase name"));
-                continue;
-            };
-            let mut entries: Vec<(String, bool)> = std::fs::read_dir(root.join(&name))
-                .unwrap()
-                .map(|e| e.unwrap())
-                .map(|e| {
-                    (
-                        e.file_name().to_string_lossy().into_owned(),
-                        e.file_type().unwrap().is_dir(),
-                    )
-                })
-                .collect();
-            entries.sort();
-            let (cases, errors) = discover(&entries);
-            discovery.extend(errors.into_iter().map(|e| format!("{name}/{e}")));
+        for (rel, pass) in dirs {
+            let (cases, errors) = discover(&entries(&root.join(&rel)));
+            discovery.extend(errors.into_iter().map(|e| format!("{rel}/{e}")));
             for case in cases {
-                let id = format!("{name}/{}", case.stem);
+                let id = format!("{rel}/{}", case.stem);
                 if filter.is_some_and(|f| !id.contains(f)) {
                     continue;
                 }
                 ran += 1;
-                if let Err(reason) = run_case(root, phase, &case) {
+                if let Err(reason) = run_case(root, &rel, pass, &case) {
                     failures.push(format!("{id}: {reason}"));
                 }
             }
@@ -1128,7 +1151,7 @@ mod runner {
 }
 
 /// Runs every golden case, and reports all failures at once.
-/// `IMP_CASE=<phase>/<substr>` limits the run.
+/// `IMP_CASE=<dir>/<substr>` limits the run.
 #[test]
 fn golden() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");

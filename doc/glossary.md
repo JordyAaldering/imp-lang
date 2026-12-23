@@ -14,8 +14,9 @@ first. Markers:
   all stages.
 - **Open question**: an entry `Q<n> [open]` in a design doc's Questions section. Work that
   depends on an open question must not proceed.
-- **Golden case** *(proposed)*: a file `imp_lang/tests/<phase>/<case>.imp` with one expected
-  file, run by `tests/golden.rs`. See [testing.md](testing.md).
+- **Golden case** *(proposed)*: a file `<case>.imp` in a pass directory
+  (`imp_lang/tests/<phase>/<pass>/`) with one expected file, run by `tests/golden.rs`. See
+  [testing.md](testing.md).
 - **Expected file** *(proposed)*: the `.out` or `.err` file of a golden case. It holds
   patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`).
 - **Fragment** *(proposed)*: a maximal run of non-blank positive lines in an `.out` file.
@@ -30,15 +31,20 @@ first. Markers:
 
 See [architecture.md](architecture.md) for how these fit together.
 
-- **Phase**: one compiler pass, listed in the `Phase` enum and called in `lib.rs::compile`.
-  Identified by its abbreviation (`TI`, `DR`, ...).
+- **Phase**: one module of the pipeline, holding one or more passes (`typecheck`). A variant of
+  `Pass` (`phase.rs`), whose payload, for a phase with several passes, is the phase's own pass
+  enum (`Typecheck`). `-b <phase>` stops after its last pass, `-d <phase>` traces all its
+  passes.
+- **Pass**: one call in `lib.rs::compile`, a value of `Pass`. Named `<phase>::<pass>`
+  (`typecheck::type_infer`), or just `<phase>` in a phase with one pass (`lower`). Its function
+  is `<phase>::<pass>` too, in `<phase>/<pass>.rs`.
 - **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the flat
-  form. A phase may run several traversals, or none.
+  form. A pass may run several traversals, or none.
 - **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the
   **flat form** below are its two stages.
-- **Parse form**: the nodes from parsing up to `ATP`: nested operands, names as `Ustr`s.
-  Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
-- **Flat form**: the nodes from `LOWER` to codegen: every operand is a `VarId`, SSA, and nested
+- **Parse form**: the nodes from parsing up to `typepattern::analyse`: nested operands, names as
+  `Ustr`s. Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
+- **Flat form**: the nodes from `lower` to codegen: every operand is a `VarId`, SSA, and nested
   regions (comprehension and cond bodies) are blocks. Its types have plain names (`Expr<I>`).
   Generic over an invariant. Formerly called the IR.
 - **Node**: a type reachable from a `Block` with its own variant (`Block`, `Stmt` and its
@@ -48,24 +54,24 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Codegen representation**: a planned third representation, lowered from
   the flat form (`Program<Typed>`), with fewer structural rules, made for code generation
   (explicit memory operations, loop nests). Not designed yet.
-- **Lowering**: a translation from one representation to the next. `LOWER` translates the
+- **Lowering**: a translation from one representation to the next. `lower` translates the
   parse form to the flat form.
-- **Side table**: per-variable data that lives inside one phase, stored as a `VarMap<T>` beside
-  the flat form instead of on `VarInfo`. Never passed between phases.
-- **Phase driver**: the part of `compile` that runs each phase and handles `-b`,
+- **Side table**: per-variable data that lives inside one pass, stored as a `VarMap<T>` beside
+  the flat form instead of on `VarInfo`. Never passed between passes.
+- **Phase driver**: the part of `compile` that runs each pass and handles `-b`,
   `-d`, validation, and diagnostics around it (`driver.rs`).
 - **Invariant**: the type parameter `I: Inv` of the flat form, which fixes what is known at a
-  point in the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `LOWER`
-  to `TI`, and `Typed` (every variable typed, every call resolved to a UDF or a dispatch
-  wrapper) from `DR` on. The parse form has no invariant.
+  point in the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `lower`
+  to `typecheck::type_infer`, and `Typed` (every variable typed, every call resolved to a UDF or a
+  dispatch wrapper) from `typecheck::resolve_dispatch` on. The parse form has no invariant.
 - **Flattening**: rewriting nested expressions so that every operand is a variable. Done by
-  `LOWER`.
-- **SSA**: every variable is defined exactly once. `LOWER` establishes it, and the validator
+  `lower`.
+- **SSA**: every variable is defined exactly once. `lower` establishes it, and the validator
   checks it.
-- **Shape prelude** *(code: `ParseFundef::shape_prelude`)*: the assignments that `ATP`
-  generates at the start of a function body to compute the values of pattern variables from the
-  arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`. It is not
-  written by the user. `LOWER` turns it into ordinary `Let`s at the start of the flat-form
+- **Shape prelude** *(code: `ParseFundef::shape_prelude`)*: the assignments that
+  `typepattern::analyse` generates at the start of a function body to compute the values of pattern
+  variables from the arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`.
+  It is not written by the user. `lower` turns it into ordinary `Let`s at the start of the flat-form
   body, and `Fundef::pattern_vars` maps each pattern variable to its variable. Each variable is
   computed from its defining occurrence, in derivation order (see derivation rules). Checking
   occurrences are not in the prelude, because dispatch checks them.
@@ -73,7 +79,7 @@ See [architecture.md](architecture.md) for how these fit together.
 ## Arrays and shapes
 
 - **Host language**: the language that calls IMP and performs all effects (currently Rust).
-- **Host interface**: the generated wrapper (`cg/codegen_ffi.rs`) through which the host calls
+- **Host interface**: the generated wrapper (`codegen/ffi.rs`) through which the host calls
   IMP functions, built on `imp::ImpArray`. It checks the match conditions of each UDF on
   the arguments and returns `Err` if none match. Otherwise it calls the matching UDF's UDF
   wrapper.
@@ -82,8 +88,8 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Tuple**: a flat tuple of arrays, built by `(x, y)`
   and taken apart by a projection `t.0` or by a tuple pattern `let (a, b) = e;` (which the
   parser expands into projections; `_` binds nothing). Used for the result of a function or conditional with several results. Not
-  nested, not an array element, not an argument (rejected by `TI`, not the parser). The host
-  sees a Rust tuple of `ImpArray`s.
+  nested, not an array element, not an argument (rejected by `typecheck::type_infer`, not the
+  parser). The host sees a Rust tuple of `ImpArray`s.
 - **Rank** (also **dimensionality**, written `d`): the number of axes of an array. `@dimA`
   returns it.
 - **Extent**: the length of one axis.
@@ -136,7 +142,8 @@ See [architecture.md](architecture.md) for how these fit together.
   segment of unknown rank gets `dim(a)` minus the other ranks; extents and shapes are read at
   derived positions. A signature is accepted only when the rules derive every variable in its
   argument patterns and the rank of every axis pattern. One implementation in
-  `common/derivation.rs` serves `CTP`, `ATP`, `TI` and dispatch, so they cannot disagree.
+  `common/derivation.rs` serves `typepattern::validate`, `typepattern::analyse`,
+  `typecheck::type_infer` and dispatch, so they cannot disagree.
 - **Defining occurrence** / **checking occurrence**: implementation terms, not
   semantics. The occurrence from which the compiler computes a pattern variable's value is its
   defining occurrence; every other occurrence becomes a match condition. Which one defines a
@@ -153,8 +160,8 @@ See [architecture.md](architecture.md) for how these fit together.
   scope in the body. A caller sees it as `_` (or `_:_`).
 - **Ambiguous split**: a signature whose pattern variables the derivation rules
   cannot all derive, such as `foo(int[d1:shp1,d2:shp2] a)` alone, or `foo(int[d:s,d:t] a)`
-  (unique, but it needs division). Such a signature is rejected by `CTP`, which names the
-  rank variables that could not be derived. *(code: `DeriveError::Underived`.)*
+  (unique, but it needs division). Such a signature is rejected by `typepattern::validate`, which
+  names the rank variables that could not be derived. *(code: `DeriveError::Underived`.)*
 
 ## Overloading and dispatch
 
@@ -165,9 +172,9 @@ See [architecture.md](architecture.md) for how these fit together.
   `FamilyId`)*: the functions of one overload set with the same **base signature**, which is
   the argument count plus the base type of each argument. Families are decided statically.
   All members of a family return the same number of results, with the same base type per
-  result (checked by `VO`), but their return shapes may differ. Base types are checked at
-  compile time; shapes in general cannot be. Arguments are never tuples, so tuples do not
-  affect which family a call reaches.
+  result (checked by `typecheck::validate_overloads`), but their return shapes may differ. Base
+  types are checked at compile time; shapes in general cannot be. Arguments are never tuples, so
+  tuples do not affect which family a call reaches.
 - **UDF** *(user-defined function)*: one user-written definition in
   a family. A family is an ordered list (really a DAG, by precision) of UDFs. All overloads of a
   family are defined in the same file.
@@ -185,8 +192,8 @@ See [architecture.md](architecture.md) for how these fit together.
   third instance covers exactly their overlap (here `foo(int[5] a, int[5] b)`).
 - **Dispatch**: choosing the instance a call refers to, trying more precise instances first.
   Static when shape (and, for value occurrences, value) knowledge proves the match. Otherwise
-  a **dispatch wrapper** (generated by `CGL`) checks the match conditions at runtime, calls the
-  UDF wrapper of the most precise matching UDF, and aborts if none match. When static
+  a **dispatch wrapper** (generated by `codegen::llvm`) checks the match conditions at runtime,
+  calls the UDF wrapper of the most precise matching UDF, and aborts if none match. When static
   knowledge proves that no instance matches, the call is a compile error. At the host boundary, the host interface dispatches over the UDFs itself and
   returns `Err` if none match.
 
@@ -234,10 +241,10 @@ See [architecture.md](architecture.md) for how these fit together.
   (`max(ub...)`, or the element count) followed by the cell shape, and all cells must have the
   same shape (see [design/llvm-codegen.md](design/llvm-codegen.md)).
 - **Dry run**: one evaluation of a comprehension's first partition body at
-  `iv = 0 * ub`, done only to learn the cell shape when no body runs and `TI` does not know
-  the cell shape statically. Its value is discarded and it never prints. Every out-of-range
-  selection in it yields zeros without touching memory. Whether it is performed at all is
-  unspecified, because the compiler may compute the cell shape another way. See
+  `iv = 0 * ub`, done only to learn the cell shape when no body runs and `typecheck::type_infer`
+  does not know the cell shape statically. Its value is discarded and it never prints. Every
+  out-of-range selection in it yields zeros without touching memory. Whether it is performed at all
+  is unspecified, because the compiler may compute the cell shape another way. See
   [design/llvm-codegen.md](design/llvm-codegen.md) (Q6, Q14, Q18).
 - **Body annotation**: a type on an assignment in a body, `let T y = e;`. It is a static
   assertion that the compiler proves or rejects with a compile error, and it never adds a

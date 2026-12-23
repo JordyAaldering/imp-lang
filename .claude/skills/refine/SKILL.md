@@ -16,7 +16,7 @@ If this session already contains another stage's work, ask the user to `/clear` 
 ## Read (in this order, and only as much as needed)
 
 1. `scripts/section.sh $ARGUMENTS Design` and `scripts/section.sh $ARGUMENTS Questions`.
-2. `scripts/phases.sh` for the pipeline, then `scripts/phase-docs.sh <PHASE>...` for the
+2. `scripts/phases.sh` for the pipeline, then `scripts/phase-docs.sh <pass-or-phase>...` for the
    phases the feature touches.
 3. The source you need to make concrete decisions: usually `doc/architecture.md`, the relevant
    `ast/node/` files and `ast/` traversal traits, and the touched phases. Prefer Grep and line ranges to whole files.

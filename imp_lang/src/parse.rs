@@ -1,14 +1,14 @@
-//! # Scanning and parsing (`PARSE`)
+//! # Scanning and parsing (`parse`)
 //!
 //! Turns the source text into the parse form. The lexer produces tokens with byte-offset spans and
 //! interns every identifier as a `Ustr`; a recursive-descent parser with operator precedence
 //! builds the `ast::ParseProgram`, giving every expression, statement, parameter and fundef a span.
 //!
-//! **Runs:** after `RD`, before `CTP`. **Input:** the source text.
+//! **Runs:** after `read`, before `typepattern::validate`. **Input:** the source text.
 //! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
 //! every tuple pattern has at least two elements: `let (a, b) = e;` is one `ParseLet` with a
-//! tuple pattern, which `LOWER` expands. Every partition has one
+//! tuple pattern, which `lower` expands. Every partition has one
 //! index variable: an index vector `[i, j] < ub` is expanded. An intrinsic declaration becomes
 //! a fundef with parameters `arg0`, `arg1`, ... whose body is a single `Intrinsic`, with a
 //! rank-0 scalar type on every parameter and on the result.

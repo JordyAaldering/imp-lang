@@ -132,14 +132,15 @@ mod tests {
     use super::*;
     use crate::{
         ast::{clone::with_clone_fresh, validate::validate},
-        tc::type_infer,
+        typecheck::type_infer,
     };
 
     fn sym(s: &str) -> ustr::Ustr {
         ustr::Ustr::from(s)
     }
 
-    /// `TI` types a `while` whose closure parameter is annotated, and proves the annotation.
+    /// `typecheck::type_infer` types a `while` whose closure parameter is annotated, and proves the
+    /// annotation.
     #[test]
     fn ti_types_an_annotated_while() {
         let mut p = sample();

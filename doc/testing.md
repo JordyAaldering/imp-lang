@@ -6,8 +6,8 @@ There are three levels of tests. `scripts/test.sh` runs the unit tests and the g
    logic and state that the public API cannot show, such as the spans the parser builds. They
    do not parse and check whole code examples. Use `test_util::run_to` (see
    [conventions.md](conventions.md)) when a unit test needs a snippet.
-2. **Golden cases** in `imp_lang/tests/<phase>/` (below) test code snippets through the public
-   API: the `show` text at a phase, or the diagnostics.
+2. **Golden cases** in `imp_lang/tests/<phase>/<pass>/` (below) test code snippets through the
+   public API: the `show` text after a pass, or the diagnostics.
 3. **System tests**: `examples/` and `stdlib/` are compiled by `build.rs` and run. They hold
    only real examples. Behaviour such as number wrapping or selection is tested there.
 
@@ -18,26 +18,28 @@ async runtime, `harness = false`, or Gherkin's `|` clashing with IMP closures. S
 
 ## Golden cases
 
-The runner is `imp_lang/tests/golden.rs`. Each directory `imp_lang/tests/<phase>/` is named
-after a phase's lowercase `-b` name (`parse`). A directory there whose name is not a phase is a
-discovery error. Plain files other than `golden.rs` are ignored by the walker, but Cargo builds
+The runner is `imp_lang/tests/golden.rs`. Each **pass directory** is named after a pass, with
+`::` as `/`: `imp_lang/tests/<phase>/<pass>/` (`typecheck/type_infer/`), or
+`imp_lang/tests/<phase>/` for a phase with one pass (`parse/`). A directory whose name is not a
+phase, or a subdirectory of a phase directory that is not one of its passes, is a discovery
+error. Plain files other than `golden.rs` are ignored by the walker, but Cargo builds
 any `*.rs` among them as its own test target. A **golden case** is a file `<case>.imp` with
 exactly one **expected file**:
 
-- `<case>.out`: compilation stops at `<phase>` without errors. The file holds fragments of
+- `<case>.out`: compilation stops after the pass without errors. The file holds fragments of
   the `show` text, then optional negative lines.
-- `<case>.err`: compilation fails at or before `<phase>`. The file holds the diagnostic
+- `<case>.err`: compilation fails at or before the pass. The file holds the diagnostic
   summary.
 
 One rule per case. Start the `.imp` file with a `//!` line that states the rule. Every case is
 compiled with `validate` on and its directive flags (below). A bad directive, a validator
 failure, a panic, a wrong expected-file kind or a mismatch fails that case only, and all
 failures are reported together. A file with another extension, an orphan, a dotfile or a
-subdirectory in a phase directory is an error.
+subdirectory in a pass directory is an error.
 
-Run with `cargo test -p imp_lang --test golden`. `IMP_CASE=<phase>/<substr>` keeps only the
-cases whose `<phase>/<stem>` contains the text. A run with no cases fails, so a typo is not a
-silent pass. Look at the actual text with `scripts/run.sh <case>.imp <PHASE>`.
+Run with `cargo test -p imp_lang --test golden`. `IMP_CASE=<dir>/<substr>` keeps only the
+cases whose `<pass directory>/<stem>` contains the text. A run with no cases fails, so a typo is not
+a silent pass. Look at the actual text with `scripts/run.sh <case>.imp <pass>`.
 
 ### Directives
 
@@ -119,13 +121,13 @@ Two traps:
 
 ### Writing an expected file
 
-There is no bless mode. Run `scripts/run.sh <case>.imp <PHASE>`, keep only the lines that
-show the rule the case is named for, and replace fresh names (`__parse3`, the form `PARSE`
+There is no bless mode. Run `scripts/run.sh <case>.imp <pass>`, keep only the lines that
+show the rule the case is named for, and replace fresh names (`__parse3`, the form `parse`
 produces) with captures. Check that the output really shows the rule. If it does not, the
 compiler is wrong, so do not copy it. For `.err`, write the summary from the position and the
 source text.
 
-For IR (`cgl`) cases, capture the value names (`%{{$V:[0-9]+}}`, then `%{{$V}}`) and keep
+For IR (`codegen/llvm`) cases, capture the value names (`%{{$V:[0-9]+}}`, then `%{{$V}}`) and keep
 only the instructions that show the rule. A negative line for a call must match the `call`,
 not the name, because the runtime `declare` lines are always present.
 

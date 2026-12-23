@@ -23,19 +23,21 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
 
 ## Layout
 
-- `imp_lang/src/lib.rs`: the pipeline in `compile()`, one line per phase, in order.
-- `imp_lang/src/driver.rs`: phase driver (runs a phase, validates, `-b`/`-d`, diagnostics).
-- `imp_lang/src/phase.rs`: `Phase` enum (CLI `-b <phase>` to break, `-d <phase>` to trace).
+- `imp_lang/src/lib.rs`: the pipeline in `compile()`, one line per pass, in order.
+- `imp_lang/src/driver.rs`: phase driver (runs a pass, validates, `-b`/`-d`, diagnostics).
+- `imp_lang/src/phase.rs`: `Pass` enum, nested per phase (CLI `-b <pass-or-phase>` to break,
+  `-d <pass-or-phase>` to trace, e.g. `-b typecheck`, `-b typecheck::type_infer`).
 - `imp_lang/src/ast.rs` and `ast/`: the AST, every node in both its forms. The **parse form**
-  (`ParseExpr`, ..., parse up to `ATP`) is not generic. The **flat form** (`Expr<I>`, ..., flat
-  SSA, `LOWER` to codegen) is generic over an invariant (`Untyped` → `Typed`). `ast/node/`: one
-  file per node, holding every form and its per-node operations. `ast/`: the node traits,
-  traversal traits `Visit`, `VisitMut`, `Rebuild`, the printers and the validator.
+  (`ParseExpr`, ..., parse up to `typepattern::analyse`) is not generic. The **flat form**
+  (`Expr<I>`, ..., flat SSA, `lower` to codegen) is generic over an invariant (`Untyped` → `Typed`).
+  `ast/node/`: one file per node, holding every form and its per-node operations. `ast/`: the node
+  traits, traversal traits `Visit`, `VisitMut`, `Rebuild`, the printers and the validator.
 - `imp_lang/src/common/`: leaves shared by both forms (names, spans, types, `IndexVec`).
 - `imp_lang/src/prelude.rs`: the common imports, `use crate::prelude::*;` (see
   [doc/conventions.md](doc/conventions.md)).
-- Phases: `parse/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
-  overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
+- Phases (one module each, one file per pass): `parse/` scan-parse, `typepattern/` type
+  patterns, `lower.rs` parse form to flat form, `typecheck/` intrinsics + overloads + type
+  inference + dispatch, `optimise/` optimisations, `codegen/` code generation.
 - `imp/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
   `stdlib/`, `examples/`: IMP sources compiled by `build.rs`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
@@ -73,6 +75,6 @@ the AST or traversal, or grows beyond about three files.
 - Every phase module starts with a `//!` header. Per-node details go in `///` docs on the
   overridden traversal methods (`visit_*`, `rebuild_*`). See [doc/conventions.md](doc/conventions.md).
 - Formatting: rustfmt defaults (`rustfmt.toml`). A hook formats edited files that are clean in HEAD.
-- Build/test: `scripts/test.sh`. Run a program to a phase: `scripts/run.sh <file> <phase>`.
+- Build/test: `scripts/test.sh`. Run a program to a pass: `scripts/run.sh <file> <pass>`.
 - Papers in `resources/` are PDFs and expensive to read. Read one only when a stage needs it,
   and summarise what matters into the design doc so it never has to be read again.

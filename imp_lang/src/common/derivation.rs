@@ -1,7 +1,8 @@
 //! The derivation rules of type patterns: from a signature's parameter
 //! types, which measure of the arguments defines each pattern variable, and the match
-//! conditions a call must pass, as ordered `Test`s. Shared by `CTP` (errors), `ATP` (prelude),
-//! `TI` (static matching) and `dispatch_plan` (run-time matching), so they cannot disagree.
+//! conditions a call must pass, as ordered `Test`s. Shared by `typepattern::validate` (errors),
+//! `typepattern::analyse` (prelude), `typecheck::type_infer` (static matching) and `dispatch_plan`
+//! (run-time matching), so they cannot disagree.
 //!
 //! `derive` is generic over the name type `N` of the pattern variables: `Ustr` in the parse
 //! form, `VarId` in the flat form. An argument is its parameter position.
@@ -51,9 +52,9 @@
 //! - `EqualNum` compares two measures as numbers. `EqualVec` compares two segments or `Elems` as
 //!   shapes: their lengths first, and shapes of unequal lengths are unequal.
 //! - `LenGe(len, k)`: the value of `len` is at least `k`.
-//! - `Test::display` shows a test in source terms for `TI`'s "no matching instance" message:
-//!   a rank is `dim(a)`, an extent `shape(a)[i]`, a segment `shape(a)[i..j]`, and a
-//!   `Back(l)` boundary `dim(a) - l`.
+//! - `Test::display` shows a test in source terms for `typecheck::type_infer`'s "no matching
+//!   instance" message: a rank is `dim(a)`, an extent `shape(a)[i]`, a segment `shape(a)[i..j]`,
+//!   and a `Back(l)` boundary `dim(a) - l`.
 //! - The tests are evaluated in order, as a short-circuit `&&` chain. A read of an argument's
 //!   extents or segments, also inside a `Len`, comes after its rank test or after a `RankGe`
 //!   guard on the axes it reads. A `Value` or `Elems` read comes after its argument's rank
@@ -80,7 +81,7 @@
 //! parameter used in a pattern whose type does not fit its use is a `Value` error: a
 //! number must be a `usize` scalar, a shape a `usize` vector, and no parameter may be in its
 //! own pattern. So a value is read only from data of the type its read assumes, without
-//! relying on `CTP`.
+//! relying on `typepattern::validate`.
 //!
 //! A pattern variable's first placed occurrence is its definition, and records its measure in
 //! `defs`. A later extent occurrence adds `EqualNum`, a later shape occurrence `EqualVec`.
@@ -104,7 +105,7 @@
 //! - `c(i32[n] a, i32[_:n] b)` is a `Clash`: `n` is a number in `a` and a shape in `b`.
 //! - `foo(usize[3] v, i32[v] a)` and `foo(usize[_:_] v, i32[_:v] a)` are `Value` errors: `v` is
 //!   not a scalar, or not surely a vector. A vector is one extent axis or one segment of
-//!   constant rank 1, as in `CTP`'s return-type rules.
+//!   constant rank 1, as in `typepattern::validate`'s return-type rules.
 
 use std::{collections::HashMap, hash::Hash};
 
@@ -163,7 +164,8 @@ pub enum Measure {
 pub struct Derivation<N> {
     /// Each pattern variable's definition, in an order where each reads only earlier ones.
     pub defs: IndexMap<N, Measure>,
-    /// Every occurrence in argument patterns, the definition first (for TI's substitution).
+    /// Every occurrence in argument patterns, the definition first (for typecheck::type_infer's
+    /// substitution).
     pub occurrences: IndexMap<N, Vec<Measure>>,
     /// The match conditions in evaluation order: a guard comes before every read.
     pub tests: Vec<Test>,

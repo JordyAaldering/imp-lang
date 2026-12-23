@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage: scripts/snapshot.sh <dir>
 # Writes, for every program in stdlib/, examples/ and the golden cases with an `.out` file
-# (imp_lang/tests/<phase>/<case>.imp) and every
-# phase, the `-b` output, stderr and exit code into <dir>/<program path with / as __>.<phase>,
-# and the same with `--debug-print` into <...>.dp.<phase>. <dir> must be empty or missing.
+# (imp_lang/tests/<pass dir>/<case>.imp) and every
+# pass, the `-b` output, stderr and exit code into <dir>/<program path with / as __>.<pass>
+# (`::` as `.`), and the same with `--debug-print` into <...>.dp.<pass>. <dir> must be empty or
+# missing.
 # Compare two snapshots with `diff -r <dir1> <dir2>` to check that a change keeps the compiler's
 # output identical.
 source "$(dirname "$0")/lib.sh"
@@ -18,17 +19,15 @@ if ! out=$(cargo build -q -p imp_lang 2>&1); then
     exit 1
 fi
 
-# Phase names in enum order, from `Phase::name` in phase.rs.
-phases=$(grep -oE 'Self::[A-Z]+ => "[a-z]+"' "$SRC/phase.rs" | sed -E 's/.*"([a-z]+)"/\1/' |
-         awk '!seen[$0]++')
-[[ -n "$phases" ]] || die "no phases found in phase.rs"
+passes=$(pass_names)
+[[ -n "$passes" ]] || die "no passes found in phase.rs"
 
 n=0
 while read -r prog; do
-    for phase in $phases; do
+    for pass in $passes; do
         for mode in "" dp; do
-            f="$dir/${prog//\//__}${mode:+.$mode}.$phase"
-            flags=(-b "$phase")
+            f="$dir/${prog//\//__}${mode:+.$mode}.${pass//::/.}"
+            flags=(-b "$pass")
             [[ -z "$mode" ]] || flags+=(--debug-print)
             rc=0
             "$ROOT/target/debug/imp_lang" "${flags[@]}" "$prog" >"$f.out" 2>"$f.err" || rc=$?
@@ -39,7 +38,7 @@ while read -r prog; do
     done
 done < <({
     find stdlib examples -name '*.imp'
-    find imp_lang/tests -mindepth 2 -maxdepth 2 -name '*.imp' | while read -r f; do
+    find imp_lang/tests -mindepth 2 -maxdepth 3 -name '*.imp' | while read -r f; do
         [[ ! -e "${f%.imp}.out" ]] || echo "$f"
     done
 } | sort)

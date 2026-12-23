@@ -2,17 +2,19 @@
 
 ## Phase modules
 
-A phase is one compiler pass: one entry in `Phase`, one line in `lib.rs::compile`, and one
-entry function of one of the driver's three shapes (in place, by value, or emit; see
-[architecture.md](architecture.md)). It may run several traversals, or none. Every phase
-module begins with a `//!` header in this shape:
+A phase is a module (`typecheck`) holding one or more passes. A pass is one entry in `Pass`, one
+line in `lib.rs::compile`, and one entry function of one of the driver's three shapes (in place,
+by value, or emit; see [architecture.md](architecture.md)), in its own file named after the pass
+(`typecheck/type_infer.rs`). It may run several traversals, or none. Every pass module, and the
+module of a phase with one pass, begins with a `//!` header in this shape:
 
 ```rust
-//! # Constant folding (`CF`)
+//! # Constant folding (`optimise::constant_fold`)
 //!
 //! One paragraph: what the phase does and why it exists.
 //!
-//! **Runs:** after `DR`, before `DCR`. **Input:** `Program<Typed>`.
+//! **Runs:** after `typecheck::resolve_dispatch`, before `optimise::dead_code_removal`.
+//! **Input:** `Program<Typed>`.
 //! **Establishes:** <invariants later phases may rely on>.
 //!
 //! ## Examples
@@ -44,10 +46,10 @@ Keep the header to what a reader needs before opening the code, around 30 to 80 
 
 Start a module's imports with `use crate::prelude::*;` (`prelude.rs`): the AST of both forms
 with its traversal traits, the shared leaves of `common` (`VarId`, `Span`, `Type`, ...),
-`Diagnostic`, `Ctx`, `Phase` and `phase_log`. A node file in `ast/node/` uses
-`use super::prelude::*;` instead, which adds the node traits and the `ast` internals that node
-operations call (`Printer`, `Validator`, `CloneFresh`, ...). Import anything else by its own
-path.
+`Diagnostic`, `Ctx`, `Pass` (with the pass enums of each phase) and `phase_log`. A node file in
+`ast/node/` uses `use super::prelude::*;` instead, which adds the node traits and the `ast`
+internals that node operations call (`Printer`, `Validator`, `CloneFresh`, ...). Import anything
+else by its own path.
 
 ## Comments stand alone
 
@@ -75,8 +77,8 @@ or the reason itself: "no call", not "no call (Q1)". A known gap is stated as a 
   struct, made fresh per fundef. Do not use globals or thread-locals.
 - Per-variable data is a side table (`VarMap<T>`) inside the phase. Anything a later phase
   needs is stored in the flat form instead.
-- Log with `phase_log!` so `-d <phase>` traces it. The driver sets the current phase, so the
-  macro needs no phase argument.
+- Log with `phase_log!` so `-d <pass>` (or `-d <phase>`) traces it. The driver sets the current
+  pass, so the macro needs no pass argument.
 
 ## Errors
 
@@ -89,8 +91,8 @@ message naming the invariant. The validators panic in the same way.
 
 - Unit tests live next to the code in `#[cfg(test)] mod tests`. Use `rstest` for tables.
   Tests of code snippets are golden cases in `imp_lang/tests/`: see [testing.md](testing.md).
-- For unit tests, `test_util::run_to(src, phase)` runs an IMP snippet through the pipeline with validation on
-  and returns the `-b` text of that phase, or the diagnostics. `test_util::errors(src, phase)`
-  returns only the diagnostic messages. Expected strings are written by hand.
+- For unit tests, `test_util::run_to(src, pass)` runs an IMP snippet through the pipeline with
+  validation on and returns the `-b` text of that pass, or the diagnostics. `test_util::errors(src,
+  pass)` returns only the diagnostic messages. Expected strings are written by hand.
 - `examples/` and `stdlib/` compile `.imp` files in `build.rs`. These are the system tests
   (see [testing.md](testing.md)).

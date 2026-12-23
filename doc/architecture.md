@@ -6,11 +6,17 @@ The decisions behind it, and the alternatives that were rejected, are in
 
 ## Pipeline
 
-`lib.rs::compile` names every phase once, in order (`scripts/phases.sh` lists them):
+`lib.rs::compile` names every pass once, in order (`scripts/phases.sh` lists them). Passes are
+grouped into phases, one module each (`phase.rs`):
 
 ```
-source ─RD→ String ─PARSE→ ParseProgram ─CTP, ATP→ ─LOWER→ Program<Untyped> ─VI, VO, SO, TI→
-       ─DR→ Program<Typed> ─CF, DCR→ ─CGL→ IR text ─OBJ→ object; ─CGRS→ .rs
+source ─read→ String ─parse→ ParseProgram
+       ─typepattern (validate, analyse)→ ParseProgram
+       ─lower→ Program<Untyped>
+       ─typecheck (validate_intrinsics, validate_overloads, sort_overloads, type_infer,
+                   resolve_dispatch)→ Program<Typed>
+       ─optimise (constant_fold, dead_code_removal)→ Program<Typed>
+       ─codegen (llvm→ IR text, object→ object; ffi→ .rs)
 ```
 
 The output files are the IR (`.ll`), the object (`.o`) and the Rust wrapper (`.rs`).
@@ -19,12 +25,13 @@ The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rule
 
 | Form | Types | Used by | Rules |
 |---|---|---|---|
-| parse form | `ParseProgram`, `ParseExpr`, ... | `PARSE`, `CTP`, `ATP` | names are `Ustr`s, nested expressions, types optional; not generic |
-| flat form | `Program<I>`, `Expr<I>`, ... | `VO` … `CGRS` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
+| parse form | `ParseProgram`, `ParseExpr`, ... | `parse`, `typepattern::validate`, `typepattern::analyse` | names are `Ustr`s, nested expressions, types optional; not generic |
+| flat form | `Program<I>`, `Expr<I>`, ... | `typecheck::validate_overloads` … `codegen::ffi` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
-`LOWER` (`lower.rs`) is the one translation between them. It resolves names, flattens and
+`lower` (`lower.rs`) is the one translation between them. It resolves names, flattens and
 renames into SSA in a single walk, because IMP has no loops, only nested regions. It also
-builds the families and turns `ATP`'s shape prelude into ordinary flat-form statements.
+builds the families and turns `typepattern::analyse`'s shape prelude into ordinary flat-form
+statements.
 
 The code generators read `Program<Typed>` directly. A third **codegen representation** (explicit
 memory operations, loop nests) is planned, and gets its nodes with the first feature that
@@ -47,18 +54,19 @@ fn phase(p: &R, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> // emit: d.emit
 
 Around each call the driver:
 
-1. sets the current phase, which `phase_log!` and `-d <phase>` read;
+1. sets the current pass, which `phase_log!` and `-d <pass>` read;
 2. turns `Err(diagnostics)` into `Stop::Errors`;
 3. runs the representation's validator (`trait Repr { fn validate(&self); fn show(&self) -> String; }`)
    in debug builds, or with `Ctx::validate`;
-4. if `-b` names this phase, returns `Stop::Breakpoint` with the `show` text. `show` is taken
+4. if this pass is the `-b` breakpoint (the named pass, or the last pass of the named phase),
+   returns `Stop::Breakpoint` with the `show` text. `show` is taken
    before validating, so a malformed result can still be inspected next to the validator's
    message.
 
 `Ctx` holds the CLI options (`--debug-print`, `--checks`, `validate`), the module
-name, the target triple, the source data (`file`, `line_starts`), and the current phase. Phases
-only read it. Apart from the driver setting the current phase, `compile` is the only writer: it
-fills `line_starts` right after `RD`.
+name, the target triple, the source data (`file`, `line_starts`), and the current pass. Passes
+only read it. Apart from the driver setting the current pass, `compile` is the only writer: it
+fills `line_starts` right after `read`.
 
 **Phases communicate only through the program.** Anything a later phase needs (types, call
 targets) is stored in the flat form, in a field whose type the invariant fixes. A side table
@@ -95,9 +103,9 @@ ParsePattern = Binder(ParseBinder { name: Ustr, ty: Option<ParseType>, span }) |
 ParseExpr   { kind: ParseExprKind, span }    nested; a tuple is ParseExprKind::Tuple, taken apart by ParseExprKind::Proj
 ```
 
-The parse form is an owned tree with no ids. `CTP` and `ATP` look only at signatures (`ATP`
-fills `shape_prelude`), so the parse form has no traversal traits yet. They are added with the
-first parse-form phase that walks bodies.
+The parse form is an owned tree with no ids. `typepattern::validate` and `typepattern::analyse` look
+only at signatures (`typepattern::analyse` fills `shape_prelude`), so the parse form has no
+traversal traits yet. They are added with the first parse-form phase that walks bodies.
 
 ## The flat form
 
@@ -125,15 +133,15 @@ Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | W
 
 `Inv` (`ast/inv.rs`) fixes the slots that change between the two invariants:
 
-| Associated type | `Untyped` (`LOWER` to `TI`) | `Typed` (from `DR`) |
+| Associated type | `Untyped` (`lower` to `typecheck::type_infer`) | `Typed` (from `typecheck::resolve_dispatch`) |
 |---|---|---|
 | `VarType` | `TypeState` (`Unknown`, `Known`, `Error`) | `ValueType` |
 | `Callee` | `CallTarget { name, resolved: Option<Callee> }` | `Callee` (`Udf` or `Wrapper`) |
-| `Annotations` | `Vec<Annotation>` (body annotations) | `()` (proven by `TI`) |
+| `Annotations` | `Vec<Annotation>` (body annotations) | `()` (proven by `typecheck::type_infer`) |
 
-`TI` fills the `Untyped` slots, and `DR` unwraps them with a `Rebuild`. What the types cannot
-express (single assignment, scoping, argument counts) is checked by the validator
-(`ast/validate.rs`), whose failure is always a compiler bug.
+`typecheck::type_infer` fills the `Untyped` slots, and `typecheck::resolve_dispatch` unwraps them
+with a `Rebuild`. What the types cannot express (single assignment, scoping, argument counts) is
+checked by the validator (`ast/validate.rs`), whose failure is always a compiler bug.
 
 ### Traversals
 
@@ -142,7 +150,7 @@ express (single assignment, scoping, argument counts) is checked by the validato
   substitute uses (`visit_use_mut`), and insert or delete statements (`rewrite_stmt`).
 - **`Rebuild<F, T>`** (`ast/rebuild.rs`): consumes a whole program and converts it to another
   invariant. Its required methods are exactly the slots that change, so every change must be
-  handled. `DR` is a `Rebuild<Untyped, Typed>`.
+  handled. `typecheck::resolve_dispatch` is a `Rebuild<Untyped, Typed>`.
 
 Every node has a hook in each traversal (`visit_proj`, `visit_proj_mut`, `rebuild_proj`, ...).
 Its default calls the node's own method (`Node::walk`, `Node::walk_mut`, `RebuildNode::rebuild`
@@ -156,9 +164,10 @@ order.
 
 Per-fundef phases use `each_fundef_mut` (`ast/node/fundef.rs`), which hands every fundef over as
 a `FundefMut` with its borrows split, so a phase can walk `body` while it reads or adds
-`vars`. Whole-program data is collected before the loop: `tc::signatures` copies every UDF's
-signature, so `TI` can read a callee while it mutates the caller. Whole-program phases (`VO`,
-`SO`) take `&mut Program`, and code generators take `&Program`.
+`vars`. Whole-program data is collected before the loop: `typecheck::signatures` copies every UDF's
+signature, so `typecheck::type_infer` can read a callee while it mutates the caller. Whole-program
+phases (`typecheck::validate_overloads`, `typecheck::sort_overloads`) take `&mut Program`, and code
+generators take `&Program`.
 
 Helpers: `defs` (`ast/clone.rs`) maps variables to their defining expression for read-only
 phases, recursing through each node's `blocks()`, and `clone_block_fresh` copies a block with
@@ -166,18 +175,19 @@ fresh variables through each node's `clone_fresh`.
 
 ### Typing and dispatch rules
 
-`tc/rules.rs` holds the typing rules (`type_of`, `type_of_call`), the pattern matching of a
+`typecheck/rules.rs` holds the typing rules (`type_of`, `type_of_call`), the pattern matching of a
 call against a UDF (`bind`, `can_match`, `surely_matches`, `resolve`) and `join`. They do not
 depend on the invariant, so a later phase can apply them again on `Program<Typed>`.
 
 ### Code generation
 
-The generators share what they must agree on: `cg::link_names` names every UDF, dispatch wrapper
-and tuple struct, and `cg::dispatch_plan` lists the runtime tests that select a UDF of a
-family, used by both the LLVM dispatch wrappers (`CGL`) and the Rust host interface (`CGRS`).
-`CGL` builds an LLVM module with inkwell and returns it as IR text, which keeps inkwell's
-lifetimes out of the driver; `OBJ` parses that text, runs LLVM's O2 pipeline and writes the
-object. Runtime support (failure messages, `debug_print`) lives in `imp::rt`.
+The generators share what they must agree on: `codegen::link_names` names every UDF, dispatch
+wrapper and tuple struct, and `codegen::dispatch_plan` lists the runtime tests that select a UDF of
+a family, used by both the LLVM dispatch wrappers (`codegen::llvm`) and the Rust host interface
+(`codegen::ffi`). `codegen::llvm` builds an LLVM module with inkwell and returns it as IR text,
+which keeps inkwell's lifetimes out of the driver; `codegen::object` parses that text, runs LLVM's
+O2 pipeline and writes the object. Runtime support (failure messages, `debug_print`) lives in
+`imp::rt`.
 
 ## Checklists
 
@@ -201,10 +211,10 @@ object. Runtime support (failure messages, `debug_print`) lives in `imp::rt`.
 5. A `mod` line and re-export in `node.rs`.
 
 After that, only the phases that treat it specially, and those with an exhaustive `match`:
-`LOWER`, the typing rules, and the code generator `CGL`, and `CGRS` if the node affects
-signatures.
+`lower`, the typing rules, and the code generator `codegen::llvm`, and `codegen::ffi` if the node
+affects signatures.
 
 **Adding a form** (for example a codegen form, Q12/Q19 of ast-per-node): a new form goes into
 the existing node files (the placement rule), next to the parse and flat forms, with a node
 trait of its own for its walks, `show` and checks. Add a validator (`impl Repr`), a lowering
-phase, and `Phase` variants for its phases.
+pass, and `Pass` variants for its passes.

@@ -3,7 +3,7 @@
 use super::prelude::*;
 use super::{Expr, ParsePattern};
 
-/// `let i32[_] a = e;` or `let (a, _) = e;`: a pattern and the expression it binds. `LOWER`
+/// `let i32[_] a = e;` or `let (a, _) = e;`: a pattern and the expression it binds. `lower`
 /// expands a tuple pattern into one `Let` per name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseLet {

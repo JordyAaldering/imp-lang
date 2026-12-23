@@ -1,0 +1,617 @@
+//! # Type inference (`typecheck::type_infer`)
+//!
+//! Gives every variable a type, resolves every call to a UDF or to its family's dispatch
+//! wrapper, and proves the body annotations. Uses the shared rules in `typecheck::rules`, so a
+//! later phase can re-type on `Program<Typed>`.
+//!
+//! **Runs:** after `typecheck::sort_overloads`, before `typecheck::resolve_dispatch`. **Input:**
+//! `Program<Untyped>`, families sorted by `typecheck::sort_overloads`.
+//! **Establishes** (when it returns `Ok`): every `VarInfo::ty` is `Known`, every
+//! `CallTarget::resolved` is `Some`, every annotation holds. `typecheck::resolve_dispatch` relies
+//! on all three.
+//!
+//! ## Examples
+//!
+//! ```imp
+//! // foo(i32[5]), foo(i32[n]), foo(i32[_:_]); x: i32[_]
+//! let r = foo(x);     // Wrapper(foo), r: i32[_]  (join of i32[5] and i32[n])
+//! // only foo(i32[n] a, i32[n] b); a: i32[_]
+//! let s = foo(a, a);  // Udf(foo#0), s: as foo's return with n := a's extent
+//! let i32[5] y = x;  // error: annotation not proven
+//! ```
+//!
+//! ## Edge cases
+//!
+//! - A variable whose typing failed is `TypeState::Error`. Uses of it report nothing more, so
+//!   one user error gives one diagnostic.
+//! - A tuple pattern's `TupleArity(k)` annotation is proven with the other annotations: "the
+//!   tuple pattern has k elements, but the value has m components" (or "is not a tuple"). A
+//!   `Proj` of a variable whose arity annotation fails is `Error` without a diagnostic, so
+//!   the annotation's message is the only one.
+//! - A `while`'s state type `S` is its `init`'s type, and both closures' parameters get `S`.
+//!   `cond`'s result must be a `bool` scalar. `update`'s result must provably be `S`
+//!   (`rules::refines`): same base types and arity, every constant and pattern variable of `S`
+//!   kept, only `_` refined. There is no widening, so each body is walked once.
+//!   An `init` that failed types the parameters `Error` and walks both bodies. Otherwise the
+//!   `while` has type `S` even when a check fails, and a body result that is `Error` is not
+//!   checked, so one mistake gives one diagnostic.
+//! - A tuple operand of anything but `Proj` is an error, and so is a tuple element
+//!   that is itself a tuple. `Proj` of a non-tuple, or past the arity, is an error.
+//! - A `Cond`'s type is the join of its branches; differing base types or tuple arity are an
+//!   error.
+//! - A call whose name and argument base types match no family is an error ("no function"),
+//!   and so is a call that no UDF of the family can match ("no matching instance"). The
+//!   message lists each UDF's signature with its first test proven false and the values that
+//!   differ: `` `sel(usize[o] idx, ..)` needs `dim(arr) >= shape(idx)[0]` (2 < 3) ``.
+//! - A fold splits its array by the neutral element's rank (`rules::fold_cells`): the cells
+//!   are the trailing `rank(neutral)` axes, typed as far as the array's type shows them
+//!   (`T[_:_]` when the neutral's rank is not known). A tuple
+//!   is an error, and so are a base type other than the neutral's, a neutral rank above the
+//!   array's known rank, and a cell extent that provably differs from the neutral's. Anything
+//!   else is checked at run time by `codegen::llvm`.
+//! - A fold's closure is typed in place: its first parameter has the accumulator type, its
+//!   second the `meet_type` of the neutral's type and the cell type from `fold_cells`,
+//!   which the split check guarantees at run time. A fold that fails before that types its
+//!   parameters `Error` and walks the body once.
+//! - A call argument carries what `defs` shows of its value: a `usize` constant, the
+//!   caller's own pattern variable, or an array literal of them. So `r(3, a)` with
+//!   `r(usize n, i32[n] a)` and `a: i32[3]` resolves to the UDF, and `iota(5)` with
+//!   `iota(usize n) -> usize[n]` is `usize[5]`.
+//! - A tuple-valued comprehension body is not supported yet.
+//! - A comprehension's `lb` and `ub` whose lengths are two different constants are an
+//!   error. Lengths not known equal are checked at run time by `codegen::llvm`.
+//! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
+//!   above 1) is an error. A bound whose rank is not known is checked at run time by
+//!   `codegen::llvm`.
+//! - The bounds of all partitions of a comprehension must have equal lengths: two different
+//!   constants are an error, other lengths are checked at run time by `codegen::llvm`.
+//! - The bodies of a comprehension's partitions must not provably differ in base type, rank or
+//!   a constant extent; the cell is their `meet_type`: `i32[2]` and `i32[n]` give
+//!   `i32[2]`, checked at run time by `codegen::llvm`.
+//! - The elements of an array literal must not provably differ either; the element type is
+//!   their `meet_type`, so `[a, b]` with `a: i32[2]`, `b: i32[n]` is `i32[2,2]`. The error
+//!   names the meet of the earlier elements and the offending element's type.
+//! - A comprehension's leading extent on axis `d` is the max of the partitions' `ub` elements
+//!   when all are constants, the pattern variable when all are the same one, else `_`.
+//! - The accumulator starts as the neutral element's type. A function result that provably
+//!   differs from it (base type, rank, a constant extent) is an error. The cell is met
+//!   with the neutral and never widens the accumulator; a less precise result
+//!   widens the accumulator to the join and the body is typed again, until stable. Only
+//!   the last iteration's diagnostics are kept.
+//! - An `Intrinsic` (the body of an intrinsic declaration) has the scalar type of its `ret`;
+//!   its parameters already have their declared scalar types (`rules::type_of`).
+//! - Declared parameter types and annotations are put in `normal_form` first, so `join` and
+//!   `satisfies` never compare two spellings of one type.
+//!
+//! ## Implementation
+//!
+//! Per fundef (`each_fundef_mut`), with `signatures` built once before (collect, then apply).
+//! Parameters get their declared types. A forward `VisitMut`: `visit_partition_mut` types each
+//! `iv` from its own `ub` before its body; `visit_stmt_mut` walks nested blocks first, then
+//! types the `Let`'s rhs with `rules::type_of`, or with `resolve` + `type_of_call` for a `Call`,
+//! writing the callee into `CallTarget::resolved`. A `Fold` or a `While` is typed by its own
+//! method. `fold` computes the cell type with `fold_cells`, types the closure's parameters, and
+//! walks the closure body itself (`visit_closure_mut` does nothing, so the generic walk does
+//! not enter it early).
+//! Each widening iteration re-types the whole body, overwriting types, `defs` and resolved
+//! callees; nested folds multiply the iterations, which the shallow type lattice keeps small.
+//! Types are not kept between iterations. `typecheck::type_infer` records the definition in a
+//! `VarMap` (`rules::Defs`), from which a comprehension's leading axes are read. After the body,
+//! each annotation is checked with `rules::satisfies`, and so is the body's result against the
+//! declared return type, reported at that type (`Fundef::ret_span`). In debug builds, a fundef
+//! that typed a variable `Error` without a diagnostic panics.
+//!
+//! ## Limitations
+//!
+//! - `refines` proves a named segment of `S` only by an identical type.
+//! - Proofs are syntactic, and segments are not tracked symbolically: calls on
+//!   values of unknown rank usually go through a dispatch wrapper.
+//! - A body's type is checked against the declared return type only after
+//!   `erase_pattern_vars`: base type, tuple arity, constant ranks and constant extents.
+//!   A pattern variable is not compared, so `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` passes.
+//! - Inherits `typecheck::sort_overloads`'s ordering limits.
+
+use indexmap::IndexMap;
+
+use super::{
+    rules::{
+        Arg, Def, Defs, TypeError, array, bind, erase_pattern_vars, fold_cells, iv_type, join_type,
+        meet_type, normal_form, provably_differs, refines, resolve, satisfies, type_of,
+        type_of_call,
+    },
+    signatures::{Signatures, signatures},
+};
+use crate::prelude::*;
+
+pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
+    let sigs = signatures(p);
+    let udfs: Vec<UdfText> = p.fundefs.iter().map(UdfText::of).collect();
+    let families: IndexMap<(Ustr, BaseSignature), FamilyId> = (p.families.keys().enumerate())
+        .map(|(i, key)| (key.clone(), FamilyId::new(i)))
+        .collect();
+    let mut diags = Vec::new();
+    each_fundef_mut(p, |f| {
+        phase_log!("typing {}", f.name);
+        for param in f.params {
+            f.vars[param.var].ty = TypeState::Known(ValueType::Array(normal_form(&param.ty)));
+        }
+        let before = diags.len();
+        let mut arities: VarMap<Vec<usize>> = VarMap::default();
+        for ann in &*f.annotations {
+            if let AnnotationKind::TupleArity(k) = ann.kind {
+                arities[ann.var].push(k);
+            }
+        }
+        TypeInfer {
+            vars: &mut *f.vars,
+            sigs: &sigs,
+            udfs: &udfs,
+            families: &families,
+            defs: Defs {
+                defs: VarMap::default(),
+                pattern_vars: f.pattern_vars,
+            },
+            arities,
+            diags: &mut diags,
+        }
+        .visit_block_mut(f.body);
+
+        for ann in f.annotations {
+            let message = match (&ann.kind, &f.vars[ann.var].ty) {
+                (_, TypeState::Error) => continue,
+                (_, TypeState::Unknown) => {
+                    panic!("typecheck::type_infer: an annotated variable is typed with its body")
+                }
+                (AnnotationKind::Type(want), TypeState::Known(ValueType::Array(ty))) => {
+                    if satisfies(ty, &normal_form(want)) {
+                        continue;
+                    }
+                    format!(
+                        "cannot prove the annotation `{want}`: the value has type `{}`",
+                        show_type(f.vars, ty)
+                    )
+                }
+                (AnnotationKind::Type(want), TypeState::Known(ValueType::Tuple(_))) => {
+                    format!("cannot prove the annotation `{want}`: the value is a tuple")
+                }
+                (AnnotationKind::TupleArity(k), TypeState::Known(ValueType::Tuple(ts))) => {
+                    if ts.len() == *k {
+                        continue;
+                    }
+                    format!(
+                        "the tuple pattern has {k} elements, but the value has {} components",
+                        ts.len()
+                    )
+                }
+                (AnnotationKind::TupleArity(k), TypeState::Known(ValueType::Array(_))) => {
+                    format!("the tuple pattern has {k} elements, but the value is not a tuple")
+                }
+            };
+            diags.push(Diagnostic::error(ann.span, message));
+        }
+
+        if let TypeState::Known(body) = &f.vars[f.body.ret].ty
+            && let Some(message) = check_return(f.vars, body, f.ret)
+        {
+            diags.push(Diagnostic::error(f.ret_span, message));
+        }
+        debug_assert!(
+            diags.len() > before
+                || f.vars
+                    .iter_enumerated()
+                    .all(|(_, v)| !matches!(v.ty, TypeState::Error)),
+            "typecheck::type_infer: `{}` has an `Error` type without a diagnostic",
+            f.name
+        );
+    });
+    if diags.is_empty() { Ok(()) } else { Err(diags) }
+}
+
+/// Why the body's type `body` does not prove the declared return type `ret`, checked per tuple
+/// element like an annotation, after `erase_pattern_vars`.
+fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Option<String> {
+    let pairs: Vec<_> = match (body, ret) {
+        (ValueType::Array(b), ValueType::Array(r)) => vec![(b, r)],
+        (ValueType::Tuple(b), ValueType::Tuple(r)) if b.len() == r.len() => {
+            b.iter().zip(r).collect()
+        }
+        _ => {
+            let describe = |t: &ValueType| match t {
+                ValueType::Array(_) => "an array".to_owned(),
+                ValueType::Tuple(ts) => format!("a tuple of {} elements", ts.len()),
+            };
+            return Some(format!(
+                "the body is {}, but the declared return type is {}",
+                describe(body),
+                describe(ret)
+            ));
+        }
+    };
+    let (b, r) =
+        (pairs.into_iter()).find(|(b, r)| !satisfies(b, &normal_form(&erase_pattern_vars(r))))?;
+    Some(format!(
+        "cannot prove the return type `{}`: the body has type `{}`",
+        show_type(vars, r),
+        show_type(vars, b)
+    ))
+}
+
+/// `ty` with the fundef's names for its pattern variables.
+fn show_type(vars: &Vars<Untyped>, ty: &Type<VarId>) -> String {
+    ty.map_vars(|v| {
+        vars[*v]
+            .name
+            .map_or_else(|| "?".to_owned(), |s| s.to_string())
+    })
+    .to_string()
+}
+
+/// `ty` as written, a tuple as `(usize, f64[2])`.
+fn show_value_type(vars: &Vars<Untyped>, ty: &ValueType) -> String {
+    match ty {
+        ValueType::Array(ty) => show_type(vars, ty),
+        ValueType::Tuple(ts) => {
+            let ts: Vec<String> = ts.iter().map(|t| show_type(vars, t)).collect();
+            format!("({})", ts.join(", "))
+        }
+    }
+}
+
+/// A UDF's parameter names and its signature as written, for "no matching instance".
+struct UdfText {
+    params: Vec<Ustr>,
+    sig: String,
+}
+
+impl UdfText {
+    fn of(f: &Fundef<Untyped>) -> Self {
+        let params: Vec<Ustr> = (f.params.iter())
+            .map(|p| f.vars[p.var].name.expect("a parameter has a name"))
+            .collect();
+        let shown: Vec<String> = (f.params.iter().zip(&params))
+            .map(|(p, name)| format!("{} {name}", show_type(&f.vars, &p.ty)))
+            .collect();
+        UdfText {
+            params,
+            sig: format!("{}({})", f.name, shown.join(", ")),
+        }
+    }
+}
+
+/// Types one fundef's body.
+struct TypeInfer<'a> {
+    vars: &'a mut Vars<Untyped>,
+    sigs: &'a Signatures,
+    /// Indexed by `FundefId`.
+    udfs: &'a [UdfText],
+    /// Every family by name and base signature.
+    families: &'a IndexMap<(Ustr, BaseSignature), FamilyId>,
+    /// Filled as each `Let` is passed.
+    defs: Defs<'a>,
+    /// The `TupleArity` annotations of each variable. A `Proj` of a variable whose type fails
+    /// one of them is silent: the annotation reports.
+    arities: VarMap<Vec<usize>>,
+    diags: &'a mut Vec<Diagnostic>,
+}
+
+impl TypeInfer<'_> {
+    /// `v`'s type, or `Err(())` if its typing failed. Panics if `v` is not typed yet, which the
+    /// walk order rules out.
+    fn ty(&self, v: VarId) -> Result<&ValueType, ()> {
+        match &self.vars[v].ty {
+            TypeState::Known(ty) => Ok(ty),
+            TypeState::Error => Err(()),
+            TypeState::Unknown => panic!(
+                "typecheck::type_infer: variable {} is used before it is typed",
+                v.index()
+            ),
+        }
+    }
+
+    /// Whether `v` has a `TupleArity` annotation that its type does not satisfy.
+    fn arity_fails(&self, v: VarId) -> bool {
+        let ty = self.ty(v);
+        self.arities[v]
+            .iter()
+            .any(|k| !matches!(ty, Ok(ValueType::Tuple(ts)) if ts.len() == *k))
+    }
+
+    /// The type of a `Let`'s `rhs`, at `span`. Resolves a `Call`'s callee, and types the closures
+    /// of a `Fold` or `While`.
+    fn infer(&mut self, rhs: &mut Expr<Untyped>, span: Span) -> Result<ValueType, TypeError> {
+        match rhs {
+            Expr::Call(Call { callee, args }) => {
+                let args = (args.iter())
+                    .map(|&v| Ok(self.defs.arg(v, array(self.ty(v))?)))
+                    .collect::<Result<Vec<_>, TypeError>>()?;
+                self.call(callee, &args)
+            }
+            Expr::Fold(fold) => self.fold(fold),
+            Expr::While(w) => self.while_(w, span),
+            Expr::Proj(Proj { tuple, .. }) if self.arity_fails(*tuple) => {
+                Err(TypeError::FromErrorOperand)
+            }
+            rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)).map_err(|e| match e {
+                TypeError::BodiesDiffer { first, other } => TypeError::Invalid(format!(
+                    "the bodies of a comprehension differ in shape or base type: `{}` and `{}`",
+                    show_type(self.vars, &first),
+                    show_type(self.vars, &other)
+                )),
+                TypeError::ElementsDiffer {
+                    index,
+                    earlier,
+                    other,
+                } => TypeError::Invalid(format!(
+                    "array element {index} differs from the earlier elements in shape or base type: `{}` and `{}`",
+                    show_type(self.vars, &earlier),
+                    show_type(self.vars, &other)
+                )),
+                e => e,
+            }),
+        }
+    }
+
+    /// A `while` types its closures in place. With `S` the type of `init`, both parameters
+    /// get `S`, `cond`'s body must be a `bool` scalar and `update`'s body must refine `S`
+    /// (`rules::refines`). Each body is walked once. The `while` has type `S` even when a check
+    /// fails, and a body result that is `Error` is not checked, so one mistake gives one
+    /// diagnostic. A `while` whose `init` failed types its parameters `Error` and walks the
+    /// bodies once.
+    fn while_(&mut self, w: &mut While<Untyped>, span: Span) -> Result<ValueType, TypeError> {
+        let (&[cond_var], &[update_var]) = (&w.cond.params[..], &w.update.params[..]) else {
+            unreachable!("validate: a while closure takes one parameter");
+        };
+        let bool_scalar = Type::new(BaseType::Bool, vec![]);
+        let Ok(state) = self.ty(w.init).cloned() else {
+            for p in [cond_var, update_var] {
+                self.vars[p].ty = TypeState::Error;
+            }
+            self.visit_block_mut(&mut w.cond.body);
+            self.visit_block_mut(&mut w.update.body);
+            return Err(TypeError::FromErrorOperand);
+        };
+        self.vars[cond_var].ty = TypeState::Known(state.clone());
+        self.visit_block_mut(&mut w.cond.body);
+        if let Ok(ty) = self.ty(w.cond.body.ret)
+            && !matches!(ty, ValueType::Array(t) if satisfies(t, &bool_scalar))
+        {
+            let message = format!(
+                "the `while` condition has type `{}`, expected `bool`",
+                show_value_type(self.vars, ty)
+            );
+            self.diags.push(Diagnostic::error(span, message));
+        }
+        self.vars[update_var].ty = TypeState::Known(state.clone());
+        self.visit_block_mut(&mut w.update.body);
+        if let Ok(ty) = self.ty(w.update.body.ret)
+            && !refines(ty, &state)
+        {
+            let message = format!(
+                "the `while` update returns `{}`, which is not provably the state type `{}`",
+                show_value_type(self.vars, ty),
+                show_value_type(self.vars, &state)
+            );
+            self.diags.push(Diagnostic::error(span, message));
+        }
+        Ok(state)
+    }
+
+    /// Looks up the family by name and argument base types, resolves the callee and types the
+    /// call.
+    fn call(&self, target: &mut CallTarget, args: &[Arg]) -> Result<ValueType, TypeError> {
+        let name = target.name;
+        let bases: BaseSignature = args.iter().map(|a| a.ty.base.clone()).collect();
+        let Some(&family) = self.families.get(&(name, bases.clone())) else {
+            let bases: Vec<String> = bases.iter().map(|b| b.to_string()).collect();
+            return Err(TypeError::Invalid(format!(
+                "no function `{name}` for ({})",
+                bases.join(", ")
+            )));
+        };
+        let Some(callee) = resolve(family, self.sigs, args) else {
+            let types: Vec<String> = args.iter().map(|a| show_type(self.vars, a.ty)).collect();
+            // Each UDF with its first test that the argument types prove false.
+            let reasons: Vec<String> = (self.sigs.families[family].iter())
+                .map(|&udf| {
+                    let m = bind(&self.sigs.fundefs[udf], args);
+                    let (test, values) = m.failure().expect("no UDF can match");
+                    let text = &self.udfs[udf.index()];
+                    format!(
+                        "`{}` needs `{}` ({values})",
+                        text.sig,
+                        test.display(&text.params)
+                    )
+                })
+                .collect();
+            return Err(TypeError::Invalid(format!(
+                "no matching instance of `{name}` for ({}): {}",
+                types.join(", "),
+                reasons.join("; ")
+            )));
+        };
+        phase_log!("`{name}` resolved to {callee:?}");
+        target.resolved = Some(callee);
+        Ok(type_of_call(&callee, self.sigs, args))
+    }
+
+    /// A fold types its closure in place. The first parameter is the accumulator, which
+    /// starts as the neutral element's type; the second is the meet of the cell from
+    /// `fold_cells` and the neutral, where `fold_cells` also rejects a split that
+    /// provably fails. The body is walked, and its result is joined
+    /// with the accumulator: a result that provably differs from it is an error, a less
+    /// precise one widens the accumulator and the body is walked again until stable. Only
+    /// the last walk's diagnostics are kept. The cell never widens the accumulator. A
+    /// fold that fails before the loop types its parameters `Error` and walks the body once.
+    fn fold(&mut self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
+        let &[acc_var, cell_var] = &fold.fun.params[..] else {
+            unreachable!("parse: a fold closure takes two parameters");
+        };
+        match self.fold_start(fold) {
+            Ok((neutral, cell)) => {
+                self.vars[cell_var].ty = TypeState::Known(ValueType::Array(cell));
+                self.fold_loop(&mut fold.fun, acc_var, neutral)
+            }
+            Err(e) => {
+                for p in [acc_var, cell_var] {
+                    self.vars[p].ty = TypeState::Error;
+                }
+                self.visit_block_mut(&mut fold.fun.body);
+                Err(e)
+            }
+        }
+    }
+
+    /// The neutral element's type and the cell type of `fold`, or why the fold cannot be typed.
+    fn fold_start(&self, fold: &Fold<Untyped>) -> Result<(Type<VarId>, Type<VarId>), TypeError> {
+        let neutral = array(self.ty(fold.neutral))?;
+        let arr = match self.ty(fold.arr) {
+            Err(()) => return Err(TypeError::FromErrorOperand),
+            Ok(ValueType::Tuple(_)) => {
+                return Err(TypeError::Invalid("the folded value is a tuple".to_owned()));
+            }
+            Ok(ValueType::Array(arr)) => arr,
+        };
+        match fold_cells(neutral, arr) {
+            Ok(cells) => {
+                let cell = meet_type(neutral, &cells.ty).expect("`fold_cells` rejected a mismatch");
+                Ok((neutral.clone(), cell))
+            }
+            Err(TypeError::CellsDiffer { cell, neutral }) => Err(TypeError::Invalid(format!(
+                "the folded array's cells ({}) differ from the neutral element ({})",
+                show_type(self.vars, &cell),
+                show_type(self.vars, &neutral)
+            ))),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Walks the body with the accumulator `acc_var` typed `neutral`, widening it until the
+    /// body's result joins to it. Each walk overwrites the types, `defs` and resolved callees
+    /// of the body; nothing is kept between walks.
+    fn fold_loop(
+        &mut self,
+        fun: &mut Closure<Untyped>,
+        acc_var: VarId,
+        neutral: Type<VarId>,
+    ) -> Result<ValueType, TypeError> {
+        let changes =
+            || TypeError::Invalid("the fold function changes the accumulator's type".to_owned());
+        let mut acc = neutral;
+        loop {
+            self.vars[acc_var].ty = TypeState::Known(ValueType::Array(acc.clone()));
+            let mark = self.diags.len();
+            self.visit_block_mut(&mut fun.body);
+            let result = match self.ty(fun.body.ret) {
+                Err(()) => return Err(TypeError::FromErrorOperand),
+                Ok(ValueType::Tuple(_)) => return Err(changes()),
+                Ok(ValueType::Array(result)) => result,
+            };
+            if provably_differs(&acc, result) {
+                return Err(changes());
+            }
+            let joined = join_type(&acc, result).expect("equal base types");
+            if joined == acc {
+                return Ok(ValueType::Array(acc));
+            }
+            phase_log!(
+                "fold accumulator widened to {}",
+                show_type(self.vars, &joined)
+            );
+            self.diags.truncate(mark);
+            acc = joined;
+        }
+    }
+}
+
+impl VisitMut<Untyped> for TypeInfer<'_> {
+    /// Walks nested blocks first, then types a `Let`'s lhs and records its definition in
+    /// `defs`. A failure is reported at the `Let`'s span, unless an operand already failed, and
+    /// the lhs becomes `TypeState::Error`.
+    fn visit_stmt_mut(&mut self, s: &mut Stmt<Untyped>) {
+        s.walk_mut(self);
+        let Stmt::Let(Let { lhs, rhs, span }) = s else {
+            return;
+        };
+        self.defs.defs[*lhs] = Def::of(rhs);
+        let ty = match self.infer(rhs, *span) {
+            Ok(ty) => TypeState::Known(ty),
+            Err(TypeError::FromErrorOperand) => TypeState::Error,
+            Err(e) => {
+                self.diags.push(e.at(*span));
+                TypeState::Error
+            }
+        };
+        self.vars[*lhs].ty = ty;
+    }
+
+    /// Does nothing: `fold` types the closure itself, after typing its parameters, so the
+    /// generic walk must not enter the body first.
+    fn visit_closure_mut(&mut self, _: &mut Closure<Untyped>) {}
+
+    /// Types the partition's `iv` from its own `ub` before its body (`iv_type`). A `ub` that
+    /// failed or is a tuple makes the `iv` `Error`; the comprehension's `Let` reports the tuple.
+    fn visit_partition_mut(&mut self, p: &mut Partition<Untyped>) {
+        self.vars[p.iv].ty = match self.ty(p.ub) {
+            Ok(ValueType::Array(ub)) => TypeState::Known(ValueType::Array(iv_type(ub))),
+            Ok(ValueType::Tuple(_)) | Err(()) => TypeState::Error,
+        };
+        p.walk_mut(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+    use crate::test_util::run_to;
+
+    /// The `show` text after `typecheck::type_infer`; panics on errors.
+    fn typed(src: &str) -> String {
+        match run_to(src, Pass::Typecheck(Typecheck::TypeInfer)) {
+            Ok(text) => text,
+            Err(diags) => panic!("unexpected errors: {diags:?}"),
+        }
+    }
+
+    /// `same`'s lengths are not proven equal for AKD arguments, so the call goes through the
+    /// wrapper, which aborts on lengths 3 and 4.
+    #[test]
+    fn unproven_shared_variable_is_checked_by_the_wrapper() {
+        use imp::ImpArray;
+
+        use crate::codegen::llvm::test_jit::{assert_aborts, jit};
+
+        let src = "
+            fn same(i32[n] a, i32[n] b) -> usize { n }
+            fn g(i32[m] x, i32[k] y) -> usize { same(x, y) }
+        ";
+        assert!(typed(src).contains("same@wrapper(x, y)"), "{}", typed(src));
+        assert_aborts(
+            concat!(
+                module_path!(),
+                "::unproven_shared_variable_is_checked_by_the_wrapper"
+            ),
+            "<input>:3: no UDF of `same` accepts these arguments",
+            || {
+                type Usize2 =
+                    unsafe extern "C" fn(*const imp::ImpArrayRaw, *const imp::ImpArrayRaw) -> usize;
+                let j = jit(src);
+                let g = unsafe { j.get::<Usize2>("IMP_g__i32_m__i32_k") };
+                let a = ImpArray::vec(vec![1i32, 2, 3]).into_raw();
+                let b = ImpArray::vec(vec![1i32, 2, 3, 4]).into_raw();
+                unsafe { g.call(&a, &b) };
+            },
+        );
+    }
+
+    #[test]
+    fn return_type_pattern_variables_are_not_compared() {
+        // A known gap: `n` is erased to `_`, so an `i32[m]` body passes.
+        typed("fn f(i32[n] a, i32[m] b) -> i32[n] { b }");
+    }
+
+    /// Known gap: the declared-return check drops minimum ranks.
+    #[test]
+    fn return_type_check_drops_its_minimum_rank() {
+        typed("fn f() -> i32[_>0:_] { 5i32 }");
+    }
+}

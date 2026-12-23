@@ -1,12 +1,12 @@
 //! The AST: every node, in both its forms.
 //!
-//! The **parse form** (`ParseProgram`, `ParseExpr`, ...) is produced by `PARSE`, checked and
-//! extended by `CTP` and `ATP`, and lowered by `LOWER`. Operands are nested `ParseExpr`s and
-//! names are `Ustr`s. The **flat form** (`Program<I>`, `Expr<I>`, ...) runs from `LOWER` to
-//! code generation. It is generic over an invariant `I: Inv` (`ast/inv.rs`): `Program<Untyped>`
-//! up to `TI`, `Program<Typed>` from `DR` on. Its operands are `VarId`s into the fundef's
-//! `Vars`, so flatness is structural; single assignment and scoping are checked by the
-//! validator.
+//! The **parse form** (`ParseProgram`, `ParseExpr`, ...) is produced by `parse`, checked and
+//! extended by `typepattern::validate` and `typepattern::analyse`, and lowered by `lower`. Operands
+//! are nested `ParseExpr`s and names are `Ustr`s. The **flat form** (`Program<I>`, `Expr<I>`, ...)
+//! runs from `lower` to code generation. It is generic over an invariant `I: Inv` (`ast/inv.rs`):
+//! `Program<Untyped>` up to `typecheck::type_infer`, `Program<Typed>` from
+//! `typecheck::resolve_dispatch` on. Its operands are `VarId`s into the fundef's `Vars`, so
+//! flatness is structural; single assignment and scoping are checked by the validator.
 //!
 //! `ast/node/` holds one file per node with every form of it and everything that depends only
 //! on that node: walks, rebuild, fresh clone, printing, and node-local checks. `ast/` holds what

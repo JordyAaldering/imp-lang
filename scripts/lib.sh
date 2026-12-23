@@ -16,20 +16,19 @@ doc_of() {
     echo "$f"
 }
 
-# Module that implements a phase, given its abbreviation in any case (e.g. ti, DR).
-# Looks for the `d.run*(Phase::X, …, module::function)` or `d.emit(…)` statement in lib.rs.
-file_of_phase() {
-    local abbr="${1^^}" f="" call
-    # One awk record per statement, so a call that rustfmt wrapped over several lines is
-    # still found. The text before `.run*(`/`.emit(` is cut off before taking the path.
-    call=$(awk -v RS=';' -v p="Phase::${abbr}," \
-               'index($0, p) && sub(/.*\.(run[_a-z]*|emit)\(/, "")' "$SRC/lib.rs" |
-           grep -oE '[a-z_]+::[a-z_]+' | head -n1 || true)
-    if [[ -n "$call" ]]; then
-        if [[ -f "$SRC/${call/:://}.rs" ]]; then f="$SRC/${call/:://}.rs"
-        elif [[ -f "$SRC/${call%%::*}.rs" ]]; then f="$SRC/${call%%::*}.rs"; fi
-    fi
-    echo "$f"
+# Module that implements a pass or a phase, given its name in any case (`typecheck::type_infer`,
+# `typecheck`): the name with `::` as `/`, plus `.rs`. Empty if there is none (`read`).
+file_of_pass() {
+    local name="${1,,}"
+    local f="$SRC/${name//:://}.rs"
+    [[ -f "$f" ]] && echo "$f" || echo ""
+}
+
+# Every pass name, in pipeline order, from the arms of `Pass::name` in phase.rs.
+pass_names() {
+    awk '/pub const fn name/ { on=1; next } on && /^    }/ { exit }
+         on && match($0, /=> "[a-z_:]+"/) { s = substr($0, RSTART + 4, RLENGTH - 5); print s }' \
+        "$SRC/phase.rs"
 }
 
 # The leading `//!` block of a file, without the `//! ` prefix.

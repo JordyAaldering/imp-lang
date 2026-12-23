@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: scripts/run.sh <file.imp> [<PHASE>]
-# Compiles a program and prints the AST (or generated code) after the given phase.
-# Defaults to CGL, the generated LLVM IR.
+# Usage: scripts/run.sh <file.imp> [<pass-or-phase>]
+# Compiles a program and prints the AST (or generated code) after the given pass, or after the
+# last pass of the given phase. Defaults to `codegen::llvm`, the generated LLVM IR.
 source "$(dirname "$0")/lib.sh"
 
-file="${1:?usage: run.sh <file.imp> [<PHASE>]}"
-phase="${2:-cgl}"
+file="${1:?usage: run.sh <file.imp> [<pass-or-phase>]}"
+pass="${2:-codegen::llvm}"
 # Build separately so that compiler warnings do not drown the output; show errors only.
 if ! out=$(cargo build -q -p imp_lang 2>&1); then
     echo "$out" | grep -E -A5 '^error' | head -n 30
@@ -34,4 +34,4 @@ if [ -n "$items" ]; then
     done
     echo "run.sh: directive flags: ${items//[[:space:]]/}" >&2
 fi
-"$ROOT/target/debug/imp_lang" -b "${phase,,}" "${flags[@]}" "$file"
+"$ROOT/target/debug/imp_lang" -b "$pass" "${flags[@]}" "$file"

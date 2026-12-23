@@ -1,8 +1,8 @@
-//! The phase driver: runs one phase and does everything around it.
+//! The phase driver: runs one pass and does everything around it.
 //!
-//! A phase is a plain function of one of three shapes: in place (`Driver::run`), by value
+//! A pass is a plain function of one of three shapes: in place (`Driver::run`), by value
 //! (`Driver::run_into`, for a lowering or a `Rebuild`), or emit (`Driver::emit`, for a code
-//! generator). Around each call the driver sets the current phase (for `phase_log!` and `-d`),
+//! generator). Around each call the driver sets the current pass (for `phase_log!` and `-d`),
 //! turns diagnostics into `Stop::Errors`, runs the representation's validator, and stops at the
 //! `-b` breakpoint with the representation's `show` text. At the breakpoint, `show` is taken
 //! before validating, and a validator failure is returned next to that text instead of
@@ -14,19 +14,19 @@ use std::{
     path::Path,
 };
 
-use crate::phase::set_current_phase;
+use crate::phase::set_current_pass;
 use crate::prelude::*;
 
-/// A program representation that phases pass along: the source text, the parse form, or the flat
+/// A program representation that passes hand along: the source text, the parse form, or the flat
 /// form.
 pub trait Repr {
     /// Panics, naming the broken rule, if the representation is malformed (a compiler bug).
     fn validate(&self);
-    /// The text that `-b <phase>` prints.
+    /// The text that `-b <pass>` prints.
     fn show(&self) -> String;
 }
 
-/// The source text, produced by `RD`.
+/// The source text, produced by `read`.
 impl Repr for String {
     fn validate(&self) {}
 
@@ -35,9 +35,9 @@ impl Repr for String {
     }
 }
 
-/// Read-only context for phases: CLI options, the module name, the target, the source data
-/// (`file`, `line_starts`), and the phase that runs. Phases only read it; `compile` fills
-/// `line_starts` after `RD`, and the driver sets `phase`.
+/// Read-only context for passes: CLI options, the module name, the target, the source data
+/// (`file`, `line_starts`), and the pass that runs. Passes only read it; `compile` fills
+/// `line_starts` after `read`, and the driver sets `pass`.
 #[derive(Clone, Debug)]
 pub struct Ctx {
     /// Keep `debug_print` statements in the generated code.
@@ -52,10 +52,10 @@ pub struct Ctx {
     pub file: String,
     /// The target triple; `None` is the host.
     pub target: Option<String>,
-    /// The byte offset of every line start in the source, filled by `compile` after `RD`.
+    /// The byte offset of every line start in the source, filled by `compile` after `read`.
     pub line_starts: Vec<u32>,
-    /// Set by the driver before each phase.
-    pub phase: Phase,
+    /// Set by the driver before each pass.
+    pub pass: Pass,
 }
 
 impl Ctx {
@@ -68,7 +68,7 @@ impl Ctx {
             file: "<input>".to_owned(),
             target: None,
             line_starts: Vec::new(),
-            phase: Phase::RD,
+            pass: Pass::Read,
         }
     }
 
@@ -87,14 +87,14 @@ pub fn line_starts(src: &str) -> Vec<u32> {
 /// Why the pipeline stopped before producing output.
 #[derive(Debug)]
 pub enum Stop {
-    /// `-b` named the phase that just ran.
+    /// The pass that just ran is the breakpoint.
     Breakpoint {
         /// The `show` text of the representation.
         text: String,
         /// The validator's panic message, if the representation is malformed (a compiler bug).
         validator_failed: Option<String>,
     },
-    /// The phase reported user errors.
+    /// The pass reported user errors.
     Errors(Vec<Diagnostic>),
 }
 
@@ -116,49 +116,50 @@ pub fn write_output(out: &Output, dir: &Path, module_name: &str) -> io::Result<(
 
 pub struct Driver {
     pub ctx: Ctx,
-    pub breakpoint: Option<Phase>,
+    /// The pass after which to stop (`-b`).
+    pub breakpoint: Option<Pass>,
 }
 
 impl Driver {
-    pub fn new(ctx: Ctx, breakpoint: Option<Phase>) -> Self {
+    pub fn new(ctx: Ctx, breakpoint: Option<Pass>) -> Self {
         Driver { ctx, breakpoint }
     }
 
-    /// Runs an in-place phase on `p`.
+    /// Runs an in-place pass on `p`.
     pub fn run<R: Repr>(
         &mut self,
-        phase: Phase,
+        pass: Pass,
         p: &mut R,
         f: impl FnOnce(&mut R, &Ctx) -> Result<(), Vec<Diagnostic>>,
     ) -> Result<(), Stop> {
-        self.enter(phase);
+        self.enter(pass);
         f(p, &self.ctx).map_err(Stop::Errors)?;
-        self.leave(phase, p)
+        self.leave(pass, p)
     }
 
-    /// Runs a phase that consumes `a` and produces a new representation.
+    /// Runs a pass that consumes `a` and produces a new representation.
     pub fn run_into<A, B: Repr>(
         &mut self,
-        phase: Phase,
+        pass: Pass,
         a: A,
         f: impl FnOnce(A, &Ctx) -> Result<B, Vec<Diagnostic>>,
     ) -> Result<B, Stop> {
-        self.enter(phase);
+        self.enter(pass);
         let b = f(a, &self.ctx).map_err(Stop::Errors)?;
-        self.leave(phase, &b)?;
+        self.leave(pass, &b)?;
         Ok(b)
     }
 
     /// Runs a code generator on `p` and returns the generated text.
     pub fn emit<R>(
         &mut self,
-        phase: Phase,
+        pass: Pass,
         p: &R,
         f: impl FnOnce(&R, &Ctx) -> Result<String, Vec<Diagnostic>>,
     ) -> Result<String, Stop> {
-        self.enter(phase);
+        self.enter(pass);
         let text = f(p, &self.ctx).map_err(Stop::Errors)?;
-        if self.breakpoint == Some(phase) {
+        if self.breakpoint == Some(pass) {
             return Err(Stop::Breakpoint {
                 text,
                 validator_failed: None,
@@ -167,18 +168,18 @@ impl Driver {
         Ok(text)
     }
 
-    fn enter(&mut self, phase: Phase) {
-        self.ctx.phase = phase;
-        set_current_phase(phase);
+    fn enter(&mut self, pass: Pass) {
+        self.ctx.pass = pass;
+        set_current_pass(pass);
     }
 
     /// Validates `p` and stops at the breakpoint. At the breakpoint, `show` runs first and a
     /// validator panic is caught and returned in `validator_failed`, so `-b` still shows a
     /// malformed representation. Catching the panic needs `panic = "unwind"`: a
     /// Cargo profile with `panic = "abort"` would abort here instead.
-    fn leave<R: Repr>(&self, phase: Phase, p: &R) -> Result<(), Stop> {
+    fn leave<R: Repr>(&self, pass: Pass, p: &R) -> Result<(), Stop> {
         let validate = cfg!(debug_assertions) || self.ctx.validate;
-        if self.breakpoint != Some(phase) {
+        if self.breakpoint != Some(pass) {
             if validate {
                 p.validate();
             }
@@ -194,7 +195,7 @@ impl Driver {
                     .map(|s| s.to_string())
                     .or_else(|| payload.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "(no message)".to_owned());
-                validator_failed = Some(format!("validator failed after {phase:?}: {msg}"));
+                validator_failed = Some(format!("validator failed after {pass}: {msg}"));
             }
         }
         Err(Stop::Breakpoint {
@@ -207,6 +208,8 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CONSTANT_FOLD: Pass = Pass::Optimise(Optimise::ConstantFold);
 
     /// A representation whose validator panics on negative numbers.
     struct Dummy(i32);
@@ -222,17 +225,17 @@ mod tests {
     }
 
     fn incr(p: &mut Dummy, ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
-        assert_eq!(ctx.phase, Phase::CF);
+        assert_eq!(ctx.pass, CONSTANT_FOLD);
         p.0 += 1;
         Ok(())
     }
 
     #[test]
     fn run_stops_at_breakpoint_with_show_text() {
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CF));
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(CONSTANT_FOLD));
         d.ctx.validate = true;
         let mut p = Dummy(1);
-        match d.run(Phase::CF, &mut p, incr) {
+        match d.run(CONSTANT_FOLD, &mut p, incr) {
             Err(Stop::Breakpoint {
                 text,
                 validator_failed,
@@ -246,9 +249,12 @@ mod tests {
 
     #[test]
     fn run_continues_without_breakpoint() {
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::DCR));
+        let mut d = Driver::new(
+            Ctx::new("IMPtest"),
+            Some(Pass::Optimise(Optimise::DeadCodeRemoval)),
+        );
         let mut p = Dummy(1);
-        assert!(d.run(Phase::CF, &mut p, incr).is_ok());
+        assert!(d.run(CONSTANT_FOLD, &mut p, incr).is_ok());
         assert_eq!(p.0, 2);
     }
 
@@ -256,7 +262,7 @@ mod tests {
     fn run_into_returns_errors() {
         let mut d = Driver::new(Ctx::new("IMPtest"), None);
         let err = Diagnostic::error(Span::new(0, 1), "bad");
-        let res = d.run_into(Phase::LOWER, (), |(), _| Err::<Dummy, _>(vec![err.clone()]));
+        let res = d.run_into(Pass::Lower, (), |(), _| Err::<Dummy, _>(vec![err.clone()]));
         match res {
             Err(Stop::Errors(diags)) => assert_eq!(diags, vec![err]),
             Err(Stop::Breakpoint { .. }) => panic!("expected errors, got a breakpoint"),
@@ -266,24 +272,24 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "dummy: negative value")]
-    fn run_validates_after_phase() {
+    fn run_validates_after_pass() {
         let mut d = Driver::new(Ctx::new("IMPtest"), None);
         d.ctx.validate = true;
-        let _ = d.run_into(Phase::LOWER, (), |(), _| Ok(Dummy(-1)));
+        let _ = d.run_into(Pass::Lower, (), |(), _| Ok(Dummy(-1)));
     }
 
     #[test]
     fn breakpoint_reports_validator_failure_with_show_text() {
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::LOWER));
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Pass::Lower));
         d.ctx.validate = true;
-        match d.run_into(Phase::LOWER, (), |(), _| Ok(Dummy(-1))) {
+        match d.run_into(Pass::Lower, (), |(), _| Ok(Dummy(-1))) {
             Err(Stop::Breakpoint {
                 text,
                 validator_failed,
             }) => {
                 assert_eq!(text, "dummy -1");
                 let msg = validator_failed.expect("validator failure");
-                assert!(msg.contains("after LOWER"), "{msg}");
+                assert!(msg.contains("after lower"), "{msg}");
                 assert!(msg.contains("dummy: negative value"), "{msg}");
             }
             Err(Stop::Errors(_)) => panic!("expected a breakpoint, got errors"),
@@ -294,9 +300,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "dummy: negative value")]
     fn validator_panics_without_breakpoint() {
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CF));
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(CONSTANT_FOLD));
         d.ctx.validate = true;
-        let _ = d.run_into(Phase::LOWER, (), |(), _| Ok(Dummy(-1)));
+        let _ = d.run_into(Pass::Lower, (), |(), _| Ok(Dummy(-1)));
     }
 
     #[test]
@@ -318,8 +324,8 @@ mod tests {
 
     #[test]
     fn emit_stops_at_breakpoint_with_text() {
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::CGL));
-        match d.emit(Phase::CGL, &Dummy(0), |_, ctx| {
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Pass::Codegen(Codegen::Llvm)));
+        match d.emit(Pass::Codegen(Codegen::Llvm), &Dummy(0), |_, ctx| {
             Ok(format!("// {}", ctx.module_name))
         }) {
             Err(Stop::Breakpoint {

@@ -3,7 +3,7 @@ use std::iter::Peekable;
 use super::{error::ParseError, lexer::*, operator::*};
 
 use crate::prelude::*;
-use crate::{ast::*, common::llvm_op::LlvmOp, phase::PhaseId};
+use crate::{ast::*, common::llvm_op::LlvmOp, phase::PassId};
 
 pub struct Parser<'src> {
     src: &'src str,
@@ -11,7 +11,7 @@ pub struct Parser<'src> {
     /// The empty span at the end of the source, for errors at the end of the input.
     eof: Span,
     /// Names for the parameters of bare `fold` and `while` functions.
-    fresh: PhaseId,
+    fresh: PassId,
 }
 
 type ParseResult<T> = Result<T, (ParseError, Span)>;
@@ -108,7 +108,7 @@ impl<'src> Parser<'src> {
             src,
             lexer: Lexer::new(src).peekable(),
             eof: Span::new(src.len() as u32, src.len() as u32),
-            fresh: PhaseId::new(Phase::PARSE),
+            fresh: PassId::new(Pass::Parse),
         }
     }
 
@@ -456,7 +456,7 @@ impl<'src> Parser<'src> {
     /// ```
     ///
     /// A binder has a type iff it starts with a base type keyword. The name may be `_`, which
-    /// `LOWER` treats as binding nothing. The span covers the type and the name.
+    /// `lower` treats as binding nothing. The span covers the type and the name.
     fn parse_binder(&mut self) -> ParseResult<ParseBinder> {
         let ty = match self.peek() {
             Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),

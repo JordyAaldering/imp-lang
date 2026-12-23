@@ -20,7 +20,7 @@ Do not modify any file in the repository. Your prompt is `Feature: <feature>.`, 
 - For a compiler-internal design: doc/architecture.md, and the real code it would replace or
   affect. Use `scripts/phases.sh`, `scripts/phase-docs.sh`, `scripts/fn-doc.sh`, and Grep. A
   claim like "phases only implement what they need" is only true if it holds for the actual
-  phases, such as `lower`, `type_infer`, and `cg/llvm`, not just for the easy ones.
+  phases, such as `lower`, `type_infer`, and `codegen/llvm`, not just for the easy ones.
 
 ## How to attack
 

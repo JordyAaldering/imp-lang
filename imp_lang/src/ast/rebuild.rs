@@ -1,5 +1,5 @@
 //! `Rebuild`: a by-value traversal of a whole program that converts it from invariant `F` to
-//! invariant `T`. `DR` is a `Rebuild<Untyped, Typed>`.
+//! invariant `T`. `typecheck::resolve_dispatch` is a `Rebuild<Untyped, Typed>`.
 //!
 //! The required methods are exactly the slots whose type changes between invariants
 //! (`rebuild_var_type`, `rebuild_callee`, `rebuild_annotations`), so the compiler forces every
@@ -28,7 +28,8 @@ pub trait Rebuild<F: Inv, T: Inv> {
     /// `site` is the lhs of the `Let` whose rhs holds this `Call`.
     fn rebuild_callee(&mut self, site: VarId, callee: F::Callee) -> T::Callee;
 
-    /// `DR` drops the proven annotations. `Typed` to `Typed` rebuilds pass `()` through.
+    /// `typecheck::resolve_dispatch` drops the proven annotations. `Typed` to `Typed` rebuilds pass
+    /// `()` through.
     fn rebuild_annotations(&mut self, a: F::Annotations) -> T::Annotations;
 
     fn rebuild_program(&mut self, n: Program<F>) -> Program<T> {
@@ -112,8 +113,8 @@ mod tests {
         visit::tests::intrinsic_stmt,
     };
 
-    /// A stand-in `DR`: unknown types become `i32`, unresolved callees family 0's wrapper.
-    /// Records every callee site and every rebuilt variable, in order.
+    /// A stand-in `typecheck::resolve_dispatch`: unknown types become `i32`, unresolved callees
+    /// family 0's wrapper. Records every callee site and every rebuilt variable, in order.
     #[derive(Default)]
     struct ToTyped {
         sites: Vec<usize>,

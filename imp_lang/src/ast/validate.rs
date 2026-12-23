@@ -11,8 +11,8 @@
 //! - **VarId owned by its fundef**: `Vars::owner` is the fundef's id, and in debug builds every
 //!   `VarId`'s owner is too.
 //! - **defined at most once**: by a parameter, a `Let`, a comprehension's `iv` or a closure
-//!   parameter. A variable without a definition is fine (`DCR` deletes `Let`s but keeps their
-//!   `VarInfo`), unless it is used.
+//!   parameter. A variable without a definition is fine (`optimise::dead_code_removal` deletes
+//!   `Let`s but keeps their `VarInfo`), unless it is used.
 //! - **use in scope**: a use is defined earlier in the same block or an enclosing one; an `iv`
 //!   only inside its comprehension and a closure parameter only inside its closure; a
 //!   parameter everywhere. So every used variable is defined.
@@ -22,10 +22,10 @@
 //!   or a `VarInfo::ty` is a `pattern_vars` entry. A `VarId` in a type is not a use.
 //! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined.
 //! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
-//!   only for a `CallTarget` that `TI` has resolved.
+//!   only for a `CallTarget` that `typecheck::type_infer` has resolved.
 //! - **argument count** (`Typed`): a `Call` has as many arguments as the UDF has parameters, or
 //!   as the family's base signature has types for a `Wrapper`. In `Program<Untyped>` a wrong
-//!   count is a user error, which `TI` reports.
+//!   count is a user error, which `typecheck::type_infer` reports.
 //! - **intrinsic is the body**: an `Intrinsic` is the whole body of its fundef
 //!   (`Fundef::intrinsic`), its arguments are the parameters in order, and the parameters and
 //!   the return type are the rank-0 scalars of its types. Limitation: a future IMP-level
@@ -78,9 +78,9 @@ pub trait ValidateInv: ShowInv {
     ) -> Result<(), (&'static str, String)>;
 }
 
-/// A callee is resolved only once `TI` writes `CallTarget::resolved`; then it must exist, so a
-/// bad id written by `TI` is reported right after `TI`. A wrong argument count is a user error
-/// for `TI`.
+/// A callee is resolved only once `typecheck::type_infer` writes `CallTarget::resolved`; then it
+/// must exist, so a bad id written by `typecheck::type_infer` is reported right after
+/// `typecheck::type_infer`. A wrong argument count is a user error for `typecheck::type_infer`.
 impl ValidateInv for Untyped {
     fn check_callee(
         callee: &CallTarget,
@@ -1043,23 +1043,23 @@ mod tests {
         validate(&p);
     }
 
-    /// Through the driver, as `-b LOWER` would: the `show` text plus the failure, which
+    /// Through the driver, as `-b lower` would: the `show` text plus the failure, which
     /// `main.rs` prints to stderr before exiting 1.
     #[test]
     fn breakpoint_reports_the_broken_rule() {
         let mut p = sample();
         f0(&mut p).body.ret = var(6);
         let expected_text = show(&p);
-        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Phase::LOWER));
+        let mut d = Driver::new(Ctx::new("IMPtest"), Some(Pass::Lower));
         d.ctx.validate = true;
-        match d.run_into(Phase::LOWER, p, |p, _| Ok(p)) {
+        match d.run_into(Pass::Lower, p, |p, _| Ok(p)) {
             Err(Stop::Breakpoint {
                 text,
                 validator_failed,
             }) => {
                 assert_eq!(text, expected_text);
                 let msg = validator_failed.expect("validator failure");
-                assert!(msg.contains("after LOWER"), "{msg}");
+                assert!(msg.contains("after lower"), "{msg}");
                 assert!(
                     msg.contains("rule `use in scope` broken in fn f@0: v6"),
                     "{msg}"
@@ -1070,7 +1070,7 @@ mod tests {
         }
     }
 
-    /// In `Program<Untyped>` a wrong count is a user error, for `TI`.
+    /// In `Program<Untyped>` a wrong count is a user error, for `typecheck::type_infer`.
     #[test]
     fn untyped_argument_count_is_not_checked() {
         let mut p = sample();
