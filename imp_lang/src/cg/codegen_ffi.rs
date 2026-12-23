@@ -70,7 +70,7 @@
 //! the plan reads is bound once as `shp<i>` (`&[]` for a scalar position), and likewise its data
 //! as `data<i>`; an unread shape or data is not bound, so the generated Rust has no unused
 //! variable. The tests become a short-circuit `&&` chain on these slices, in a closure when
-//! some `Len` is a sum (`Reads::sums`); every branch ends in `return`, so moving an argument
+//! some `Len` is a sum (`Cond::sums`); every branch ends in `return`, so moving an argument
 //! there is fine.
 //!
 //! ## Limitations
@@ -82,18 +82,11 @@ use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::{format_ident, quote};
-use ustr::Ustr;
 
+use crate::prelude::*;
 use crate::{
-    ast::{Program, Typed},
     cg::{LinkNames, ScalarPositions, TupleStruct, dispatch_plan, link_names, scalar_positions},
-    common::{
-        derivation::{AxisRef, Len, Measure, Test},
-        index_vec::{FamilyId, Idx, VarId},
-        ty::{BaseType, Type, ValueType},
-    },
-    diag::Diagnostic,
-    driver::Ctx,
+    common::derivation::{AxisRef, Len, Measure, Test},
 };
 
 /// The strict and reserved Rust keywords (edition 2024), which cannot name a wrapper; they get
@@ -285,27 +278,25 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
     });
     // Bind only the shapes and data some test reads, so the generated Rust has no unused
     // variable: `read` is the union of the UDFs' reads.
-    let mut read = Reads::default();
+    let mut read = Cond::default();
     // `RankGe(_, 0)` always holds, and rustc warns about the useless comparison.
     let plan: Vec<_> = (dispatch_plan(p, fam).into_iter())
         .map(|(udf, tests)| {
-            let tests: Vec<Test> = (tests.into_iter())
+            let mut c = Cond::default();
+            let cond: Vec<TokenStream> = (tests.iter())
                 .filter(|t| !matches!(t, Test::RankGe(_, l) if l.axes == 0 && l.plus.is_empty()))
+                .map(|t| c.test(t))
                 .collect();
-            let mut reads = Reads::default();
-            for t in &tests {
-                test_reads(t, &mut reads);
-            }
-            read.shapes.extend(&reads.shapes);
-            read.data.extend(&reads.data);
-            (udf, tests, reads.sums)
+            read.shapes.extend(&c.shapes);
+            read.data.extend(&c.data);
+            (udf, cond, c.sums)
         })
         .collect();
     let mut binds = Vec::new();
     for (i, &s) in scalar_args.iter().enumerate() {
         let arg = format_ident!("arg{i}");
         if read.shapes.contains(&i) {
-            let shp = shp(i);
+            let shp = format_ident!("shp{i}");
             let val = if s {
                 quote! { &[] }
             } else {
@@ -314,7 +305,7 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
             binds.push(quote! { let #shp: &[usize] = #val; });
         }
         if read.data.contains(&i) {
-            let data = data(i);
+            let data = format_ident!("data{i}");
             let val = if s {
                 quote! { std::slice::from_ref(&#arg) }
             } else {
@@ -323,8 +314,7 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
             binds.push(quote! { let #data: &[usize] = #val; });
         }
     }
-    let branches = plan.into_iter().map(|(udf, tests, sums)| {
-        let cond: Vec<TokenStream> = tests.iter().map(test).collect();
+    let branches = plan.into_iter().map(|(udf, cond, sums)| {
         let cond = if cond.is_empty() {
             quote! { true }
         } else {
@@ -409,179 +399,134 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
     }
 }
 
-/// `shp<arg>`.
-fn shp(arg: usize) -> Ident {
-    format_ident!("shp{arg}")
-}
-
-/// `data<arg>`.
-fn data(arg: usize) -> Ident {
-    format_ident!("data{arg}")
-}
-
-/// A dispatch test as a Rust condition on the `shp<i>` and `data<i>` slices.
-fn test(t: &Test) -> TokenStream {
-    match t {
-        Test::RankEq(arg, l) => {
-            let (shp, l) = (shp(*arg), len(l));
-            quote! { #shp.len() == #l }
-        }
-        Test::RankGe(arg, l) => {
-            let (shp, l) = (shp(*arg), len(l));
-            quote! { #shp.len() >= #l }
-        }
-        Test::LenGe(l, k) => {
-            let (l, k) = (len(l), lit(*k));
-            quote! { #l >= #k }
-        }
-        Test::ExtentEq { arg, axis, value } => {
-            let (shp, pos, value) = (shp(*arg), pos(*arg, axis), lit(*value));
-            quote! { #shp[#pos] == #value }
-        }
-        // Slices of different lengths are unequal, so this also compares the lengths.
-        Test::EqualVec(x, y) => {
-            let (x, y) = (vector(x), vector(y));
-            quote! { #x == #y }
-        }
-        Test::EqualNum(x, y) => {
-            let (x, y) = (num(x), num(y));
-            quote! { #x == #y }
-        }
-    }
-}
-
-/// A vector measure as a Rust slice: a segment of `shp<i>`, or all of `data<i>`.
-fn vector(m: &Measure) -> TokenStream {
-    match m {
-        Measure::Segment { arg, start, end } => {
-            let (shp, start, end) = (shp(*arg), pos(*arg, start), pos(*arg, end));
-            quote! { #shp[#start..#end] }
-        }
-        Measure::Elems(arg) => {
-            let data = data(*arg);
-            quote! { #data[..] }
-        }
-        _ => unreachable!("EqualVec compares two segments or parameters"),
-    }
-}
-
-/// The arguments whose `shp<i>` and whose `data<i>` some Rust condition reads, and whether
-/// it has a `checked_add` sum (`is_sum`).
+/// Renders dispatch tests as Rust conditions on the `shp<i>` and `data<i>` slices, and records
+/// which arguments' `shp<i>` and `data<i>` the conditions read, and whether one has a
+/// `checked_add` sum.
 #[derive(Default)]
-struct Reads {
+struct Cond {
     shapes: HashSet<usize>,
     data: HashSet<usize>,
     sums: bool,
 }
 
-/// Adds every argument whose `shp<i>` or `data<i>` the Rust condition of `t` reads to `read`.
-fn test_reads(t: &Test, read: &mut Reads) {
-    match t {
-        Test::RankEq(arg, l) | Test::RankGe(arg, l) => {
-            read.shapes.insert(*arg);
-            len_reads(l, read);
-        }
-        Test::LenGe(l, _) => len_reads(l, read),
-        Test::ExtentEq { arg, axis, .. } => {
-            read.shapes.insert(*arg);
-            axis_reads(axis, read);
-        }
-        Test::EqualNum(x, y) | Test::EqualVec(x, y) => {
-            measure_reads(x, read);
-            measure_reads(y, read);
+impl Cond {
+    /// `shp<arg>`.
+    fn shp(&mut self, arg: usize) -> Ident {
+        self.shapes.insert(arg);
+        format_ident!("shp{arg}")
+    }
+
+    /// `data<arg>`.
+    fn data(&mut self, arg: usize) -> Ident {
+        self.data.insert(arg);
+        format_ident!("data{arg}")
+    }
+
+    fn test(&mut self, t: &Test) -> TokenStream {
+        match t {
+            Test::RankEq(arg, l) => {
+                let (shp, l) = (self.shp(*arg), self.len(l));
+                quote! { #shp.len() == #l }
+            }
+            Test::RankGe(arg, l) => {
+                let (shp, l) = (self.shp(*arg), self.len(l));
+                quote! { #shp.len() >= #l }
+            }
+            Test::LenGe(l, k) => {
+                let (l, k) = (self.len(l), lit(*k));
+                quote! { #l >= #k }
+            }
+            Test::ExtentEq { arg, axis, value } => {
+                let (shp, pos, value) = (self.shp(*arg), self.pos(*arg, axis), lit(*value));
+                quote! { #shp[#pos] == #value }
+            }
+            // Slices of different lengths are unequal, so this also compares the lengths.
+            Test::EqualVec(x, y) => {
+                let (x, y) = (self.vector(x), self.vector(y));
+                quote! { #x == #y }
+            }
+            Test::EqualNum(x, y) => {
+                let (x, y) = (self.num(x), self.num(y));
+                quote! { #x == #y }
+            }
         }
     }
-}
 
-fn len_reads(l: &Len, read: &mut Reads) {
-    read.sums |= is_sum(l);
-    for m in &l.plus {
-        measure_reads(m, read);
-    }
-}
-
-fn axis_reads(r: &AxisRef, read: &mut Reads) {
-    match r {
-        AxisRef::Front(l) | AxisRef::Back(l) => len_reads(l, read),
-    }
-}
-
-fn measure_reads(m: &Measure, read: &mut Reads) {
-    match m {
-        Measure::Rank(arg) => {
-            read.shapes.insert(*arg);
-        }
-        Measure::Extent(arg, r) => {
-            read.shapes.insert(*arg);
-            axis_reads(r, read);
-        }
-        Measure::Segment { arg, start, end } => {
-            read.shapes.insert(*arg);
-            axis_reads(start, read);
-            axis_reads(end, read);
-        }
-        Measure::Value(arg) | Measure::Elems(arg) => {
-            read.data.insert(*arg);
+    /// A vector measure as a Rust slice: a segment of `shp<i>`, or all of `data<i>`.
+    fn vector(&mut self, m: &Measure) -> TokenStream {
+        match m {
+            Measure::Segment { arg, start, end } => {
+                let shp = self.shp(*arg);
+                let (start, end) = (self.pos(*arg, start), self.pos(*arg, end));
+                quote! { #shp[#start..#end] }
+            }
+            Measure::Elems(arg) => {
+                let data = self.data(*arg);
+                quote! { #data[..] }
+            }
+            _ => unreachable!("EqualVec compares two segments or parameters"),
         }
     }
-}
 
-/// A `Len` as a Rust expression: its constant plus its measures. A sum uses `checked_add` and
-/// `?`, since a value occurrence can be any `usize`.
-fn len(l: &Len) -> TokenStream {
-    let mut parts = l.plus.iter().map(num);
-    let first = match parts.next() {
-        Some(first) if l.axes == 0 => first,
-        Some(first) => {
-            let axes = Literal::usize_suffixed(l.axes);
-            quote! { #axes.checked_add(#first)? }
-        }
-        None => {
-            let axes = lit(l.axes);
-            return quote! { #axes };
-        }
-    };
-    parts.fold(first, |sum, part| quote! { #sum.checked_add(#part)? })
-}
+    /// A `Len` as a Rust expression: its constant plus its measures. A sum of two or more
+    /// terms uses `checked_add` and `?`, since a value occurrence can be any `usize`.
+    fn len(&mut self, l: &Len) -> TokenStream {
+        let mut parts = l
+            .plus
+            .iter()
+            .map(|m| self.num(m))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let first = match parts.next() {
+            Some(first) if l.axes == 0 => first,
+            Some(first) => {
+                let axes = Literal::usize_suffixed(l.axes);
+                self.sums = true;
+                quote! { #axes.checked_add(#first)? }
+            }
+            None => {
+                let axes = lit(l.axes);
+                return quote! { #axes };
+            }
+        };
+        self.sums |= parts.len() > 0;
+        parts.fold(first, |sum, part| quote! { #sum.checked_add(#part)? })
+    }
 
-/// Whether `len` renders `l` as a `checked_add` sum: two or more terms.
-fn is_sum(l: &Len) -> bool {
-    l.plus.len() + usize::from(l.axes != 0) > 1
-}
-
-/// The axis index of a boundary of `arg`.
-fn pos(arg: usize, r: &AxisRef) -> TokenStream {
-    match r {
-        AxisRef::Front(l) => len(l),
-        AxisRef::Back(l) => {
-            let (shp, l) = (shp(arg), len(l));
-            quote! { (#shp.len() - #l) }
+    /// The axis index of a boundary of `arg`.
+    fn pos(&mut self, arg: usize, r: &AxisRef) -> TokenStream {
+        match r {
+            AxisRef::Front(l) => self.len(l),
+            AxisRef::Back(l) => {
+                let (shp, l) = (self.shp(arg), self.len(l));
+                quote! { (#shp.len() - #l) }
+            }
         }
     }
-}
 
-/// A measure as a number; a segment's number is its length.
-fn num(m: &Measure) -> TokenStream {
-    match m {
-        Measure::Rank(arg) => {
-            let shp = shp(*arg);
-            quote! { #shp.len() }
-        }
-        Measure::Extent(arg, r) => {
-            let (shp, pos) = (shp(*arg), pos(*arg, r));
-            quote! { #shp[#pos] }
-        }
-        Measure::Segment { arg, start, end } => {
-            let (start, end) = (pos(*arg, start), pos(*arg, end));
-            quote! { (#end - #start) }
-        }
-        Measure::Value(arg) => {
-            let data = data(*arg);
-            quote! { #data[0] }
-        }
-        Measure::Elems(arg) => {
-            let data = data(*arg);
-            quote! { #data.len() }
+    /// A measure as a number; a segment's number is its length.
+    fn num(&mut self, m: &Measure) -> TokenStream {
+        match m {
+            Measure::Rank(arg) => {
+                let shp = self.shp(*arg);
+                quote! { #shp.len() }
+            }
+            Measure::Extent(arg, r) => {
+                let (shp, pos) = (self.shp(*arg), self.pos(*arg, r));
+                quote! { #shp[#pos] }
+            }
+            Measure::Segment { arg, start, end } => {
+                let (start, end) = (self.pos(*arg, start), self.pos(*arg, end));
+                quote! { (#end - #start) }
+            }
+            Measure::Value(arg) => {
+                let data = self.data(*arg);
+                quote! { #data[0] }
+            }
+            Measure::Elems(arg) => {
+                let data = self.data(*arg);
+                quote! { #data.len() }
+            }
         }
     }
 }

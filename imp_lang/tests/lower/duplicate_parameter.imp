@@ -1,3 +1,2 @@
 //! A duplicate parameter is reported at the second one.
-//! Was: lower.rs::duplicate_parameters_are_reported
 fn f(i32 x, i32 x) -> i32 { x }

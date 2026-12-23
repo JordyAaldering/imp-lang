@@ -1,6 +1,5 @@
 //! With the flag, a closure body keeps its `debug_print` and the `Let` it prints; its dead
 //! `Let` goes.
-//! Was: dead_code_removal.rs::closure_bodies_are_nested_blocks (with the flag)
 //@ flags: debug_print
 fn f(u32[n] a) -> u32 {
     fold(0u32, |x, y| {

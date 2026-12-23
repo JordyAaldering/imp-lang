@@ -1,2 +1,2 @@
 the fold function changes the accumulator's type
-  at 3:25 `fold(0i32, |x, y| 1f64, a)`
+  at 2:25 `fold(0i32, |x, y| 1f64, a)`

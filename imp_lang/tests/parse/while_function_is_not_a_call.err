@@ -1,0 +1,2 @@
+a while function cannot be a call: write a closure, `|a| f(.., a, ..)`
+  at 3:26 `(`

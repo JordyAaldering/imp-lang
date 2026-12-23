@@ -1,2 +1,2 @@
 no matching instance of `add` for (usize[4], usize[5]): `add(usize a, usize b)` needs `dim(a) == 0` (1 != 0); `add(usize[d>0:shp] a, usize[d>0:shp] b)` needs `shape(a) == shape(b)[0..dim(a)]` (axis 0: 4 != 5)
-  at 9:5 `four + five`
+  at 8:5 `four + five`

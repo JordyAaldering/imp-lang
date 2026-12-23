@@ -4,23 +4,10 @@
 //! already split, so the phase can walk `body` while it reads or adds `vars`.
 
 use indexmap::IndexMap;
-use ustr::Ustr;
 
-use super::{
-    Block, Expr, Intrinsic, Let, Node, ParseBlock, ParseExpr, ParseExprKind, ParseLet, ParseNode,
-    Program, RebuildNode, Stmt,
-};
-use crate::{
-    ast::{
-        AnnotationKind, Inv, Rebuild, Vars,
-        show::{ParsePrinter, Printer, ShowInv},
-    },
-    common::{
-        index_vec::{FundefId, Idx, IndexVec, VarId},
-        span::Span,
-        ty::{self, Type, ValueType},
-    },
-};
+use super::prelude::*;
+use super::{Expr, Intrinsic, Let, ParseBlock, ParseExprKind, ParseLet, Program};
+use crate::common::ty;
 
 /// A type in the parse form: pattern variables are named by `Ustr`.
 pub type ParseType = ty::Type<Ustr>;
@@ -48,8 +35,7 @@ pub struct ParseParam {
 impl ParseFundef {
     /// `fn f(i32[n] v) -> i32 {`, then one level deeper the shape prelude between `// prelude`
     /// and `// body` (only if not empty), the body's statements and its `ret` on its own line,
-    /// then `}`. As in `Fundef::show`, the body does not go through `ParseBlock::show`
-    /// (Decision 7).
+    /// then `}`. As in `Fundef::show`, the body does not go through `ParseBlock::show`.
     pub(crate) fn show(&self, p: &mut ParsePrinter) {
         let params: Vec<String> = self
             .params
@@ -97,7 +83,7 @@ impl ParseFundef {
         self.body.validate();
     }
 
-    /// P3: the body is only the `Intrinsic`, whose arguments are the parameters in order, and
+    /// The body is only the `Intrinsic`, whose arguments are the parameters in order, and
     /// every parameter and the result is a rank-0 scalar of the intrinsic's types.
     fn validate_intrinsic(&self, i: &Intrinsic<ParseExpr>) {
         let name = self.name;
@@ -152,7 +138,7 @@ pub struct Fundef<I: Inv> {
 }
 
 impl<I: Inv> Fundef<I> {
-    /// The `Intrinsic` when the body is exactly `x = intrinsic ..` returning `x` (P3).
+    /// The `Intrinsic` when the body is exactly `x = intrinsic ..` returning `x`.
     pub fn intrinsic(&self) -> Option<&Intrinsic<VarId>> {
         let [
             Stmt::Let(Let {
@@ -170,7 +156,7 @@ impl<I: Inv> Fundef<I> {
     /// `fn add@3(i32 x, i32 y) -> i32 {`, with the pattern variables in a comment, then the
     /// body one level deeper and `}`, then one `// annotation:` line per annotation. Unlike a
     /// nested block (`Block::show`), the body puts its `ret` on its own line even without
-    /// statements (Decision 7).
+    /// statements.
     pub(crate) fn show(&self, id: FundefId, p: &mut Printer<'_, I>)
     where
         I: ShowInv,

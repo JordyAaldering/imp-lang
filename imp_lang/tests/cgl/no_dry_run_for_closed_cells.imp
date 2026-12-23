@@ -1,6 +1,5 @@
 //! Closed cells are allocated up front, so no `dry` block is emitted (the block label, not
 //! the `.dry` clone names).
-//! Was: tensor.rs::lazy_allocation_only_when_not_closed (`cells()`)
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
     [@selVxA([i], a)             : [0] <= [i] < [n];
      @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [@addSxS(n, m)]]

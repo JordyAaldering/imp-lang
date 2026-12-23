@@ -1,2 +1,2 @@
 the bounds of a comprehension must have equal lengths, but they have lengths 1 and 2
-  at 3:22 `[1 : i < [2]; 2 : j < [2, 2]]`
+  at 2:22 `[1 : i < [2]; 2 : j < [2, 2]]`

@@ -1,15 +1,6 @@
 //! `t.0`: element `index` of a tuple.
 
-use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
 
 /// `t.0`: element `index` of a tuple.
 #[derive(Clone, Debug, PartialEq)]

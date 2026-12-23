@@ -33,12 +33,7 @@
 
 use std::cmp::Ordering;
 
-use crate::{
-    ast::{Fundef, Inv, Param, Program},
-    diag::Diagnostic,
-    driver::Ctx,
-    phase::phase_log,
-};
+use crate::prelude::*;
 
 pub fn sort_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let Program { fundefs, families } = p;
@@ -125,11 +120,6 @@ fn compare_args(a_params: &[Param], b_params: &[Param]) -> Option<Ordering> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::{
-        index_vec::{FundefId, Idx, VarId},
-        span::Span,
-        ty::{AxisPattern, BaseType, Extent, Type},
-    };
     use rstest::*;
 
     fn param(axes: Vec<AxisPattern<VarId>>) -> Param {

@@ -1,17 +1,7 @@
 //! `fold(neutral, |a, b| e, arr)`: folds a function over the cells of an array.
 
-use super::{
-    Block, Closure, Node, ParseClosure, ParseExpr, ParseNode, RebuildExprNode, RebuildNode,
-};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
+use super::{Closure, ParseClosure};
 
 /// `fold(neutral, fun, arr)`: folds `fun` over the cells of the array `arr`.
 #[derive(Clone, Debug, PartialEq)]

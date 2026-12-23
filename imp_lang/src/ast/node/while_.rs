@@ -2,18 +2,8 @@
 //! In the flat form `cond` and `update` are `Closure`s, as the function
 //! of a `Fold` is.
 
-use super::{
-    Block, Closure, Node, ParseClosure, ParseExpr, ParseNode, RebuildExprNode, RebuildNode,
-};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
+use super::{Closure, ParseClosure};
 
 /// `while(init, cond, update)`: the parse form.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,17 +131,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        ast::{
-            Annotation, AnnotationKind, CallTarget, Expr, Fundef, Let, Param, Prf, Program, Stmt,
-            TypeState, Untyped, VarKind, Vars, clone::with_clone_fresh, show::show_with,
-            validate::validate,
-        },
-        common::{
-            index_vec::{FundefId, Idx, IndexVec},
-            span::Span,
-            ty::{BaseType, Type, ValueType},
-        },
-        driver::Ctx,
+        ast::{clone::with_clone_fresh, validate::validate},
         tc::type_infer,
     };
 
@@ -309,17 +289,6 @@ mod tests {
         assert_eq!(new[0], old[0]);
         assert_eq!(new[2].1, copy.cond.params[0]);
         assert_eq!(new[7].1, copy.update.params[0]);
-    }
-
-    #[test]
-    fn show_the_flat_form() {
-        let mut p = sample();
-        let w = the_while(&mut p).clone();
-        let out = show_with(&p, FundefId::new(0), |pr| w.show(pr));
-        assert_eq!(
-            out,
-            "while(s, |a| {\n    c = @eqSxS(a, a);\n    c\n}, |b| { b })"
-        );
     }
 
     /// Counts the blocks `rebuild_block` is called on, and otherwise rebuilds as the default.

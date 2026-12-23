@@ -1,15 +1,6 @@
 //! `[a, b, c]`: an array literal.
 
-use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
 
 /// `[a, b, c]`.
 #[derive(Clone, Debug, PartialEq)]

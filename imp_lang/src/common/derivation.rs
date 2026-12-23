@@ -3,7 +3,7 @@
 //! conditions a call must pass, as ordered `Test`s. Shared by `CTP` (errors), `ATP` (prelude),
 //! `TI` (static matching) and `dispatch_plan` (run-time matching), so they cannot disagree.
 //!
-//! `derive` is generic over the name type `N` of the pattern variables: `Symbol` in the parse
+//! `derive` is generic over the name type `N` of the pattern variables: `Ustr` in the parse
 //! form, `VarId` in the flat form. An argument is its parameter position.
 //!
 //! ## Examples
@@ -387,14 +387,7 @@ fn misfits<N: Clone + Eq + Hash>(
         };
         let fits = match &ty.shape.0[..] {
             [] => !shape,
-            [AxisPattern::Extent(_)]
-            | [
-                AxisPattern::Segment {
-                    rank: Rank::Const(1),
-                    ..
-                },
-            ] => shape,
-            _ => false,
+            _ => shape && ty.get_vector().is_some(),
         };
         let own = uses(&[&ty.shape.0[..]]).contains_key(name);
         if ty.base != BaseType::Usize || !fits || own {
@@ -821,7 +814,7 @@ mod tests {
         eval::{Args, eval, eval_args, number, shape},
         *,
     };
-    use crate::driver::Ctx;
+    use crate::prelude::*;
 
     /// The number of parameters of `fn <sig> -> usize { 1 }`, and its derivation.
     fn derived(sig: &str) -> (usize, Result<Derivation<Ustr>, DeriveError<Ustr>>) {

@@ -1,18 +1,8 @@
 //! `[body : lb <= iv < ub; ...]`: a tensor comprehension of one or more partitions. The first
 //! partition (in source order) whose range contains an index gives its value.
 
-use ustr::Ustr;
-
-use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode, RebuildNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::ParseBlock;
+use super::prelude::*;
 
 /// `[body : lb <= iv < ub; ...]`: one or more partitions, never none.
 #[derive(Clone, Debug, PartialEq)]

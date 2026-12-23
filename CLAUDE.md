@@ -31,10 +31,12 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
   SSA, `LOWER` to codegen) is generic over an invariant (`Untyped` → `Typed`). `ast/node/`: one
   file per node, holding every form and its per-node operations. `ast/`: the node traits,
   traversal traits `Visit`, `VisitMut`, `Rebuild`, the printers and the validator.
-- `imp_lang/src/common/`: leaves shared by both forms (symbols, spans, types, `IndexVec`).
+- `imp_lang/src/common/`: leaves shared by both forms (names, spans, types, `IndexVec`).
+- `imp_lang/src/prelude.rs`: the common imports, `use crate::prelude::*;` (see
+  [doc/conventions.md](doc/conventions.md)).
 - Phases: `parse/` scan-parse, `tp/` type patterns, `lower.rs` parse form to flat form, `tc/`
   overloads + type inference + dispatch, `opt/` optimisations, `cg/` code generation.
-- `imp_core/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
+- `imp/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
   `stdlib/`, `examples/`: IMP sources compiled by `build.rs`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.

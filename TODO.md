@@ -77,9 +77,6 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 - [ ] `CGL` panics on nested array literals ("non-scalar literal elements in CGL (S22)")
       (found in atp-segments S7 check).
-- [ ] `cargo check --release -p imp_lang --tests` warns about unused imports `BaseType` and
-      `Type` in `ast/vars.rs:144`, used only by `#[cfg(debug_assertions)]` tests. Move them into
-      the cfg'd tests (ast-refactor F33 check, finding 2).
 - [ ] Dependent return extents (`fn iota(usize n) -> usize[n]`) are accepted by `CTP` but
       lowered to `_`, so the dependency on the argument's value is lost (ast-refactor Q28, Q81).
 - [ ] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
@@ -131,10 +128,6 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 - [ ] `CGRS` does not check generated Rust function names for clashes (`foo_i32` from
       overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98
       solved for link names (ast-refactor S20, listed under Limitations in `codegen_ffi.rs`).
-- [ ] `CGRS`: `test_reads`/`len_reads`/`axis_reads`/`measure_reads` repeat by hand which
-      arguments `test`/`len`/`pos`/`num` read. If a new `Test` variant updates only one side, the
-      host gets "cannot find value `shpN`". Merge them into one function that renders the
-      condition and records what it reads (ast-refactor F32 check, finding 1).
 - [ ] `CGRS`: a position that is a scalar in every UDF still gets `let shp0: &[usize] = &[];`
       and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
 - [ ] `CGL` repeats its bound checks: an always-true `BoundLength` comparison of a length
@@ -162,9 +155,19 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       whether or not one is an intrinsic (intrinsics plan review, finding 3).
 - [ ] `scripts/run.sh` cannot open a relative file path when run from another directory
       (integration-tests S4 check).
-- [ ] CLAUDE.md's Layout names the runtime crate `imp_core/`, but its directory and crate name
-      are `imp/` (noticed in thiserror design).
-- [ ] CLAUDE.md's Layout names the runtime crate `imp_core/`, but its directory and crate name
-      are `imp/` (noticed in thiserror design).
 - [ ] Golden `.out` fragments match in order, so an IR (`cgl`) case pins the order in which LLVM
       emits functions. Add an unordered-fragment form (integration-tests F8 check).
+- [ ] The `CGL` unit tests (`cg/llvm/*.rs`, run through `test_jit`) mostly test run-time
+      behaviour: wrapping, selection, comprehension bounds, the abort paths. Move them to stdlib
+      tests once the stdlib has a test harness; the examples cover only happy paths.
+- [ ] `cg::test_util::typed` repeats the pipeline of `compile` up to `DR` (and skips `VI`). A
+      driver call that returns the `Program` at a phase would replace it.
+
+## Code duplication
+
+- [ ] `Printer` and `ParsePrinter` (`ast/show.rs`) each have `write`, `indent` and `nested`, so
+      a layout that is the same in both forms is written twice: `Tensor::show` and
+      `ParseTensor::show` are identical. A shared layout trait would let one generic function
+      print both.
+- [ ] `Prf` lists its unary and binary variants three times (`operands`, `operands_mut`,
+      `split`). A macro could list them once.

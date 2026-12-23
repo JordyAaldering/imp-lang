@@ -1,8 +1,8 @@
 cannot prove the return type `bool`: the body has type `i32`
-  at 5:17 `bool`
+  at 3:17 `bool`
 
 cannot prove the return type `usize[5]`: the body has type `usize[4]`
-  at 6:22 `usize[5]`
+  at 4:22 `usize[5]`
 
 cannot prove the return type `bool`: the body has type `i32`
-  at 7:17 `(i32, bool)`
+  at 5:17 `(i32, bool)`

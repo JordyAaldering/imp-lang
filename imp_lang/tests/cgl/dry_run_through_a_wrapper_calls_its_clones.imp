@@ -1,6 +1,5 @@
 //! A dry run through a dispatch wrapper calls the wrapper's clone, which calls the same clone
 //! of the UDF it picks: `.shape` for `mk(a)`, `.dry` for the `mk(a)` inside `id`.
-//! Was: clone.rs::dry_run_through_a_wrapper (IR half)
 fn id(i32[d:s] a) -> i32[_:_] { a }
 fn mk(i32 x) -> i32[_:_] { [x, x] }
 fn mk(i32[n] x) -> i32[_:_] { [x, x, x] }

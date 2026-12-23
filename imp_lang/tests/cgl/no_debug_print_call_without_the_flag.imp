@@ -1,3 +1,2 @@
 //! Without the flag, `LOWER` drops `debug_print`, so no call is emitted.
-//! Was: fundef.rs::debug_print_only_with_the_flag (without the flag)
 fn f(i32 x) -> i32 { debug_print(x); x }

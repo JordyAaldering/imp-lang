@@ -1,6 +1,6 @@
 //! Types and type patterns, shared by both forms of the AST.
 //!
-//! `Type<N>` is generic over how a pattern variable is named: `Symbol` in the parse form, `VarId`
+//! `Type<N>` is generic over how a pattern variable is named: `Ustr` in the parse form, `VarId`
 //! in the flat form, and `Never` where no pattern variable may occur (body annotations).
 //! `map_vars` and `try_map_vars` convert between them. `ValueType` adds flat tuples of arrays.
 
@@ -71,9 +71,6 @@ pub enum Rank<N> {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShapeKnowledge {
-    #[allow(unused)]
-    /// Known value
-    AKV,
     /// Known shape
     AKS(Vec<usize>),
     /// Known rank
@@ -388,10 +385,6 @@ mod tests {
     use ustr::Ustr;
 
     #[rstest]
-    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AKS(vec![1, 2]))]
-    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AKD(3))]
-    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AUDGN(2))]
-    #[case(ShapeKnowledge::AKV, ShapeKnowledge::AUD)]
     #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![1, 2, 3]))]
     #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![1, 3]))]
     #[case(ShapeKnowledge::AKS(vec![1, 2]), ShapeKnowledge::AKS(vec![3, 2]))]

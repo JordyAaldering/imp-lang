@@ -1,2 +1,2 @@
 array element 2 differs from the earlier elements in shape or base type: `i32[2]` and `i32[3]`
-  at 4:51 `[x, y, z]`
+  at 3:51 `[x, y, z]`

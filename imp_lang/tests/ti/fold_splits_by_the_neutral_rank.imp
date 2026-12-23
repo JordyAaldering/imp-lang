@@ -1,6 +1,5 @@
 //! The cells are the trailing `rank(neutral)` axes of the array, so the function is resolved on
 //! the neutral's and the cell's types.
-//! Was: type_infer.rs::fold_splits_its_array_by_the_neutral_rank
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn add(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
 fn total(i32[d:shp] arr) -> i32 { fold(0i32, +, arr) }

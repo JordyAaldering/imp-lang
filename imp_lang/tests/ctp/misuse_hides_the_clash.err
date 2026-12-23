@@ -1,2 +1,2 @@
 parameter `n` is used as a shape but is not a vector
-  at 3:25 `i32[_:n] b`
+  at 2:25 `i32[_:n] b`

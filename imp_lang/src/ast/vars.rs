@@ -3,14 +3,7 @@
 
 use std::ops::{Index, IndexMut};
 
-use ustr::Ustr;
-
-use super::inv::{Inv, TypeState, Typed, Untyped};
-use crate::common::{
-    index_vec::{FundefId, VarId},
-    span::Span,
-    ty::ValueType,
-};
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VarKind {
@@ -141,18 +134,25 @@ impl Vars<Typed> {
     }
 }
 
+impl<I: Inv> Vars<I> {
+    /// Panics in debug builds if `v` belongs to another fundef.
+    fn check_owner(&self, _v: VarId) {
+        // `VarId::owner()` exists only in debug builds.
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            _v.owner(),
+            self.owner,
+            "a VarId indexes only its owner's `Vars`"
+        );
+    }
+}
+
 /// Panics in debug builds if `v` belongs to another fundef.
 impl<I: Inv> Index<VarId> for Vars<I> {
     type Output = VarInfo<I>;
 
     fn index(&self, v: VarId) -> &VarInfo<I> {
-        // `VarId::owner()` exists only in debug builds.
-        #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            v.owner(),
-            self.owner,
-            "a VarId indexes only its owner's `Vars`"
-        );
+        self.check_owner(v);
         &self.raw[v.index()]
     }
 }
@@ -160,13 +160,7 @@ impl<I: Inv> Index<VarId> for Vars<I> {
 /// Panics in debug builds if `v` belongs to another fundef.
 impl<I: Inv> IndexMut<VarId> for Vars<I> {
     fn index_mut(&mut self, v: VarId) -> &mut VarInfo<I> {
-        // `VarId::owner()` exists only in debug builds.
-        #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            v.owner(),
-            self.owner,
-            "a VarId indexes only its owner's `Vars`"
-        );
+        self.check_owner(v);
         &mut self.raw[v.index()]
     }
 }
@@ -174,10 +168,6 @@ impl<I: Inv> IndexMut<VarId> for Vars<I> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::{
-        index_vec::Idx,
-        ty::{BaseType, Type},
-    };
 
     #[test]
     fn fresh_ids_are_consecutive_and_unknown() {

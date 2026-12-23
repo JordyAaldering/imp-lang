@@ -12,7 +12,8 @@ use inkwell::{
     passes::PassBuilderOptions,
 };
 
-use crate::{Phase, cg::llvm::target_machine, driver::Ctx, test_util::run_to_with};
+use crate::prelude::*;
+use crate::{cg::llvm::target_machine, test_util::run_to_with};
 
 /// A module compiled into memory.
 pub struct Jit {

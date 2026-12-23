@@ -26,10 +26,10 @@
 //! - **argument count** (`Typed`): a `Call` has as many arguments as the UDF has parameters, or
 //!   as the family's base signature has types for a `Wrapper`. In `Program<Untyped>` a wrong
 //!   count is a user error, which `TI` reports.
-//! - **intrinsic is the body** (P3): an `Intrinsic` is the whole body of its fundef
+//! - **intrinsic is the body**: an `Intrinsic` is the whole body of its fundef
 //!   (`Fundef::intrinsic`), its arguments are the parameters in order, and the parameters and
 //!   the return type are the rank-0 scalars of its types. Limitation: a future IMP-level
-//!   inliner must skip intrinsic fundefs or relax P3, since inlining one into a caller breaks
+//!   inliner must skip intrinsic fundefs or relax this rule, since inlining one into a caller breaks
 //!   "the whole body".
 //! - **fold closure arity**: a `Fold`'s closure has exactly two parameters.
 //! - **while closure arity**: each of a `While`'s closures has exactly one parameter.
@@ -51,21 +51,9 @@
 //! the parse form has no traversal; `impl Repr for ParseProgram` only calls into it. A broken
 //! check panics with a plain message, not a named rule.
 
-use ustr::Ustr;
-
-use super::{
-    inv::{CallTarget, Callee, Inv, Typed, Untyped},
-    node::{Block, Closure, Expr, Fundef, Intrinsic, Node, ParseProgram, Partition, Program, Stmt},
-    show::{ShowInv, show, show_parse},
-    visit::Visit,
-};
-use crate::{
-    common::{
-        index_vec::{FundefId, Idx, VarId, VarMap},
-        ty::{Type, ValueType},
-    },
-    driver::Repr,
-};
+use super::show::{ShowInv, show, show_parse};
+use crate::driver::Repr;
+use crate::prelude::*;
 
 // TODO: might be nicer to use the `thiserror` crate instead.
 const RANGE: &str = "VarId in range";
@@ -216,7 +204,7 @@ impl<I: ValidateInv> Validator<'_, I> {
     }
 
     /// The rule `intrinsic is the body`, for an `Intrinsic` met while walking: it is the one
-    /// `Fundef::intrinsic` finds, and its fundef has the signature P3 asks for.
+    /// `Fundef::intrinsic` finds, and its fundef has the signature this rule asks for.
     pub(crate) fn check_intrinsic(&self, n: &Intrinsic<VarId>) {
         if !self.f.intrinsic().is_some_and(|i| std::ptr::eq(i, n)) {
             self.fail(INTRINSIC, "an intrinsic is not the whole body".to_string());
@@ -413,18 +401,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        ast::{
-            Array, Call, Closure, Cond, Const, Fold, Let, Param, Proj, Stmt, Tuple, TypeState,
-            VarKind, Vars, show::tests::sample,
-        },
-        common::{
-            index_vec::{FamilyId, IndexVec},
-            llvm_op::LlvmOp,
-            span::Span,
-            ty::{AxisPattern, BaseType, Extent, Type, ValueType},
-        },
-        driver::{Ctx, Driver, Stop},
-        phase::Phase,
+        ast::show::tests::sample,
+        common::llvm_op::LlvmOp,
+        driver::{Driver, Stop},
     };
 
     fn f0(p: &mut Program<Untyped>) -> &mut Fundef<Untyped> {

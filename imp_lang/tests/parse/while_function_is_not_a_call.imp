@@ -1,0 +1,4 @@
+//! A `while` function is not a call either; the hint takes one parameter.
+fn f(i32 a) -> i32 {
+    while(a, |s| s < 0, g(1))
+}

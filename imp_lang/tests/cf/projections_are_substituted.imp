@@ -1,6 +1,4 @@
 //! A projection of a tuple is replaced by the tuple's element, as a `Let` or as a block result.
-//! Was: constant_fold.rs::projection_of_a_tuple_is_substituted,
-//! projection_as_block_result_is_substituted
 fn f(i32 a) -> i32 { a }
 fn g(i32 x, i32 y) -> i32 {
     let t = (x, y);

@@ -1,4 +1,3 @@
 //! Even with `checks`, two AKS elements need no cell-shape check: `TI` proved them equal.
-//! Was: fundef.rs::literal_cell_check_only_where_needed (the `aks` source, with checks)
 //@ flags: checks
 fn t(i32[2] a, i32[2] b) -> i32[2,2] { [a, b] }

@@ -1,2 +1,2 @@
 the body is an array, but the declared return type is a tuple of 2 elements
-  at 3:16 `(i32, i32)`
+  at 2:16 `(i32, i32)`

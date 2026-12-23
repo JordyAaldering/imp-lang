@@ -1,3 +1,2 @@
 //! A plan whose only test is the dropped `RankGe(0, 0)` binds no shape.
-//! Was: codegen_ffi.rs::any_rank_binds_no_shape
 fn g(i32[_:_] a) -> usize { 1 }

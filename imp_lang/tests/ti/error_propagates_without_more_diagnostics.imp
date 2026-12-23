@@ -1,5 +1,4 @@
 //! A variable whose typing failed is `Error`: its uses report nothing more.
-//! Was: type_infer.rs::an_error_propagates_without_more_diagnostics
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn g(i32 x) -> i32 {
     let a = h(x);

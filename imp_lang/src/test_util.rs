@@ -1,9 +1,9 @@
 //! Test helpers: run an IMP snippet through the pipeline up to a phase.
 
+use crate::prelude::*;
 use crate::{
-    Phase, compile,
-    diag::Diagnostic,
-    driver::{Ctx, Driver, Stop},
+    compile,
+    driver::{Driver, Stop},
 };
 
 /// Runs `src` to `phase` with validation on, and returns the `show` text at that phase, or the

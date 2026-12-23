@@ -1,3 +1,2 @@
 //! A comprehension whose body is a tuple is not supported yet.
-//! Was: type_infer.rs::tuple_misuse_is_reported row 5
 fn f(i32 x) -> i32[3] { [(x, x) : iv < [3]] }

@@ -1,6 +1,5 @@
 //! A closure is its own scope: the parameter `x` shadows the argument `x`, `let x` shadows the
 //! parameter, and `add(s, x)` uses the argument again after the closure.
-//! Was: lower.rs::a_closure_is_a_scope
 fn f(i32 x, i32[n] a) -> i32 {
     let s = fold(0i32, |x, y| { let x = add(x, y); x }, a);
     add(s, x)

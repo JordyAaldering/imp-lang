@@ -1,2 +1,2 @@
 the folded array has base type i32, but the neutral element f64
-  at 4:27 `fold(0f64, +, arr)`
+  at 3:27 `fold(0f64, +, arr)`

@@ -3,7 +3,7 @@
 //! Phases collect `Diagnostic`s instead of panicking; panics are only for compiler bugs.
 //! `render` returns plain text (no colour), so tests can compare it.
 
-use crate::common::span::Span;
+use crate::prelude::*;
 use codespan_reporting::diagnostic::{self as cs, Label};
 use codespan_reporting::files::SimpleFile;
 use codespan_reporting::term;

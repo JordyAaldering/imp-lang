@@ -125,13 +125,8 @@ use inkwell::{
     targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple},
 };
 
-use crate::{
-    ast::{Program, Typed},
-    cg::{Reached, link_names},
-    common::index_vec::{FamilyId, Idx, IndexVec},
-    diag::Diagnostic,
-    driver::Ctx,
-};
+use crate::cg::{Reached, link_names};
+use crate::prelude::*;
 
 mod clone;
 mod dispatch;

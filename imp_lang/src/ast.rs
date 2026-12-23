@@ -2,7 +2,7 @@
 //!
 //! The **parse form** (`ParseProgram`, `ParseExpr`, ...) is produced by `PARSE`, checked and
 //! extended by `CTP` and `ATP`, and lowered by `LOWER`. Operands are nested `ParseExpr`s and
-//! names are `Symbol`s. The **flat form** (`Program<I>`, `Expr<I>`, ...) runs from `LOWER` to
+//! names are `Ustr`s. The **flat form** (`Program<I>`, `Expr<I>`, ...) runs from `LOWER` to
 //! code generation. It is generic over an invariant `I: Inv` (`ast/inv.rs`): `Program<Untyped>`
 //! up to `TI`, `Program<Typed>` from `DR` on. Its operands are `VarId`s into the fundef's
 //! `Vars`, so flatness is structural; single assignment and scoping are checked by the

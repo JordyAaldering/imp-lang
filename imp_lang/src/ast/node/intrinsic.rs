@@ -1,20 +1,12 @@
-//! `intrinsic "llvm.sqrt"(arg0) -> f64`: the body of an intrinsic declaration (P1, P2). One
+//! `intrinsic "llvm.sqrt"(arg0) -> f64`: the body of an intrinsic declaration. One
 //! type for both forms, like `Prf`: `Intrinsic<ParseExpr>` in the parse form and
 //! `Intrinsic<VarId>` in the flat form.
 
-use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::{index_vec::VarId, llvm_op::LlvmOp, ty::BaseType},
-};
+use super::prelude::*;
+use crate::common::llvm_op::LlvmOp;
 
 /// The LLVM operation `op` applied to `args`, with the scalar result type `ret`. Only the
-/// whole body of a fundef produced from an intrinsic declaration (P3).
+/// whole body of a fundef produced from an intrinsic declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Intrinsic<Op> {
     pub op: LlvmOp,
@@ -31,7 +23,7 @@ impl ParseNode for Intrinsic<ParseExpr> {
     }
 
     /// Always panics: an `Intrinsic` outside the body of a fundef is a bug.
-    /// `ParseFundef::validate` checks the one place it may appear (P3) and never reaches this.
+    /// `ParseFundef::validate` checks the one place it may appear and never reaches this.
     fn validate(&self) {
         panic!("an intrinsic is only the whole body of a fundef");
     }
@@ -84,7 +76,7 @@ impl<I: Inv> Node<I> for Intrinsic<VarId> {
         ));
     }
 
-    /// P3: it is the whole body of its fundef (`Fundef::intrinsic` finds this very node), which
+    /// It is the whole body of its fundef (`Fundef::intrinsic` finds this very node), which
     /// the validator then checks against the signature.
     fn validate(&self, v: &mut Validator<'_, I>)
     where

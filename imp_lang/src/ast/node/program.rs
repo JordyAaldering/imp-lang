@@ -1,16 +1,9 @@
 //! A whole module: its fundefs and, in the flat form, its overload families.
 
 use indexmap::IndexMap;
-use ustr::Ustr;
 
-use super::{Fundef, ParseFundef, RebuildNode};
-use crate::{
-    ast::{Inv, Rebuild},
-    common::{
-        index_vec::{FundefId, IndexVec},
-        ty::BaseType,
-    },
-};
+use super::prelude::*;
+use super::{Fundef, ParseFundef};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseProgram {

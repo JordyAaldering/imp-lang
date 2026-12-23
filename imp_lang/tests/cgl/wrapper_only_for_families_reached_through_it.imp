@@ -1,6 +1,5 @@
 //! Only a family called through its wrapper gets one: internal, `fastcc`, a scalar result
 //! where every UDF returns one, and the call site as two trailing parameters.
-//! Was: dispatch.rs::wrapper_only_for_families_reached_through_it (`FOO`)
 fn foo(i32[5] a) -> usize { 1 }
 fn foo(i32[n] a) -> usize { 2 }
 fn bar(i32 a) -> i32 { a }

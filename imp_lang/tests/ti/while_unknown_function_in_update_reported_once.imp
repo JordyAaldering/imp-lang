@@ -1,3 +1,2 @@
 //! An unknown function in the `while` update is reported once.
-//! Was: type_infer.rs::while_unknown_function_in_update_is_reported_once
 fn f(i32[n] a, bool c) -> i32[n] { while(a, |x| c, |x| nope(x)) }

@@ -1,6 +1,4 @@
 //! A call that matches no instance names, per UDF, the first test that fails.
-//! Was: type_infer.rs::rank_mismatch_is_no_matching_instance,
-//! proven_non_match_names_the_failing_test
 fn foo(i32[n] a) -> i32[n] { a }
 fn g(i32[_,_] y) -> i32[_] { foo(y) }
 fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] { arr }

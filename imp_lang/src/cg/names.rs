@@ -1,7 +1,7 @@
-//! Link names, shared by `CGL` and `CGRS` (replaces the `RNF` phase).
+//! Link names, shared by `CGL` and `CGRS`.
 //!
 //! Linker symbols cannot be overloaded, so a UDF's name gets its mangled parameter types
-//! appended, as `RNF` did: `foo(u32[n] x)` is `IMP_foo__u32_n`, `foo(u32 x, u32[5] y)` is
+//! appended: `foo(u32[n] x)` is `IMP_foo__u32_n`, `foo(u32 x, u32[5] y)` is
 //! `IMP_foo__u32_0__u32_5`, `foo()` is `IMP_foo__void`. An axis mangles as its constant or
 //! variable name, `X` for a wildcard; a segment as `<rank><min>_<shape>` (`d>0:shp` is
 //! `d1_shp`, `_:_` is `X0_X`) or `<k>_<shape>` for a constant rank. A family's dispatch
@@ -20,13 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{
-    ast::{Fundef, Program, Typed},
-    common::{
-        index_vec::{FamilyId, FundefId, IndexVec, VarId},
-        ty::{AxisPattern, BaseType, Extent, Rank, Type, ValueType},
-    },
-};
+use crate::prelude::*;
 
 #[derive(Clone, Debug)]
 pub struct LinkNames {

@@ -1,3 +1,2 @@
 //! A closure body that provably changes the accumulator's type is an error.
-//! Was: type_infer.rs::a_closure_that_changes_the_accumulator_type
 fn f(i32[n] a) -> i32 { fold(0i32, |x, y| 1f64, a) }

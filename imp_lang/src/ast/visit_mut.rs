@@ -7,17 +7,10 @@
 //! `Block::walk_mut` passes each statement to `rewrite_stmt`. Defs are passed by value, because
 //! changing a def could break single assignment.
 
-use super::{
-    inv::Inv,
-    node::{
-        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Intrinsic, Let, Node,
-        Partition, Prf, Proj, Stmt, Tensor, Tuple, While,
-    },
-};
-use crate::common::index_vec::VarId;
+use crate::prelude::*;
 
-/// One hook per node. Each default calls the node's `Node::walk_mut`, fully qualified
-/// (Decision 10), as in `Visit`.
+/// One hook per node. Each default calls the node's `Node::walk_mut`, fully qualified,
+/// as in `Visit`.
 pub trait VisitMut<I: Inv> {
     fn visit_block_mut(&mut self, n: &mut Block<I>) {
         Node::<I>::walk_mut(n, self)
@@ -108,13 +101,9 @@ pub trait VisitMut<I: Inv> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ast::{
-            Untyped, each_fundef_mut,
-            show::tests::sample,
-            visit::tests::{intrinsic_stmt, record},
-        },
-        common::index_vec::{FundefId, Idx},
+    use crate::ast::{
+        show::tests::sample,
+        visit::tests::{intrinsic_stmt, record},
     };
 
     /// Deletes every `DebugPrint` and inserts `debug_print(lhs)` after every `Let` of a `Prf`.

@@ -1,0 +1,2 @@
+a fold function cannot be a call: write a closure, `|a, b| f(.., a, .., b)`
+  at 3:14 `(`

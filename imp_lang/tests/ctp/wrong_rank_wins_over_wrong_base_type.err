@@ -1,2 +1,2 @@
 parameter `sv` is used as a shape but is not a vector
-  at 3:35 `i32[o:sv]`
+  at 2:35 `i32[o:sv]`

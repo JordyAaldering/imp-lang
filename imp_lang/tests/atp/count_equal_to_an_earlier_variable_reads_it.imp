@@ -1,3 +1,2 @@
 //! A count equal to an earlier variable's definition reads that variable.
-//! Was: tp.rs::atp_prelude_from_derivation row 2
 fn f(i32[5, n, n:shp] v) -> i32 { 1i32 }

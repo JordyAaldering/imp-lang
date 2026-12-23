@@ -35,14 +35,7 @@
 //! - Only `u32`, and only `add`, `sub`, `mul`, `div`, `mod`. No other base types, comparisons,
 //!   arrays, or calls.
 
-use crate::{
-    ast::{
-        Const, Expr, Let, Node, Prf, Program, Proj, Stmt, Tuple, Typed, VisitMut, each_fundef_mut,
-    },
-    common::index_vec::{VarId, VarMap},
-    diag::Diagnostic,
-    driver::Ctx,
-};
+use crate::prelude::*;
 
 pub fn constant_fold(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     each_fundef_mut(p, |f| ConstantFold::default().visit_block_mut(f.body));

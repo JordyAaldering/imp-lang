@@ -1,3 +1,2 @@
 //! A tuple update is not provably an array state.
-//! Was: type_infer.rs::while_tuple_against_array_state
 fn f(i32[n] a, bool c) -> i32[n] { while(a, |x| c, |x| (x, x)) }

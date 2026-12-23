@@ -1,5 +1,4 @@
 //! An `init` computed by a call has no pattern variable, so its state is `i32[_]`.
-//! Was: type_infer.rs::while_state_of_a_computed_init_is_all_wildcard
 fn cat(i32[n] a, i32[m] b) -> i32[o] { a }
 fn plus(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
 fn f(i32[n] a, bool c) -> i32[_] { while(cat(a, a), |x| c, |x| plus(x, x)) }

@@ -1,11 +1,11 @@
 parameter `n` is used as an extent but is not `usize`
-  at 4:13 `i32[n, n] a`
+  at 3:13 `i32[n, n] a`
 
 parameter `v` is used as an extent but is not a scalar
-  at 5:18 `i32[v] a`
+  at 4:18 `i32[v] a`
 
 parameter `v` is used as a shape but is not a vector
-  at 6:20 `i32[_:v] a`
+  at 5:20 `i32[_:v] a`
 
 parameter `v` is used as a shape but is not `usize`
-  at 7:16 `i32[k:v] a`
+  at 6:16 `i32[k:v] a`

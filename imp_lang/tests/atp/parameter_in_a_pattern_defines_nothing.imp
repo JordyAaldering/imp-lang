@@ -1,6 +1,5 @@
 //! A parameter used in a pattern defines nothing; a count read from it is the parameter, or the
 //! length of a vector parameter.
-//! Was: tp.rs::atp_parameter_defines_nothing
 fn t(usize[k] shp, i32[k:shp, _:_] a) -> i32 { 1i32 }
 fn r(usize n, i32[n:s] a) -> i32 { 1i32 }
 fn u(usize[k] v, i32[_:v, m] a) -> i32 { 1i32 }

@@ -38,7 +38,7 @@ step-by-step migration to refine.
   - Typing and shape rules. Interaction with type patterns, overloading, dispatch, and shape
     knowledge (AKS/AKD/AUD).
   - The host-language boundary: what the host sees, how failures and runtime errors reach it,
-    and what runtime support `imp_core` needs. This shapes the design for C now and LLVM later.
+    and what runtime support `imp` needs.
   - Edge cases: rank 0, empty arrays, unknown rank, non-matching shapes.
   - Performance model: what the user can expect to be fast, and what could block optimisations.
   - Examples with their expected results, which the check stage will run.

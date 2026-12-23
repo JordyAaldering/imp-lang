@@ -1,6 +1,5 @@
 //! Fold fills its function's placeholders: a named function is resolved to its instance, and a
 //! closure keeps its own parameter names.
-//! Was: type_infer.rs::fold_fills_the_placeholders
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn mad(i32 k, i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn f(i32[n] x) -> i32 {

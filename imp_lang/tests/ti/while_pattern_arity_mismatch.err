@@ -1,5 +1,5 @@
 the tuple pattern has 3 elements, but the value has 2 components
-  at 4:32 `(x, y, z)`
+  at 3:32 `(x, y, z)`
 
 the tuple pattern has 2 elements, but the value is not a tuple
-  at 6:53 `(x, y)`
+  at 5:53 `(x, y)`

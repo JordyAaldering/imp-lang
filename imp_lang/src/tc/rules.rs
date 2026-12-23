@@ -80,19 +80,13 @@
 //!   from its element count, so one that is not a vector at run time is not caught.
 
 use indexmap::IndexMap;
-use ustr::Ustr;
 
 use super::signatures::{Signature, Signatures};
-use crate::{
-    ast::{Array, Callee, Cond, Const, Expr, Inv, Partition, Prf, Proj, Tensor, Tuple},
-    common::{
-        derivation::{AxisRef, Len, Measure, Test, derive},
-        index_vec::{FamilyId, FundefId, VarId, VarMap},
-        span::Span,
-        ty::{AxisPattern, BaseType, Extent, Never, Rank, Type, TypePattern, ValueType},
-    },
-    diag::Diagnostic,
+use crate::common::{
+    derivation::{AxisRef, Len, Measure, Test, derive},
+    ty::{Never, TypePattern},
 };
+use crate::prelude::*;
 
 /// Why an expression could not be typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1245,7 +1239,7 @@ impl Match {
 
     /// The value of `l`, `None` when its lower bound overflows `usize` (a large `Value`). No
     /// real rank or length is that large, so a test that reads it is false, as in `CGL` and
-    /// `CGRS` (F7).
+    /// `CGRS`.
     fn len(&self, l: &Len) -> Option<Num> {
         let nums: Vec<Num> = l.plus.iter().map(|m| self.number(m)).collect();
         let min = (nums.iter()).try_fold(l.axes, |sum, n| sum.checked_add(n.min))?;
@@ -1430,14 +1424,7 @@ fn substitute_type(ty: &Type<VarId>, m: &Match) -> Type<VarId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ast::{Block, Call, Fundef, Intrinsic, Program, Untyped},
-        common::{index_vec::Idx, llvm_op::LlvmOp},
-        driver::Ctx,
-        lower,
-        tc::signatures::signatures,
-        tp,
-    };
+    use crate::{common::llvm_op::LlvmOp, lower, tc::signatures::signatures, tp};
 
     // Hand-built expressions for `type_of`, `join` and `satisfies`.
 

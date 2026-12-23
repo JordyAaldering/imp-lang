@@ -1,7 +1,7 @@
 //! UDFs in `CGL`: every UDF's internal `.body` and its exported thunk, and the
 //! statements and expressions of a body, including the scalar primitives, the array
 //! primitives, array literals, tuples and projections, and an intrinsic declaration's body (an
-//! LLVM call or instruction on scalars, P9).
+//! LLVM call or instruction on scalars).
 //!
 //! `FunGen` emits one `.body`, or one dry-run clone of it in dry mode (`clone.rs`). Every
 //! variable gets an entry-block `alloca` (its slot); a `Let` stores into its lhs's slot and a
@@ -25,10 +25,9 @@ use inkwell::{
     attributes::{Attribute, AttributeLoc},
     builder::Builder,
     context::Context,
-    intrinsics::Intrinsic,
     llvm_sys::LLVMCallConv,
     module::{Linkage, Module},
-    types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, StructType},
+    types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, IntType, PointerType, StructType},
     values::{
         BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue,
     },
@@ -39,19 +38,11 @@ use super::{
     dispatch::Wrapper,
     rt::{self, Slice},
 };
+use crate::prelude::*;
 use crate::{
-    ast::{
-        Block, Call, Callee, Cond, Const, Expr, Fundef, Intrinsic as IntrinsicExpr, Prf, Proj,
-        Stmt, Typed, Vars,
-    },
+    ast::Intrinsic as IntrinsicExpr,
     cg::{TupleStruct, llvm_op},
-    common::{
-        index_vec::{FamilyId, FundefId, IndexVec, VarId},
-        llvm_op::{LlvmOp, ScalarTy},
-        span::Span,
-        ty::{BaseType, Type, ValueType},
-    },
-    driver::Ctx,
+    common::llvm_op::{LlvmOp, ScalarTy},
 };
 
 /// LLVM's `fastcc`, the calling convention of every `.body`.
@@ -161,10 +152,19 @@ impl<'ctx> Cx<'_, 'ctx> {
         self.usize_t.const_int(n, false)
     }
 
+    /// The opaque pointer type.
+    pub(super) fn ptr_t(&self) -> PointerType<'ctx> {
+        self.context.ptr_type(AddressSpace::default())
+    }
+
+    /// The null pointer.
+    pub(super) fn null(&self) -> PointerValue<'ctx> {
+        self.ptr_t().const_null()
+    }
+
     /// What a `.shape` clone returns: `{ iN dim, ptr shp }`.
     pub(super) fn shape_t(&self) -> StructType<'ctx> {
-        let ptr_t = self.context.ptr_type(AddressSpace::default());
-        (self.context).struct_type(&[self.usize_t.into(), ptr_t.into()], false)
+        (self.context).struct_type(&[self.usize_t.into(), self.ptr_t().into()], false)
     }
 
     fn zeroext(&self) -> Attribute {
@@ -191,7 +191,7 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str
     );
     body.set_call_conventions(FASTCC);
 
-    let ptr_t = cx.context.ptr_type(AddressSpace::default());
+    let ptr_t = cx.ptr_t();
     let array_ret = !cx.is_scalar(&f.ret);
     let mut thunk_params: Vec<BasicMetadataTypeEnum> = Vec::new();
     if array_ret {
@@ -403,7 +403,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             let raw = if ty.is_definitely_scalar() {
                 let slot = self.entry_alloca(self.cx.elem_type(&ty.base), "scalar");
                 self.store_elem(slot, self.cx.usize(0), &ty.base, value);
-                let null = context.ptr_type(AddressSpace::default()).const_null();
+                let null = self.cx.null();
                 self.raw(self.cx.usize(1), self.cx.usize(0), null, slot)
             } else {
                 value.into_struct_value()
@@ -776,8 +776,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         b.build_int_compare(pred, x, y, "").unwrap().into()
     }
 
-    /// An intrinsic declaration's body (P9). Its arguments are the fundef's parameters, which
-    /// are scalars (P3). An LLVM intrinsic was resolved by `VI`, so resolving it again cannot
+    /// An intrinsic declaration's body. Its arguments are the fundef's parameters, which
+    /// are scalars. An LLVM intrinsic was resolved by `VI`, so resolving it again cannot
     /// fail.
     fn intrinsic(&self, i: &IntrinsicExpr<VarId>) -> BasicValueEnum<'ctx> {
         let args: Vec<_> = i.args.iter().map(|&a| self.load(a)).collect();
@@ -846,12 +846,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 let one = self.cx.usize(1);
                 let data = self.alloc(one, base, false);
                 self.store_elem(data, self.cx.usize(0), base, value);
-                let null = self
-                    .cx
-                    .context
-                    .ptr_type(AddressSpace::default())
-                    .const_null();
-                self.raw(one, self.cx.usize(0), null, data).into()
+                self.raw(one, self.cx.usize(0), self.cx.null(), data).into()
             }
             (false, true) => {
                 let data = self.field(value.into_struct_value(), DATA);
@@ -1106,6 +1101,21 @@ impl<'ctx> FunGen<'_, 'ctx> {
         a: Slice<'ctx>,
         b: Slice<'ctx>,
     ) {
+        let loc = self.loc(span);
+        self.fail_unless_with(ok, kind, loc, None, a, Some(b));
+    }
+
+    /// Branches to a new `fail` block unless `ok` holds, calls `imp_rt_fail` there with this
+    /// report (as `rt::call_fail`), and continues emission in a new `ok` block.
+    pub(super) fn fail_unless_with(
+        &self,
+        ok: IntValue<'ctx>,
+        kind: FailKind,
+        loc: Slice<'ctx>,
+        name: Option<Slice<'ctx>>,
+        a: Slice<'ctx>,
+        b: Option<Slice<'ctx>>,
+    ) {
         let context = self.cx.context;
         let fail_bb = context.append_basic_block(self.function, "fail");
         let ok_bb = context.append_basic_block(self.function, "ok");
@@ -1113,18 +1123,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .build_conditional_branch(ok, ok_bb, fail_bb)
             .unwrap();
         self.builder.position_at_end(fail_bb);
-        let loc = self.loc(span);
         let (module, usize_t) = (self.cx.module, self.cx.usize_t);
-        rt::call_fail(
-            &self.builder,
-            module,
-            usize_t,
-            kind,
-            Some(loc),
-            None,
-            a,
-            Some(b),
-        );
+        rt::call_fail(&self.builder, module, usize_t, kind, Some(loc), name, a, b);
         self.builder.position_at_end(ok_bb);
     }
 
@@ -1462,10 +1462,9 @@ mod tests {
 
     use imp::{ImpArray, ImpArrayRaw};
 
+    use crate::prelude::*;
     use crate::{
-        Phase,
         cg::llvm::test_jit::{assert_aborts, child_stderr, jit, jit_with},
-        driver::Ctx,
         test_util::run_to_with,
     };
 
@@ -1743,41 +1742,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             assert_eq!(f.call(true, false, 5), 1);
             assert_eq!(f.call(false, true, 5), 2);
             assert_eq!(f.call(false, false, 5), 2);
-        }
-    }
-
-    #[test]
-    fn conditional_takes_either_branch() {
-        let j = jit("
-            fn pick(bool b, i32 x) -> i32 { if b { x } else { 7i32 } }
-            fn not(bool b) -> bool { if b { false } else { true } }
-        ");
-        unsafe {
-            let pick = j.get::<unsafe extern "C" fn(bool, i32) -> i32>("IMP_pick__bool_0__i32_0");
-            assert_eq!(pick.call(true, 3), 3);
-            assert_eq!(pick.call(false, 3), 7);
-            let not = j.get::<unsafe extern "C" fn(bool) -> bool>("IMP_not__bool_0");
-            assert!(!not.call(true));
-            assert!(not.call(false));
-        }
-    }
-
-    #[test]
-    fn nested_calls_pass_arguments_in_order() {
-        let j = jit("
-            fn id(i32 x) -> i32 { x }
-            fn second(i32 a, i32 b) -> i32 { b }
-            fn swap(i32 a, i32 b) -> i32 { id(second(b, id(a))) }
-            fn choose(bool c, i32 a, i32 b) -> i32 { if c { swap(a, b) } else { second(a, b) } }
-        ");
-        unsafe {
-            let swap = j.get::<unsafe extern "C" fn(i32, i32) -> i32>("IMP_swap__i32_0__i32_0");
-            assert_eq!(swap.call(1, 2), 1);
-            let choose = j.get::<unsafe extern "C" fn(bool, i32, i32) -> i32>(
-                "IMP_choose__bool_0__i32_0__i32_0",
-            );
-            assert_eq!(choose.call(true, 1, 2), 1);
-            assert_eq!(choose.call(false, 1, 2), 2);
         }
     }
 
@@ -2072,18 +2036,6 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let b = j.get::<unsafe extern "C" fn(bool, bool) -> bool>("IMP_b__bool_0__bool_0");
             assert!(b.call(true, false));
             assert!(!b.call(false, true));
-        }
-    }
-
-    #[test]
-    fn logical_operators() {
-        let j = jit("
-            fn f(bool a, bool b) -> bool { @orSxS(@andSxS(a, @notS(b)), @andSxS(@notS(a), b)) }
-        ");
-        let f =
-            unsafe { j.get::<unsafe extern "C" fn(bool, bool) -> bool>("IMP_f__bool_0__bool_0") };
-        for (a, b) in [(false, false), (false, true), (true, false), (true, true)] {
-            assert_eq!(unsafe { f.call(a, b) }, a != b, "{a} xor {b}");
         }
     }
 

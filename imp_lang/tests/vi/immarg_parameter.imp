@@ -1,3 +1,2 @@
 //! An intrinsic with an `immarg` parameter is rejected.
-//! Was: validate_intrinsics.rs::bad_declarations_are_reported_at_the_declaration row 3
 intrinsic fn e(u32, bool) -> u32 = "llvm.ctlz";

@@ -1,6 +1,5 @@
 mod ast;
 pub mod build;
-#[allow(unused_imports)] // `DispatchPlan` and `TupleField` are used only by tests
 mod cg;
 mod common;
 pub mod diag;
@@ -9,6 +8,7 @@ mod lower;
 mod opt;
 mod parse;
 mod phase;
+mod prelude;
 mod tc;
 #[cfg(test)]
 mod test_util;

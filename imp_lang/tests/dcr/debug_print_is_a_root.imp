@@ -1,5 +1,4 @@
 //! With the flag, a `debug_print` keeps what it prints alive, also inside a comprehension.
-//! Was: dead_code_removal.rs::debug_print_is_a_root (with the flag)
 //@ flags: debug_print
 fn f(u32 x, usize n) -> u32 {
     let a = @addSxS(x, x);

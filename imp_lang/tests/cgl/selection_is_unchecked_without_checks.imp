@@ -1,3 +1,2 @@
 //! Without `checks`, a selection emits no `OutOfBounds` check (kind 7).
-//! Was: fundef.rs::selection_is_unchecked_without_checks (without checks)
 fn sel(usize[d] i, i32[d:t] a) -> i32 { @selVxA(i, a) }

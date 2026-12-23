@@ -1,5 +1,4 @@
 //! With `checks`, a literal of two vectors whose lengths `TI` does not relate checks the cell
 //! shape.
-//! Was: fundef.rs::literal_cell_check_only_where_needed (first source, with checks)
 //@ flags: checks
 fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }

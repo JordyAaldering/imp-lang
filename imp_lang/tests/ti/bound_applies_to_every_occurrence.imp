@@ -1,4 +1,3 @@
 //! The bound on `a`'s occurrence of `d` applies to `d`, so scalars match no `bnd`.
-//! Was: type_infer.rs::bound_rejects_scalars
 fn bnd(i32[d>0:s] a, i32[d:t] b) -> usize { 1 }
 fn g(i32 x) -> usize { bnd(x, x) }

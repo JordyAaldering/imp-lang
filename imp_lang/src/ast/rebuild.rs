@@ -16,17 +16,10 @@
 //! `Expr` hooks take a `site`: the lhs of the `Let` whose rhs holds the expression, which
 //! `Call` passes to `rebuild_callee`.
 
-use super::{
-    inv::Inv,
-    node::{
-        Array, Block, Call, Cond, Const, DebugPrint, Expr, Fold, Fundef, Intrinsic, Let, Prf,
-        Program, Proj, RebuildExprNode, RebuildNode, Stmt, Tensor, Tuple, While,
-    },
-};
-use crate::common::index_vec::VarId;
+use crate::prelude::*;
 
 /// The three slot methods, then one hook per node. Each default calls the node's rebuild,
-/// fully qualified (Decision 10): a non-generic node such as `Proj` implements
+/// fully qualified, because a non-generic node such as `Proj` implements
 /// `RebuildExprNode<F, T>` for every `F` and `T`.
 pub trait Rebuild<F: Inv, T: Inv> {
     /// The type of `var`, rebuilt before the body.
@@ -114,16 +107,9 @@ pub trait Rebuild<F: Inv, T: Inv> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ast::{
-            Annotation, CallTarget, Callee, TypeState, Typed, Untyped,
-            show::{show, tests::sample},
-            visit::tests::intrinsic_stmt,
-        },
-        common::{
-            index_vec::{FamilyId, FundefId, Idx},
-            ty::{BaseType, Type, ValueType},
-        },
+    use crate::ast::{
+        show::{show, tests::sample},
+        visit::tests::intrinsic_stmt,
     };
 
     /// A stand-in `DR`: unknown types become `i32`, unresolved callees family 0's wrapper.

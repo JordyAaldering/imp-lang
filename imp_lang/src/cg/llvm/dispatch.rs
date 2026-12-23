@@ -36,7 +36,7 @@
 
 use imp::rt::FailKind;
 use inkwell::{
-    AddressSpace, IntPredicate,
+    IntPredicate,
     basic_block::BasicBlock,
     intrinsics::Intrinsic,
     module::Linkage,
@@ -49,15 +49,10 @@ use super::{
     fundef::{Callees, Cx, DATA, DIM, FASTCC, FunGen, SHP},
     rt::{self, Slice},
 };
+use crate::prelude::*;
 use crate::{
-    ast::{Program, Typed, Vars},
     cg::{LinkNames, ScalarPositions, dispatch_plan, scalar_positions},
-    common::{
-        derivation::{AxisRef, Len, Measure, Test},
-        index_vec::{FamilyId, Idx, VarId},
-        span::Span,
-        ty::{BaseType, Type, ValueType},
-    },
+    common::derivation::{AxisRef, Len, Measure, Test},
 };
 
 /// The dispatch wrapper of one family.
@@ -104,7 +99,7 @@ pub(super) fn declare_wrapper<'ctx>(
     let mut params: Vec<BasicMetadataTypeEnum> = (sig.iter().zip(&scalar.params))
         .map(|(base, &s)| repr(base, s).into())
         .collect();
-    params.push(cx.context.ptr_type(AddressSpace::default()).into());
+    params.push(cx.ptr_t().into());
     params.push(cx.usize_t.into());
     let fn_t = cx.value_type(&ret).fn_type(&params, false);
     let function = (cx.module).add_function(&names.wrappers[fam], fn_t, Some(Linkage::Internal));
@@ -248,29 +243,13 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// Calls `imp_rt_fail` with `NoMatchingUdf`, `w`'s family and `loc` unless `ok` holds;
     /// emission continues where it does.
     fn fail_no_matching_udf_unless(&self, ok: IntValue<'ctx>, w: &Wrapper<'ctx>, loc: Slice<'ctx>) {
-        let context = self.cx.context;
-        let fail_bb = context.append_basic_block(self.function, "fail");
-        let ok_bb = context.append_basic_block(self.function, "ok");
-        (self.builder)
-            .build_conditional_branch(ok, ok_bb, fail_bb)
-            .unwrap();
-        self.builder.position_at_end(fail_bb);
         let name_ptr = (self.builder)
             .build_global_string_ptr(&w.name, "family")
             .unwrap()
             .as_pointer_value();
         let name = (name_ptr, self.cx.usize(w.name.len() as u64));
-        rt::call_fail(
-            &self.builder,
-            self.cx.module,
-            self.cx.usize_t,
-            FailKind::NoMatchingUdf,
-            Some(loc),
-            Some(name),
-            self.no_numbers(),
-            None,
-        );
-        self.builder.position_at_end(ok_bb);
+        let kind = FailKind::NoMatchingUdf;
+        self.fail_unless_with(ok, kind, loc, Some(name), self.no_numbers(), None);
     }
 }
 
@@ -453,10 +432,9 @@ mod tests {
 
     use imp::{ImpArray, ImpArrayRaw};
 
+    use crate::prelude::*;
     use crate::{
-        Phase,
         cg::llvm::test_jit::{assert_aborts, jit},
-        driver::Ctx,
         test_util::run_to_with,
     };
 

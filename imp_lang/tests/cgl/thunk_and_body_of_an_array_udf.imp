@@ -1,4 +1,3 @@
 //! The thunk takes an array by pointer and writes an array result through the out-pointer, its
 //! first parameter; the body passes `%ImpArrayRaw` by value.
-//! Was: fundef.rs::thunk_and_body_of_an_array_udf
 fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }

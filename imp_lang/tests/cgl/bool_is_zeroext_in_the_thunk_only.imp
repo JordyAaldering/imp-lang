@@ -1,3 +1,2 @@
 //! Rust passes and returns `bool` as `i1 zeroext`: the thunk says so, the body uses a plain `i1`.
-//! Was: fundef.rs::bool_is_zeroext_in_the_thunk_only
 fn b(bool x) -> bool { x }

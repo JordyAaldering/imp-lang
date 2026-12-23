@@ -1,3 +1,2 @@
 //! An array argument is passed by pointer; an array result comes through `out`.
-//! Was: codegen_ffi.rs::llvm_array_result
 fn inc(i32[n] a, i32 b) -> i32[n] { a }

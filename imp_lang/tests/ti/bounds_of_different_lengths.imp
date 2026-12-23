@@ -1,6 +1,5 @@
 //! A lower and an upper bound of provably different lengths are an error. Not provably
 //! different lengths are left to the run-time check in `CGL`.
-//! Was: type_infer.rs::bounds_of_provably_different_lengths_are_an_error
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
 fn f1(usize[2] lb) -> usize[4, 4, 4] { [1 : lb <= iv < [4, 4, 4]] }
 fn f2(usize[2] lb, usize[3] ub) -> usize { fold(0, add, [1 : lb <= iv < ub]) }

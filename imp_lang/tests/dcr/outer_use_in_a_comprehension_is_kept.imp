@@ -1,5 +1,4 @@
 //! A `Let` used only from inside a comprehension body is kept, and dead `Let`s in the body go.
-//! Was: dead_code_removal.rs::outer_use_in_comprehension_is_kept
 fn f(u32 x, usize n) -> u32[_] {
     let a = @addSxS(x, x);
     [let dead = @subSxS(a, x); a : iv < [n]]

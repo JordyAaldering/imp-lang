@@ -1,2 +1,2 @@
 parameter `x` is used as an extent but is not a scalar
-  at 3:19 `(i32[x], i32[x, x])`
+  at 2:19 `(i32[x], i32[x, x])`

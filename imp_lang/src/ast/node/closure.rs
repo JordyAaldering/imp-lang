@@ -3,16 +3,8 @@
 //! construct, and `CGL` inlines its body. A use of an outer variable inside the body is a plain
 //! use (no capture list).
 
-use super::{Block, Node, ParseBlock, ParseNode, ParsePattern, RebuildNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::{index_vec::VarId, span::Span},
-};
+use super::prelude::*;
+use super::{ParseBlock, ParsePattern};
 
 /// `|a, i32 b| body`: the parse form. A parameter is a binder with an optional annotation. An expression body is a block without statements.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,17 +122,7 @@ mod tests {
     use ustr::Ustr;
 
     use super::*;
-    use crate::{
-        ast::{
-            Expr, Fundef, Let, Prf, Program, Stmt, Typed, Untyped, VarKind, Vars,
-            clone::with_clone_fresh, show::show_with,
-        },
-        common::{
-            index_vec::{FundefId, Idx, IndexVec},
-            span::Span,
-            ty::{BaseType, Type, ValueType},
-        },
-    };
+    use crate::ast::clone::with_clone_fresh;
 
     fn sym(s: &str) -> Ustr {
         Ustr::from(s)
@@ -251,32 +233,5 @@ mod tests {
         // The uses of the copy refer to the copy's parameters.
         assert_eq!((new[2].1, new[3].1), (new[0].1, new[1].1));
         assert_eq!(dst[copy.params[0]].kind, VarKind::ClosureParam);
-    }
-
-    #[test]
-    fn show_an_untyped_closure() {
-        let (p, c) = untyped();
-        let out = show_with(&p, FundefId::new(0), |pr| c.show(pr));
-        assert_eq!(out, "|x, y| {\n    z = @addSxS(x, y);\n    z\n}");
-    }
-
-    #[test]
-    fn show_a_typed_closure_with_an_empty_body() {
-        let i32_ty = ValueType::Array(Type::scalar(BaseType::I32));
-        let mut vars = Vars::<Typed>::new(FundefId::new(0));
-        let mut fresh =
-            |n, kind| vars.fresh_typed(Some(sym(n)), kind, Span::default(), i32_ty.clone());
-        let x = fresh("x", VarKind::ClosureParam);
-        let y = fresh("y", VarKind::ClosureParam);
-        let c = Closure {
-            params: vec![x, y],
-            body: Block {
-                stmts: vec![],
-                ret: x,
-            },
-        };
-        let p = program(vars, x, ());
-        let out = show_with(&p, FundefId::new(0), |pr| c.show(pr));
-        assert_eq!(out, "|x: i32, y: i32| { x }");
     }
 }

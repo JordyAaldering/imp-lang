@@ -1,3 +1,2 @@
 //! A function without parameters is tested with `if true` and binds no shape.
-//! Was: codegen_ffi.rs::zero_parameters
 fn z() -> i32 { 1i32 }

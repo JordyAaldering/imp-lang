@@ -22,12 +22,7 @@
 //! Compares every UDF of a family with the family's first one, and reports a mismatch at the
 //! later UDF.
 
-use crate::{
-    ast::{Inv, Program},
-    common::ty::{BaseType, ValueType},
-    diag::Diagnostic,
-    driver::Ctx,
-};
+use crate::prelude::*;
 
 pub fn validate_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let mut diags = Vec::new();

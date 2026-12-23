@@ -1,7 +1,5 @@
 //! The body is proven against the return type, and a failure is reported at the return type.
 //! The last fundef is accepted: the return type erases to `i32[_:_]`, which the body proves.
-//! Was: type_infer.rs::body_is_checked_against_the_return_type rows 1, 2, 3 and the accepted
-//! fundef, return_type_mismatch_is_reported_at_the_return_type
 fn f1(i32 x) -> bool { x }
 fn f2(usize[4] x) -> usize[5] { x }
 fn f3(i32 x) -> (i32, bool) { (x, x) }

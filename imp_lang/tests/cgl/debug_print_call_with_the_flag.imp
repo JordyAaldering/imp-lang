@@ -1,4 +1,3 @@
 //! With the flag, `debug_print` is emitted as a call of the runtime.
-//! Was: fundef.rs::debug_print_only_with_the_flag (with the flag)
 //@ flags: debug_print
 fn f(i32 x) -> i32 { debug_print(x); x }

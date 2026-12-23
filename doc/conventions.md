@@ -40,6 +40,15 @@ module begins with a `//!` header in this shape:
 Keep the header to what a reader needs before opening the code, around 30 to 80 lines.
 `scripts/phase-docs.sh` prints all headers, so they are also the agents' map of the compiler.
 
+## Imports
+
+Start a module's imports with `use crate::prelude::*;` (`prelude.rs`): the AST of both forms
+with its traversal traits, the shared leaves of `common` (`VarId`, `Span`, `Type`, ...),
+`Diagnostic`, `Ctx`, `Phase` and `phase_log`. A node file in `ast/node/` uses
+`use super::prelude::*;` instead, which adds the node traits and the `ast` internals that node
+operations call (`Printer`, `Validator`, `CloneFresh`, ...). Import anything else by its own
+path.
+
 ## Comments stand alone
 
 Code comments and docs (`//!`, `///`, `//`, also in `.imp` tests and panic messages) describe

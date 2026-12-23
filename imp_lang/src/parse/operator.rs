@@ -1,29 +1,50 @@
 use super::lexer::Token;
 
-/// Two non-associative operators in a row, such as `a < b < c`.
+/// Two comparisons in a row, such as `a < b < c`.
 pub(super) struct NonAssociative;
 
-pub(super) trait Operator: Copy {
-    fn associativity(self) -> Associativity;
-
-    fn precedence(self) -> usize;
-
-    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative>;
+/// What an operand is parsed after, which decides whether a binary operator that follows binds
+/// to it: one does if it binds tighter than the operator before the operand. Comparisons are
+/// non-associative, so one cannot follow another.
+#[derive(Clone, Copy)]
+pub(super) struct Floor {
+    precedence: usize,
+    comparison: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Associativity {
-    /// Left-to-right associative (e.g. `+`)
-    LeftToRight,
-    /// Right-to-left associative (e.g. `^`)
-    #[allow(unused)]
-    RightToLeft,
-    /// Non-associative (e.g. `>`)
-    NonAssoc,
-}
+impl Floor {
+    /// The start of an expression: every binary operator binds.
+    pub(super) const NONE: Floor = Floor {
+        precedence: 0,
+        comparison: false,
+    };
+    /// The operand of a prefix operator: no binary operator binds.
+    pub(super) const UNARY: Floor = Floor {
+        precedence: usize::MAX,
+        comparison: false,
+    };
+    /// A comprehension bound: `<` and `<=` end it, arithmetic binds.
+    pub(super) const BOUND: Floor = Floor {
+        precedence: Bop::Lt.precedence(),
+        comparison: false,
+    };
 
-#[derive(Clone, Copy)]
-pub(super) struct PrecedenceFloor(pub usize);
+    /// The right operand of `op`.
+    pub(super) fn after(op: Bop) -> Floor {
+        Floor {
+            precedence: op.precedence(),
+            comparison: op.is_comparison(),
+        }
+    }
+
+    /// Whether `op` binds to an operand parsed after `self`.
+    pub(super) fn binds(self, op: Bop) -> Result<bool, NonAssociative> {
+        if self.comparison && op.is_comparison() {
+            return Err(NonAssociative);
+        }
+        Ok(self.precedence < op.precedence())
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Bop {
@@ -49,6 +70,22 @@ pub(super) enum Uop {
 }
 
 impl Bop {
+    const fn precedence(self) -> usize {
+        use Bop::*;
+        match self {
+            Or => 1,
+            And => 2,
+            Lt | Le | Gt | Ge | Eq | Ne => 3,
+            Add | Sub => 4,
+            Mul | Div | Mod => 5,
+        }
+    }
+
+    fn is_comparison(self) -> bool {
+        use Bop::*;
+        matches!(self, Lt | Le | Gt | Ge | Eq | Ne)
+    }
+
     pub(super) fn symbol(self) -> &'static str {
         match self {
             Bop::Add => "add",
@@ -108,71 +145,6 @@ impl TryInto<Uop> for Token {
             Token::Sub => Ok(Uop::Neg),
             Token::Not => Ok(Uop::Not),
             _ => Err(()),
-        }
-    }
-}
-
-impl Operator for PrecedenceFloor {
-    fn associativity(self) -> Associativity {
-        Associativity::LeftToRight
-    }
-
-    fn precedence(self) -> usize {
-        self.0
-    }
-
-    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative> {
-        match other.associativity() {
-            Associativity::RightToLeft => Ok(self.precedence() <= other.precedence()),
-            _ => Ok(self.precedence() < other.precedence()),
-        }
-    }
-}
-
-impl Operator for Bop {
-    fn associativity(self) -> Associativity {
-        use Bop::*;
-        match self {
-            Add | Sub | Mul | Div | Mod | And | Or => Associativity::LeftToRight,
-            Lt | Le | Gt | Ge | Eq | Ne => Associativity::NonAssoc,
-        }
-    }
-
-    fn precedence(self) -> usize {
-        use Bop::*;
-        match self {
-            Or => 1,
-            And => 2,
-            Lt | Le | Gt | Ge | Eq | Ne => 3,
-            Add | Sub => 4,
-            Mul | Div | Mod => 5,
-        }
-    }
-
-    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative> {
-        match (self.associativity(), other.associativity()) {
-            (Associativity::NonAssoc, Associativity::NonAssoc) => Err(NonAssociative),
-            (_, Associativity::RightToLeft) => Ok(self.precedence() <= other.precedence()),
-            _ => Ok(self.precedence() < other.precedence()),
-        }
-    }
-}
-
-impl Operator for Uop {
-    /// Unary operators always have precedence
-    fn precedence(self) -> usize {
-        256
-    }
-
-    /// Unary operators are always left-to-right associative
-    fn associativity(self) -> Associativity {
-        Associativity::LeftToRight
-    }
-
-    fn precedes(self, other: impl Operator) -> Result<bool, NonAssociative> {
-        match other.associativity() {
-            Associativity::RightToLeft => Ok(self.precedence() <= other.precedence()),
-            _ => Ok(self.precedence() < other.precedence()),
         }
     }
 }

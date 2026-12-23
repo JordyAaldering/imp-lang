@@ -52,7 +52,7 @@
 //!
 //! Per fundef: parameters, then the prelude (filling `pattern_vars`), then the parameters named
 //! in signature types (also into `pattern_vars`), then the signature types, then the body. A
-//! stack of `Symbol → VarId` environments follows the nested blocks; the parameters, the
+//! stack of `Ustr → VarId` environments follows the nested blocks; the parameters, the
 //! prelude and the body's top level share the outermost one. `lower_expr`
 //! returns the `VarId` holding the expression's value, appending `Let`s. Errors are collected
 //! as `LowerError`s with their spans, which `lower` turns into diagnostics; lowering continues
@@ -62,24 +62,9 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 use thiserror::Error;
-use ustr::Ustr;
 
-use crate::{
-    ast,
-    ast::{
-        Annotation, AnnotationKind, Array, BaseSignature, Block, Call, CallTarget, Closure, Cond,
-        DebugPrint, Expr, Fold, Fundef, Let, Param, Partition, Program, Proj, Stmt, Tensor, Tuple,
-        Untyped, VarKind, Vars, While,
-    },
-    common::{
-        index_vec::{FundefId, Idx, IndexVec, VarId},
-        span::Span,
-        ty::{AxisPattern, Extent, Never, Rank, Type, ValueType},
-    },
-    diag::Diagnostic,
-    driver::Ctx,
-    phase::phase_log,
-};
+use crate::prelude::*;
+use crate::{ast, common::ty::Never};
 
 /// Why a name or binding in the source is rejected. `lower` turns each into a diagnostic at
 /// its span.
@@ -568,23 +553,14 @@ fn unresolved(name: Ustr) -> CallTarget {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        Phase,
-        driver::{Ctx, Driver},
-    };
+    use crate::driver::Driver;
+    use crate::prelude::*;
 
     /// An unknown rank name becomes an unnamed rank with the same minimum. `CTP` rejects it in
     /// source, so the type is built by hand.
     #[test]
     fn unknown_rank_name_becomes_unnamed() {
         use super::Lower;
-        use crate::{
-            ast::Vars,
-            common::{
-                index_vec::{FundefId, Idx},
-                ty::{AxisPattern, BaseType, Rank, Type},
-            },
-        };
         use indexmap::IndexMap;
 
         let mut errors = Vec::new();
@@ -619,8 +595,6 @@ mod tests {
 
     #[test]
     fn families_group_by_name_and_base_types() {
-        use crate::common::{index_vec::Idx, ty::BaseType};
-
         let src = "\
 fn f(i32 x) -> i32 { x }
 fn f(i32[5] x) -> i32[5] { x }
@@ -647,7 +621,6 @@ fn f(usize x) -> usize { x }";
     #[test]
     fn errors_are_collected_in_source_order() {
         use super::LowerError;
-        use crate::common::span::Span;
 
         let src = "fn f(i32 _, i32 x, i32 x) -> i32 { let (a, a) = (x, x); y }";
         let ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
@@ -667,7 +640,6 @@ fn f(usize x) -> usize { x }";
     #[test]
     fn annotation_closure_and_wildcard_errors() {
         use super::LowerError;
-        use crate::common::span::Span;
 
         let src = "fn f(i32[m] x) -> i32 { let k = 1; let i32[m] c = x; let i32[k] e = x; \
                    let s = fold(0i32, |a, a| a, [x]); _ }";

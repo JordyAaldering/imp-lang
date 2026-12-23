@@ -5,13 +5,8 @@
 //! declared parameter types (`Param::ty`); the first UDF whose tests all pass is called. It
 //! never reads `ATP`'s code. The tests and their semantics are in `common::derivation`.
 
-use crate::{
-    ast::{Program, Typed},
-    common::{
-        derivation::{Test, derive},
-        index_vec::{FamilyId, FundefId, Idx},
-    },
-};
+use crate::common::derivation::{Test, derive};
+use crate::prelude::*;
 
 /// A family's UDFs in `SO` order, each with its tests.
 pub type DispatchPlan = Vec<(FundefId, Vec<Test>)>;

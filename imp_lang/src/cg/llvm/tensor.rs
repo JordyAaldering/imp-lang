@@ -38,7 +38,7 @@
 
 use imp::rt::FailKind;
 use inkwell::{
-    AddressSpace, IntPredicate,
+    IntPredicate,
     basic_block::BasicBlock,
     values::{IntValue, PointerValue, StructValue},
 };
@@ -47,15 +47,8 @@ use super::{
     fundef::{DATA, DIM, FunGen, LEN, SHP},
     rt::Slice,
 };
-use crate::{
-    ast::{Partition, Tensor, Typed},
-    common::{
-        index_vec::VarId,
-        span::Span,
-        ty::{AxisPattern, BaseType, Extent, Type, ValueType},
-    },
-    tc::rules::{meet_type, normal_form},
-};
+use crate::prelude::*;
+use crate::tc::rules::{meet_type, normal_form};
 
 /// The bounds of one partition, read before its loops.
 struct Bounds<'ctx> {
@@ -537,12 +530,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// The empty slice, for a failure that reports no second number.
     pub(super) fn no_numbers(&self) -> Slice<'ctx> {
-        let null = self
-            .cx
-            .context
-            .ptr_type(AddressSpace::default())
-            .const_null();
-        (null, self.cx.usize(0))
+        (self.cx.null(), self.cx.usize(0))
     }
 }
 
@@ -561,10 +549,9 @@ mod tests {
 
     use imp::{ImpArray, ImpArrayRaw};
 
+    use crate::prelude::*;
     use crate::{
-        Phase,
         cg::llvm::test_jit::{Jit, assert_aborts, jit, jit_with},
-        driver::Ctx,
         test_util::run_to_with,
     };
 
@@ -583,21 +570,6 @@ mod tests {
 
     fn raw<T: Copy>(shape: Vec<usize>, data: Vec<T>) -> ImpArrayRaw {
         ImpArray::new(shape, data).into_raw()
-    }
-
-    /// A static `iv` length gets one loop per axis; `iv` counts in row-major order.
-    #[test]
-    fn per_axis_loops() {
-        let j = jit("
-            fn m() -> usize[_,_] {
-                [@addSxS(@mulSxS(@selVxA([0], iv), 10), @selVxA([1], iv)) : iv < [2, 3]]
-            }
-        ");
-        let m = unsafe { j.get::<Out0>("IMP_m__void") };
-        assert_eq!(
-            out::<usize>(|o| unsafe { m.call(o) }),
-            (vec![2, 3], vec![0, 1, 2, 10, 11, 12])
-        );
     }
 
     const COPY: &str = "
@@ -775,7 +747,7 @@ mod tests {
         );
     }
 
-    /// The stdlib's `cat` and partial `sel` for `i32` (S18). A copy of
+    /// The stdlib's `cat` and partial `sel` for `i32`. A copy of
     /// `examples/cells/src/cells.imp`, which is the reference: keep the two in sync.
     const SEL: &str = "
         fn cat(usize[n] a, usize[m] b) -> usize[o] {

@@ -1,3 +1,2 @@
 //! An extent variable is read from the shape of its parameter.
-//! Was: tp.rs::atp_defines_extent_variable
 fn f(i32[n] v, i32 x) -> i32[n] { v }

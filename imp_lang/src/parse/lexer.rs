@@ -1,9 +1,8 @@
 use std::{fmt, str::FromStr};
 
 use thiserror::Error;
-use ustr::Ustr;
 
-use crate::common::span::Span;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Token {

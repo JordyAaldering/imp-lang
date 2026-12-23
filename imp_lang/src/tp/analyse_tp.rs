@@ -49,21 +49,8 @@
 
 use std::collections::HashSet;
 
-use ustr::Ustr;
-
-use crate::{
-    ast::{
-        Const, ParseArray, ParseBinder, ParseExpr, ParseExprKind, ParseFundef, ParseLet,
-        ParseParam, ParsePattern, ParseProgram, Prf,
-    },
-    common::{
-        derivation::{AxisRef, Len, Measure, derive},
-        ty::AxisPattern,
-    },
-    diag::Diagnostic,
-    driver::Ctx,
-    phase::phase_log,
-};
+use crate::common::derivation::{AxisRef, Len, Measure, derive};
+use crate::prelude::*;
 
 pub fn analyse_tp(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
     for fundef in &mut program.fundefs {

@@ -1,3 +1,2 @@
 //! A signature without pattern variables gets no shape prelude.
-//! Was: tp.rs::atp_without_pattern_variables_has_no_prelude
 fn f(i32[5] v, i32[_:_] w) -> i32 { 1i32 }

@@ -1,4 +1,3 @@
 //! The `while` condition must be a `bool` scalar.
-//! Was: type_infer.rs::while_condition_must_be_a_bool_scalar
 fn vector(i32[n] a, bool c, usize k) -> i32[n] { while(a, |x| [c, c], |x| x) }
 fn scalar(i32[n] a, bool c, usize k) -> i32[n] { while(a, |x| k, |x| x) }

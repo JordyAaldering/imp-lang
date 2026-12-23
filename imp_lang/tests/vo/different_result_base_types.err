@@ -1,2 +1,2 @@
 inconsistent result base types in the overload family `f(i32)`: found i32 and bool
-  at 4:1 `fn f(i32[n] x) -> bool { true }`
+  at 3:1 `fn f(i32[n] x) -> bool { true }`

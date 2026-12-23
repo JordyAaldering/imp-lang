@@ -1,3 +1,2 @@
 //! A duplicate closure parameter is reported at the second one.
-//! Was: lower.rs::duplicate_closure_parameters_are_reported
 fn f(i32[n] a) -> i32 { fold(0i32, |x, x| x, a) }

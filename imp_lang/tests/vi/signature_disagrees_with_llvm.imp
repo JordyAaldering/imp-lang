@@ -1,3 +1,2 @@
 //! A signature that LLVM does not accept for the intrinsic is rejected.
-//! Was: validate_intrinsics.rs::bad_declarations_are_reported_at_the_declaration row 2
 intrinsic fn b(i32) -> i32 = "llvm.sqrt";

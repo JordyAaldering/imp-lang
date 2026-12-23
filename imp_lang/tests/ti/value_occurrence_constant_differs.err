@@ -1,5 +1,5 @@
 no matching instance of `r` for (usize, i32[3]): `r(usize n, i32[n] a)` needs `n == shape(a)[0]` (2 != 3)
-  at 4:27 `r(2, a)`
+  at 3:27 `r(2, a)`
 
 no matching instance of `t` for (usize[2], i32[3,2]): `t(usize[k] shp, i32[k:shp,_:_] a)` needs `shp == shape(a)[0..shape(shp)[0]]` (axis 0: 2 != 3)
-  at 6:30 `t([2, 3], a)`
+  at 5:30 `t([2, 3], a)`

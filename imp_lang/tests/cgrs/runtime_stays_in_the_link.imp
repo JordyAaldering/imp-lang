@@ -1,3 +1,2 @@
 //! The output references the runtime, so that the linker keeps it.
-//! Was: codegen_ffi.rs::llvm_keeps_the_runtime_in_the_link
 fn z() -> i32 { 1i32 }

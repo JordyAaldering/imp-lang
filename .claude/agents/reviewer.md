@@ -29,8 +29,8 @@ Your prompt is `Feature: <feature>. Review: design` or `... Review: plan`.
   polymorphism.
 - Is it **unambiguous**? Name each sentence that two implementers could read differently.
 - Is it **usable and implementable**? Consider readability for SaC and non-SaC users, and
-  whether the feature blocks shape-based optimisation. Also consider what it costs in the C
-  backend and a later LLVM backend.
+  whether the feature blocks shape-based optimisation. Also consider what it costs in the LLVM
+  backend.
 
 ## Reviewing a plan
 

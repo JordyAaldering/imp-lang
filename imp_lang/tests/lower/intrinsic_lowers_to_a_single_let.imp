@@ -1,3 +1,2 @@
 //! An intrinsic body lowers to one `Let` of the flat-form `Intrinsic`.
-//! Was: lower.rs::intrinsics_lower_to_a_single_let
 intrinsic fn add(i32[], i32[]) -> i32[] = "add";

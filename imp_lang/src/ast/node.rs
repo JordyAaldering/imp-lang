@@ -34,8 +34,6 @@ pub use constant::Const;
 pub use debug_print::{DebugPrint, ParseDebugPrint};
 pub use expr::{Expr, ParseExpr, ParseExprKind};
 pub use fold::{Fold, ParseFold};
-#[cfg(test)] // only the show tests name it; phases get one from `each_fundef_mut`
-pub use fundef::FundefMut;
 pub use fundef::{Fundef, Param, ParseFundef, ParseParam, ParseType, each_fundef_mut};
 pub use intrinsic::Intrinsic;
 pub use let_::{Let, ParseLet};
@@ -48,16 +46,18 @@ pub use tensor::{ParsePartition, ParseTensor, Partition, Tensor};
 pub use tuple::{ParseTuple, Tuple};
 pub use while_::{ParseWhile, While};
 
-use super::{
-    clone::CloneFresh,
-    inv::Inv,
-    rebuild::Rebuild,
-    show::{ParsePrinter, Printer, ShowInv},
-    validate::{ValidateInv, Validator},
-    visit::Visit,
-    visit_mut::VisitMut,
-};
-use crate::common::index_vec::VarId;
+use prelude::*;
+
+mod prelude {
+    #[allow(unused_imports)]
+    pub(super) use super::super::{
+        clone::CloneFresh,
+        show::{ParsePrinter, Printer, ShowInv},
+        validate::{ValidateInv, Validator},
+    };
+    #[allow(unused_imports)]
+    pub(super) use crate::prelude::*;
+}
 
 /// A flat-form node: everything reachable from a `Block`.
 pub trait Node<I: Inv>: Sized {

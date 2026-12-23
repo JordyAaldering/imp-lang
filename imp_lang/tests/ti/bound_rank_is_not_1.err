@@ -1,8 +1,8 @@
 the lower bound must be a vector, but its rank is 0
-  at 4:31 `[1 : lb <= iv < [4]]`
+  at 3:31 `[1 : lb <= iv < [4]]`
 
 the lower bound must be a vector, but its rank is 2
-  at 5:40 `[1 : lb <= iv < [4, 4]]`
+  at 4:40 `[1 : lb <= iv < [4, 4]]`
 
 the upper bound must be a vector, but its rank is at least 2
-  at 6:48 `[1 : iv < ub]`
+  at 5:48 `[1 : iv < ub]`

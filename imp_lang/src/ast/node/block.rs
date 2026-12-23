@@ -1,15 +1,6 @@
 //! `{ stmts; ret }`: statements followed by the block's result.
 
-use super::{Node, ParseExpr, ParseNode, ParseStmt, RebuildNode, Stmt};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
 
 /// Statements followed by the block's result, which may be a tuple.
 #[derive(Clone, Debug, PartialEq)]

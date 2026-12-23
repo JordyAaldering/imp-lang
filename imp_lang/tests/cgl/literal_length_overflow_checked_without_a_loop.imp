@@ -1,4 +1,3 @@
 //! A literal with a dynamic-rank cell computes its length as one overflow-checked multiply,
 //! which fails with `ShapeOverflow` also without `checks`, and has no loop.
-//! Was: fundef.rs::literal_length_overflow_checked_without_loop
 fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }

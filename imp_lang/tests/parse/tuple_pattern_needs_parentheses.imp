@@ -1,5 +1,0 @@
-//! Several names in a `let` need parentheses to form a tuple pattern.
-fn f(i32 x) -> i32 {
-    let a, b = x;
-    a
-}

@@ -1,14 +1,14 @@
 parameter `x` is used as an extent but is not a scalar
-  at 4:19 `i32[x]`
+  at 3:19 `i32[x]`
 
 parameter `x` is used as a shape but is not a vector
-  at 5:21 `i32[d:x]`
+  at 4:21 `i32[d:x]`
 
 parameter `x` is used as a rank but is not a scalar
-  at 6:19 `i32[x:_]`
+  at 5:19 `i32[x:_]`
 
 parameter `n` is used as an extent but is not `usize`
-  at 7:16 `i32[n]`
+  at 6:16 `i32[n]`
 
 parameter `sv` is used as a shape but is not `usize`
-  at 8:32 `i32[o:sv]`
+  at 7:32 `i32[o:sv]`

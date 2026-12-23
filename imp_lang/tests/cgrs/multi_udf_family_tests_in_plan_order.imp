@@ -1,5 +1,4 @@
 //! The UDFs of a family are tested in plan order, and a shape no UDF accepts gives `Err`.
-//! Was: codegen_ffi.rs::multi_udf_family
 fn foo(i32[5] a) -> usize { 1 }
 fn foo(i32[n] a) -> usize { 2 }
 fn foo(i32[n] a, i32[n] b) -> usize { 3 }

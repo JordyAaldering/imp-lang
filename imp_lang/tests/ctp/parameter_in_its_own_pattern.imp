@@ -1,5 +1,4 @@
 //! A parameter in its own pattern is rejected at that parameter, once, and not also as a misuse.
-//! Was: tp.rs::ctp_rejects_parameter_in_its_own_pattern
 fn f(i32[a, n] a) -> i32 { 1i32 }
 fn g(i32[d:s] d) -> i32 { 1i32 }
 fn h(i32[2:s] s) -> i32 { 1i32 }

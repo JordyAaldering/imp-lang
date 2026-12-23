@@ -29,7 +29,7 @@ mod lexer;
 mod operator;
 mod parser;
 
-use crate::{ast::ParseProgram, diag::Diagnostic, driver::Ctx};
+use crate::prelude::*;
 
 pub fn scanparse(src: &str, _ctx: &Ctx) -> Result<ParseProgram, Vec<Diagnostic>> {
     parser::Parser::new(src)

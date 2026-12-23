@@ -23,11 +23,8 @@ use inkwell::{
     context::Context, memory_buffer::MemoryBuffer, passes::PassBuilderOptions, targets::FileType,
 };
 
-use crate::{
-    cg::llvm::target_machine,
-    diag::Diagnostic,
-    driver::{Ctx, Repr},
-};
+use crate::prelude::*;
+use crate::{cg::llvm::target_machine, driver::Repr};
 
 /// A native object file.
 pub struct Object(pub Vec<u8>);

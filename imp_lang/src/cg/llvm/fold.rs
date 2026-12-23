@@ -30,11 +30,8 @@ use super::{
     fundef::{DATA, DIM, FunGen, SHP},
     rt,
 };
-use crate::{
-    ast::{Fold, Typed},
-    common::{index_vec::VarId, span::Span, ty::BaseType},
-    tc::rules::fold_cells,
-};
+use crate::prelude::*;
+use crate::tc::rules::fold_cells;
 
 impl<'ctx> FunGen<'_, 'ctx> {
     /// A fold, its accumulator in `lhs`'s slot. Per cell, the accumulator and the cell are

@@ -1,5 +1,4 @@
 //! `_` binds nothing: no name, no projection for a `_` element, and `let _ = e;` still lowers `e`.
-//! Was: lower.rs::wildcards_bind_nothing
 fn f(i32 x) -> (i32, i32) { (x, x) }
 fn g(i32 x, i32 y) -> i32 {
     let _ = add(y, y);

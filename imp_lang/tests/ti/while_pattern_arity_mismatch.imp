@@ -1,5 +1,4 @@
 //! A wrong pattern arity gives the annotation's message only.
-//! Was: type_infer.rs::while_pattern_arity_mismatch_gives_one_diagnostic
 fn f(i32[n] a, bool c) -> (usize, i32[n]) {
     while((0usize, a), |s| c, |(x, y, z)| (x, y))
 }

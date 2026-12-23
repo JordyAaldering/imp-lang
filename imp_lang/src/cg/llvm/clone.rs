@@ -28,7 +28,6 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use inkwell::{
-    AddressSpace,
     module::Linkage,
     values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue},
 };
@@ -38,13 +37,7 @@ use super::{
     fundef::{self, Callees, Cx, DIM, FASTCC, FunGen, SHP},
     rt::Slice,
 };
-use crate::{
-    ast::{Block, Partition, Program, Stmt, Typed},
-    common::{
-        index_vec::{FamilyId, FundefId, VarId},
-        ty::BaseType,
-    },
-};
+use crate::prelude::*;
 
 /// Which clone of a function a call in dry mode goes to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -224,7 +217,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// The null pointer.
     pub(super) fn null(&self) -> PointerValue<'ctx> {
-        let ptr_t = self.cx.context.ptr_type(AddressSpace::default());
+        let ptr_t = self.cx.ptr_t();
         ptr_t.const_null()
     }
 }
@@ -235,12 +228,8 @@ mod tests {
 
     use imp::{ImpArray, ImpArrayRaw};
 
-    use crate::{
-        Phase,
-        cg::llvm::test_jit::{Jit, assert_aborts, child_stderr, jit, jit_with},
-        driver::Ctx,
-        test_util::run_to_with,
-    };
+    use crate::cg::llvm::test_jit::{Jit, assert_aborts, child_stderr, jit, jit_with};
+    use crate::prelude::*;
 
     type Out1<A> = unsafe extern "C" fn(*mut ImpArrayRaw, A);
     type Out2<A, B> = unsafe extern "C" fn(*mut ImpArrayRaw, A, B);

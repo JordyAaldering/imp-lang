@@ -1,2 +1,2 @@
 invalid intrinsic `icmp ult` of type `(i32, i32) -> i32`: a comparison returns `bool`
-  at 3:1 `intrinsic fn c(i32, i32) -> i32 = "icmp ult";`
+  at 2:1 `intrinsic fn c(i32, i32) -> i32 = "icmp ult";`

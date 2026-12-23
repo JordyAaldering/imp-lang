@@ -1,5 +1,5 @@
 ambiguous split of `a`: the rank of `d` cannot be derived
-  at 3:6 `i32[d:s, d:t] a`
+  at 2:6 `i32[d:s, d:t] a`
 
 ambiguous split of `a`: the rank of `d` cannot be derived
-  at 4:6 `i32[d>0:s, d:t] a`
+  at 3:6 `i32[d>0:s, d:t] a`

@@ -1,8 +1,8 @@
 parameter `a` occurs in its own pattern
-  at 3:6 `i32[a, n] a`
+  at 2:6 `i32[a, n] a`
 
 parameter `d` occurs in its own pattern
-  at 4:6 `i32[d:s] d`
+  at 3:6 `i32[d:s] d`
 
 parameter `s` occurs in its own pattern
-  at 5:6 `i32[2:s] s`
+  at 4:6 `i32[2:s] s`

@@ -1,5 +1,4 @@
 //! A bound must be a vector. An unknown rank is not provably different from 1.
-//! Was: type_infer.rs::bounds_of_a_rank_other_than_1_are_an_error
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
 fn f1(usize lb) -> usize[_] { [1 : lb <= iv < [4]] }
 fn f2(usize[2, 2] lb) -> usize[_, _] { [1 : lb <= iv < [4, 4]] }

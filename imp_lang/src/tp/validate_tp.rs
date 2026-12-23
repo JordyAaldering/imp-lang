@@ -77,19 +77,9 @@
 use std::collections::HashSet;
 
 use thiserror::Error;
-use ustr::Ustr;
 
-use crate::{
-    ast::{ParseFundef, ParseProgram, ParseType},
-    common::{
-        derivation::{DeriveError, derive},
-        span::Span,
-        ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
-    },
-    diag::Diagnostic,
-    driver::Ctx,
-    phase::phase_log,
-};
+use crate::common::derivation::{DeriveError, derive};
+use crate::prelude::*;
 
 /// Not all patterns that can be constructed from the grammar are resolvable. This phase
 /// rejects signatures whose pattern variables cannot be derived at compile time.

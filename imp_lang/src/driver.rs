@@ -14,7 +14,8 @@ use std::{
     path::Path,
 };
 
-use crate::{Phase, common::span::Span, diag::Diagnostic, phase::set_current_phase};
+use crate::phase::set_current_phase;
+use crate::prelude::*;
 
 /// A program representation that phases pass along: the source text, the parse form, or the flat
 /// form.
@@ -206,7 +207,6 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::span::Span;
 
     /// A representation whose validator panics on negative numbers.
     struct Dummy(i32);

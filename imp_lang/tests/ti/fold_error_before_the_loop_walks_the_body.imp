@@ -1,6 +1,4 @@
 //! An early fold error types the closure parameters `Error` and still walks the body once.
-//! Was: type_infer.rs::a_fold_error_before_the_loop_walks_the_body, and row 6 of
-//! tuple_misuse_is_reported
 fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn pair(i32 a) -> (i32, i32) { (a, a) }
 fn f(i32 x) -> i32 { fold(x, |a, b| add(a, b), pair(x)) }

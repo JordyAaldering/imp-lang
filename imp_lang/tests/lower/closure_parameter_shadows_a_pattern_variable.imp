@@ -1,3 +1,2 @@
 //! A closure parameter that shadows a pattern variable binds the closure's own variable.
-//! Was: lower.rs::a_closure_parameter_shadows_a_pattern_variable
 fn g(i32[n] a) -> i32 { fold(0i32, |n, b| add(n, b), a) }

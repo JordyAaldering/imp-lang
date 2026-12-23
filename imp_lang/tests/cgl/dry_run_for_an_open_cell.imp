@@ -1,5 +1,4 @@
 //! A cell that is not closed (`i32[_:_]`) gets the dry run, for a space where no body runs.
-//! Was: tensor.rs::lazy_allocation_only_when_not_closed (`LAZY`)
 fn id(i32[d:s] a) -> i32[_:_] { a }
 fn twice(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [2]] }
 fn tail(i32[d:s] a) -> i32[_:_] { [id(a) : [1] <= iv < [3]] }

@@ -1,5 +1,5 @@
 the `while` update returns `i32[2]`, which is not provably the state type `i32[n]`
-  at 9:53 `while(a, |x| c, |x| [1i32, 2i32])`
+  at 8:53 `while(a, |x| c, |x| [1i32, 2i32])`
 
 the `while` update returns `i32[_]`, which is not provably the state type `i32[n]`
-  at 10:52 `while(a, |x| c, |x| b)`
+  at 9:52 `while(a, |x| c, |x| b)`

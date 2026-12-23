@@ -1,2 +1,2 @@
 no function `nope` for (i32)
-  at 5:72 `nope(a)`
+  at 4:72 `nope(a)`

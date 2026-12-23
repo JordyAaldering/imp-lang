@@ -1,6 +1,5 @@
 //! Reading and copying definitions. `defs` maps each variable to the expression defining it,
-//! for read-only phases. It borrows the body, so it cannot be held across a mutation (third
-//! review, finding 6).
+//! for read-only phases. It borrows the body, so it cannot be held across a mutation.
 //!
 //! `clone_block_fresh` copies a block for inlining and unrolling. Every def in it (a `Let` lhs,
 //! a comprehension's `iv` or a closure's parameter, also nested) gets a fresh `VarId` in the
@@ -17,12 +16,8 @@
 //! state, and `defs` finds nested blocks through `Node::blocks`, so neither names an `Expr`
 //! variant.
 
-use super::{
-    inv::Inv,
-    node::{Block, Expr, Let, Node, Stmt},
-    vars::{VarInfo, Vars},
-};
-use crate::common::index_vec::{VarId, VarMap};
+use super::vars::VarInfo;
+use crate::prelude::*;
 
 /// Each `Let` lhs in `b`, including nested blocks, mapped to its rhs. Parameters, index
 /// variables and closure parameters map to `None`.
@@ -149,17 +144,7 @@ mod tests {
     use ustr::Ustr;
 
     use super::*;
-    use crate::{
-        ast::{
-            Call, CallTarget, Closure, Cond, Const, Fold, Partition, Prf, Proj, Tensor, TypeState,
-            Untyped, VarKind, Vars, Visit, show::tests::sample,
-        },
-        common::{
-            index_vec::{FundefId, Idx, VarId},
-            span::Span,
-            ty::{AxisPattern, BaseType, Extent, Type, ValueType},
-        },
-    };
+    use crate::ast::show::tests::sample;
 
     #[test]
     fn defs_maps_each_let_lhs_to_its_rhs() {

@@ -1,4 +1,3 @@
 //! The prelude defines the pattern variables, and the signature types name only them. A parameter
 //! name in the return type is the parameter, and an unknown name becomes `_`.
-//! Was: lower.rs::signature_types_name_only_pattern_variables
 fn g(i32[d:shp] a, usize n) -> (usize[n], i32[d:shp], usize[m], i32[d:q]) { (n, a, n, a) }

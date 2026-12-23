@@ -13,7 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::driver::{Ctx, Driver, Stop, write_output};
+use crate::driver::{Driver, Stop, write_output};
+use crate::prelude::*;
 
 /// Compiles `infile` (relative to the crate root) as `module_name`.
 pub fn build_module(infile: &str, module_name: &str) {

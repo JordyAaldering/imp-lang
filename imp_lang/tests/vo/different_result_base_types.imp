@@ -1,4 +1,3 @@
 //! Two UDFs of a family must return the same base type.
-//! Was: validate_overloads.rs::different_result_base_types_are_reported
 fn f(i32 x) -> i32 { x }
 fn f(i32[n] x) -> bool { true }

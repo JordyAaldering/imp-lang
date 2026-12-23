@@ -1,5 +1,4 @@
 //! A position counts from the front until a segment is subtracted, so the last axis `n` is still
 //! ambiguous.
-//! Was: tp.rs::ctp_rejects_ambiguous_split_at_param rows 4, 5
 fn f(i32[d:s, n:t, n] a) -> i32 { 1i32 }
 fn g(i32[d:s, n, n:t] a) -> i32 { 1i32 }

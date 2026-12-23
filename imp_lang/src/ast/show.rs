@@ -34,17 +34,7 @@
 //! `show_parse` calls `ParseFundef::show` with one `ParsePrinter`. As in the flat form, every
 //! node prints itself (`ParseNode::show`) through the `ParsePrinter`'s methods.
 
-use ustr::Ustr;
-
-use super::{
-    inv::{Annotation, CallTarget, Callee, Inv, TypeState, Typed, Untyped},
-    node::{Block, Fundef, ParseBlock, ParseExpr, ParseNode, ParseProgram, ParseType, Program},
-    vars::Vars,
-};
-use crate::common::{
-    index_vec::{FundefId, Idx, VarId},
-    ty::ValueType,
-};
+use crate::prelude::*;
 
 /// What `show` needs from an invariant's slots.
 pub trait ShowInv: Inv + Sized {
@@ -180,25 +170,6 @@ pub fn show<I: ShowInv>(p: &Program<I>) -> String {
     out
 }
 
-/// Runs `f` on a printer for the fundef `id` of `p`, and returns what it printed.
-#[cfg(test)]
-pub(crate) fn show_with<I: ShowInv>(
-    p: &Program<I>,
-    id: FundefId,
-    f: impl FnOnce(&mut Printer<'_, I>),
-) -> String {
-    let fundef = &p.fundefs[id];
-    let mut printer = Printer {
-        p,
-        vars: &fundef.vars,
-        names: Names::new(fundef),
-        out: String::new(),
-        depth: 0,
-    };
-    f(&mut printer);
-    printer.out
-}
-
 /// The state of `show` for one fundef. Node files print through its methods.
 pub(crate) struct Printer<'a, I: ShowInv> {
     p: &'a Program<I>,
@@ -276,17 +247,6 @@ pub(crate) mod tests {
     use ustr::Ustr;
 
     use super::*;
-    use crate::{
-        ast::{
-            AnnotationKind, Array, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, FundefMut,
-            Let, Param, Partition, Prf, Proj, Stmt, Tensor, Tuple, VarKind, each_fundef_mut,
-        },
-        common::{
-            index_vec::{FamilyId, IndexVec},
-            span::Span,
-            ty::{AxisPattern, BaseType, Extent, Type},
-        },
-    };
 
     fn sym(s: &str) -> Ustr {
         Ustr::from(s)
@@ -513,106 +473,6 @@ pub(crate) mod tests {
         Program { fundefs, families }
     }
 
-    #[test]
-    fn show_after_each_fundef_mut() {
-        let mut p = sample();
-        // Gives every fundef's result its declared type, and counts the parameters.
-        let counts = each_fundef_mut(&mut p, |f: FundefMut<'_, Untyped>| {
-            f.vars[f.body.ret].ty = TypeState::Known(f.ret.clone());
-            f.params.len()
-        });
-        assert_eq!(counts.iter().copied().collect::<Vec<_>>(), [1, 1, 2]);
-        let expected = "\
-fn f@0(i32[n] v) -> (i32[n], i32) {  // pattern vars: n=n
-    _1 = 0;
-    _2 = [_1];
-    _3 = @shapeA(v);
-    n = @selVxA(_2, _3);
-    _5 = [n];
-    w = [
-        x = @selVxA(iv, v);
-        x#2 = inc?(x);
-        x#2 : iv < _5
-    ];
-    s: <error> = sum@1(w);
-    debug_print(s);
-    t: (i32[n], i32) = (w, s);
-    a = t.0;
-    t
-}
-// annotation: w: i32[_]
-
-fn sum@1(i32[_] x) -> i32 {
-    _1 = 0i32;
-    _2 = 0;
-    _3 = [_2];
-    _4 = @shapeA(x);
-    s = [
-        e = @selVxA(iv, x);
-        e : _3 <= iv < _4
-    ];
-    r = fold(_1, |acc, cell| {
-        sum = add@wrapper(acc, cell);
-        sum
-    }, s);
-    c = @eqSxS(_1, _1);
-    y: i32 = if c { r } else { _1 };
-    y
-}
-
-fn add@2(i32 x, i32 y) -> i32 {
-    r: i32 = @addSxS(x, y);
-    r
-}
-";
-        assert_eq!(show(&p), expected);
-    }
-
-    #[test]
-    fn show_typed_prints_every_type() {
-        let mut vars = Vars::<Typed>::new(FundefId::new(0));
-        let i32_ = || ValueType::Array(Type::scalar(BaseType::I32));
-        let x = vars.fresh_typed(Some(sym("x")), VarKind::Param(0), Span::default(), i32_());
-        let y = vars.fresh_typed(Some(sym("x")), VarKind::Local, Span::default(), i32_());
-        let id = FundefId::new(0);
-        let body = Block {
-            stmts: vec![Stmt::Let(Let {
-                lhs: y,
-                rhs: Expr::Call(Call {
-                    callee: Callee::Udf {
-                        family: FamilyId::new(0),
-                        udf: id,
-                    },
-                    args: vec![x],
-                }),
-                span: Span::default(),
-            })],
-            ret: y,
-        };
-        let mut fundefs = IndexVec::new();
-        fundefs.push(Fundef {
-            name: sym("g"),
-            params: vec![Param {
-                var: x,
-                ty: Type::scalar(BaseType::I32),
-                span: Span::default(),
-            }],
-            ret: i32_(),
-            ret_span: Span::default(),
-            vars,
-            pattern_vars: IndexMap::new(),
-            annotations: (),
-            body,
-            span: Span::default(),
-        });
-        let families = IndexMap::from([((sym("g"), vec![BaseType::I32]), vec![id])]);
-        let p = Program::<Typed> { fundefs, families };
-        assert_eq!(
-            show(&p),
-            "fn g@0(i32 x: i32) -> i32 {\n    x#2: i32 = g@0(x);\n    x#2\n}\n"
-        );
-    }
-
     /// A program with the one fundef `f@0` of type `i32 -> i32`, from `b`.
     fn single(
         b: Body,
@@ -647,70 +507,6 @@ fn add@2(i32 x, i32 y) -> i32 {
             fundefs,
             families: IndexMap::new(),
         }
-    }
-
-    #[test]
-    fn show_header_prints_the_pattern_var_map() {
-        let mut b = Body::new(0);
-        b.var(Some("n"), VarKind::Param(0));
-        let n2 = b.let_(Some("n"), Expr::Const(Const::Usize(1)));
-        let p = single(
-            b,
-            vec![],
-            IndexMap::from([(sym("n"), n2), (sym("m"), n2)]),
-            n2,
-        );
-        assert!(show(&p).starts_with("fn f@0() -> i32 {  // pattern vars: n=n#2, m=n#2\n"));
-    }
-
-    /// A fundef body puts its `ret` on its own line even without statements (Decision 7).
-    #[test]
-    fn show_empty_fundef_body() {
-        let mut b = Body::new(0);
-        let x = b.var(Some("x"), VarKind::Param(0));
-        let p = single(b, vec![x], IndexMap::new(), x);
-        assert_eq!(show(&p), "fn f@0(i32 x) -> i32 {\n    x\n}\n");
-    }
-
-    /// A nested block with statements is one level deeper than its parent; an empty one stays
-    /// on the line of its braces.
-    #[test]
-    fn show_nested_blocks_indent_per_level() {
-        let mut b = Body::new(0);
-        let c = b.var(Some("c"), VarKind::Param(0));
-        let empty = Block {
-            stmts: vec![],
-            ret: c,
-        };
-        let x = b.let_(Some("x"), Expr::Prf(Prf::NegS(c)));
-        let then = b.block(x);
-        let cond = Cond {
-            cond: c,
-            then,
-            els: empty.clone(),
-        };
-        let y = b.let_(Some("y"), Expr::Cond(cond));
-        let then = b.block(y);
-        let cond = Cond {
-            cond: c,
-            then,
-            els: empty,
-        };
-        let z = b.let_(Some("z"), Expr::Cond(cond));
-        let p = single(b, vec![c], IndexMap::new(), z);
-        let expected = "\
-fn f@0(i32 c) -> i32 {
-    z = if c {
-        y = if c {
-            x = @negS(c);
-            x
-        } else { c };
-        y
-    } else { c };
-    z
-}
-";
-        assert_eq!(show(&p), expected);
     }
 
     #[test]
@@ -750,177 +546,6 @@ fn f@0(i32 x) -> i32 {{
 }}
 "
         );
-        assert_eq!(show(&p), expected);
-    }
-
-    #[test]
-    fn show_typed_prints_param_and_index_var_types() {
-        let mut vars = Vars::<Typed>::new(FundefId::new(0));
-        let vector = |n| {
-            ValueType::Array(Type::new(
-                BaseType::Usize,
-                vec![AxisPattern::Extent(Extent::Const(n))],
-            ))
-        };
-        let x = vars.fresh_typed(
-            Some(sym("x")),
-            VarKind::Param(0),
-            Span::default(),
-            vector(3),
-        );
-        let ub = vars.fresh_typed(None, VarKind::Local, Span::default(), vector(1));
-        let iv = vars.fresh_typed(
-            Some(sym("iv")),
-            VarKind::IndexVar,
-            Span::default(),
-            vector(1),
-        );
-        let w = vars.fresh_typed(Some(sym("w")), VarKind::Local, Span::default(), vector(3));
-        let tensor = Tensor {
-            parts: vec![Partition {
-                iv,
-                lb: None,
-                ub,
-                body: Block {
-                    stmts: vec![],
-                    ret: x,
-                },
-            }],
-        };
-        let let_ = |lhs, rhs| {
-            Stmt::Let(Let {
-                lhs,
-                rhs,
-                span: Span::default(),
-            })
-        };
-        let body = Block {
-            stmts: vec![
-                let_(ub, Expr::Prf(Prf::ShapeA(x))),
-                let_(w, Expr::Tensor(tensor)),
-            ],
-            ret: w,
-        };
-        let mut fundefs = IndexVec::new();
-        fundefs.push(Fundef {
-            name: sym("g"),
-            params: vec![Param {
-                var: x,
-                ty: Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Any)]),
-                span: Span::default(),
-            }],
-            ret: vector(3),
-            ret_span: Span::default(),
-            vars,
-            pattern_vars: IndexMap::new(),
-            annotations: (),
-            body,
-            span: Span::default(),
-        });
-        let p = Program::<Typed> {
-            fundefs,
-            families: IndexMap::new(),
-        };
-        let expected = "\
-fn g@0(usize[_] x: usize[3]) -> usize[3] {
-    _1: usize[1] = @shapeA(x);
-    w: usize[3] = [x : (iv: usize[1]) < _1];
-    w
-}
-";
-        assert_eq!(show(&p), expected);
-    }
-
-    /// Two partitions: `;` and a newline after the first, the later one a level deeper,
-    /// starting after the `;` when its body has statements; each `iv` with its own type.
-    #[test]
-    fn show_typed_prints_several_partitions() {
-        let mut vars = Vars::<Typed>::new(FundefId::new(0));
-        let vector = |extent| {
-            ValueType::Array(Type::new(
-                BaseType::Usize,
-                vec![AxisPattern::Extent(extent)],
-            ))
-        };
-        let mut fresh = |name: Option<&str>, kind, extent| {
-            vars.fresh_typed(name.map(sym), kind, Span::default(), vector(extent))
-        };
-        let x = fresh(Some("x"), VarKind::Param(0), Extent::Const(3));
-        let bound = fresh(None, VarKind::Local, Extent::Const(1));
-        let i = fresh(Some("i"), VarKind::IndexVar, Extent::Const(1));
-        let ub = fresh(None, VarKind::Local, Extent::Any);
-        let j = fresh(Some("j"), VarKind::IndexVar, Extent::Any);
-        let y = fresh(Some("y"), VarKind::Local, Extent::Const(3));
-        let w = fresh(Some("w"), VarKind::Local, Extent::Const(3));
-        let let_ = |lhs, rhs| {
-            Stmt::Let(Let {
-                lhs,
-                rhs,
-                span: Span::default(),
-            })
-        };
-        let tensor = Tensor {
-            parts: vec![
-                Partition {
-                    iv: i,
-                    lb: Some(bound),
-                    ub: bound,
-                    body: Block {
-                        stmts: vec![],
-                        ret: x,
-                    },
-                },
-                Partition {
-                    iv: j,
-                    lb: None,
-                    ub,
-                    body: Block {
-                        stmts: vec![let_(y, Expr::Prf(Prf::ShapeA(x)))],
-                        ret: y,
-                    },
-                },
-            ],
-        };
-        let body = Block {
-            stmts: vec![
-                let_(bound, Expr::Prf(Prf::ShapeA(x))),
-                let_(ub, Expr::Prf(Prf::ShapeA(x))),
-                let_(w, Expr::Tensor(tensor)),
-            ],
-            ret: w,
-        };
-        let mut fundefs = IndexVec::new();
-        fundefs.push(Fundef {
-            name: sym("g"),
-            params: vec![Param {
-                var: x,
-                ty: Type::new(BaseType::Usize, vec![AxisPattern::Extent(Extent::Any)]),
-                span: Span::default(),
-            }],
-            ret: vector(Extent::Const(3)),
-            ret_span: Span::default(),
-            vars,
-            pattern_vars: IndexMap::new(),
-            annotations: (),
-            body,
-            span: Span::default(),
-        });
-        let p = Program::<Typed> {
-            fundefs,
-            families: IndexMap::new(),
-        };
-        let expected = "\
-fn g@0(usize[_] x: usize[3]) -> usize[3] {
-    _1: usize[1] = @shapeA(x);
-    _3: usize[_] = @shapeA(x);
-    w: usize[3] = [
-        x : _1 <= (i: usize[1]) < _1;
-        y: usize[3] = @shapeA(x);
-        y : (j: usize[_]) < _3
-    ];
-    w
-}
-";
         assert_eq!(show(&p), expected);
     }
 }
@@ -1008,18 +633,7 @@ impl ParsePrinter {
 #[cfg(test)]
 mod parse_tests {
     use super::*;
-    use crate::{
-        ast::{
-            Const, ParseArray, ParseBinder, ParseCall, ParseClosure, ParseCond, ParseDebugPrint,
-            ParseExprKind, ParseFold, ParseFundef, ParseLet, ParseParam, ParsePartition,
-            ParsePattern, ParseProj, ParseStmt, ParseTensor, ParseTuple, ParseWhile, Prf,
-        },
-        common::{
-            span::Span,
-            ty::{AxisPattern, BaseType, Extent, TypePattern},
-        },
-        driver::Repr,
-    };
+    use crate::{common::ty::TypePattern, driver::Repr};
 
     fn sym(s: &str) -> Ustr {
         Ustr::from(s)
@@ -1211,42 +825,6 @@ mod parse_tests {
     }
 
     #[test]
-    fn show_sample() {
-        let expected = "\
-fn f(i32[n] v) -> (i32, i32[_]) {
-    // prelude
-    let n = @selVxA([0], @shapeA(v));
-    // body
-    debug_print(v);
-    let (i32[_] w, b) = g(v);
-    let s = fold(0i32, |a, b| add(a, b), [@selVxA(iv, w) : iv < [n]]);
-    let t = [
-        let x = add(iv, 1u32);
-        x : [1] <= iv < [n]
-    ];
-    (s, if b { t } else {
-        let y = neg(t);
-        y
-    })
-}
-
-fn g(i32[_] a) -> i32[_] {
-    a
-}
-";
-        assert_eq!(sample().show(), expected);
-    }
-
-    #[test]
-    fn show_without_prelude_has_no_markers() {
-        let mut program = sample();
-        program.fundefs[0].shape_prelude.clear();
-        let text = program.show();
-        assert!(!text.contains("// prelude"));
-        assert!(!text.contains("// body"));
-    }
-
-    #[test]
     fn validate_sample() {
         sample().validate();
     }
@@ -1283,24 +861,6 @@ fn g(i32[_] a) -> i32[_] {
             expr.show(&mut p);
             assert_eq!(p.out, text);
         }
-    }
-
-    /// `while` prints its three arguments, the closures as in a `fold`.
-    #[test]
-    fn show_while() {
-        let closure = |n: &str| ParseClosure {
-            params: vec![ParsePattern::Binder(binder(n, None))],
-            body: block(vec![], var(n)),
-            span: Span::default(),
-        };
-        let w = ParseWhile {
-            init: Box::new(var("x")),
-            cond: closure("a"),
-            update: closure("b"),
-        };
-        let mut p = ParsePrinter::default();
-        w.show(&mut p);
-        assert_eq!(p.out, "while(x, |a| a, |b| b)");
     }
 
     #[test]

@@ -1,2 +1,2 @@
 inconsistent result base types in the overload family `g(i32)`: found (i32, i32) and i32
-  at 4:1 `fn g(i32[n] x) -> i32 { 0i32 }`
+  at 3:1 `fn g(i32[n] x) -> i32 { 0i32 }`

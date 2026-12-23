@@ -1,15 +1,7 @@
 //! `if c { .. } else { .. }`: a conditional expression.
 
-use super::{Block, Node, ParseBlock, ParseExpr, ParseNode, RebuildExprNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::ParseBlock;
+use super::prelude::*;
 
 /// A conditional: `then` if `cond` holds, `els` otherwise.
 #[derive(Clone, Debug, PartialEq)]

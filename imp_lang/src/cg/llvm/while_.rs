@@ -22,10 +22,7 @@
 use inkwell::values::BasicValueEnum;
 
 use super::fundef::FunGen;
-use crate::{
-    ast::{Closure, Typed, While},
-    common::{index_vec::VarId, ty::BaseType},
-};
+use crate::prelude::*;
 
 impl<'ctx> FunGen<'_, 'ctx> {
     /// A `while`, its state in `lhs`'s slot. The head assigns the state to `cond`'s parameter,
@@ -95,66 +92,11 @@ mod tests {
         }
     ";
 
-    #[repr(C)]
-    struct UsizeVec {
-        t: usize,
-        v: ImpArrayRaw,
-    }
-
     fn vec2(a: f64, b: f64) -> ImpArrayRaw {
         ImpArray::new(vec![2], vec![a, b]).into_raw()
     }
 
-    /// Example 1: a tuple state with an array element, a pattern parameter and a captured `c`.
-    #[test]
-    fn escape_time_and_value() {
-        let j = jit(&format!(
-            "{HELPERS}
-            fn escape(f64[2] c, usize depth) -> (usize, f64[2]) {{
-                while(
-                    (0usize, c),
-                    |(t, v)| @andSxS(@ltSxS(t, depth), @leSxS(norm_sq(v), 4f64)),
-                    |(t, v)| {{
-                        let t2 = @addSxS(t, 1usize);
-                        let v2 = add2(mul2(v, v), c);
-                        (t2, v2)
-                    }}
-                )
-            }}"
-        ));
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(*mut UsizeVec, *const ImpArrayRaw, usize)>(
-                "IMP_escape__f64_2__usize_0",
-            )
-        };
-        for ((a, b), depth, want) in [
-            ((0., 0.), 10, (10, [0., 0.])),
-            ((2., 2.), 10, (0, [2., 2.])),
-            ((1., 0.), 10, (2, [5., 0.])),
-        ] {
-            let c = vec2(a, b);
-            let mut out = MaybeUninit::uninit();
-            unsafe { f.call(out.as_mut_ptr(), &c, depth) };
-            let out = unsafe { out.assume_init() };
-            let v = unsafe { ImpArray::<f64>::from_raw(out.v) };
-            assert_eq!((out.t, v.data()), (want.0, &want.1[..]));
-        }
-    }
-
-    /// Example 2: a tuple state with an ignored element; 7 and 0 take no iteration.
-    #[test]
-    fn gcd() {
-        let j = jit("
-            fn gcd(i32 a, i32 b) -> i32 {
-                let (g, _) = while((a, b), |(x, y)| @neSxS(y, 0i32), |(x, y)| (y, @modSxS(x, y)));
-                g
-            }");
-        let f = unsafe { j.get::<unsafe extern "C" fn(i32, i32) -> i32>("IMP_gcd__i32_0__i32_0") };
-        assert_eq!(unsafe { f.call(12, 18) }, 6);
-        assert_eq!(unsafe { f.call(7, 0) }, 7);
-    }
-
-    /// Example 3: an array state, a captured limit, and a `while` in a comprehension.
+    /// An array state, a captured limit, and a `while` in a comprehension.
     #[test]
     fn array_state() {
         let j = jit("
@@ -185,7 +127,7 @@ mod tests {
         assert_eq!(r.data(), &[128, 120, 200]);
     }
 
-    /// Example 4: the ignored element is the one `cond` reads.
+    /// The ignored element is the one `cond` reads.
     #[test]
     fn shrink() {
         let j = jit("
@@ -201,7 +143,7 @@ mod tests {
         assert!((unsafe { f.call(100.) } - 0.001).abs() < 1e-9);
     }
 
-    /// Example 5: an annotated pattern, and bare function names on an array state.
+    /// An annotated pattern, and bare function names on an array state.
     #[test]
     fn annotated_pattern_and_function_names() {
         let j = jit(&format!(

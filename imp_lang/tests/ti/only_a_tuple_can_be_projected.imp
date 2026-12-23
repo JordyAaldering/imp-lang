@@ -1,3 +1,2 @@
 //! A projection of a value that is not a tuple is reported.
-//! Was: type_infer.rs::tuple_misuse_is_reported row 4
 fn f(i32 x) -> i32 { x.0 }

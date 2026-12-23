@@ -1,17 +1,6 @@
 //! `f(a, b)`: a call of a user-defined function.
 
-use ustr::Ustr;
-
-use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
 
 /// A call of the function `name` with `args`.
 #[derive(Clone, Debug, PartialEq)]

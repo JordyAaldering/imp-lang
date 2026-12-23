@@ -1,20 +1,9 @@
 //! An expression: the enums over every expression node.
 
-use ustr::Ustr;
-
+use super::prelude::*;
 use super::{
-    Array, Block, Call, Cond, Const, Fold, Intrinsic, Node, ParseArray, ParseCall, ParseCond,
-    ParseFold, ParseNode, ParseProj, ParseTensor, ParseTuple, ParseWhile, Prf, Proj,
-    RebuildExprNode, Tensor, Tuple, While,
-};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::{index_vec::VarId, span::Span},
+    Array, Call, Cond, Const, Fold, Intrinsic, ParseArray, ParseCall, ParseCond, ParseFold,
+    ParseProj, ParseTensor, ParseTuple, ParseWhile, Prf, Proj, Tensor, Tuple, While,
 };
 
 #[derive(Clone, Debug, PartialEq)]

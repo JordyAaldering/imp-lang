@@ -36,7 +36,7 @@ See [architecture.md](architecture.md) for how these fit together.
   form. A phase may run several traversals, or none.
 - **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the
   **flat form** below are its two stages.
-- **Parse form**: the nodes from parsing up to `ATP`: nested operands, names as `Symbol`s.
+- **Parse form**: the nodes from parsing up to `ATP`: nested operands, names as `Ustr`s.
   Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
 - **Flat form**: the nodes from `LOWER` to codegen: every operand is a `VarId`, SSA, and nested
   regions (comprehension and cond bodies) are blocks. Its types have plain names (`Expr<I>`).
@@ -44,7 +44,7 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Node**: a type reachable from a `Block` with its own variant (`Block`, `Stmt` and its
   variants, `Expr` and its variants, `Tensor`). It has its own file in `ast/node/`, holding
   every form. Its flat form has a hook in each traversal. `Program` and `Fundef` have files
-  but are not nodes. The parse form's `Var(Symbol)` is an inline variant, not a node.
+  but are not nodes. The parse form's `Var(Ustr)` is an inline variant, not a node.
 - **Codegen representation**: a planned third representation, lowered from
   the flat form (`Program<Typed>`), with fewer structural rules, made for code generation
   (explicit memory operations, loop nests). Not designed yet.
@@ -74,7 +74,7 @@ See [architecture.md](architecture.md) for how these fit together.
 
 - **Host language**: the language that calls IMP and performs all effects (currently Rust).
 - **Host interface**: the generated wrapper (`cg/codegen_ffi.rs`) through which the host calls
-  IMP functions, built on `imp_core::ImpArray`. It checks the match conditions of each UDF on
+  IMP functions, built on `imp::ImpArray`. It checks the match conditions of each UDF on
   the arguments and returns `Err` if none match. Otherwise it calls the matching UDF's UDF
   wrapper.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
@@ -239,10 +239,10 @@ See [architecture.md](architecture.md) for how these fit together.
   selection in it yields zeros without touching memory. Whether it is performed at all is
   unspecified, because the compiler may compute the cell shape another way. See
   [design/llvm-codegen.md](design/llvm-codegen.md) (Q6, Q14, Q18).
-- **Body annotation**: a type on an assignment in a
-  body, `let T y = e;` (formerly `let y: T = e;`, see [design/while.md](design/while.md) Q14). It is a static assertion that the compiler proves or rejects with a compile
-  error, and it never adds a runtime check. `y` keeps the inferred type of `e`. For now its
-  extents are constants and wildcards only. Introducing new pattern variables
+- **Body annotation**: a type on an assignment in a body, `let T y = e;`. It is a static
+  assertion that the compiler proves or rejects with a compile error, and it never adds a
+  runtime check. `y` keeps the inferred type of `e`. For now its extents are constants and
+  wildcards only. Introducing new pattern variables
   (`let i32[n] y = x;`) is a planned follow-up.
 - **debug_print** *(code: `DebugPrint`)*: a debug-only statement that prints a variable. It is not
   part of IMP's semantics: release builds drop it, and when it runs is unspecified (it may be

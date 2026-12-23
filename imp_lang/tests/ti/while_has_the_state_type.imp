@@ -1,5 +1,4 @@
 //! The `while` has the type of `init`, here a tuple.
-//! Was: type_infer.rs::while_has_the_state_type
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
 fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
 fn and(bool a, bool b) -> bool { @andSxS(a, b) }

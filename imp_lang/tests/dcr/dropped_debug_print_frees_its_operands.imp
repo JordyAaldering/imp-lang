@@ -1,5 +1,4 @@
 //! Without the flag, a dropped `debug_print` frees its operands, also inside a comprehension.
-//! Was: dead_code_removal.rs::debug_print_is_a_root (without the flag)
 fn f(u32 x, usize n) -> u32 {
     let a = @addSxS(x, x);
     debug_print(a);

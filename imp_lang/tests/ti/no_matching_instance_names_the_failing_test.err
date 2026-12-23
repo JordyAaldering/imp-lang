@@ -1,5 +1,5 @@
 no matching instance of `foo` for (i32[_,_]): `foo(i32[n] a)` needs `dim(a) == 1` (2 != 1)
-  at 5:30 `foo(y)`
+  at 3:30 `foo(y)`
 
 no matching instance of `sel` for (usize[3], i32[2,2]): `sel(usize[o] idx, i32[o:oshp,i:ishp] arr)` needs `dim(arr) >= shape(idx)[0]` (2 < 3)
-  at 7:32 `sel([0, 1, 0], m)`
+  at 5:32 `sel([0, 1, 0], m)`

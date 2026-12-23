@@ -19,7 +19,7 @@ The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rule
 
 | Form | Types | Used by | Rules |
 |---|---|---|---|
-| parse form | `ParseProgram`, `ParseExpr`, ... | `PARSE`, `CTP`, `ATP` | names are `Symbol`s, nested expressions, types optional; not generic |
+| parse form | `ParseProgram`, `ParseExpr`, ... | `PARSE`, `CTP`, `ATP` | names are `Ustr`s, nested expressions, types optional; not generic |
 | flat form | `Program<I>`, `Expr<I>`, ... | `VO` … `CGRS` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
 `LOWER` (`lower.rs`) is the one translation between them. It resolves names, flattens and
@@ -30,8 +30,8 @@ The code generators read `Program<Typed>` directly. A third **codegen representa
 memory operations, loop nests) is planned, and gets its nodes with the first feature that
 needs it.
 
-Shared leaves live in `common/`: `Symbol` (a global interner), `Span`, `Type<N>` and
-`ValueType<N>` (generic over how a pattern variable is named: `Symbol` in the parse form,
+Names are `Ustr`s (the `ustr` crate's global interner). Shared leaves live in `common/`: `Span`,
+`Type<N>` and `ValueType<N>` (generic over how a pattern variable is named: `Ustr` in the parse form,
 `VarId` in the flat form), and `IndexVec`/`VarMap`. `Const` and `Prf<Op>` (generic over the
 operand) are nodes that serve both forms, in `ast/node/`.
 
@@ -88,10 +88,10 @@ start at a `Block`. `ast/` holds what spans all nodes:
 
 ```
 ParseProgram { fundefs: Vec<ParseFundef> }
-ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Symbol>, shape_prelude: Vec<ParseLet>, body: ParseBlock, span, .. }
+ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Ustr>, shape_prelude: Vec<ParseLet>, body: ParseBlock, span, .. }
 ParseBlock  { stmts: Vec<ParseStmt>, ret: Box<ParseExpr> }
 ParseStmt   = Let(ParseLet { pat: ParsePattern, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
-ParsePattern = Binder(ParseBinder { name: Symbol, ty: Option<ParseType>, span }) | Tuple { elems: Vec<ParseBinder>, span }   (also the parameters of a ParseClosure)
+ParsePattern = Binder(ParseBinder { name: Ustr, ty: Option<ParseType>, span }) | Tuple { elems: Vec<ParseBinder>, span }   (also the parameters of a ParseClosure)
 ParseExpr   { kind: ParseExprKind, span }    nested; a tuple is ParseExprKind::Tuple, taken apart by ParseExprKind::Proj
 ```
 
@@ -103,10 +103,10 @@ first parse-form phase that walks bodies.
 
 ```
 Program<I> { fundefs: IndexVec<FundefId, Fundef<I>>,
-                 families: IndexMap<(Symbol, BaseSignature), Vec<FundefId>> }  // FamilyId = index
+                 families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> }  // FamilyId = index
 Fundef<I> { name, params: Vec<Param>, ret: ValueType, vars: Vars<I>,
-            pattern_vars: IndexMap<Symbol, VarId>, annotations: I::Annotations, body: Block<I>, .. }
-Vars<I>   = VarInfo<I> per VarId, owned by one fundef    VarInfo { name: Option<Symbol>, ty: I::VarType, kind, span }
+            pattern_vars: IndexMap<Ustr, VarId>, annotations: I::Annotations, body: Block<I>, .. }
+Vars<I>   = VarInfo<I> per VarId, owned by one fundef    VarInfo { name: Option<Ustr>, ty: I::VarType, kind, span }
 Block<I>  { stmts: Vec<Stmt<I>>, ret: VarId }
 Stmt<I>   = Let(Let { lhs: VarId, rhs: Expr<I>, span }) | DebugPrint(DebugPrint { var, span })
 Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | While(While) | Array(Array) | Const(Const)
@@ -177,7 +177,7 @@ and tuple struct, and `cg::dispatch_plan` lists the runtime tests that select a 
 family, used by both the LLVM dispatch wrappers (`CGL`) and the Rust host interface (`CGRS`).
 `CGL` builds an LLVM module with inkwell and returns it as IR text, which keeps inkwell's
 lifetimes out of the driver; `OBJ` parses that text, runs LLVM's O2 pipeline and writes the
-object. Runtime support (failure messages, `debug_print`) lives in `imp_core::rt`.
+object. Runtime support (failure messages, `debug_print`) lives in `imp::rt`.
 
 ## Checklists
 

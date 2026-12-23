@@ -14,17 +14,10 @@
 //! a fold's `neutral`, then `arr`, then its closure (the parameters as defs, then the body); a
 //! block's statements in order, then its `ret`.
 
-use super::{
-    inv::Inv,
-    node::{
-        Array, Block, Call, Closure, Cond, Const, DebugPrint, Expr, Fold, Intrinsic, Let, Node,
-        Partition, Prf, Proj, Stmt, Tensor, Tuple, While,
-    },
-};
-use crate::common::index_vec::VarId;
+use crate::prelude::*;
 
-/// One hook per node. Each default calls the node's `Node::walk`, fully qualified
-/// (Decision 10): a non-generic node such as `Proj` implements `Node<I>` for every `I`.
+/// One hook per node. Each default calls the node's `Node::walk`, fully qualified,
+/// because a non-generic node such as `Proj` implements `Node<I>` for every `I`.
 pub trait Visit<I: Inv> {
     fn visit_block(&mut self, n: &Block<I>) {
         Node::<I>::walk(n, self)
@@ -108,15 +101,7 @@ pub trait Visit<I: Inv> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{
-        ast::{Untyped, show::tests::sample},
-        common::{
-            index_vec::{FundefId, Idx},
-            llvm_op::LlvmOp,
-            span::Span,
-            ty::BaseType,
-        },
-    };
+    use crate::{ast::show::tests::sample, common::llvm_op::LlvmOp};
 
     /// Records every visited `VarId` as `u<index>` (use) or `d<index>` (def), in order.
     #[derive(Default)]

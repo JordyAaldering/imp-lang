@@ -1,5 +1,4 @@
 //! `debug_print` is dropped from the output without the `debug_print` flag.
-//! Was: lower.rs::debug_print_kept_or_dropped_by_the_flag
 fn f(i32 x) -> i32 {
     debug_print(x);
     x

@@ -1,3 +1,2 @@
 //! A bare local name is a call of that name: it is reported at the name.
-//! Was: type_infer.rs::a_bare_local_is_a_call
 fn f(i32 x, i32[n] a) -> i32 { fold(0i32, x, a) }

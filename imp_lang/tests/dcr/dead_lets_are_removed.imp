@@ -1,3 +1,2 @@
 //! A `Let` whose result is never used is removed, with the constants it alone used.
-//! Was: dead_code_removal.rs::dead_lets_are_removed
 fn f(u32 x) -> u32 { let a = 1u32; let b = @addSxS(x, a); x }

@@ -1,5 +1,4 @@
 //! A `while` with tuple patterns that use wildcards and annotations is accepted.
-//! Was: type_infer.rs::while_gcd_and_annotated_pattern_are_accepted
 fn add(usize a, usize b) -> usize { @addSxS(a, b) }
 fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
 fn ne(usize a, usize b) -> bool { @neSxS(a, b) }

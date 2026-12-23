@@ -1,5 +1,4 @@
 //! A constant that provably differs from the shape matches no instance.
-//! Was: type_infer.rs::value_occurrence_of_a_constant_resolves_statically, error rows
 fn r(usize n, i32[n] a) -> usize { n }
 fn g(i32[3] a) -> usize { r(2, a) }
 fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize { k }

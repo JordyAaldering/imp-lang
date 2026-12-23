@@ -1,5 +1,4 @@
 //! A conditional with tuple branches is typed as one tuple, and its projections are typed.
-//! Was: type_infer.rs::tuple_conditional_is_typed_as_one_tuple
 fn f(bool c, i32[5] x, i32[n] y) -> i32[_] {
     let (res, b) = if c { (x, y) } else { (y, x) };
     res

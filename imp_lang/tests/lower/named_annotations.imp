@@ -1,6 +1,5 @@
 //! A body annotation may only hold constants and wildcards: a pattern variable, a local or an
 //! unknown name is reported.
-//! Was: lower.rs::named_annotations_are_reported
 fn f(i32[m] x) -> i32[m] {
     let k = 1;
     let i32[m] c = x;

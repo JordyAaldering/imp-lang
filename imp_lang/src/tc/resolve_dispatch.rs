@@ -40,12 +40,7 @@
 //!
 //! - None.
 
-use crate::{
-    ast::{Annotation, CallTarget, Callee, Program, Rebuild, TypeState, Typed, Untyped},
-    common::{index_vec::VarId, ty::ValueType},
-    diag::Diagnostic,
-    driver::Ctx,
-};
+use crate::prelude::*;
 
 pub fn resolve_dispatch(p: Program<Untyped>, _: &Ctx) -> Result<Program<Typed>, Vec<Diagnostic>> {
     Ok(ResolveDispatch.rebuild_program(p))

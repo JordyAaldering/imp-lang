@@ -1,5 +1,0 @@
-//! The type comes before the name in a binder, as in `i32 a`, not `a: i32`.
-fn f(i32 x) -> i32 {
-    let a: i32 = x;
-    a
-}

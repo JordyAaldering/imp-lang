@@ -1,4 +1,3 @@
 //! A tuple result and a single result in one family are reported, with the base types of both.
-//! Was: validate_overloads.rs::different_result_arities_are_reported
 fn g(i32 x) -> (i32, i32) { (x, x) }
 fn g(i32[n] x) -> i32 { 0i32 }

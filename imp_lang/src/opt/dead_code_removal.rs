@@ -40,12 +40,7 @@
 
 use std::mem;
 
-use crate::{
-    ast::{Block, Let, Node, Program, Stmt, Typed, Visit, VisitMut, each_fundef_mut},
-    common::index_vec::{VarId, VarMap},
-    diag::Diagnostic,
-    driver::Ctx,
-};
+use crate::prelude::*;
 
 pub fn dead_code_removal(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     each_fundef_mut(p, |f| {

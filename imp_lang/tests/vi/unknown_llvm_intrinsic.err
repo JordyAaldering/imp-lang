@@ -1,2 +1,2 @@
 invalid intrinsic `llvm.nonexistent` of type `(f64) -> f64`: LLVM has no such intrinsic
-  at 3:1 `intrinsic fn a(f64) -> f64 = "llvm.nonexistent";`
+  at 2:1 `intrinsic fn a(f64) -> f64 = "llvm.nonexistent";`

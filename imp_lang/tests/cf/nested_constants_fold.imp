@@ -1,5 +1,4 @@
 //! Nested `u32` additions of constants fold to a single constant, and the primitive is gone.
-//! Was: constant_fold.rs::shouldbefolded_folds_to_nine
 fn shouldbefolded() -> u32 {
     @addSxS(4u32, @addSxS(2u32, 3u32))
 }

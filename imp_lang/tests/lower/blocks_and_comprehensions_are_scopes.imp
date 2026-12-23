@@ -1,6 +1,5 @@
 //! Each block is its own scope: the inner `x`s are new variables, and after the block `x` is the
 //! parameter again. The fold's comprehension is lowered like any operand, before the fold.
-//! Was: lower.rs::nested_blocks_and_comprehensions_are_scopes
 fn f(i32[n] v, i32 x, bool c) -> i32 {
     let y = if c { let x = 1i32; x } else { x };
     let w = [let x = sel(iv, v); x : iv < [n]];

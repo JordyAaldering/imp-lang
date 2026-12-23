@@ -1,5 +1,5 @@
 pattern variable `n` in a closure parameter annotation: not supported yet
-  at 4:38 `i32[n] x`
+  at 3:38 `i32[n] x`
 
 `n` in a closure parameter annotation: extents must be constants or wildcards
-  at 5:41 `i32[n] y`
+  at 4:41 `i32[n] y`

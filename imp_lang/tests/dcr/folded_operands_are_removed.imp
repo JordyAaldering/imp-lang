@@ -1,5 +1,4 @@
 //! After folding, the operands of the folded primitive are dead and removed.
-//! Was: dead_code_removal.rs::folded_operands_are_removed
 fn shouldbefolded() -> u32 {
     @addSxS(4u32, @addSxS(2u32, 3u32))
 }

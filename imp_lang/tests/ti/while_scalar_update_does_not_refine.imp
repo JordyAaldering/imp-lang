@@ -1,3 +1,2 @@
 //! An `i32[_>0:_]` state is not refined by a scalar.
-//! Was: type_infer.rs::while_scalar_update_does_not_refine_a_nonscalar_state
 fn f(i32[_>0:_] b, bool c) -> i32[_>0:_] { while(b, |x| c, |x| 5i32) }

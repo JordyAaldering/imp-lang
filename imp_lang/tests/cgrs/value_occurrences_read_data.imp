@@ -1,5 +1,4 @@
 //! A value occurrence reads `data<i>`, from the scalar itself or from the array's data,
 //! after the rank test.
-//! Was: codegen_ffi.rs::value_occurrences_read_data (both sources)
 fn r(usize n, i32[n] a) -> usize { n }
 fn t(usize[k] shp, i32[k:shp, _:_] a) -> usize { k }

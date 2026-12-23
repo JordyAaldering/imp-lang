@@ -2,13 +2,7 @@
 //! phase mutates it (collect, then apply). `TI` reads a callee's signature while it mutably
 //! borrows the caller, which may be the callee itself.
 
-use crate::{
-    ast::{Inv, Program},
-    common::{
-        index_vec::{FamilyId, FundefId, IndexVec, VarId},
-        ty::{Type, ValueType},
-    },
-};
+use crate::prelude::*;
 
 /// A UDF's parameter and return types, in the callee's `VarId` space.
 #[derive(Clone, Debug)]

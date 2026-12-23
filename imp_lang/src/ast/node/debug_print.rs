@@ -1,17 +1,6 @@
 //! `debug_print(a);`: prints a variable at run time.
 
-use ustr::Ustr;
-
-use super::{Block, Node, ParseNode, RebuildNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::{index_vec::VarId, span::Span},
-};
+use super::prelude::*;
 
 /// `debug_print(var)`.
 #[derive(Clone, Debug, PartialEq)]

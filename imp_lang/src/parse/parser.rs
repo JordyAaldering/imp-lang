@@ -1,18 +1,9 @@
 use std::iter::Peekable;
 
-use ustr::Ustr;
-
 use super::{error::ParseError, lexer::*, operator::*};
 
-use crate::{
-    ast::*,
-    common::{
-        llvm_op::LlvmOp,
-        span::Span,
-        ty::{AxisPattern, BaseType, Extent, Rank, ValueType},
-    },
-    phase::{Phase, PhaseId, phase_log},
-};
+use crate::prelude::*;
+use crate::{ast::*, common::llvm_op::LlvmOp, phase::PhaseId};
 
 pub struct Parser<'src> {
     src: &'src str,
@@ -254,7 +245,7 @@ impl<'src> Parser<'src> {
     ///               "=" <string> ";"
     /// ```
     ///
-    /// Desugars to `fn f(T arg0, ..) -> R { intrinsic "op"(arg0, ..) -> R }` (P1). Each
+    /// Desugars to `fn f(T arg0, ..) -> R { intrinsic "op"(arg0, ..) -> R }`. Each
     /// parameter gets the span of its type, the fundef and its body the span of the whole
     /// declaration. The string is parsed by `LlvmOp::parse`, with its error at the string.
     fn parse_intrinsic(&mut self) -> ParseResult<ParseFundef> {
@@ -367,24 +358,13 @@ impl<'src> Parser<'src> {
     /// ```bnf
     /// <body> = <stmt>* <result>
     /// ```
-    ///
-    /// A result followed by `=`, `,` or `:` is an assignment without `let`, reported at the
-    /// result. Before `,` the message also hints at a tuple result without parentheses
-    /// (`{ a, b }`).
     fn parse_body(&mut self) -> ParseResult<ParseBlock> {
         let stmts = self.parse_stmts()?;
-        let ret = self.parse_expr(None::<Bop>)?;
-        let error = match self.peek() {
-            Some((Token::Assign | Token::Colon, _)) => ParseError::AssignWithoutLet,
-            Some((Token::Comma, _)) => ParseError::AssignOrTupleWithoutParens,
-            _ => {
-                return Ok(ParseBlock {
-                    stmts,
-                    ret: Box::new(ret),
-                });
-            }
-        };
-        Err(error.at(ret.span))
+        let ret = self.parse_expr(Floor::NONE)?;
+        Ok(ParseBlock {
+            stmts,
+            ret: Box::new(ret),
+        })
     }
 
     /// ```bnf
@@ -408,10 +388,10 @@ impl<'src> Parser<'src> {
     /// makes a `Tuple` and a `)` a grouping, so nothing is parsed twice. The span of either
     /// covers the parentheses, so operators built on `(e)` start at `(`.
     fn parse_paren(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
-        let mut first = self.parse_expr(None::<Bop>)?;
+        let mut first = self.parse_expr(Floor::NONE)?;
         if self.matches(Token::Comma).is_some() {
             let mut elems = vec![first];
-            elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(None::<Bop>))?);
+            elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(Floor::NONE))?);
             let span_to = self.expect(Token::RParen)?;
             return Ok(expr(
                 ParseExprKind::Tuple(ParseTuple { elems }),
@@ -428,8 +408,7 @@ impl<'src> Parser<'src> {
     /// ```
     ///
     /// Returns `None`, without consuming anything, if the input does not start with a statement.
-    /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern. The old forms `let a, b = e;`
-    /// and `let y: T = e;` are errors that name the new form.
+    /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern.
     fn parse_stmt(&mut self) -> ParseResult<Option<Vec<ParseStmt>>> {
         if let Some(span_from) = self.matches(Token::DebugPrint) {
             self.expect(Token::LParen)?;
@@ -448,17 +427,8 @@ impl<'src> Parser<'src> {
         };
 
         let pat = self.parse_pattern()?;
-        match self.peek() {
-            Some((Token::Comma, span)) => {
-                return Err(ParseError::TuplePatternWithoutParens.at(span));
-            }
-            Some((Token::Colon, span)) => {
-                return Err(ParseError::TypeAfterName.at(span));
-            }
-            _ => {}
-        }
         self.expect(Token::Assign)?;
-        let rhs = self.parse_expr(None::<Bop>)?;
+        let rhs = self.parse_expr(Floor::NONE)?;
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
         Ok(Some(vec![ParseStmt::Let(ParseLet { pat, rhs, span })]))
@@ -507,13 +477,13 @@ impl<'src> Parser<'src> {
         })
     }
 
-    fn parse_expr(&mut self, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
+    fn parse_expr(&mut self, floor: Floor) -> ParseResult<ParseExpr> {
         if let Some((Token::If, _)) = self.peek() {
             self.parse_cond()
         } else if let Some((Token::LSquare, _)) = self.peek() {
             self.parse_bracket()
         } else {
-            self.parse_binary(prev_op)
+            self.parse_binary(floor)
         }
     }
 
@@ -523,7 +493,7 @@ impl<'src> Parser<'src> {
     fn parse_cond(&mut self) -> ParseResult<ParseExpr> {
         let span_from = self.expect(Token::If)?;
 
-        let cond = self.parse_expr(None::<Bop>)?;
+        let cond = self.parse_expr(Floor::NONE)?;
 
         self.expect(Token::LBrace)?;
         let then = self.parse_body()?;
@@ -562,12 +532,12 @@ impl<'src> Parser<'src> {
         }
 
         let stmts = self.parse_stmts()?;
-        let first = self.parse_expr(None::<Bop>)?;
+        let first = self.parse_expr(Floor::NONE)?;
 
         if stmts.is_empty() && !matches!(self.peek(), Some((Token::Colon, _))) {
             let mut elems = vec![first];
             if self.matches(Token::Comma).is_some() {
-                elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(None::<Bop>))?);
+                elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(Floor::NONE))?);
             }
             let span_to = self.expect(Token::RSquare)?;
             let kind = ParseExprKind::Array(ParseArray { elems });
@@ -597,7 +567,7 @@ impl<'src> Parser<'src> {
     /// The second and later partitions of a comprehension.
     fn parse_partition(&mut self) -> ParseResult<ParsePartition> {
         let stmts = self.parse_stmts()?;
-        let ret = self.parse_expr(None::<Bop>)?;
+        let ret = self.parse_expr(Floor::NONE)?;
         self.expect(Token::Colon)?;
         let body = ParseBlock {
             stmts,
@@ -616,12 +586,12 @@ impl<'src> Parser<'src> {
     /// with `let i = @selVxA([0], __parseN); let j = @selVxA([1], __parseN);`, each statement and its
     /// parts having the span of its name. A repeated name is an error.
     fn parse_range(&mut self, mut body: ParseBlock) -> ParseResult<ParsePartition> {
-        let lb = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
+        let lb = self.parse_expr(Floor::BOUND)?;
 
         let (token, span) = self.next()?;
         let (lb, index) = match token {
             Token::Le => {
-                let index = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
+                let index = self.parse_expr(Floor::BOUND)?;
                 self.expect(Token::Lt)?;
                 (Some(Box::new(lb)), index)
             }
@@ -630,7 +600,7 @@ impl<'src> Parser<'src> {
                 return Err(unexpected("`<` or `<=`", token, span));
             }
         };
-        let ub = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
+        let ub = self.parse_expr(Floor::BOUND)?;
 
         let iv = match index.kind {
             ParseExprKind::Var(iv) => iv,
@@ -653,7 +623,7 @@ impl<'src> Parser<'src> {
         })
     }
 
-    fn parse_binary(&mut self, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
+    fn parse_binary(&mut self, floor: Floor) -> ParseResult<ParseExpr> {
         let (token, span_from) = self.next()?;
 
         let left = match token {
@@ -710,20 +680,16 @@ impl<'src> Parser<'src> {
             }
         };
 
-        self.parse_operators(left, prev_op)
+        self.parse_operators(left, floor)
     }
 
     /// Continues an expression whose first operand `left` is already parsed: selections on it,
-    /// then binary operators that bind tighter than `prev_op`.
-    fn parse_operators(
-        &mut self,
-        left: ParseExpr,
-        prev_op: Option<impl Operator>,
-    ) -> ParseResult<ParseExpr> {
+    /// then the binary operators that bind to it after `floor`.
+    fn parse_operators(&mut self, left: ParseExpr, floor: Floor) -> ParseResult<ParseExpr> {
         let mut left = self.parse_postfix(left)?;
 
-        while let Some(op) = self.parse_binary_operator(prev_op)? {
-            let right = self.parse_expr(Some(op))?;
+        while let Some(op) = self.parse_binary_operator(floor)? {
+            let right = self.parse_expr(Floor::after(op))?;
             let span = left.span.to(right.span);
             let kind = ParseExprKind::Call(ParseCall {
                 name: Ustr::from(op.symbol()),
@@ -805,7 +771,7 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_unary(&mut self, op: Uop, span_from: Span) -> ParseResult<ParseExpr> {
-        let operand = self.parse_expr(Some(op))?;
+        let operand = self.parse_expr(Floor::UNARY)?;
         let span = span_from.to(operand.span);
         let kind = ParseExprKind::Call(ParseCall {
             name: Ustr::from(op.symbol()),
@@ -817,7 +783,7 @@ impl<'src> Parser<'src> {
     fn parse_call(&mut self, name: Ustr, span_from: Span) -> ParseResult<ParseExpr> {
         let (args, span_to) =
             self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_expr(None::<Bop>)
+                p.parse_expr(Floor::NONE)
             })?;
         Ok(expr(
             ParseExprKind::Call(ParseCall { name, args }),
@@ -828,7 +794,7 @@ impl<'src> Parser<'src> {
     fn parse_prf_call(&mut self, name: &str, span_from: Span) -> ParseResult<ParseExpr> {
         let (args, span_to) =
             self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_expr(None::<Bop>)
+                p.parse_expr(Floor::NONE)
             })?;
         let span = span_from.to(span_to);
         let prf = Self::prf(name, args, span)?;
@@ -887,8 +853,8 @@ impl<'src> Parser<'src> {
     /// `|__parse1, .., __parseN| g(__parse1, .., __parseN)` with `arity` fresh parameters, a
     /// primitive `@p` the same with `@p(..)`. A bare operator is read with `arity` operands: a
     /// binary operator when `arity` is 2 (`-` is `sub`), a unary one when it is 1 (`-` is
-    /// `neg`). Every part has the span of the name. A `(` after it is an error: the hole
-    /// syntax `f(.., _, ..)` was removed.
+    /// `neg`). Every part has the span of the name. A `(` after it is an error: the
+    /// function is not a call.
     fn parse_fun_arg(&mut self, arity: usize, what: &'static str) -> ParseResult<ParseClosure> {
         debug_assert!(
             arity == 1 || arity == 2,
@@ -924,7 +890,7 @@ impl<'src> Parser<'src> {
         };
 
         if let Some((Token::LParen, paren)) = self.peek() {
-            return Err(ParseError::HoleSyntax { arity }.at(paren));
+            return Err(ParseError::CallAsFunArg { what, arity }.at(paren));
         }
 
         let names: Vec<Ustr> = (0..arity).map(|_| Ustr::from(&self.fresh.next())).collect();
@@ -972,7 +938,7 @@ impl<'src> Parser<'src> {
             let span_to = self.expect(Token::RBrace)?;
             (body, span_to)
         } else {
-            let ret = self.parse_expr(None::<Bop>)?;
+            let ret = self.parse_expr(Floor::NONE)?;
             let span_to = ret.span;
             let body = ParseBlock {
                 stmts: Vec::new(),
@@ -993,13 +959,13 @@ impl<'src> Parser<'src> {
     fn parse_fold(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
         self.expect(Token::LParen)?;
 
-        let neutral = self.parse_expr(None::<Bop>)?;
+        let neutral = self.parse_expr(Floor::NONE)?;
         self.expect(Token::Comma)?;
 
         let fun = self.parse_fun_arg(2, "fold")?;
         self.expect(Token::Comma)?;
 
-        let arr = self.parse_expr(None::<Bop>)?;
+        let arr = self.parse_expr(Floor::NONE)?;
 
         let span_to = self.expect(Token::RParen)?;
 
@@ -1019,7 +985,7 @@ impl<'src> Parser<'src> {
     fn parse_while(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
         let arity = |span| ParseError::WhileArity.at(span);
         self.expect(Token::LParen)?;
-        let init = self.parse_expr(None::<Bop>)?;
+        let init = self.parse_expr(Floor::NONE)?;
         let comma = |p: &mut Self| match p.next_or_eof()? {
             Some((Token::Comma, span)) => Ok(span),
             Some((_, span)) => Err(arity(span)),
@@ -1045,7 +1011,7 @@ impl<'src> Parser<'src> {
     /// `arr[idx]` is `sel(idx, arr)`.
     fn parse_sel(&mut self, arr: ParseExpr) -> ParseResult<ParseExpr> {
         self.expect(Token::LSquare)?;
-        let idx = self.parse_expr(None::<Bop>)?;
+        let idx = self.parse_expr(Floor::NONE)?;
         let span_to = self.expect(Token::RSquare)?;
 
         let span = arr.span.to(span_to);
@@ -1056,11 +1022,8 @@ impl<'src> Parser<'src> {
         Ok(expr(kind, span))
     }
 
-    /// Consumes the next token if it is a binary operator that binds tighter than `previous`.
-    fn parse_binary_operator(
-        &mut self,
-        previous: Option<impl Operator>,
-    ) -> ParseResult<Option<Bop>> {
+    /// Consumes the next token if it is a binary operator that binds after `floor`.
+    fn parse_binary_operator(&mut self, floor: Floor) -> ParseResult<Option<Bop>> {
         let Some((token, span)) = self.peek() else {
             return Ok(None);
         };
@@ -1068,14 +1031,9 @@ impl<'src> Parser<'src> {
             return Ok(None);
         };
 
-        let binds_tighter = match previous {
-            None => true,
-            Some(previous) => previous
-                .precedes(op)
-                .map_err(|NonAssociative| ParseError::ChainedComparison.at(span))?,
-        };
-
-        if binds_tighter {
+        let binds =
+            (floor.binds(op)).map_err(|NonAssociative| ParseError::ChainedComparison.at(span))?;
+        if binds {
             self.lexer.next();
             Ok(Some(op))
         } else {
@@ -1185,14 +1143,8 @@ impl<'src> Parser<'src> {
 #[cfg(test)]
 mod tests {
     use super::{Parser, Span};
-    use crate::{
-        ast::{
-            ParseCall, ParseExpr, ParseExprKind, ParsePattern, ParseProgram, ParseStmt, ParseTuple,
-        },
-        common::ty::{AxisPattern, Rank},
-        driver::Ctx,
-        parse::{error::ParseError, lexer::LexError},
-    };
+    use crate::parse::{error::ParseError, lexer::LexError};
+    use crate::prelude::*;
     use rstest::*;
 
     /// The error of parsing `fn f(i32 x) -> i32 { body }`, with its span relative to `body`.
@@ -1205,7 +1157,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case("x, y", ParseError::AssignOrTupleWithoutParens, (0, 1))]
     #[case("@foo(x)", ParseError::UnknownPrimitive { name: "foo".into(), arity: 1 }, (0, 7))]
     #[case("x < x < x", ParseError::ChainedComparison, (6, 7))]
     #[case("fold(x, |a| a)", ParseError::ClosureArity { what: "fold", arity: 2, found: 1 }, (8, 13))]
@@ -1334,7 +1285,7 @@ mod tests {
     }
 
     /// A result starting with `(` is parsed once, so deep nesting of grouped conditionals
-    /// (exponential when the S7 parser re-parsed each group) stays fast.
+    /// (exponential if each group were re-parsed) stays fast.
     #[test]
     fn nested_parentheses_parse_in_one_pass() {
         let depth = 30;

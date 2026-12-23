@@ -1,8 +1,8 @@
 use thiserror::Error;
-use ustr::Ustr;
 
 use super::lexer::{LexError, Token};
-use crate::common::{llvm_op::LlvmOpParseError, span::Span};
+use crate::common::llvm_op::LlvmOpParseError;
+use crate::prelude::*;
 
 /// Why the source does not parse. `scanparse` turns it into a diagnostic at its span.
 #[derive(Clone, Debug, Error, PartialEq)]
@@ -31,18 +31,6 @@ pub enum ParseError {
     TupleTypeArity,
     #[error("a tuple pattern needs at least two elements")]
     TuplePatternArity,
-    /// A result followed by `=` or `:`.
-    #[error("an assignment starts with `let`")]
-    AssignWithoutLet,
-    /// A result followed by `,`: an assignment without `let`, or a tuple result `{ a, b }`.
-    #[error("an assignment starts with `let`; a tuple result needs parentheses, `(a, b)`")]
-    AssignOrTupleWithoutParens,
-    /// The old form `let a, b = e;`.
-    #[error("write `let (a, b) = e;`: a tuple pattern needs parentheses")]
-    TuplePatternWithoutParens,
-    /// The old form `let y: T = e;`.
-    #[error("write `let T y = e;`: the type comes before the name")]
-    TypeAfterName,
     /// The source text of the negated literal.
     #[error("an unsigned literal cannot be negative: `{0}`")]
     NegativeUnsigned(String),
@@ -70,9 +58,9 @@ pub enum ParseError {
         operator_kind(*.arity)
     )]
     BadFunArg { what: &'static str, arity: usize },
-    /// A `(` after a bare function argument of `arity` operands.
-    #[error("the hole syntax `f(.., _, ..)` was removed: write `{}`", hole_hint(*.arity))]
-    HoleSyntax { arity: usize },
+    /// A `(` after a bare function argument of `what` with `arity` operands.
+    #[error("a {what} function cannot be a call: write a closure, `{}`", call_hint(*.arity))]
+    CallAsFunArg { what: &'static str, arity: usize },
     #[error("`while` takes three arguments: `while(init, cond, update)`")]
     WhileArity,
     #[error("comparison operators do not chain; add parentheses")]
@@ -100,7 +88,7 @@ fn operator_kind(arity: usize) -> &'static str {
     if arity == 1 { "unary" } else { "binary" }
 }
 
-fn hole_hint(arity: usize) -> &'static str {
+fn call_hint(arity: usize) -> &'static str {
     if arity == 1 {
         "|a| f(.., a, ..)"
     } else {

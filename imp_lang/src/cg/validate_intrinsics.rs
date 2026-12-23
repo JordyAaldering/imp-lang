@@ -43,15 +43,8 @@
 //!   `immarg` gets "no overload of this type" instead of the `immarg` message.
 
 use super::{llvm::target_machine, llvm_op::resolve};
-use crate::{
-    ast::{Inv, Program},
-    common::{
-        llvm_op::{LlvmOp, ScalarTy},
-        ty::BaseType,
-    },
-    diag::Diagnostic,
-    driver::Ctx,
-};
+use crate::common::llvm_op::{LlvmOp, ScalarTy};
+use crate::prelude::*;
 
 pub fn validate_intrinsics<I: Inv>(p: &mut Program<I>, ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let mut diags = Vec::new();

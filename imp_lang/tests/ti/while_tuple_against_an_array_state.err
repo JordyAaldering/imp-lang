@@ -1,2 +1,2 @@
 the `while` update returns `(i32[n], i32[n])`, which is not provably the state type `i32[n]`
-  at 3:36 `while(a, |x| c, |x| (x, x))`
+  at 2:36 `while(a, |x| c, |x| (x, x))`

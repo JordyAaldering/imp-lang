@@ -109,7 +109,6 @@
 //! - Inherits `SO`'s ordering limits.
 
 use indexmap::IndexMap;
-use ustr::Ustr;
 
 use super::{
     rules::{
@@ -119,20 +118,7 @@ use super::{
     },
     signatures::{Signatures, signatures},
 };
-use crate::{
-    ast::{
-        AnnotationKind, BaseSignature, Call, CallTarget, Closure, Expr, Fold, Fundef, Let, Node,
-        Partition, Program, Proj, Stmt, TypeState, Untyped, Vars, VisitMut, While, each_fundef_mut,
-    },
-    common::{
-        index_vec::{FamilyId, Idx, VarId, VarMap},
-        span::Span,
-        ty::{BaseType, Type, ValueType},
-    },
-    diag::Diagnostic,
-    driver::Ctx,
-    phase::phase_log,
-};
+use crate::prelude::*;
 
 pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let sigs = signatures(p);
@@ -569,7 +555,8 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Phase, test_util::run_to};
+    use crate::prelude::*;
+    use crate::test_util::run_to;
 
     /// The `show` text after `TI`; panics on errors.
     fn typed(src: &str) -> String {

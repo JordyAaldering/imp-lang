@@ -37,8 +37,7 @@ Raise every compiler-level choice that has real alternatives, with a recommendat
   position, input and output invariants, and what it establishes for later phases.
 - Traversal: which trait (`Visit`, `VisitMut`, `Rebuild`) and which `visit_*`/`rebuild_*`
   methods to override, what state to keep, and what it returns.
-- Runtime and host interface: changes to `imp_core`, generated C, and generated Rust FFI.
-  Keep a later LLVM backend in mind: flag decisions that tie the design to C.
+- Runtime and host interface: changes to `imp`, the generated LLVM IR, and the generated Rust FFI.
 
 Feel free to propose restructuring existing code when the feature fits badly. Make it its own
 step.

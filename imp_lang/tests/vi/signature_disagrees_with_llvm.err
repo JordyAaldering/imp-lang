@@ -1,2 +1,2 @@
 invalid intrinsic `llvm.sqrt` of type `(i32) -> i32`: LLVM has no overload of this type
-  at 3:1 `intrinsic fn b(i32) -> i32 = "llvm.sqrt";`
+  at 2:1 `intrinsic fn b(i32) -> i32 = "llvm.sqrt";`

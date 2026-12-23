@@ -1,0 +1,4 @@
+//! A `fold` function is a closure or a bare name, not a call; the hint takes two parameters.
+fn f(i32 a) -> i32 {
+    fold(0, g(x, _, _), a)
+}

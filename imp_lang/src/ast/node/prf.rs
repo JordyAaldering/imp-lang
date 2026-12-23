@@ -1,16 +1,7 @@
 //! `@addSxS(a, b)`: a primitive function, generic over the operand: `Prf<Box<ParseExpr>>` in
 //! the parse form, `Prf<VarId>` in the flat form.
 
-use super::{Block, Node, ParseExpr, ParseNode, RebuildExprNode};
-use crate::{
-    ast::{
-        Inv, Rebuild, Visit, VisitMut,
-        clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
-        validate::{ValidateInv, Validator},
-    },
-    common::index_vec::VarId,
-};
+use super::prelude::*;
 
 /// Primitive function call
 ///

@@ -17,17 +17,11 @@ pub mod object;
 mod validate_intrinsics;
 
 pub use codegen_ffi::codegen_ffi;
-pub use dispatch_plan::{DispatchPlan, dispatch_plan};
-pub use names::{LinkNames, TupleField, TupleStruct, link_names};
+pub use dispatch_plan::dispatch_plan;
+pub use names::{LinkNames, TupleStruct, link_names};
 pub use validate_intrinsics::validate_intrinsics;
 
-use crate::{
-    ast::{Call, Callee, Expr, Node, Program, Typed, Visit},
-    common::{
-        index_vec::{FamilyId, Idx},
-        ty::ValueType,
-    },
-};
+use crate::prelude::*;
 
 /// The families that some call reaches through their dispatch wrapper, by family index.
 pub(crate) struct Reached(Vec<bool>);
@@ -89,12 +83,8 @@ pub fn scalar_positions(p: &Program<Typed>, fam: FamilyId) -> ScalarPositions {
 
 #[cfg(test)]
 mod test_util {
-    use crate::{
-        ast::{Program, Typed},
-        common::index_vec::FamilyId,
-        driver::Ctx,
-        tc, tp,
-    };
+    use crate::prelude::*;
+    use crate::{tc, tp};
 
     /// `src` lowered and typed through `DR`. Panics on a diagnostic.
     pub fn typed(src: &str) -> Program<Typed> {

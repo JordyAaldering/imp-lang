@@ -3,13 +3,8 @@
 
 use std::fmt::Debug;
 
-use ustr::Ustr;
-
-use crate::common::{
-    index_vec::{FamilyId, FundefId, VarId},
-    span::Span,
-    ty::{Never, Type, ValueType},
-};
+use crate::common::ty::Never;
+use crate::prelude::*;
 
 /// An invariant of the flat form: the types that differ between `Untyped` and `Typed`.
 pub trait Inv {

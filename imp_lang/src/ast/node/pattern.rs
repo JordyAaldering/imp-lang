@@ -2,10 +2,7 @@
 //! closure. The flat form has no patterns: `LOWER` expands them (`bind_pattern`), so every
 //! `Let` defines one variable.
 
-use ustr::Ustr;
-
-use super::ParseType;
-use crate::common::span::Span;
+use super::prelude::*;
 use std::fmt;
 
 /// One name with an optional type annotation.

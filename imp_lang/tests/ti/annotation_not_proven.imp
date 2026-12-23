@@ -1,6 +1,5 @@
 //! A body annotation is proven against the variable's type, and an unprovable one is an error.
 //! The first fundef shows the accepted annotations.
-//! Was: type_infer.rs::annotations_are_proven
 fn f(i32[_] x, i32[_:_] v) -> i32 {
     let i32[_] y = x;
     let i32[_:_] z = v;

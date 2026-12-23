@@ -1,3 +1,2 @@
 //! A misused parameter name is reported once per name at the return type, however often it occurs.
-//! Was: tp.rs::ctp_rejects_misused_param_in_return_type row 3
 fn f(i32[n] x) -> (i32[x], i32[x, x]) { (x, x) }

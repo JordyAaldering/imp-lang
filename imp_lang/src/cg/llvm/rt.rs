@@ -12,7 +12,7 @@ use inkwell::{
     intrinsics::Intrinsic,
     module::{Linkage, Module},
     types::{IntType, StructType},
-    values::{FunctionValue, IntValue, PointerValue},
+    values::{IntValue, PointerValue},
 };
 
 /// The name of the allocation helper.

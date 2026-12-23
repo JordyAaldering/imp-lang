@@ -1,3 +1,2 @@
 //! A comparison instruction must return `bool`.
-//! Was: validate_intrinsics.rs::bad_declarations_are_reported_at_the_declaration row 6
 intrinsic fn c(i32, i32) -> i32 = "icmp ult";

@@ -1,2 +1,0 @@
-the hole syntax `f(.., _, ..)` was removed: write `|a| f(.., a, ..)`
-  at 3:26 `(`
