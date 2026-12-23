@@ -26,14 +26,8 @@ pub struct Parser<'src> {
 
 type ParseResult<T> = Result<T, Diagnostic>;
 
-fn unexpected(expected: &str, token: &Token, span: Span) -> Diagnostic {
-    // TODO: once the error cases have been split from token, this should just print {token}
-    // Anyway, we should probably convert to ThisError
-    let found = match token {
-        Token::Identifier(s) => format!("Identifier(\"{s}\")"),
-        token => format!("{token:?}"),
-    };
-    Diagnostic::error(span, format!("expected {expected}, found {found}"))
+fn unexpected(expected: &str, token: Token, span: Span) -> Diagnostic {
+    Diagnostic::error(span, format!("expected {expected}, found {token}"))
 }
 
 fn expr(kind: ParseExprKind, span: Span) -> ParseExpr {
@@ -78,7 +72,7 @@ fn index_lets(iv: Ustr, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
 
 /// A literal that may be negative: a signed integer or a real number. `-` directly before one
 /// is part of the constant, not a negation call.
-fn is_signed_literal(token: &Token) -> bool {
+fn is_signed_literal(token: Token) -> bool {
     use Token::*;
     matches!(
         token,
@@ -88,7 +82,7 @@ fn is_signed_literal(token: &Token) -> bool {
 
 /// An unsigned literal: `usize` (including a bare integer), `u32` or `u64`. `-` directly before
 /// one is a parse error.
-fn is_unsigned_literal(token: &Token) -> bool {
+fn is_unsigned_literal(token: Token) -> bool {
     use Token::*;
     matches!(
         token,
@@ -97,7 +91,7 @@ fn is_unsigned_literal(token: &Token) -> bool {
 }
 
 /// The base type of a base-type keyword.
-fn base_type_keyword(token: &Token) -> Option<BaseType> {
+fn base_type_keyword(token: Token) -> Option<BaseType> {
     use Token::*;
     let base = match token {
         BoolType => BaseType::Bool,
@@ -128,10 +122,16 @@ impl<'src> Parser<'src> {
         }
     }
 
-    fn matches(&mut self, expected: &Token) -> Option<Span> {
+    /// The next token, without consuming it. `None` at the end of the input and before a lex
+    /// error, which the next `next` reports.
+    fn peek(&mut self) -> Option<(Token, Span)> {
+        self.lexer.peek().and_then(|t| t.as_ref().ok()).copied()
+    }
+
+    fn matches(&mut self, expected: Token) -> Option<Span> {
         self.lexer
-            .next_if(|(token, _)| token == expected)
-            .map(|(_, span)| span)
+            .next_if(|t| matches!(t, Ok((token, _)) if *token == expected))
+            .map(|t| t.unwrap().1)
     }
 
     fn expect(&mut self, expected: Token) -> ParseResult<Span> {
@@ -139,15 +139,23 @@ impl<'src> Parser<'src> {
         if token == expected {
             Ok(span)
         } else {
-            Err(unexpected(&format!("{expected:?}"), &token, span))
+            Err(unexpected(&expected.to_string(), token, span))
         }
     }
 
+    /// Consumes the next token, or reports a lex error or the end of the input.
     fn next(&mut self) -> ParseResult<(Token, Span)> {
         let eof = self.eof;
+        self.next_or_eof()?
+            .ok_or_else(|| Diagnostic::error(eof, "unexpected end of input"))
+    }
+
+    /// Consumes the next token, `None` at the end of the input, or reports a lex error.
+    fn next_or_eof(&mut self) -> ParseResult<Option<(Token, Span)>> {
         self.lexer
             .next()
-            .ok_or_else(|| Diagnostic::error(eof, "unexpected end of input"))
+            .transpose()
+            .map_err(|(e, span)| Diagnostic::error(span, e.to_string()))
     }
 
     /// ```bnf
@@ -159,7 +167,7 @@ impl<'src> Parser<'src> {
         parse_item: impl Fn(&mut Self) -> ParseResult<T>,
     ) -> ParseResult<Vec<T>> {
         let mut items = vec![parse_item(self)?];
-        while self.matches(&sep).is_some() {
+        while self.matches(sep).is_some() {
             items.push(parse_item(self)?);
         }
         Ok(items)
@@ -177,7 +185,7 @@ impl<'src> Parser<'src> {
     ) -> ParseResult<(Vec<T>, Span)> {
         let span_from = self.expect(open)?;
 
-        if let Some(span_to) = self.matches(&close) {
+        if let Some(span_to) = self.matches(close) {
             Ok((Vec::new(), span_from.to(span_to)))
         } else {
             let items = self.parse_items(sep, parse_item)?;
@@ -192,14 +200,16 @@ impl<'src> Parser<'src> {
     pub fn parse_program(&mut self) -> ParseResult<ParseProgram> {
         let mut fundefs = Vec::new();
 
-        while let Some((token, _)) = self.lexer.peek() {
-            if *token == Token::Fn {
-                fundefs.push(self.parse_fundef()?);
-            } else if *token == Token::Intrinsic {
-                fundefs.push(self.parse_intrinsic()?);
-            } else {
-                let (token, span) = self.next()?;
-                return Err(unexpected("a function definition", &token, span));
+        // Not `self.peek()`, which would take a lex error for the end of the input.
+        while self.lexer.peek().is_some() {
+            match self.peek() {
+                Some((Token::Fn, _)) => fundefs.push(self.parse_fundef()?),
+                Some((Token::Intrinsic, _)) => fundefs.push(self.parse_intrinsic()?),
+                // A lex error is reported by `next`.
+                _ => {
+                    let (token, span) = self.next()?;
+                    return Err(unexpected("a function definition", token, span));
+                }
             }
         }
 
@@ -274,7 +284,7 @@ impl<'src> Parser<'src> {
         self.expect(Token::Assign)?;
         let (token, str_span) = self.next()?;
         let Token::Str(op) = token else {
-            return Err(unexpected("a string", &token, str_span));
+            return Err(unexpected("a string", token, str_span));
         };
         let op = LlvmOp::parse(&op).map_err(|e| Diagnostic::error(str_span, e.to_string()))?;
         let span_to = self.expect(Token::Semicolon)?;
@@ -313,8 +323,8 @@ impl<'src> Parser<'src> {
     /// Anything else, a `(` included, is an error at that type.
     fn parse_scalar(&mut self) -> ParseResult<(ParseType, Span)> {
         const MSG: &str = "an intrinsic's parameters and result are scalars of a base type";
-        if let Some((Token::LParen, span)) = self.lexer.peek() {
-            return Err(Diagnostic::error(*span, MSG));
+        if let Some((Token::LParen, span)) = self.peek() {
+            return Err(Diagnostic::error(span, MSG));
         }
         let (ty, span) = self.parse_type()?;
         if ty.shape.0.is_empty() {
@@ -328,7 +338,7 @@ impl<'src> Parser<'src> {
     /// <ret> = <type> | "(" <type> ("," <type>)+ ")"
     /// ```
     fn parse_ret(&mut self) -> ParseResult<(ValueType<Ustr>, Span)> {
-        if !matches!(self.lexer.peek(), Some((Token::LParen, _))) {
+        if !matches!(self.peek(), Some((Token::LParen, _))) {
             let (ty, span) = self.parse_type()?;
             return Ok((ValueType::Array(ty), span));
         }
@@ -369,7 +379,7 @@ impl<'src> Parser<'src> {
     fn parse_body(&mut self) -> ParseResult<ParseBlock> {
         let stmts = self.parse_stmts()?;
         let ret = self.parse_expr(None::<Bop>)?;
-        let msg = match self.lexer.peek() {
+        let msg = match self.peek() {
             Some((Token::Assign | Token::Colon, _)) => "an assignment starts with `let`",
             Some((Token::Comma, _)) => {
                 "an assignment starts with `let`; a tuple result needs parentheses, `(a, b)`"
@@ -406,7 +416,7 @@ impl<'src> Parser<'src> {
     /// covers the parentheses, so operators built on `(e)` start at `(`.
     fn parse_paren(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
         let mut first = self.parse_expr(None::<Bop>)?;
-        if self.matches(&Token::Comma).is_some() {
+        if self.matches(Token::Comma).is_some() {
             let mut elems = vec![first];
             elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(None::<Bop>))?);
             let span_to = self.expect(Token::RParen)?;
@@ -428,7 +438,7 @@ impl<'src> Parser<'src> {
     /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern. The old forms `let a, b = e;`
     /// and `let y: T = e;` are errors that name the new form.
     fn parse_stmt(&mut self) -> ParseResult<Option<Vec<ParseStmt>>> {
-        if let Some(span_from) = self.matches(&Token::DebugPrint) {
+        if let Some(span_from) = self.matches(Token::DebugPrint) {
             self.expect(Token::LParen)?;
             let (var, _) = self.parse_id()?;
             self.expect(Token::RParen)?;
@@ -440,21 +450,21 @@ impl<'src> Parser<'src> {
             })]));
         }
 
-        let Some(span_from) = self.matches(&Token::Let) else {
+        let Some(span_from) = self.matches(Token::Let) else {
             return Ok(None);
         };
 
         let pat = self.parse_pattern()?;
-        match self.lexer.peek() {
+        match self.peek() {
             Some((Token::Comma, span)) => {
                 return Err(Diagnostic::error(
-                    *span,
+                    span,
                     "write `let (a, b) = e;`: a tuple pattern needs parentheses",
                 ));
             }
             Some((Token::Colon, span)) => {
                 return Err(Diagnostic::error(
-                    *span,
+                    span,
                     "write `let T y = e;`: the type comes before the name",
                 ));
             }
@@ -473,7 +483,7 @@ impl<'src> Parser<'src> {
     ///
     /// A tuple pattern has at least two elements.
     fn parse_pattern(&mut self) -> ParseResult<ParsePattern> {
-        let Some(span_from) = self.matches(&Token::LParen) else {
+        let Some(span_from) = self.matches(Token::LParen) else {
             return Ok(ParsePattern::Binder(self.parse_binder()?));
         };
         let elems = self.parse_items(Token::Comma, Self::parse_binder)?;
@@ -494,7 +504,7 @@ impl<'src> Parser<'src> {
     /// A binder has a type iff it starts with a base type keyword. The name may be `_`, which
     /// `LOWER` treats as binding nothing. The span covers the type and the name.
     fn parse_binder(&mut self) -> ParseResult<ParseBinder> {
-        let ty = match self.lexer.peek() {
+        let ty = match self.peek() {
             Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),
             _ => None,
         };
@@ -514,9 +524,9 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_expr(&mut self, prev_op: Option<impl Operator>) -> ParseResult<ParseExpr> {
-        if let Some((Token::If, _)) = self.lexer.peek() {
+        if let Some((Token::If, _)) = self.peek() {
             self.parse_cond()
-        } else if let Some((Token::LSquare, _)) = self.lexer.peek() {
+        } else if let Some((Token::LSquare, _)) = self.peek() {
             self.parse_bracket()
         } else {
             self.parse_binary(prev_op)
@@ -562,7 +572,7 @@ impl<'src> Parser<'src> {
     /// diagnostic, since `:` legitimately ends it.
     fn parse_bracket(&mut self) -> ParseResult<ParseExpr> {
         let span_from = self.expect(Token::LSquare)?;
-        if let Some(span_to) = self.matches(&Token::RSquare) {
+        if let Some(span_to) = self.matches(Token::RSquare) {
             let kind = ParseExprKind::Array(ParseArray { elems: Vec::new() });
             return Ok(expr(kind, span_from.to(span_to)));
         }
@@ -570,9 +580,9 @@ impl<'src> Parser<'src> {
         let stmts = self.parse_stmts()?;
         let first = self.parse_expr(None::<Bop>)?;
 
-        if stmts.is_empty() && !matches!(self.lexer.peek(), Some((Token::Colon, _))) {
+        if stmts.is_empty() && !matches!(self.peek(), Some((Token::Colon, _))) {
             let mut elems = vec![first];
-            if self.matches(&Token::Comma).is_some() {
+            if self.matches(Token::Comma).is_some() {
                 elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(None::<Bop>))?);
             }
             let span_to = self.expect(Token::RSquare)?;
@@ -586,7 +596,7 @@ impl<'src> Parser<'src> {
             ret: Box::new(first),
         };
         let mut parts = vec![self.parse_range(body)?];
-        while self.matches(&Token::Semicolon).is_some() {
+        while self.matches(Token::Semicolon).is_some() {
             parts.push(self.parse_partition()?);
         }
 
@@ -633,7 +643,7 @@ impl<'src> Parser<'src> {
             }
             Token::Lt => (None, lb),
             _ => {
-                return Err(unexpected("`<` or `<=`", &token, span));
+                return Err(unexpected("`<` or `<=`", token, span));
             }
         };
         let ub = self.parse_expr(Some(PrecedenceFloor(Bop::Lt.precedence())))?;
@@ -670,17 +680,14 @@ impl<'src> Parser<'src> {
             Token::While => self.parse_while(span_from)?,
             Token::Prf(name) => self.parse_prf_call(&name, span_from)?,
             Token::Identifier(name) => {
-                if let Some((Token::LParen, _)) = self.lexer.peek() {
+                if let Some((Token::LParen, _)) = self.peek() {
                     self.parse_call(name, span_from)?
                 } else {
                     expr(ParseExprKind::Var(name), span_from)
                 }
             }
             Token::Sub
-                if self
-                    .lexer
-                    .peek()
-                    .is_some_and(|(token, _)| is_signed_literal(token)) =>
+                if self.peek().is_some_and(|(token, _)| is_signed_literal(token)) =>
             {
                 let (literal, span_to) = self.next()?;
                 let span = span_from.to(span_to);
@@ -690,10 +697,7 @@ impl<'src> Parser<'src> {
                 )
             }
             Token::Sub
-                if self
-                    .lexer
-                    .peek()
-                    .is_some_and(|(token, _)| is_unsigned_literal(token)) =>
+                if self.peek().is_some_and(|(token, _)| is_unsigned_literal(token)) =>
             {
                 let (_, span_to) = self.next()?;
                 let span = span_from.to(span_to);
@@ -703,7 +707,7 @@ impl<'src> Parser<'src> {
                 );
                 return Err(Diagnostic::error(span, msg));
             }
-            token if is_signed_literal(&token) => expr(
+            token if is_signed_literal(token) => expr(
                 ParseExprKind::Const(self.signed_const(token, false, span_from)?),
                 span_from,
             ),
@@ -712,12 +716,6 @@ impl<'src> Parser<'src> {
             Token::UsizeValue(v) => expr(ParseExprKind::Const(Const::Usize(v)), span_from),
             Token::U32Value(v) => expr(ParseExprKind::Const(Const::U32(v)), span_from),
             Token::U64Value(v) => expr(ParseExprKind::Const(Const::U64(v)), span_from),
-            Token::IntegerOverflow(literal) => {
-                return Err(Diagnostic::error(
-                    span_from,
-                    format!("integer literal `{literal}` does not fit its type"),
-                ));
-            }
             Token::LParen => self.parse_paren(span_from)?,
             Token::Bar => {
                 return Err(Diagnostic::error(
@@ -726,9 +724,9 @@ impl<'src> Parser<'src> {
                 ));
             }
             token => {
-                let op = (&token)
+                let op = token
                     .try_into()
-                    .map_err(|_| unexpected("an expression", &token, span_from))?;
+                    .map_err(|_| unexpected("an expression", token, span_from))?;
                 self.parse_unary(op, span_from)?
             }
         };
@@ -797,7 +795,7 @@ impl<'src> Parser<'src> {
         let mut operand = operand;
 
         loop {
-            match self.lexer.peek() {
+            match self.peek() {
                 Some((Token::LSquare, _)) => operand = self.parse_sel(operand)?,
                 Some((Token::Dot, _)) => operand = self.parse_proj(operand)?,
                 _ => return Ok(operand),
@@ -815,7 +813,7 @@ impl<'src> Parser<'src> {
         self.expect(Token::Dot)?;
         let (index, span_to) = match self.next()? {
             (Token::NatValue(index), span) => (index, span),
-            (token, span) => return Err(unexpected("a tuple index", &token, span)),
+            (token, span) => return Err(unexpected("a tuple index", token, span)),
         };
         let text = &self.src[span_to.range()];
         if text.len() > 1 && text.starts_with('0') {
@@ -930,16 +928,16 @@ impl<'src> Parser<'src> {
 
         enum Bare {
             Call(Ustr),
-            Prf(String),
+            Prf(Ustr),
         }
         let bare = match token {
             Token::Identifier(name) => Bare::Call(name),
             Token::Prf(name) => Bare::Prf(name),
             token => {
                 let (op, kind) = if arity == 1 {
-                    (TryInto::<Uop>::try_into(&token).map(Uop::symbol), "unary")
+                    (TryInto::<Uop>::try_into(token).map(Uop::symbol), "unary")
                 } else {
-                    (TryInto::<Bop>::try_into(&token).map(Bop::symbol), "binary")
+                    (TryInto::<Bop>::try_into(token).map(Bop::symbol), "binary")
                 };
                 let op = op.map_err(|_| {
                     let msg = format!(
@@ -952,14 +950,14 @@ impl<'src> Parser<'src> {
             }
         };
 
-        if let Some((Token::LParen, paren)) = self.lexer.peek() {
+        if let Some((Token::LParen, paren)) = self.peek() {
             let hint = if arity == 1 {
                 "|a| f(.., a, ..)"
             } else {
                 "|a, b| f(.., a, .., b)"
             };
             let msg = format!("the hole syntax `f(.., _, ..)` was removed: write `{hint}`");
-            return Err(Diagnostic::error(*paren, msg));
+            return Err(Diagnostic::error(paren, msg));
         }
 
         let names: Vec<Ustr> = (0..arity)
@@ -1004,7 +1002,7 @@ impl<'src> Parser<'src> {
         let params = self.parse_items(Token::Comma, Self::parse_pattern)?;
         self.expect(Token::Bar)?;
 
-        let (body, span_to) = if self.matches(&Token::LBrace).is_some() {
+        let (body, span_to) = if self.matches(Token::LBrace).is_some() {
             let body = self.parse_body()?;
             let span_to = self.expect(Token::RBrace)?;
             (body, span_to)
@@ -1062,18 +1060,18 @@ impl<'src> Parser<'src> {
         };
         self.expect(Token::LParen)?;
         let init = self.parse_expr(None::<Bop>)?;
-        let comma = |p: &mut Self| match p.lexer.peek() {
-            Some((Token::Comma, _)) => Ok(p.next()?.1),
-            Some((_, span)) => Err(arity(*span)),
+        let comma = |p: &mut Self| match p.next_or_eof()? {
+            Some((Token::Comma, span)) => Ok(span),
+            Some((_, span)) => Err(arity(span)),
             None => Err(arity(p.eof)),
         };
         comma(self)?;
         let cond = self.parse_fun_arg(1, "while")?;
         comma(self)?;
         let update = self.parse_fun_arg(1, "while")?;
-        let span_to = match self.lexer.peek() {
-            Some((Token::RParen, _)) => self.next()?.1,
-            Some((_, span)) => return Err(arity(*span)),
+        let span_to = match self.next_or_eof()? {
+            Some((Token::RParen, span)) => span,
+            Some((_, span)) => return Err(arity(span)),
             None => return Err(arity(self.eof)),
         };
         let while_ = ParseWhile {
@@ -1103,13 +1101,12 @@ impl<'src> Parser<'src> {
         &mut self,
         previous: Option<impl Operator>,
     ) -> ParseResult<Option<Bop>> {
-        let Some((token, span)) = self.lexer.peek() else {
+        let Some((token, span)) = self.peek() else {
             return Ok(None);
         };
         let Ok(op) = token.try_into() else {
             return Ok(None);
         };
-        let span = *span;
 
         let binds_tighter = match previous {
             None => true,
@@ -1134,10 +1131,10 @@ impl<'src> Parser<'src> {
     fn parse_type(&mut self) -> ParseResult<(ParseType, Span)> {
         let (base, span_from) = self.parse_basetype()?;
 
-        if self.matches(&Token::LSquare).is_none() {
+        if self.matches(Token::LSquare).is_none() {
             return Ok((ParseType::scalar(base), span_from));
         }
-        if let Some(span_to) = self.matches(&Token::RSquare) {
+        if let Some(span_to) = self.matches(Token::RSquare) {
             return Ok((ParseType::scalar(base), span_from.to(span_to)));
         }
 
@@ -1150,7 +1147,7 @@ impl<'src> Parser<'src> {
     fn parse_basetype(&mut self) -> ParseResult<(BaseType, Span)> {
         let (token, span) = self.next()?;
         let base =
-            base_type_keyword(&token).ok_or_else(|| unexpected("a base type", &token, span))?;
+            base_type_keyword(token).ok_or_else(|| unexpected("a base type", token, span))?;
 
         Ok((base, span))
     }
@@ -1166,7 +1163,7 @@ impl<'src> Parser<'src> {
         let (token, span) = self.next()?;
         let pattern = match token {
             Token::NatValue(len) => {
-                if self.matches(&Token::Colon).is_some() {
+                if self.matches(Token::Colon).is_some() {
                     let shp = self.parse_pattern_var()?;
                     AxisPattern::Segment {
                         rank: Rank::Const(len),
@@ -1178,15 +1175,15 @@ impl<'src> Parser<'src> {
             }
             Token::Identifier(id) => {
                 let name = pattern_var(id);
-                if let Some(ge) = self.matches(&Token::Ge) {
+                if let Some(ge) = self.matches(Token::Ge) {
                     let msg =
                         "a rank bound is written `d>k` (at least k+1 axes); `>=` is not allowed";
                     return Err(Diagnostic::error(ge, msg));
-                } else if self.matches(&Token::Gt).is_some() {
+                } else if self.matches(Token::Gt).is_some() {
                     let k = match self.next()? {
                         (Token::NatValue(k), _) => k,
                         (token, span) => {
-                            return Err(unexpected("a natural number bound", &token, span));
+                            return Err(unexpected("a natural number bound", token, span));
                         }
                     };
 
@@ -1196,7 +1193,7 @@ impl<'src> Parser<'src> {
                         rank: Rank::Var { name, min: k + 1 },
                         shp,
                     }
-                } else if self.matches(&Token::Colon).is_some() {
+                } else if self.matches(Token::Colon).is_some() {
                     let shp = self.parse_pattern_var()?;
                     AxisPattern::Segment {
                         rank: Rank::Var { name, min: 0 },
@@ -1207,7 +1204,7 @@ impl<'src> Parser<'src> {
                 }
             }
             _ => {
-                return Err(unexpected("an axis pattern", &token, span));
+                return Err(unexpected("an axis pattern", token, span));
             }
         };
         Ok(pattern)
@@ -1222,7 +1219,7 @@ impl<'src> Parser<'src> {
         let (token, span) = self.next()?;
         match token {
             Token::Identifier(id) => Ok((id, span)),
-            _ => Err(unexpected("an identifier", &token, span)),
+            _ => Err(unexpected("an identifier", token, span)),
         }
     }
 }

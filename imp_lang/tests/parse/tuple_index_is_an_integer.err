@@ -1,2 +1,2 @@
-expected a tuple index, found Identifier("x")
+expected a tuple index, found `x`
   at 4:7 `x`

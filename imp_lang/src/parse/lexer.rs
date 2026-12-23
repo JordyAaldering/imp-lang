@@ -1,10 +1,11 @@
-use std::str::FromStr;
+use std::{fmt, str::FromStr};
 
+use thiserror::Error;
 use ustr::Ustr;
 
 use crate::common::span::Span;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Token {
     // Type names
     BoolType,
@@ -69,22 +70,94 @@ pub enum Token {
     F32Value(f32),
     F64Value(f64),
     /// A string literal, without the quotes: `"` to `"`, no escapes, no newline.
-    Str(String),
+    Str(Ustr),
     /// `@` is used as a prefix for primitive function calls
-    Prf(String),
+    Prf(Ustr),
     Identifier(Ustr),
-    // TODO: Kind of odd perhaps that we have errors as tokens.
-    // If we were to have these as the error return type instead, the
-    // token could become Copy now that we have Ustr.
-    /// Error: natural number specifier on a real numbered value
-    /// Example: `42.0i32`, `3.14usize`
+}
+
+/// Prints a token as it is written in the source, in backticks. A real literal prints its
+/// value, so `1.0` prints as `` `1` ``.
+impl fmt::Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use Token::*;
+
+        let symbol = match self {
+            BoolType => "bool",
+            I32Type => "i32",
+            I64Type => "i64",
+            U32Type => "u32",
+            U64Type => "u64",
+            UsizeType => "usize",
+            F32Type => "f32",
+            F64Type => "f64",
+            Arrow => "->",
+            Assign => "=",
+            LBrace => "{",
+            RBrace => "}",
+            LParen => "(",
+            RParen => ")",
+            LSquare => "[",
+            RSquare => "]",
+            Dot => ".",
+            Comma => ",",
+            Colon => ":",
+            Semicolon => ";",
+            Bar => "|",
+            Fn => "fn",
+            Intrinsic => "intrinsic",
+            Fold => "fold",
+            While => "while",
+            If => "if",
+            Else => "else",
+            Let => "let",
+            DebugPrint => "debug_print",
+            Add => "+",
+            Sub => "-",
+            Mul => "*",
+            Div => "/",
+            Mod => "%",
+            And => "&&",
+            Or => "||",
+            Lt => "<",
+            Le => "<=",
+            Gt => ">",
+            Ge => ">=",
+            Eq => "==",
+            Ne => "!=",
+            Not => "!",
+            BoolValue(v) => return write!(f, "`{v}`"),
+            NatValue(v) => return write!(f, "`{v}`"),
+            UsizeValue(v) => return write!(f, "`{v}usize`"),
+            U32Value(v) => return write!(f, "`{v}u32`"),
+            U64Value(v) => return write!(f, "`{v}u64`"),
+            I32Value(v) => return write!(f, "`{v}i32`"),
+            I64Value(v) => return write!(f, "`{v}i64`"),
+            RealValue(v) => return write!(f, "`{v}`"),
+            F32Value(v) => return write!(f, "`{v}f32`"),
+            F64Value(v) => return write!(f, "`{v}f64`"),
+            Str(s) => return write!(f, "`\"{s}\"`"),
+            Prf(name) => return write!(f, "`@{name}`"),
+            Identifier(name) => return write!(f, "`{name}`"),
+        };
+        write!(f, "`{symbol}`")
+    }
+}
+
+/// A malformed token. Lexing does not continue past one.
+#[derive(Clone, Debug, Error, PartialEq)]
+pub enum LexError {
+    /// A natural-number suffix on a real number, such as `42.0i32` or `3.14usize`.
+    #[error("real number `{0}` cannot have an integer suffix")]
     NotANaturalNumber(String),
-    /// Error: integer literal that does not fit its type
-    /// Example: `99999999999i32`
+    /// An integer literal that does not fit its type, such as `99999999999i32`.
+    #[error("integer literal `{0}` does not fit its type")]
     IntegerOverflow(String),
-    /// Error: a string literal without a closing `"` on its line
+    /// A string literal without a closing `"` on its line.
+    #[error("unterminated string literal")]
     UnterminatedString,
-    /// Error: unexpected token during lexing
+    /// A character that is not part of any token.
+    #[error("unexpected character `{0}`")]
     UnexpectedCharacter(char),
 }
 
@@ -196,25 +269,26 @@ fn keyword_or_identifier(word: &str) -> Token {
     }
 }
 
-/// A natural-number literal of type `T`, or an error token when `digits` is real or does
-/// not fit `T`. `literal` is the whole literal, suffix included, for the error.
+/// A natural-number literal of type `T`, or an error when `digits` is real or does not fit
+/// `T`. `literal` is the whole literal, suffix included, for the error.
 fn natural<T: FromStr>(
     digits: &str,
     is_real: bool,
     literal: &str,
     make: impl FnOnce(T) -> Token,
-) -> Token {
+) -> Result<Token, LexError> {
     if is_real {
-        Token::NotANaturalNumber(digits.to_string())
+        Err(LexError::NotANaturalNumber(digits.to_string()))
     } else {
         digits
             .parse()
-            .map_or_else(|_| Token::IntegerOverflow(literal.to_string()), make)
+            .map(make)
+            .map_err(|_| LexError::IntegerOverflow(literal.to_string()))
     }
 }
 
 impl<'source> Iterator for Lexer<'source> {
-    type Item = (Token, Span);
+    type Item = Result<(Token, Span), (LexError, Span)>;
 
     fn next(&mut self) -> Option<Self::Item> {
         use Token::*;
@@ -223,48 +297,48 @@ impl<'source> Iterator for Lexer<'source> {
 
         let start_idx = self.current;
 
-        let token = match self.next_char()? {
+        let token: Result<Token, LexError> = match self.next_char()? {
             // Symbols
-            '→' | '-' if self.match_char('>') => Arrow,
-            '{' => LBrace,
-            '}' => RBrace,
-            '(' => LParen,
-            ')' => RParen,
-            '[' => LSquare,
-            ']' => RSquare,
-            '.' => Dot,
-            ',' => Comma,
-            ':' => Colon,
-            ';' => Semicolon,
+            '→' | '-' if self.match_char('>') => Ok(Arrow),
+            '{' => Ok(LBrace),
+            '}' => Ok(RBrace),
+            '(' => Ok(LParen),
+            ')' => Ok(RParen),
+            '[' => Ok(LSquare),
+            ']' => Ok(RSquare),
+            '.' => Ok(Dot),
+            ',' => Ok(Comma),
+            ':' => Ok(Colon),
+            ';' => Ok(Semicolon),
             // Operators
-            '+' => Add,
-            '-' => Sub,
-            '*' => Mul,
-            '/' => Div,
-            '%' => Mod,
-            '&' if self.match_char('&') => And,
-            '|' if self.match_char('|') => Or,
-            '|' => Bar,
-            '≤' | '<' if self.match_char('=') => Le,
-            '<' => Lt,
-            '≥' | '>' if self.match_char('=') => Ge,
-            '>' => Gt,
-            '=' if self.match_char('=') => Eq,
-            '≠' | '!' if self.match_char('=') => Ne,
-            '!' => Not,
-            '=' => Assign,
+            '+' => Ok(Add),
+            '-' => Ok(Sub),
+            '*' => Ok(Mul),
+            '/' => Ok(Div),
+            '%' => Ok(Mod),
+            '&' if self.match_char('&') => Ok(And),
+            '|' if self.match_char('|') => Ok(Or),
+            '|' => Ok(Bar),
+            '≤' | '<' if self.match_char('=') => Ok(Le),
+            '<' => Ok(Lt),
+            '≥' | '>' if self.match_char('=') => Ok(Ge),
+            '>' => Ok(Gt),
+            '=' if self.match_char('=') => Ok(Eq),
+            '≠' | '!' if self.match_char('=') => Ok(Ne),
+            '!' => Ok(Not),
+            '=' => Ok(Assign),
             // Primitive function call
             '@' => {
                 self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');
-                Prf(self.src[start_idx + 1..self.current].to_string())
+                Ok(Prf(Ustr::from(&self.src[start_idx + 1..self.current])))
             }
             // String literal
             '"' => {
                 self.skip_while(|c| c != '"' && c != '\n');
                 if self.match_char('"') {
-                    Str(self.src[start_idx + 1..self.current - 1].to_string())
+                    Ok(Str(Ustr::from(&self.src[start_idx + 1..self.current - 1])))
                 } else {
-                    UnterminatedString
+                    Err(LexError::UnterminatedString)
                 }
             }
             // Literals
@@ -292,25 +366,29 @@ impl<'source> Iterator for Lexer<'source> {
                 } else if self.match_str("i64") {
                     natural(digits, is_real, literal(self), I64Value)
                 } else if self.match_str("f32") {
-                    F32Value(digits.parse().unwrap())
+                    Ok(F32Value(digits.parse().unwrap()))
                 } else if self.match_str("f64") {
-                    F64Value(digits.parse().unwrap())
+                    Ok(F64Value(digits.parse().unwrap()))
                 } else if is_real {
-                    RealValue(digits.parse().unwrap())
+                    Ok(RealValue(digits.parse().unwrap()))
                 } else {
                     natural(digits, false, digits, NatValue)
                 }
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
                 self.skip_while(|c| c.is_ascii_alphanumeric() || c == '_');
-                keyword_or_identifier(&self.src[start_idx..self.current])
+                Ok(keyword_or_identifier(&self.src[start_idx..self.current]))
             }
             // Error
-            c => UnexpectedCharacter(c),
+            c => Err(LexError::UnexpectedCharacter(c)),
         };
 
         let span = Span::new(start_idx as u32, self.current as u32);
-        Some((token, span))
+        // Lexing stops after an error.
+        if token.is_err() {
+            self.current = self.src.len();
+        }
+        Some(token.map(|t| (t, span)).map_err(|e| (e, span)))
     }
 }
 
@@ -321,16 +399,40 @@ mod tests {
 
     #[test]
     fn spans_are_byte_offsets() {
-        let tokens: Vec<_> = Lexer::new("é x // c\n  @addSxS 3i32").collect();
+        let tokens: Vec<_> = Lexer::new("x // c\n  @addSxS 3i32 é y").collect();
         assert_eq!(
             tokens,
             vec![
-                (Token::UnexpectedCharacter('é'), Span::new(0, 2)),
-                (Token::Identifier(Ustr::from("x")), Span::new(3, 4)),
-                (Token::Prf("addSxS".to_string()), Span::new(12, 19)),
-                (Token::I32Value(3), Span::new(20, 24)),
+                Ok((Token::Identifier(Ustr::from("x")), Span::new(0, 1))),
+                Ok((Token::Prf(Ustr::from("addSxS")), Span::new(9, 16))),
+                Ok((Token::I32Value(3), Span::new(17, 21))),
+                Err((LexError::UnexpectedCharacter('é'), Span::new(22, 24))),
             ]
         );
+    }
+
+    #[rstest]
+    #[case("42.0i32", LexError::NotANaturalNumber("42.0".to_string()))]
+    #[case("99999999999i32", LexError::IntegerOverflow("99999999999i32".to_string()))]
+    #[case("\"abc\nx", LexError::UnterminatedString)]
+    #[case("$", LexError::UnexpectedCharacter('$'))]
+    fn malformed_tokens_are_errors(#[case] src: &str, #[case] expected: LexError) {
+        let tokens: Vec<_> = Lexer::new(src).collect();
+        assert!(
+            matches!(&tokens[..], [Err((e, _))] if *e == expected),
+            "{tokens:?}"
+        );
+    }
+
+    #[rstest]
+    #[case(Token::RParen, "`)`")]
+    #[case(Token::Le, "`<=`")]
+    #[case(Token::Identifier(Ustr::from("x")), "`x`")]
+    #[case(Token::Prf(Ustr::from("addSxS")), "`@addSxS`")]
+    #[case(Token::Str(Ustr::from("add")), "`\"add\"`")]
+    #[case(Token::I32Value(3), "`3i32`")]
+    fn tokens_display_as_source(#[case] token: Token, #[case] expected: &str) {
+        assert_eq!(token.to_string(), expected);
     }
 
     #[rstest]
@@ -346,7 +448,7 @@ mod tests {
     #[case("whilst", Token::Identifier(Ustr::from("whilst")))]
     #[case("bool", Token::BoolType)]
     fn keywords_are_whole_words(#[case] src: &str, #[case] expected: Token) {
-        let tokens: Vec<_> = Lexer::new(src).map(|(token, _)| token).collect();
+        let tokens: Vec<_> = Lexer::new(src).map(|t| t.unwrap().0).collect();
         assert_eq!(tokens, [expected]);
     }
 }

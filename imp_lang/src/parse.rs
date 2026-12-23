@@ -15,7 +15,8 @@
 //!
 //! ## Implementation
 //!
-//! `lexer.rs` scans on demand; `parser.rs` peeks one token and never backtracks. An item of a
+//! `lexer.rs` scans on demand and yields a `LexError` for a malformed token, which the parser
+//! reports when it consumes that token; `parser.rs` peeks one token and never backtracks. An item of a
 //! body is a statement iff it starts with `let` or `debug_print`; otherwise it is the result.
 //! After a `(`, the first expression is parsed once: a `,` makes it a tuple, a `)` a grouping;
 //! either then continues as the left operand of any operators after it. `operator.rs` holds the

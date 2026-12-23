@@ -1,2 +1,2 @@
-expected a base type, found Identifier("boolean")
+expected a base type, found `boolean`
   at 2:6 `boolean`

@@ -77,7 +77,7 @@ impl Uop {
     }
 }
 
-impl TryInto<Bop> for &Token {
+impl TryInto<Bop> for Token {
     type Error = ();
 
     fn try_into(self) -> Result<Bop, Self::Error> {
@@ -100,7 +100,7 @@ impl TryInto<Bop> for &Token {
     }
 }
 
-impl TryInto<Uop> for &Token {
+impl TryInto<Uop> for Token {
     type Error = ();
 
     fn try_into(self) -> Result<Uop, Self::Error> {

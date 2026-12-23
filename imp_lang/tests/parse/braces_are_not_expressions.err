@@ -1,2 +1,2 @@
-expected an expression, found LBrace
+expected an expression, found `{`
   at 3:5 `{`

@@ -1,2 +1,2 @@
-expected Colon, found RSquare
+expected `:`, found `]`
   at 3:18 `]`

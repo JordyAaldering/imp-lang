@@ -1,0 +1,5 @@
+//! A lex error after the last fundef is reported, not taken for the end of the input.
+fn f() -> i32 {
+    1
+}
+$

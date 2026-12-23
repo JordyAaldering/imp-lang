@@ -1,2 +1,2 @@
-expected a string, found Identifier("add")
+expected a string, found `add`
   at 2:30 `add`

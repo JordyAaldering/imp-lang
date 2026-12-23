@@ -1,2 +1,2 @@
-expected RParen, found Identifier("x")
+expected `)`, found `x`
   at 2:20 `x`
