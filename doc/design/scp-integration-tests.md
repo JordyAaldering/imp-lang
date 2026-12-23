@@ -311,10 +311,10 @@ Errors (`.err`), one file each (Q4, trimmed to one per distinct rule):
 | `braces_are_not_expressions` | `{ 1 \| i < [3] }` |
 | `closure_only_in_fold_or_while` | `let f = \|a, b\| a;` |
 | `fold_closure_takes_two_parameters` | `fold(0, \|a\| a, a)` |
-| `fold_closure_parameter_is_not_a_tuple` | `fold(0, \|(t, v)\| t, a)` | *(removed: tuple patterns are allowed in fold closures now)*
+| `fold_closure_parameter_is_not_a_tuple` | `fold(0, \|(t, v)\| t, a)` *(removed: tuple patterns are allowed in fold closures now)* |
 | `while_takes_three_arguments` | `while(a, g)` |
 | `while_closure_takes_one_parameter` | `while(a, \|s, t\| s, h)` |
-| `while_function_is_closure_or_name` | `while(a, +, h)` |
+| `while_function_binary_operator` | `while(a, +, h)` |
 | `hole_syntax_was_removed` | `fold(0, g(x, _, _), a)` |
 | `integer_literal_overflows` | `99999999999i32` |
 | `unsigned_literal_cannot_be_negated` | `-1u32` |

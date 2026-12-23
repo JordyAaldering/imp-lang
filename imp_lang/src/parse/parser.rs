@@ -904,14 +904,16 @@ impl<'src> Parser<'src> {
     /// <funarg> = <closure> | <id> | <prf> | <binop> | <unop>
     /// ```
     ///
-    /// A function argument of `fold` (`arity` 2, called `fold`) or `while` (`arity` 1). A
-    /// closure must take exactly `arity` parameters. A bare function `g` becomes the closure
+    /// A function argument of `fold` (`arity` 2) or `while` (`arity` 1). `arity` is always 1 or
+    /// 2, and `what` names the construct (`"fold"` or `"while"`) in errors. A closure must take
+    /// exactly `arity` parameters. A bare function `g` becomes the closure
     /// `|__parse1, .., __parseN| g(__parse1, .., __parseN)` with `arity` fresh parameters, a
     /// primitive `@p` the same with `@p(..)`. A bare operator is read with `arity` operands: a
     /// binary operator when `arity` is 2 (`-` is `sub`), a unary one when it is 1 (`-` is
     /// `neg`). Every part has the span of the name. A `(` after it is an error: the hole
     /// syntax `f(.., _, ..)` was removed.
     fn parse_fun_arg(&mut self, arity: usize, what: &str) -> ParseResult<ParseClosure> {
+        debug_assert!(arity == 1 || arity == 2, "fold and while functions take 1 or 2 operands");
         let (token, span) = self.next()?;
         if token == Token::Bar {
             let closure = self.parse_closure(span)?;
@@ -934,21 +936,30 @@ impl<'src> Parser<'src> {
             Token::Identifier(name) => Bare::Call(name),
             Token::Prf(name) => Bare::Prf(name),
             token => {
-                let op = match arity {
-                    1 => TryInto::<Uop>::try_into(&token).map(Uop::symbol),
-                    2 => TryInto::<Bop>::try_into(&token).map(Bop::symbol),
-                    _ => Err(()),
+                let (op, kind) = if arity == 1 {
+                    (TryInto::<Uop>::try_into(&token).map(Uop::symbol), "unary")
+                } else {
+                    (TryInto::<Bop>::try_into(&token).map(Bop::symbol), "binary")
                 };
-                let op = op.map_err(|_| unexpected(&format!("a {what} function"), &token, span))?;
+                let op = op.map_err(|_| {
+                    let msg = format!(
+                        "a {what} function must be a closure, a function name, a primitive or a \
+                         {kind} operator"
+                    );
+                    Diagnostic::error(span, msg)
+                })?;
                 Bare::Call(Ustr::from(op))
             }
         };
 
         if let Some((Token::LParen, paren)) = self.lexer.peek() {
-            return Err(Diagnostic::error(
-                *paren,
-                "the hole syntax `f(.., _, ..)` was removed: write `|a, b| f(.., a, .., b)`",
-            ));
+            let hint = if arity == 1 {
+                "|a| f(.., a, ..)"
+            } else {
+                "|a, b| f(.., a, .., b)"
+            };
+            let msg = format!("the hole syntax `f(.., _, ..)` was removed: write `{hint}`");
+            return Err(Diagnostic::error(*paren, msg));
         }
 
         let names: Vec<Ustr> = (0..arity)

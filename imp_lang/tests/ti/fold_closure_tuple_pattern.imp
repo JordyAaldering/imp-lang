@@ -1,0 +1,4 @@
+//! A fold closure may take a tuple pattern syntactically, but a folded value is never a tuple.
+fn f(i32[_] a) -> i32 {
+    fold(0i32, |(t, v), w| w, a)
+}
