@@ -1,0 +1,3 @@
+two members of the overload family `f(i32)` have no order: neither is more precise than the other, but some arguments match both
+  at 3:1 `fn f(i32[n, m, m] a) -> i32 { 0i32 }`
+  label at 2:1 `fn f(i32[n, n, m] a) -> i32 { 1i32 }`: no order with this member

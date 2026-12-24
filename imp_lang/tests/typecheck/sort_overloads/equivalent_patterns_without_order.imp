@@ -1,0 +1,3 @@
+//! `i32[_]` and `i32[n]` accept the same arguments, so neither goes first.
+fn g(i32[n] a) -> i32 { 1i32 }
+fn g(i32[_] a) -> i32 { 0i32 }
