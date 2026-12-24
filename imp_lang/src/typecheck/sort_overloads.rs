@@ -133,34 +133,17 @@ fn compare_args(a_params: &[Param], b_params: &[Param]) -> Option<Ordering> {
     debug_assert_eq!(a_params.len(), b_params.len());
 
     let mut ord = None;
-
-    for (a_param, b_param) in a_params.iter().zip(b_params.iter()) {
-        let a_shape = a_param.ty.shape.shape_knowledge();
-        let b_shape = b_param.ty.shape.shape_knowledge();
-
-        if a_shape < b_shape {
-            // `a` is more precise than `b` in this parameter.
-            ord = match ord {
-                // A previous parameter was more precise in the other direction: disjoint.
-                Some(Ordering::Greater) => Some(Ordering::Equal),
-                // Already more precise in this direction, or already disjoint.
-                Some(o) => Some(o),
-                None => Some(Ordering::Less),
-            };
-        } else if b_shape < a_shape {
-            // `b` is more precise than `a` in this parameter.
-            ord = match ord {
-                // A previous parameter was more precise in the other direction: disjoint.
-                Some(Ordering::Less) => Some(Ordering::Equal),
-                // Already more precise in this direction, or already disjoint.
-                Some(o) => Some(o),
-                None => Some(Ordering::Greater),
-            };
-        } else {
+    for (a, b) in a_params.iter().zip(b_params) {
+        let here = (a.ty.shape.shape_knowledge()).cmp(&b.ty.shape.shape_knowledge());
+        ord = match (ord, here) {
             // Equally precise: the ordering does not change.
-        }
+            (_, Ordering::Equal) => ord,
+            (None, _) => Some(here),
+            // More precise in the other direction than a previous parameter: disjoint.
+            (Some(prev), _) if prev != here => Some(Ordering::Equal),
+            _ => ord,
+        };
     }
-
     ord
 }
 

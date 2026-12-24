@@ -24,17 +24,13 @@ pub struct Signatures {
 
 /// Copies every fundef's signature and every family's UDF list.
 pub fn signatures<I: Inv>(p: &Program<I>) -> Signatures {
-    let mut fundefs = IndexVec::new();
-    for f in p.fundefs.iter() {
-        fundefs.push(Signature {
+    let fundefs = (p.fundefs.iter())
+        .map(|f| Signature {
             params: f.params.iter().map(|p| p.ty.clone()).collect(),
             param_vars: f.params.iter().map(|p| p.var).collect(),
             ret: f.ret.clone(),
-        });
-    }
-    let mut families = IndexVec::new();
-    for udfs in p.families.values() {
-        families.push(udfs.clone());
-    }
+        })
+        .collect();
+    let families = p.families.values().cloned().collect();
     Signatures { fundefs, families }
 }

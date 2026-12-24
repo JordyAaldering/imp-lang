@@ -47,12 +47,11 @@ pub fn validate_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec
             let fundef = &p.fundefs[*udf];
             let found = result_bases(&fundef.ret);
             if found != expected {
-                let signature: Vec<String> = signature.iter().map(|b| b.to_string()).collect();
                 diags.push(Diagnostic::error(
                     fundef.span,
                     format!(
                         "inconsistent result base types in the overload family `{name}({})`: found {} and {}",
-                        signature.join(", "),
+                        BaseType::join(signature),
                         show_bases(&expected),
                         show_bases(&found),
                     ),
@@ -79,13 +78,12 @@ fn duplicate_signatures<I: Inv>(
     for (j, udf) in udfs.iter().enumerate() {
         if let Some(i) = (0..j).find(|&i| normalised[i] == normalised[j]) {
             let first = &p.fundefs[udfs[i]];
-            let signature: Vec<String> = signature.iter().map(|b| b.to_string()).collect();
             diags.push(
                 Diagnostic::error(
                     p.fundefs[*udf].span,
                     format!(
                         "two members of the overload family `{name}({})` have the same parameter types",
-                        signature.join(", "),
+                        BaseType::join(signature),
                     ),
                 )
                 .with_label(first.span, "same parameter types as this member"),
@@ -137,9 +135,8 @@ fn result_bases(ret: &ValueType) -> Vec<BaseType> {
 
 /// `i32` for one result, `(i32, bool)` for several.
 fn show_bases(bases: &[BaseType]) -> String {
-    let bases: Vec<String> = bases.iter().map(|b| b.to_string()).collect();
-    match bases.as_slice() {
-        [one] => one.clone(),
-        _ => format!("({})", bases.join(", ")),
+    match bases {
+        [one] => one.to_string(),
+        _ => format!("({})", BaseType::join(bases)),
     }
 }

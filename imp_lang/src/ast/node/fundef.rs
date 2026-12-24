@@ -37,14 +37,14 @@ impl ParseFundef {
     /// `fn f(i32[n] v) -> i32 {`, then one level deeper the shape prelude between `// prelude`
     /// and `// body` (only if not empty), the body's statements and its `ret` on its own line,
     /// then `}`. As in `Fundef::show`, the body does not go through `ParseBlock::show`.
-    pub(crate) fn show(&self, p: &mut ParsePrinter) {
+    pub fn show(&self, p: &mut ParsePrinter) {
         let params: Vec<String> = self
             .params
             .iter()
             .map(|param| format!("{} {}", param.ty, param.name))
             .collect();
         p.write(&format!("fn {}({}) -> ", self.name, params.join(", ")));
-        p.value_type(&self.ret);
+        p.write(&self.ret.to_string());
         p.write(" {\n");
         p.nested(|p| {
             if !self.shape_prelude.is_empty() {
@@ -68,7 +68,7 @@ impl ParseFundef {
 
     /// A tuple return type has at least two types; then the shape prelude and the body.
     /// Panics on a broken rule.
-    pub(crate) fn validate(&self) {
+    pub fn validate(&self) {
         if let ValueType::Tuple(types) = &self.ret {
             assert!(
                 types.len() >= 2,
@@ -158,7 +158,7 @@ impl<I: Inv> Fundef<I> {
     /// body one level deeper and `}`, then one `// annotation:` line per annotation. Unlike a
     /// nested block (`Block::show`), the body puts its `ret` on its own line even without
     /// statements.
-    pub(crate) fn show(&self, id: FundefId, p: &mut Printer<'_, I>)
+    pub fn show(&self, id: FundefId, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
     {
@@ -271,20 +271,18 @@ pub fn each_fundef_mut<I: Inv, R>(
     p: &mut Program<I>,
     mut f: impl FnMut(FundefMut<'_, I>) -> R,
 ) -> IndexVec<FundefId, R> {
-    let mut results = IndexVec::new();
-    for i in 0..p.fundefs.len() {
-        let id = FundefId::new(i);
-        let fundef = &mut p.fundefs[id];
-        results.push(f(FundefMut {
-            name: fundef.name,
-            params: &fundef.params,
-            ret: &fundef.ret,
-            ret_span: fundef.ret_span,
-            pattern_vars: &fundef.pattern_vars,
-            annotations: &fundef.annotations,
-            vars: &mut fundef.vars,
-            body: &mut fundef.body,
-        }));
-    }
-    results
+    (p.fundefs.iter_mut())
+        .map(|fundef| {
+            f(FundefMut {
+                name: fundef.name,
+                params: &fundef.params,
+                ret: &fundef.ret,
+                ret_span: fundef.ret_span,
+                pattern_vars: &fundef.pattern_vars,
+                annotations: &fundef.annotations,
+                vars: &mut fundef.vars,
+                body: &mut fundef.body,
+            })
+        })
+        .collect()
 }

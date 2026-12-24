@@ -95,16 +95,7 @@ fn resolved_callee<I: Inv>(callee: &Callee, p: &Program<I>) -> String {
 }
 
 fn value_type(ty: &ValueType, names: &Names) -> String {
-    match ty {
-        ValueType::Array(ty) => ty.map_vars(|v| names.get(*v)).to_string(),
-        ValueType::Tuple(types) => {
-            let types: Vec<String> = types
-                .iter()
-                .map(|ty| ty.map_vars(|v| names.get(*v)).to_string())
-                .collect();
-            format!("({})", types.join(", "))
-        }
-    }
+    ty.map_vars(|v| names.get(*v)).to_string()
 }
 
 /// The printed name of every variable of one fundef, indexed by `VarId`.
@@ -173,7 +164,7 @@ pub fn show<I: ShowInv>(p: &Program<I>) -> String {
 
 /// The layout shared by `Printer` and `ParsePrinter`: the output and the depth. A layout that
 /// is the same in both forms is one function generic over `Layout` (`tensor::show_tensor`).
-pub(crate) trait Layout: Sized {
+pub trait Layout: Sized {
     fn out(&mut self) -> &mut String;
 
     fn depth(&mut self) -> &mut usize;
@@ -197,7 +188,7 @@ pub(crate) trait Layout: Sized {
 }
 
 /// The state of `show` for one fundef. Node files print through its methods.
-pub(crate) struct Printer<'a, I: ShowInv> {
+pub struct Printer<'a, I: ShowInv> {
     p: &'a Program<I>,
     vars: &'a Vars<I>,
     names: Names,
@@ -216,12 +207,12 @@ impl<I: ShowInv> Layout for Printer<'_, I> {
 }
 
 impl<I: ShowInv> Printer<'_, I> {
-    pub(crate) fn var(&self, v: VarId) -> String {
+    pub fn var(&self, v: VarId) -> String {
         self.names.get(v)
     }
 
     /// `v`'s name, followed by its type once known.
-    pub(crate) fn typed_var(&self, v: VarId) -> String {
+    pub fn typed_var(&self, v: VarId) -> String {
         let ty = self
             .vars
             .get(v)
@@ -233,24 +224,24 @@ impl<I: ShowInv> Printer<'_, I> {
     }
 
     /// The names of `vs`, comma-separated.
-    pub(crate) fn vars(&self, vs: &[VarId]) -> String {
+    pub fn vars(&self, vs: &[VarId]) -> String {
         vs.iter()
             .map(|v| self.var(*v))
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    pub(crate) fn value_type(&self, ty: &ValueType) -> String {
+    pub fn value_type(&self, ty: &ValueType) -> String {
         value_type(ty, &self.names)
     }
 
     /// `add@3`, `add@wrapper`, or `add?`.
-    pub(crate) fn callee(&self, callee: &I::Callee) -> String {
+    pub fn callee(&self, callee: &I::Callee) -> String {
         I::callee(callee, self.p)
     }
 
     /// Closes a block printed with `Block::show` by `}`, on its own line if it had statements.
-    pub(crate) fn close_block(&mut self, block: &Block<I>) {
+    pub fn close_block(&mut self, block: &Block<I>) {
         if block.stmts.is_empty() {
             self.write(" }");
         } else {
@@ -262,7 +253,7 @@ impl<I: ShowInv> Printer<'_, I> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use indexmap::IndexMap;
     use ustr::Ustr;
 
@@ -325,7 +316,7 @@ pub(crate) mod tests {
     /// debug print, a tuple and a projection, and an annotation; `sum@1` has a comprehension
     /// with a lower bound, a fold of it through a dispatch wrapper and a conditional; `add@2` is
     /// the UDF of that wrapper's family.
-    pub(crate) fn sample() -> Program<Untyped> {
+    pub fn sample() -> Program<Untyped> {
         let sum_family = FamilyId::new(0);
         let add_family = FamilyId::new(1);
 
@@ -583,7 +574,7 @@ pub fn show_parse(program: &ParseProgram) -> String {
 
 /// The state of `show_parse`. Node files print through its methods.
 #[derive(Default)]
-pub(crate) struct ParsePrinter {
+pub struct ParsePrinter {
     out: String,
     depth: usize,
 }
@@ -600,7 +591,7 @@ impl Layout for ParsePrinter {
 
 impl ParsePrinter {
     /// `exprs`, comma-separated.
-    pub(crate) fn exprs(&mut self, exprs: &[ParseExpr]) {
+    pub fn exprs(&mut self, exprs: &[ParseExpr]) {
         for (i, expr) in exprs.iter().enumerate() {
             if i > 0 {
                 self.write(", ");
@@ -610,7 +601,7 @@ impl ParsePrinter {
     }
 
     /// The operand of a postfix `.0`: parenthesised unless `ParseExpr::is_bare_operand`.
-    pub(crate) fn operand(&mut self, expr: &ParseExpr) {
+    pub fn operand(&mut self, expr: &ParseExpr) {
         if expr.is_bare_operand() {
             expr.show(self);
         } else {
@@ -620,20 +611,9 @@ impl ParsePrinter {
         }
     }
 
-    /// One type, or a parenthesised tuple of types.
-    pub(crate) fn value_type(&mut self, ty: &ValueType<Ustr>) {
-        match ty {
-            ValueType::Array(ty) => self.write(&ty.to_string()),
-            ValueType::Tuple(types) => {
-                let types: Vec<String> = types.iter().map(ParseType::to_string).collect();
-                self.write(&format!("({})", types.join(", ")));
-            }
-        }
-    }
-
     /// Closes a block printed with `ParseBlock::show` by `}`, on its own line if it had
     /// statements.
-    pub(crate) fn close_block(&mut self, block: &ParseBlock) {
+    pub fn close_block(&mut self, block: &ParseBlock) {
         if block.stmts.is_empty() {
             self.write(" }");
         } else {

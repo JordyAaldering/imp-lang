@@ -59,7 +59,7 @@ pub fn link_names(p: &Program<Typed>) -> LinkNames {
     }
     let mut wrappers = IndexVec::new();
     for (name, sig) in p.families.keys() {
-        let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
+        let bases: Vec<&str> = sig.iter().map(BaseType::rs_str).collect();
         wrappers.push(unique(
             &mut used,
             format!("IMP_{name}__{}", join_or_void(bases, "_")),
@@ -98,7 +98,7 @@ fn unique(used: &mut HashSet<String>, name: String) -> String {
     name
 }
 
-fn join_or_void(parts: Vec<String>, sep: &str) -> String {
+pub(super) fn join_or_void<S: std::borrow::Borrow<str>>(parts: Vec<S>, sep: &str) -> String {
     if parts.is_empty() {
         "void".to_string()
     } else {
@@ -130,7 +130,7 @@ fn tuple_struct(p: &Program<Typed>, members: &[FundefId]) -> Option<TupleStruct>
             if field.array {
                 format!("{base}_arr")
             } else {
-                base
+                base.to_owned()
             }
         })
         .collect();
@@ -178,7 +178,7 @@ fn var_name(f: &Fundef<Typed>, v: VarId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::test_util::{family, typed};
+    use crate::test_util::{family, typed};
 
     const FOO: &str = "
 fn foo(i32[5] a) -> usize { 1 }

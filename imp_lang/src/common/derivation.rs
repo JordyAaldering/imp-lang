@@ -235,9 +235,7 @@ impl Measure {
     /// A segment read as a shape, in source terms: `shape(a)[1..dim(a) - 1]`.
     fn shape(&self, params: &[Ustr]) -> String {
         match self {
-            Measure::Segment { arg, start, end }
-                if start.is_front_zero() && *end == AxisRef::Back(Len::default()) =>
-            {
+            Measure::Segment { arg, start, end } if start.is_front_zero() && end.is_back_zero() => {
                 format!("shape({})", params[*arg])
             }
             Measure::Segment { arg, start, end } => format!(
@@ -299,15 +297,19 @@ impl AxisRef {
         }
     }
 
-    fn is_front_zero(&self) -> bool {
+    pub fn is_front_zero(&self) -> bool {
         *self == AxisRef::Front(Len::default())
+    }
+
+    pub fn is_back_zero(&self) -> bool {
+        *self == AxisRef::Back(Len::default())
     }
 
     /// The boundary of argument `arg` as an index in source terms: `1`, `dim(a) - 1`.
     fn display(&self, arg: usize, params: &[Ustr]) -> String {
         match self {
             AxisRef::Front(l) => l.display(params),
-            AxisRef::Back(l) if *l == Len::default() => format!("dim({})", params[arg]),
+            AxisRef::Back(_) if self.is_back_zero() => format!("dim({})", params[arg]),
             AxisRef::Back(l) => format!(
                 "dim({}) - {}",
                 params[arg],
@@ -318,8 +320,8 @@ impl AxisRef {
 }
 
 /// How an occurrence uses its pattern variable.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Use {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
     Extent,
     /// A segment's rank.
     Rank,
@@ -485,11 +487,6 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
     /// The number of axes `item` covers, if derived yet.
     fn rank(&self, item: &AxisPattern<N>) -> Option<Len> {
         match item {
-            AxisPattern::Extent(_) => Some(Len::axes(1)),
-            AxisPattern::Segment {
-                rank: Rank::Const(k),
-                ..
-            } => Some(Len::axes(*k)),
             AxisPattern::Segment {
                 rank: Rank::Var { name, .. },
                 shp,
@@ -498,6 +495,7 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
                     .or_else(|| shp.as_ref().and_then(|s| self.d.defs.get(s)))?;
                 Some(Len::of(def.clone()))
             }
+            _ => item.rank().map(Len::axes),
         }
     }
 
@@ -630,7 +628,7 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
         let AxisPattern::Segment { rank, shp } = item else {
             unreachable!("the subtracted item is a segment");
         };
-        let whole = start == AxisRef::Front(Len::default()) && end == AxisRef::Back(Len::default());
+        let whole = start.is_front_zero() && end.is_back_zero();
         let seg = Measure::Segment { arg, start, end };
         if let Rank::Var { name: Some(r), .. } = rank {
             let rank = if whole {
@@ -735,12 +733,12 @@ impl<'a, N: Clone + Eq + Hash> State<'a, N> {
 
 /// Evaluates tests on concrete argument shapes, as the generated code does. For unit tests.
 #[cfg(test)]
-pub(crate) mod eval {
+pub mod eval {
     use super::{AxisRef, Len, Measure, Test};
 
     /// Concrete arguments: each one's shape, and the data of those a value occurrence reads.
     #[derive(Clone, Copy)]
-    pub(crate) struct Args<'a> {
+    pub struct Args<'a> {
         pub shapes: &'a [&'a [usize]],
         pub data: &'a [&'a [usize]],
     }
@@ -789,12 +787,12 @@ pub(crate) mod eval {
     }
 
     /// The value of `m` read as a number.
-    pub(crate) fn number(m: &Measure, shapes: &[&[usize]]) -> usize {
+    pub fn number(m: &Measure, shapes: &[&[usize]]) -> usize {
         measure(m, shapes_only(shapes)).num()
     }
 
     /// The value of segment `m` as a shape.
-    pub(crate) fn shape(m: &Measure, shapes: &[&[usize]]) -> Vec<usize> {
+    pub fn shape(m: &Measure, shapes: &[&[usize]]) -> Vec<usize> {
         match measure(m, shapes_only(shapes)) {
             Val::Shape(s) => s,
             Val::N(_) => unreachable!("a shape variable is defined by a segment"),
@@ -802,12 +800,12 @@ pub(crate) mod eval {
     }
 
     /// Evaluates `tests` on argument shapes in order, as the generated code does.
-    pub(crate) fn eval(tests: &[Test], shapes: &[&[usize]]) -> bool {
+    pub fn eval(tests: &[Test], shapes: &[&[usize]]) -> bool {
         eval_args(tests, shapes_only(shapes))
     }
 
     /// `eval` on arguments with data, for value occurrences.
-    pub(crate) fn eval_args(tests: &[Test], x: Args) -> bool {
+    pub fn eval_args(tests: &[Test], x: Args) -> bool {
         tests.iter().all(|t| match t {
             Test::RankEq(a, l) => x.shapes[*a].len() == num(l, x),
             Test::RankGe(a, l) => x.shapes[*a].len() >= num(l, x),

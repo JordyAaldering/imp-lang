@@ -140,7 +140,7 @@ mod fundef;
 mod rt;
 mod tensor;
 #[cfg(test)]
-pub(crate) mod test_jit;
+pub mod test_jit;
 mod while_;
 
 pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
@@ -167,17 +167,14 @@ pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>>
         raw_t: rt::raw_type(&context, usize_t),
     };
     let names = link_names(p);
-    let mut udfs = IndexVec::new();
-    for (id, f) in p.fundefs.iter_enumerated() {
-        udfs.push(fundef::declare_udf(&cx, f, &names.udfs[id]));
-    }
+    let udfs = (p.fundefs.iter_enumerated())
+        .map(|(id, f)| fundef::declare_udf(&cx, f, &names.udfs[id]))
+        .collect();
     let reached = Reached::families(p);
-    let mut wrappers = IndexVec::new();
-    for i in 0..p.families.len() {
-        let fam = FamilyId::new(i);
-        wrappers
-            .push((reached.contains(&fam)).then(|| dispatch::declare_wrapper(&cx, p, &names, fam)));
-    }
+    let wrappers = (0..p.families.len())
+        .map(FamilyId::new)
+        .map(|fam| (reached.contains(&fam)).then(|| dispatch::declare_wrapper(&cx, p, &names, fam)))
+        .collect();
     let callees = fundef::Callees {
         udfs,
         wrappers,
@@ -325,7 +322,7 @@ pub fn llvm_target(rust: &str) -> LlvmTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::test_util::typed;
+    use crate::test_util::typed;
 
     fn ctx_for(target: Option<&str>) -> Ctx {
         let mut ctx = Ctx::new("IMPtest");

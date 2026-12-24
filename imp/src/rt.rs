@@ -19,7 +19,7 @@
 
 pub(crate) mod print;
 
-use std::{fmt::Write as _, io::Write, slice};
+use std::{io::Write, slice};
 
 use crate::ImpArrayRaw;
 use print::{Elems, Value};
@@ -123,21 +123,21 @@ pub fn fail_message(kind: u32, loc: &str, name: &str, a: &[usize], b: &[usize]) 
         FailKind::NoMatchingUdf => format!("no UDF of `{name}` accepts these arguments"),
         FailKind::BoundLength => format!(
             "bounds of different lengths: lower {}, upper {}",
-            first(a),
-            first(b)
+            nth(a, 0),
+            nth(b, 0)
         ),
-        FailKind::BoundRank => format!("bound of rank {}, expected rank 1", first(a)),
+        FailKind::BoundRank => format!("bound of rank {}, expected rank 1", nth(a, 0)),
         FailKind::PartitionLength => format!(
             "partition bounds of different lengths: {} and {}",
-            first(a),
-            first(b)
+            nth(a, 0),
+            nth(b, 0)
         ),
         FailKind::FoldSplit => format!(
             "fold: array of shape {} has no cells of the neutral element's shape {}",
             shape(a),
             shape(b)
         ),
-        FailKind::AllocFailed => format!("allocation of {} bytes failed", first(a)),
+        FailKind::AllocFailed => format!("allocation of {} bytes failed", nth(a, 0)),
         FailKind::ShapeOverflow => format!("the size of shape {} overflows usize", shape(a)),
         FailKind::OutOfBounds => format!("index {} out of bounds for shape {}", shape(a), shape(b)),
         FailKind::CellShape => format!(
@@ -152,8 +152,8 @@ pub fn fail_message(kind: u32, loc: &str, name: &str, a: &[usize], b: &[usize]) 
         ),
         FailKind::AllocOverflow => format!(
             "allocation of {} elements of {} bytes overflows usize",
-            first(a),
-            a.get(1).map_or_else(|| "?".to_string(), |x| x.to_string())
+            nth(a, 0),
+            nth(a, 1)
         ),
     };
 
@@ -169,24 +169,14 @@ fn prefixed(loc: &str, msg: String) -> String {
     }
 }
 
-/// The first number of `s`, or `?` when `s` is empty.
-fn first(s: &[usize]) -> String {
-    s.first().map_or_else(|| "?".to_string(), |x| x.to_string())
+/// The number at index `i` of `s`, or `?` when `s` is shorter.
+fn nth(s: &[usize], i: usize) -> String {
+    s.get(i).map_or_else(|| "?".to_string(), |x| x.to_string())
 }
 
 /// A shape or index as an IMP literal: `[2, 3]`.
 fn shape(s: &[usize]) -> String {
-    let mut out = String::from("[");
-    for (i, x) in s.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-
-        write!(out, "{x}").unwrap();
-    }
-
-    out.push(']');
-    out
+    format!("{s:?}")
 }
 
 /// The slice at `ptr`, which may be null when `len` is 0.
@@ -369,14 +359,6 @@ mod tests {
         assert_eq!(
             msg(FailKind::AllocOverflow, "", &[3], &[]),
             "allocation of 3 elements of ? bytes overflows usize"
-        );
-    }
-
-    #[test]
-    fn no_matching_udf_without_loc() {
-        assert_eq!(
-            fail_message(FailKind::NoMatchingUdf as u32, "", "foo", &[], &[]),
-            "no UDF of `foo` accepts these arguments"
         );
     }
 

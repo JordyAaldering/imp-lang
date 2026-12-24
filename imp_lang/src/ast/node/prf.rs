@@ -105,16 +105,16 @@ pub enum Prf<Op> {
     ///
     /// `S || S`
     OrSxS(Op, Op),
-
-    //
-    // Comparison
-    //
     /// @notS
     ///
     /// Logical negation
     ///
     /// `!S`
     NotS(Op),
+
+    //
+    // Comparison
+    //
     /// @ltSxS
     ///
     /// `S < S`
@@ -197,10 +197,10 @@ impl<Op> Prf<Op> {
             //
             AndSxS(_, _) => "@andSxS",
             OrSxS(_, _) => "@orSxS",
+            NotS(_) => "@notS",
             //
             // Comparison
             //
-            NotS(_) => "@notS",
             LtSxS(_, _) => "@ltSxS",
             LeSxS(_, _) => "@leSxS",
             GtSxS(_, _) => "@gtSxS",
@@ -246,10 +246,10 @@ impl<Op> Prf<Op> {
             //
             AndSxS(a, b) => AndSxS(f(a)?, f(b)?),
             OrSxS(a, b) => OrSxS(f(a)?, f(b)?),
+            NotS(a) => NotS(f(a)?),
             //
             // Comparison
             //
-            NotS(a) => NotS(f(a)?),
             LtSxS(a, b) => LtSxS(f(a)?, f(b)?),
             LeSxS(a, b) => LeSxS(f(a)?, f(b)?),
             GtSxS(a, b) => GtSxS(f(a)?, f(b)?),

@@ -413,8 +413,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             let raw = if ty.is_definitely_scalar() {
                 let slot = self.entry_alloca(self.cx.elem_type(&ty.base), "scalar");
                 self.store_elem(slot, self.cx.usize(0), &ty.base, value);
-                let null = self.cx.null();
-                self.raw(self.cx.usize(1), self.cx.usize(0), null, slot)
+                self.raw(self.cx.usize(1), self.cx.usize(0), self.cx.null(), slot)
             } else {
                 value.into_struct_value()
             };
@@ -517,24 +516,34 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         args: &[(BasicValueEnum<'ctx>, bool)],
         shape: bool,
     ) {
-        let callee = &self.cx.fundefs[udf];
-        let args: Vec<BasicMetadataValueEnum> = (args.iter().zip(&callee.params))
-            .map(|(&(value, from_scalar), p)| {
-                let to_scalar = p.ty.is_definitely_scalar();
-                (self.represent(value, &p.ty.base, from_scalar, to_scalar)).into()
-            })
-            .collect();
-        let function = self.callee_fn(Original::Udf(udf), shape);
-        let call = self.builder.build_call(function, &args, "").unwrap();
-        call.set_call_convention(FASTCC);
-        let result = call.try_as_basic_value().unwrap_basic();
+        let result = self.call_body(udf, args.iter().copied(), shape);
         if self.dry && shape {
             return self.store_shape(lhs, result.into_struct_value());
         }
-        self.store(
-            lhs,
-            self.represent_as(result, &callee.ret, &self.vars[lhs].ty),
-        );
+        let ret = &self.cx.fundefs[udf].ret;
+        self.store(lhs, self.represent_as(result, ret, &self.vars[lhs].ty));
+    }
+
+    /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args`, each a value and
+    /// whether it is a scalar, converted to the parameter's representation, and returns the
+    /// result in the callee's representation.
+    pub(super) fn call_body(
+        &self,
+        udf: FundefId,
+        args: impl IntoIterator<Item = (BasicValueEnum<'ctx>, bool)>,
+        shape: bool,
+    ) -> BasicValueEnum<'ctx> {
+        let args: Vec<BasicMetadataValueEnum> =
+            (args.into_iter().zip(&self.cx.fundefs[udf].params))
+                .map(|((value, from_scalar), p)| {
+                    let to_scalar = p.ty.is_definitely_scalar();
+                    (self.represent(value, &p.ty.base, from_scalar, to_scalar)).into()
+                })
+                .collect();
+        let function = self.callee_fn(Original::Udf(udf), shape);
+        let call = self.builder.build_call(function, &args, "").unwrap();
+        call.set_call_convention(FASTCC);
+        call.try_as_basic_value().unwrap_basic()
     }
 
     /// Branches on `c.cond`; each branch stores its result in `lhs`'s slot (boxed or unboxed
@@ -573,15 +582,10 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         let ValueType::Tuple(tys) = &self.vars[lhs].ty else {
             panic!("invariant violated: a tuple's lhs is a tuple");
         };
-        let mut tuple = self.slots[lhs.index()].0.into_struct_type().get_undef();
-        for (i, (&e, ty)) in elems.iter().zip(tys).enumerate() {
-            let value = self.load_as(e, ty.is_definitely_scalar());
-            tuple = (self.builder)
-                .build_insert_value(tuple, value, i as u32, "")
-                .unwrap()
-                .into_struct_value();
-        }
-        self.store(lhs, tuple.into());
+        let struct_t = self.slots[lhs.index()].0.into_struct_type();
+        let values =
+            (elems.iter().zip(tys)).map(|(&e, ty)| self.load_as(e, ty.is_definitely_scalar()));
+        self.store(lhs, self.build_struct(struct_t, values).into());
     }
 
     /// `t.i`: element `i` of the tuple, in `lhs`'s representation.
@@ -634,35 +638,19 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
                 "invariant violated: `{name}` does not take `bool` operands"
             );
         };
-        if let AddSxS(x, y) | SubSxS(x, y) | MulSxS(x, y) | DivSxS(x, y) | ModSxS(x, y) = *prf {
-            not_bool_operand(x);
-            not_bool_operand(y);
-        }
         match *prf {
-            AndSxS(x, y) | OrSxS(x, y) => {
-                bool_operand(x);
-                bool_operand(y);
-            }
-            NotS(a) => bool_operand(a),
-            NegS(a) => not_bool_operand(a),
-            AddSxS(x, y)
-            | SubSxS(x, y)
-            | MulSxS(x, y)
-            | DivSxS(x, y)
-            | ModSxS(x, y)
-            | LtSxS(x, y)
-            | LeSxS(x, y)
-            | GtSxS(x, y)
-            | GeSxS(x, y)
-            | EqSxS(x, y)
-            | NeSxS(x, y) => {
-                let (a, b) = (self.base(x), self.base(y));
-                assert!(
-                    a == b,
-                    "invariant violated: `{name}` expects operands of one base type, got `{a}` and `{b}`"
-                );
+            AndSxS(..) | OrSxS(..) | NotS(_) => prf.operands().for_each(|&v| bool_operand(v)),
+            AddSxS(..) | SubSxS(..) | MulSxS(..) | DivSxS(..) | ModSxS(..) | NegS(_) => {
+                prf.operands().for_each(|&v| not_bool_operand(v))
             }
             _ => {}
+        }
+        if let [x, y] = prf.operands().collect::<Vec<_>>()[..] {
+            let (a, b) = (self.base(*x), self.base(*y));
+            assert!(
+                a == b,
+                "invariant violated: `{name}` expects operands of one base type, got `{a}` and `{b}`"
+            );
         }
     }
 
@@ -874,26 +862,22 @@ impl<'ctx> FunGen<'_, 'ctx> {
         from: &ValueType,
         to: &ValueType,
     ) -> BasicValueEnum<'ctx> {
-        match (from, to) {
-            (ValueType::Array(f), ValueType::Array(t)) => self.represent(
+        let array = |value, f: &Type<VarId>, t: &Type<VarId>| {
+            self.represent(
                 value,
                 &t.base,
                 f.is_definitely_scalar(),
                 t.is_definitely_scalar(),
-            ),
+            )
+        };
+        match (from, to) {
+            (ValueType::Array(f), ValueType::Array(t)) => array(value, f, t),
             (ValueType::Tuple(fs), ValueType::Tuple(ts)) => {
                 let tuple = value.into_struct_value();
-                let mut out = self.cx.value_type(to).into_struct_type().get_undef();
-                for (i, (f, t)) in fs.iter().zip(ts).enumerate() {
-                    let elem = self.field(tuple, i as u32);
-                    let from_scalar = f.is_definitely_scalar();
-                    let elem = self.represent(elem, &t.base, from_scalar, t.is_definitely_scalar());
-                    out = (self.builder)
-                        .build_insert_value(out, elem, i as u32, "")
-                        .unwrap()
-                        .into_struct_value();
-                }
-                out.into()
+                let elems = (fs.iter().zip(ts).enumerate())
+                    .map(|(i, (f, t))| array(self.field(tuple, i as u32), f, t));
+                let struct_t = self.cx.value_type(to).into_struct_type();
+                self.build_struct(struct_t, elems).into()
             }
             _ => panic!("invariant violated: a tuple meets an array"),
         }
@@ -932,15 +916,40 @@ impl<'ctx> FunGen<'_, 'ctx> {
         shp: PointerValue<'ctx>,
         data: PointerValue<'ctx>,
     ) -> StructValue<'ctx> {
-        let fields: [BasicValueEnum; 4] = [len.into(), dim.into(), shp.into(), data.into()];
-        let mut raw = self.cx.raw_t.get_undef();
+        let fields = [len.into(), dim.into(), shp.into(), data.into()];
+        self.build_struct(self.cx.raw_t, fields)
+    }
+
+    /// A vector of `len` elements whose data is `data`; its shape `[len]` is a fresh buffer.
+    fn vector(&self, len: IntValue<'ctx>, data: PointerValue<'ctx>) -> StructValue<'ctx> {
+        let one = self.cx.usize(1);
+        let shp = self.alloc(one, &BaseType::Usize, false);
+        self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, len.into());
+        self.raw(len, one, shp, data)
+    }
+
+    /// A struct of type `ty` of `fields`, inserted in order.
+    pub(super) fn build_struct(
+        &self,
+        ty: StructType<'ctx>,
+        fields: impl IntoIterator<Item = BasicValueEnum<'ctx>>,
+    ) -> StructValue<'ctx> {
+        let mut value = ty.get_undef();
         for (i, field) in fields.into_iter().enumerate() {
-            raw = (self.builder)
-                .build_insert_value(raw, field, i as u32, "")
+            value = (self.builder)
+                .build_insert_value(value, field, i as u32, "")
                 .unwrap()
                 .into_struct_value();
         }
-        raw
+        value
+    }
+
+    /// The shape and rank of `raw`, as a slice for `imp_rt_fail` or a cell shape.
+    pub(super) fn raw_shape(&self, raw: StructValue<'ctx>) -> Slice<'ctx> {
+        (
+            self.field(raw, SHP).into_pointer_value(),
+            self.field(raw, DIM).into_int_value(),
+        )
     }
 
     /// Field `i` (`LEN`, `DIM`, `SHP` or `DATA`) of `raw`.
@@ -1094,11 +1103,16 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// `span`'s `<file>:<line>`, a global string, for `imp_rt_fail` and `imp_rt_debug_print`.
     pub(super) fn loc(&self, span: Span) -> Slice<'ctx> {
         let loc = format!("{}:{}", self.cx.ctx.file, self.cx.ctx.line_of(span));
+        self.global_str(&loc, "loc")
+    }
+
+    /// `s` as a global string named `name`, and its length.
+    pub(super) fn global_str(&self, s: &str, name: &str) -> Slice<'ctx> {
         let ptr = (self.builder)
-            .build_global_string_ptr(&loc, "loc")
+            .build_global_string_ptr(s, name)
             .unwrap()
             .as_pointer_value();
-        (ptr, self.cx.usize(loc.len() as u64))
+        (ptr, self.cx.usize(s.len() as u64))
     }
 
     /// Calls `imp_rt_fail` with `kind` at `span` unless `ok` holds; emission continues where it
@@ -1173,10 +1187,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let shp = self.field(a, SHP).into_pointer_value();
         let data = self.alloc(dim, &BaseType::Usize, false);
         self.copy_usizes(data, shp, dim);
-        let one = self.cx.usize(1);
-        let vec_shp = self.alloc(one, &BaseType::Usize, false);
-        self.store_elem(vec_shp, self.cx.usize(0), &BaseType::Usize, dim.into());
-        self.raw(dim, one, vec_shp, data)
+        self.vector(dim, data)
     }
 
     /// `@selVxA(idx, arr)`: the element of `arr` at the row-major flat index of `idx`. With
@@ -1214,8 +1225,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let flat = self.entry_alloca(self.cx.usize_t, "flat");
         self.builder.build_store(flat, self.cx.usize(0)).unwrap();
         self.count_loop(n, |g, d| {
-            let i = g.load_elem(ivs, d, &BaseType::Usize).into_int_value();
-            let extent = g.load_elem(shp, d, &BaseType::Usize).into_int_value();
+            let (i, extent) = (g.usize_at(ivs, d), g.usize_at(shp, d));
             let below = (g.builder)
                 .build_int_compare(IntPredicate::ULT, i, extent, "")
                 .unwrap();
@@ -1283,10 +1293,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             let same = (self.builder)
                 .build_int_compare(IntPredicate::EQ, count, len, "")
                 .unwrap();
-            let old = (
-                self.field(arr, SHP).into_pointer_value(),
-                self.field(arr, DIM).into_int_value(),
-            );
+            let old = self.raw_shape(arr);
             self.fail_unless(same, FailKind::ReshapeCount, span, (extents, n), old);
         }
         let new_shp = self.alloc(n, &BaseType::Usize, false);
@@ -1312,12 +1319,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
             let fits = (self.builder)
                 .build_int_compare(IntPredicate::ULE, n, len, "")
                 .unwrap();
-            let shp = (
-                self.field(v, SHP).into_pointer_value(),
-                self.field(v, DIM).into_int_value(),
-            );
             let one = self.cx.usize(1);
-            self.fail_unless(fits, FailKind::OutOfBounds, span, (count, one), shp);
+            self.fail_unless(
+                fits,
+                FailKind::OutOfBounds,
+                span,
+                (count, one),
+                self.raw_shape(v),
+            );
         }
         let (start, k) = match drop {
             false => (self.cx.usize(0), n),
@@ -1326,10 +1335,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let data = self.alloc(k, &base, false);
         let from = self.elem_ptr(self.field(v, DATA).into_pointer_value(), start, &base);
         self.copy_elems(data, from, k, &base);
-        let one = self.cx.usize(1);
-        let shp = self.alloc(one, &BaseType::Usize, false);
-        self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, k.into());
-        self.raw(k, one, shp, data)
+        self.vector(k, data)
     }
 
     /// An array literal, stored in `lhs`'s slot. If every element is surely a scalar, a vector
@@ -1345,10 +1351,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         for (i, &e) in elems.iter().enumerate() {
             self.store_elem(data, self.cx.usize(i as u64), &base, self.load(e));
         }
-        let one = self.cx.usize(1);
-        let shp = self.alloc(one, &BaseType::Usize, false);
-        self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, k.into());
-        self.assign(lhs, self.raw(k, one, shp, data).into(), false);
+        self.assign(lhs, self.vector(k, data).into(), false);
     }
 
     /// An array literal of `k` elements that are not all surely scalars, stored in
@@ -1407,10 +1410,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         span: Span,
     ) {
         let (shp, dim) = expected;
-        let got = (
-            self.field(cell, SHP).into_pointer_value(),
-            self.field(cell, DIM).into_int_value(),
-        );
+        let got = self.raw_shape(cell);
         let same_rank = (self.builder)
             .build_int_compare(IntPredicate::EQ, dim, got.1, "")
             .unwrap();

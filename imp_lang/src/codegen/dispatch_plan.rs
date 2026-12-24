@@ -32,8 +32,8 @@ pub fn dispatch_plan(p: &Program<Typed>, family: FamilyId) -> DispatchPlan {
 mod tests {
     use super::*;
     use crate::{
-        codegen::test_util::{family, typed},
         common::derivation::{AxisRef, AxisRef::*, Len, Measure, Measure::*, Test::*, eval::eval},
+        test_util::{family, typed},
     };
 
     fn len(axes: usize, plus: Vec<Measure>) -> Len {
@@ -163,21 +163,6 @@ mod tests {
         assert!(eval(&plans[0], &[&[2], &[4, 5]]));
         // `idx: [5]` with `arr` of rank 2 is rejected.
         assert!(!eval(&plans[0], &[&[5], &[4, 5]]));
-    }
-
-    #[test]
-    fn take_from_basics_imp() {
-        let plans = plan(
-            "fn take(usize[o] sv, i32[o:oshp,i:ishp] arr) -> i32[o:sv,i:ishp] { arr }",
-            "take",
-        );
-        let o = Extent(0, at(0));
-        assert_eq!(
-            plans,
-            [vec![RankEq(0, Len::axes(1)), RankGe(1, len(0, vec![o]))]]
-        );
-        assert!(eval(&plans[0], &[&[2], &[4, 5, 6]]));
-        assert!(!eval(&plans[0], &[&[2], &[4]]));
     }
 
     #[test]

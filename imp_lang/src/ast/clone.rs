@@ -76,7 +76,7 @@ pub fn clone_block_fresh<I: Inv>(
 /// Runs `f` on a fresh `CloneFresh` with an empty `outer`, for tests of one node's
 /// `clone_fresh`. Returns the result and the map from each def to its copy.
 #[cfg(test)]
-pub(crate) fn with_clone_fresh<I: Inv, R>(
+pub fn with_clone_fresh<I: Inv, R>(
     src_vars: &Vars<I>,
     dst: &mut Vars<I>,
     f: impl FnOnce(&mut CloneFresh<'_, I>) -> R,
@@ -93,7 +93,7 @@ pub(crate) fn with_clone_fresh<I: Inv, R>(
 }
 
 /// The renaming state of `clone_block_fresh`, used by each node's `Node::clone_fresh`.
-pub(crate) struct CloneFresh<'a, I: Inv> {
+pub struct CloneFresh<'a, I: Inv> {
     src_vars: &'a Vars<I>,
     dst: &'a mut Vars<I>,
     map: VarMap<Option<VarId>>,
@@ -103,7 +103,7 @@ pub(crate) struct CloneFresh<'a, I: Inv> {
 
 impl<I: Inv> CloneFresh<'_, I> {
     /// A fresh copy of the def `v`.
-    pub(crate) fn def(&mut self, v: VarId) -> VarId {
+    pub fn def(&mut self, v: VarId) -> VarId {
         debug_assert!(
             self.map[v].is_none(),
             "{v:?} is a def of the copied block, so it must not be in `outer`"
@@ -129,12 +129,12 @@ impl<I: Inv> CloneFresh<'_, I> {
     }
 
     /// The copy of the use `v`: its def's copy, its value in `outer`, or `v` itself.
-    pub(crate) fn use_(&self, v: VarId) -> VarId {
+    pub fn use_(&self, v: VarId) -> VarId {
         self.map[v].unwrap_or(v)
     }
 
     /// `use_` of each of `vs`, in order.
-    pub(crate) fn uses(&self, vs: &[VarId]) -> Vec<VarId> {
+    pub fn uses(&self, vs: &[VarId]) -> Vec<VarId> {
         vs.iter().map(|v| self.use_(*v)).collect()
     }
 }
@@ -328,22 +328,8 @@ mod tests {
         assert!(body.blocks().is_empty());
     }
 
-    /// Every `VarId` field in walk order, `true` for a def.
-    #[derive(Default)]
-    struct Fields(Vec<(bool, VarId)>);
-
-    impl<I: Inv> Visit<I> for Fields {
-        fn visit_use(&mut self, v: VarId) {
-            self.0.push((false, v));
-        }
-
-        fn visit_def(&mut self, v: VarId) {
-            self.0.push((true, v));
-        }
-    }
-
     fn fields<I: Inv>(b: &Block<I>) -> Vec<(bool, VarId)> {
-        let mut f = Fields::default();
+        let mut f = crate::test_util::Fields::default();
         f.visit_block(b);
         f.0
     }

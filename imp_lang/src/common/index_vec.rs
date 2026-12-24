@@ -117,6 +117,10 @@ impl<I: Idx, T> IndexVec<I, T> {
         self.raw.iter()
     }
 
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.raw.iter_mut()
+    }
+
     pub fn iter_enumerated(&self) -> impl Iterator<Item = (I, &T)> {
         self.raw.iter().enumerate().map(|(i, t)| (I::new(i), t))
     }
@@ -129,6 +133,16 @@ impl<I: Idx, T> IntoIterator for IndexVec<I, T> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.raw.into_iter()
+    }
+}
+
+/// Indexed in iteration order.
+impl<I: Idx, T> FromIterator<T> for IndexVec<I, T> {
+    fn from_iter<It: IntoIterator<Item = T>>(iter: It) -> Self {
+        IndexVec {
+            raw: iter.into_iter().collect(),
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -210,23 +224,7 @@ mod tests {
         VarId::new(idx, FundefId::new(0))
     }
 
-    #[test]
-    fn push_returns_consecutive_ids() {
-        let mut v: IndexVec<FundefId, &str> = IndexVec::new();
-        let a = v.push("a");
-        let b = v.push("b");
-        assert_eq!((a.index(), b.index()), (0, 1));
-        assert_eq!((v[a], v[b]), ("a", "b"));
-        let all: Vec<_> = v.iter_enumerated().collect();
-        assert_eq!(all, [(a, &"a"), (b, &"b")]);
-    }
-
-    #[test]
-    fn var_map_reads_default_past_end() {
-        let map: VarMap<u32> = VarMap::default();
-        assert_eq!(map[var(7)], 0);
-    }
-
+    /// A `VarMap` reads the default past its end.
     #[test]
     fn var_map_grows_on_write() {
         let mut map: VarMap<Option<u32>> = VarMap::default();

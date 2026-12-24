@@ -71,13 +71,12 @@ pub fn validate_intrinsics<I: Inv>(p: &mut Program<I>, ctx: &Ctx) -> Result<(), 
                 .map_err(|e| e.to_string()),
         };
         if let Err(reason) = checked {
-            let shown: Vec<String> = params.iter().map(|b| b.to_string()).collect();
             diags.push(Diagnostic::error(
                 f.span,
                 format!(
                     "invalid intrinsic `{}` of type `({}) -> {}`: {reason}",
                     i.op,
-                    shown.join(", "),
+                    BaseType::join(&params),
                     i.ret
                 ),
             ));

@@ -96,20 +96,18 @@ pub enum TypeError {
     FromErrorOperand,
     Invalid(String),
     /// A fold's cells provably differ from its neutral element (`fold_cells`).
-    /// `typecheck::type_infer` formats the message, since only it can name the pattern variables.
     CellsDiffer {
         cell: Type<VarId>,
         neutral: Type<VarId>,
     },
     /// Two bodies of a comprehension provably differ (`tensor_type`): `first` is the
-    /// earlier one in source order. `typecheck::type_infer` is the only place that formats the
-    /// message, as for `CellsDiffer`; `TypeError::at` panics on it.
+    /// earlier one in source order.
     BodiesDiffer {
         first: Type<VarId>,
         other: Type<VarId>,
     },
     /// Element `index` of an array literal provably differs from the `meet_type` of the
-    /// elements before it (`array_type`). Formatted by `typecheck::type_infer`, as `BodiesDiffer`.
+    /// elements before it (`array_type`).
     ElementsDiffer {
         index: usize,
         earlier: Type<VarId>,
@@ -118,25 +116,32 @@ pub enum TypeError {
 }
 
 impl TypeError {
-    /// The diagnostic for this error at `span`. Panics on `FromErrorOperand`, which was
-    /// already reported, and on `CellsDiffer`, `BodiesDiffer` and `ElementsDiffer`, which
-    /// `typecheck::type_infer` formats first.
-    pub fn at(self, span: Span) -> Diagnostic {
-        match self {
-            TypeError::FromErrorOperand => {
-                panic!("TypeError::FromErrorOperand was already reported")
-            }
-            TypeError::CellsDiffer { .. } => {
-                panic!("TypeError::CellsDiffer is formatted by typecheck::type_infer")
-            }
-            TypeError::BodiesDiffer { .. } => {
-                panic!("TypeError::BodiesDiffer is formatted by typecheck::type_infer")
-            }
-            TypeError::ElementsDiffer { .. } => {
-                panic!("TypeError::ElementsDiffer is formatted by typecheck::type_infer")
-            }
-            TypeError::Invalid(message) => Diagnostic::error(span, message),
-        }
+    /// The message, with `show` naming the pattern variables of a type; `None` for
+    /// `FromErrorOperand`, which was already reported.
+    pub fn message(self, show: impl Fn(&Type<VarId>) -> String) -> Option<String> {
+        Some(match self {
+            TypeError::FromErrorOperand => return None,
+            TypeError::Invalid(message) => message,
+            TypeError::CellsDiffer { cell, neutral } => format!(
+                "the folded array's cells ({}) differ from the neutral element ({})",
+                show(&cell),
+                show(&neutral)
+            ),
+            TypeError::BodiesDiffer { first, other } => format!(
+                "the bodies of a comprehension differ in shape or base type: `{}` and `{}`",
+                show(&first),
+                show(&other)
+            ),
+            TypeError::ElementsDiffer {
+                index,
+                earlier,
+                other,
+            } => format!(
+                "array element {index} differs from the earlier elements in shape or base type: `{}` and `{}`",
+                show(&earlier),
+                show(&other)
+            ),
+        })
     }
 }
 
@@ -243,7 +248,7 @@ pub fn type_of<'a, I: Inv>(
         Expr::Intrinsic(i) => Type::scalar(i.ret.clone()),
         Expr::Tensor(t) => tensor_type(t, &ty, defs)?,
         Expr::Array(Array { elems }) => array_type(elems, arr)?,
-        Expr::Const(c) => Type::scalar(const_base(c)),
+        Expr::Const(c) => Type::scalar(c.base()),
         Expr::Tuple(Tuple { elems }) => {
             let types = elems
                 .iter()
@@ -270,19 +275,6 @@ pub fn type_of<'a, I: Inv>(
         },
     };
     Ok(ValueType::Array(ty))
-}
-
-fn const_base(c: &Const) -> BaseType {
-    match c {
-        Const::Bool(_) => BaseType::Bool,
-        Const::Usize(_) => BaseType::Usize,
-        Const::U32(_) => BaseType::U32,
-        Const::U64(_) => BaseType::U64,
-        Const::I32(_) => BaseType::I32,
-        Const::I64(_) => BaseType::I64,
-        Const::F32(_) => BaseType::F32,
-        Const::F64(_) => BaseType::F64,
-    }
 }
 
 fn prf_type<'a>(
@@ -313,11 +305,9 @@ fn prf_type<'a>(
                 return Err(invalid("`@reshapeVxA` expects a vector as its shape"));
             }
             let base = ops[1].base.clone();
-            match a.get_vector() {
-                Some(AxisPattern::Extent(Extent::Const(k))) => {
-                    Type::new(base, vec![AxisPattern::Extent(Extent::Any); *k])
-                }
-                _ => Type::new_aud(base),
+            match a.vector_len() {
+                Some(k) => Type::new(base, vec![AxisPattern::Extent(Extent::Any); k]),
+                None => Type::new_aud(base),
             }
         }
         TakeSxV(n, _) | DropSxV(n, _) => {
@@ -332,10 +322,7 @@ fn prf_type<'a>(
                 return Err(invalid(format!("`{name}` expects a vector")));
             }
             let n = defs.map_or(Extent::Any, |d| d.extent(*n));
-            let m = match v.get_vector() {
-                Some(AxisPattern::Extent(Extent::Const(m))) => Some(*m),
-                _ => None,
-            };
+            let m = v.vector_len();
             let extent = match (prf, &n, m) {
                 (_, Extent::Const(n), Some(m)) if *n > m => {
                     return Err(invalid(format!(
@@ -404,10 +391,7 @@ fn array_type<'a>(
 /// The type of the index vector of a comprehension with upper bound `ub`: a vector with `ub`'s
 /// extent and base type.
 pub fn iv_type(ub: &Type<VarId>) -> Type<VarId> {
-    let extent = match ub.get_vector() {
-        Some(AxisPattern::Extent(e)) => e.clone(),
-        _ => Extent::Any,
-    };
+    let extent = ub.vector_extent().cloned().unwrap_or(Extent::Any);
     Type::new(ub.base.clone(), vec![AxisPattern::Extent(extent)])
 }
 
@@ -433,9 +417,8 @@ pub fn bounds<'a, I: Inv>(
             "the {name} bound must be a vector, but its rank is {rank}"
         )));
     }
-    if let Some(lb) = lb
-        && let Some(AxisPattern::Extent(Extent::Const(m))) = lb.get_vector()
-        && let Some(AxisPattern::Extent(Extent::Const(n))) = ub.get_vector()
+    if let Some(m) = lb.and_then(Type::vector_len)
+        && let Some(n) = ub.vector_len()
         && m != n
     {
         return Err(invalid(format!(
@@ -465,11 +448,7 @@ pub fn tensor_type<'a, I: Inv>(
     let mut lengths = Vec::new();
     for (p, ub) in t.parts.iter().zip(&ubs) {
         let lb = p.lb.map(|lb| array(ty(lb))).transpose()?;
-        for bound in lb.into_iter().chain([*ub]) {
-            if let Some(AxisPattern::Extent(Extent::Const(n))) = bound.get_vector() {
-                lengths.push(*n);
-            }
-        }
+        lengths.extend(lb.into_iter().chain([*ub]).filter_map(Type::vector_len));
     }
     if let Some(&m) = lengths.first()
         && let Some(&n) = lengths.iter().find(|&&n| n != m)
@@ -500,10 +479,7 @@ pub fn tensor_type<'a, I: Inv>(
         }
         cell = meet_type(&cell, body).expect("no two bodies provably differ");
     }
-    let Some(k) = ubs.iter().find_map(|ub| match ub.get_vector() {
-        Some(AxisPattern::Extent(Extent::Const(k))) => Some(*k),
-        _ => None,
-    }) else {
+    let Some(k) = ubs.iter().find_map(|ub| ub.vector_len()) else {
         return Ok(Type::new_aud(cell.base));
     };
     let elems: Option<Vec<&Vec<VarId>>> = defs.and_then(|d| {
@@ -709,21 +685,7 @@ pub fn provably_differs(a: &Type<VarId>, b: &Type<VarId>) -> bool {
 /// The extent of every axis of `ty`, a constant-rank segment giving `_` axes; `None` when the
 /// rank is not known.
 fn axes_of(ty: &Type<VarId>) -> Option<Vec<Extent<VarId>>> {
-    let mut axes = Vec::new();
-    for axis in &ty.shape.0 {
-        match axis {
-            AxisPattern::Extent(e) => axes.push(e.clone()),
-            AxisPattern::Segment {
-                rank: Rank::Const(k),
-                ..
-            } => axes.extend(std::iter::repeat_n(Extent::Any, *k)),
-            AxisPattern::Segment {
-                rank: Rank::Var { .. },
-                ..
-            } => return None,
-        }
-    }
-    Some(axes)
+    known_axes(&arg_elems(ty))
 }
 
 /// `ty` in the normal form of a substituted type: a segment of constant rank `k` without a
@@ -779,24 +741,13 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
     if ty.base != ann.base {
         return false;
     }
+    let fits = match ann.rank() {
+        Some(rank) => ty.rank() == Some(rank),
+        None => ty.shape.min_rank() >= ann.shape.min_rank(),
+    };
     let ty = ArgView::of(&Arg::unknown(ty));
     let items = &ann.shape.0;
     let ranks = item_ranks(items);
-    let fixed: usize = ranks.iter().flatten().sum();
-    let fits = if ranks.contains(&None) {
-        let mins: usize = (items.iter())
-            .map(|item| match item {
-                AxisPattern::Segment {
-                    rank: Rank::Var { min, .. },
-                    ..
-                } => *min,
-                _ => 0,
-            })
-            .sum();
-        ty.min_rank() >= fixed + mins
-    } else {
-        ty.rank() == Some(fixed)
-    };
     fits && items.iter().enumerate().all(|(i, item)| {
         let AxisPattern::Extent(Extent::Const(k)) = item else {
             return true;
@@ -807,19 +758,7 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
 
 /// Each item's rank, `None` for a segment of variable rank.
 fn item_ranks<N>(items: &[AxisPattern<N>]) -> Vec<Option<usize>> {
-    (items.iter())
-        .map(|item| match item {
-            AxisPattern::Extent(_) => Some(1),
-            AxisPattern::Segment {
-                rank: Rank::Const(k),
-                ..
-            } => Some(*k),
-            AxisPattern::Segment {
-                rank: Rank::Var { .. },
-                ..
-            } => None,
-        })
-        .collect()
+    items.iter().map(AxisPattern::rank).collect()
 }
 
 /// Where item `i` starts: from the front while the ranks before it are constant, else from the
@@ -863,8 +802,7 @@ fn refines_array(r: &Type<VarId>, s: &Type<VarId>) -> bool {
         )
     });
     // `erase_pattern_vars` drops minimum ranks, so `s`'s is proven here.
-    let min_rank = ArgView::of(&Arg::unknown(&r)).min_rank();
-    if named || !satisfies(&r, &erase_pattern_vars(&s)) || min_rank < s.shape.min_rank() {
+    if named || !satisfies(&r, &erase_pattern_vars(&s)) || r.shape.min_rank() < s.shape.min_rank() {
         return false;
     }
     let ranks = item_ranks(&s.shape.0);
@@ -1387,12 +1325,7 @@ pub fn type_of_call(target: &Callee, sigs: &Signatures, args: &[Arg]) -> ValueTy
 
 /// `ret` in the caller's space: each pattern variable becomes its binding, or unknown.
 fn substitute(ret: &ValueType, m: &Match) -> ValueType {
-    match ret {
-        ValueType::Array(ty) => ValueType::Array(substitute_type(ty, m)),
-        ValueType::Tuple(types) => {
-            ValueType::Tuple(types.iter().map(|ty| substitute_type(ty, m)).collect())
-        }
-    }
+    ret.map(|ty| substitute_type(ty, m))
 }
 
 fn substitute_type(ty: &Type<VarId>, m: &Match) -> Type<VarId> {
@@ -1470,13 +1403,7 @@ mod tests {
     }
 
     fn show_with(ty: &ValueType, name: impl Fn(&VarId) -> String) -> String {
-        match ty {
-            ValueType::Array(t) => t.map_vars(&name).to_string(),
-            ValueType::Tuple(ts) => {
-                let ts: Vec<_> = ts.iter().map(|t| t.map_vars(&name).to_string()).collect();
-                format!("({})", ts.join(", "))
-            }
-        }
+        ty.map_vars(name).to_string()
     }
 
     /// Types `e` where `var(i)` has type `env[i]`; `None` is a variable whose typing failed.

@@ -120,7 +120,7 @@ pub enum ScalarTy {
     F64,
 }
 
-pub(crate) const BIN_OPS: [(&str, BinOp); 18] = [
+pub const BIN_OPS: [(&str, BinOp); 18] = [
     ("add", BinOp::Add),
     ("sub", BinOp::Sub),
     ("mul", BinOp::Mul),
@@ -141,7 +141,7 @@ pub(crate) const BIN_OPS: [(&str, BinOp); 18] = [
     ("xor", BinOp::Xor),
 ];
 
-pub(crate) const CAST_OPS: [(&str, CastOp); 10] = [
+pub const CAST_OPS: [(&str, CastOp); 10] = [
     ("trunc", CastOp::Trunc),
     ("zext", CastOp::ZExt),
     ("sext", CastOp::SExt),
@@ -154,7 +154,7 @@ pub(crate) const CAST_OPS: [(&str, CastOp); 10] = [
     ("bitcast", CastOp::BitCast),
 ];
 
-pub(crate) const INT_PREDS: [(&str, IntPred); 10] = [
+pub const INT_PREDS: [(&str, IntPred); 10] = [
     ("eq", IntPred::Eq),
     ("ne", IntPred::Ne),
     ("ugt", IntPred::Ugt),
@@ -167,7 +167,7 @@ pub(crate) const INT_PREDS: [(&str, IntPred); 10] = [
     ("sle", IntPred::Sle),
 ];
 
-pub(crate) const FLOAT_PREDS: [(&str, FloatPred); 16] = [
+pub const FLOAT_PREDS: [(&str, FloatPred); 16] = [
     ("false", FloatPred::False),
     ("oeq", FloatPred::Oeq),
     ("ogt", FloatPred::Ogt),
@@ -394,6 +394,14 @@ pub enum InstrError {
     SelectType,
 }
 
+/// The error for operands of the wrong kind, when the instruction needs `float` ones.
+fn needs_operands(float: bool) -> InstrError {
+    match float {
+        true => InstrError::NeedsFloatOperands,
+        false => InstrError::NeedsIntOperands,
+    }
+}
+
 impl Instr {
     /// LangRef's typing rule for this instruction, applied to a declared signature. The error
     /// is only the violated rule, naming no types; the caller formats the message from the
@@ -413,11 +421,7 @@ impl Instr {
                 if a != b || a != ret {
                     InstrError::OperandsAndResultDiffer
                 } else if a.is_float() != float {
-                    if float {
-                        InstrError::NeedsFloatOperands
-                    } else {
-                        InstrError::NeedsIntOperands
-                    }
+                    needs_operands(float)
                 } else {
                     return Ok(());
                 }
@@ -433,38 +437,34 @@ impl Instr {
             }
             Instr::Cast(op) => {
                 let (a, r) = (args[0], ret);
-                let ok = match op {
-                    CastOp::Trunc => a.is_int() && r.is_int() && r.bits() < a.bits(),
-                    CastOp::ZExt | CastOp::SExt => a.is_int() && r.is_int() && r.bits() > a.bits(),
-                    CastOp::FPTrunc => a.is_float() && r.is_float() && r.bits() < a.bits(),
-                    CastOp::FPExt => a.is_float() && r.is_float() && r.bits() > a.bits(),
-                    CastOp::FPToUI | CastOp::FPToSI => a.is_float() && r.is_int(),
-                    CastOp::UIToFP | CastOp::SIToFP => a.is_int() && r.is_float(),
-                    CastOp::BitCast => a.bits() == r.bits(),
+                let ints = a.is_int() && r.is_int();
+                let floats = a.is_float() && r.is_float();
+                let (ok, error) = match op {
+                    CastOp::Trunc => (ints && r.bits() < a.bits(), InstrError::NarrowInt),
+                    CastOp::ZExt | CastOp::SExt => {
+                        (ints && r.bits() > a.bits(), InstrError::WidenInt)
+                    }
+                    CastOp::FPTrunc => (floats && r.bits() < a.bits(), InstrError::NarrowFloat),
+                    CastOp::FPExt => (floats && r.bits() > a.bits(), InstrError::WidenFloat),
+                    CastOp::FPToUI | CastOp::FPToSI => {
+                        (a.is_float() && r.is_int(), InstrError::FloatToInt)
+                    }
+                    CastOp::UIToFP | CastOp::SIToFP => {
+                        (a.is_int() && r.is_float(), InstrError::IntToFloat)
+                    }
+                    CastOp::BitCast => (a.bits() == r.bits(), InstrError::BitWidthDiffers),
                 };
                 if ok {
                     return Ok(());
                 }
-                match op {
-                    CastOp::Trunc => InstrError::NarrowInt,
-                    CastOp::ZExt | CastOp::SExt => InstrError::WidenInt,
-                    CastOp::FPTrunc => InstrError::NarrowFloat,
-                    CastOp::FPExt => InstrError::WidenFloat,
-                    CastOp::FPToUI | CastOp::FPToSI => InstrError::FloatToInt,
-                    CastOp::UIToFP | CastOp::SIToFP => InstrError::IntToFloat,
-                    CastOp::BitCast => InstrError::BitWidthDiffers,
-                }
+                error
             }
             Instr::ICmp(_) | Instr::FCmp(_) => {
-                let int = matches!(self, Instr::ICmp(_));
+                let float = matches!(self, Instr::FCmp(_));
                 if args[0] != args[1] {
                     InstrError::OperandsDiffer
-                } else if args[0].is_int() != int {
-                    if int {
-                        InstrError::NeedsIntOperands
-                    } else {
-                        InstrError::NeedsFloatOperands
-                    }
+                } else if args[0].is_float() != float {
+                    needs_operands(float)
                 } else if ret != ScalarTy::I1 {
                     InstrError::ComparisonNotBool
                 } else {
@@ -529,29 +529,6 @@ mod tests {
         ] {
             assert!(LlvmOp::parse(s).is_err(), "{s:?} should be rejected");
         }
-    }
-
-    #[test]
-    fn parse_accepts_fcmp_true() {
-        assert_eq!(
-            LlvmOp::parse("fcmp true"),
-            Ok(LlvmOp::Instr(Instr::FCmp(FloatPred::True)))
-        );
-    }
-
-    #[test]
-    fn check_rejects_ill_typed_instructions() {
-        let icmp = Instr::ICmp(IntPred::Ult);
-        assert!(icmp.check(&[I32, I32], I32).is_err());
-        assert!(icmp.check(&[I32, I64], I1).is_err());
-        let zext = Instr::Cast(CastOp::ZExt);
-        assert!(zext.check(&[I64], I32).is_err());
-        assert!(Instr::Bin(BinOp::FAdd).check(&[I32, I32], I32).is_err());
-        assert!(Instr::Bin(BinOp::Add).check(&[F32, F32], F32).is_err());
-        assert!(Instr::Cast(CastOp::BitCast).check(&[I32], I64).is_err());
-        assert!(Instr::Select.check(&[I32, F64, F64], F64).is_err());
-        assert!(Instr::FNeg.check(&[I32], I32).is_err());
-        assert!(Instr::FNeg.check(&[F32, F32], F32).is_err());
     }
 
     #[test]

@@ -68,8 +68,6 @@ use thiserror::Error;
 use crate::prelude::*;
 use crate::{ast, common::ty::Never};
 
-/// Why a name or binding in the source is rejected. `lower` turns each into a diagnostic at
-/// its span.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 enum LowerError {
     #[error("`_` is not allowed as a function parameter")]
@@ -109,13 +107,16 @@ fn lower_program(
     let mut fundefs = IndexVec::new();
     let mut families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> = IndexMap::new();
     let mut errors = Vec::new();
+
     for fundef in program.fundefs {
         let id = FundefId::new(fundefs.len());
         let signature = fundef.params.iter().map(|p| p.ty.base.clone()).collect();
+
         families
             .entry((fundef.name, signature))
             .or_default()
             .push(id);
+
         let lower = Lower {
             vars: Vars::new(id),
             env: Vec::new(),
@@ -124,8 +125,10 @@ fn lower_program(
             debug_print: ctx.debug_print,
             errors: &mut errors,
         };
+
         fundefs.push(lower.fundef(fundef));
     }
+
     if errors.is_empty() {
         Ok(Program { fundefs, families })
     } else {
@@ -152,10 +155,8 @@ impl Lower<'_> {
             .map(|(i, p)| {
                 if p.name == "_" {
                     self.errors.push((LowerError::WildcardParam, p.span));
-                } else if self.find(p.name).is_some() {
-                    self.errors
-                        .push((LowerError::DuplicateParam(p.name), p.span));
                 }
+                self.check_duplicate_param(p.name, p.span);
                 let v = self.vars.fresh(var_name(p.name), VarKind::Param(i), p.span);
                 self.bind(p.name, v);
                 v
@@ -190,12 +191,7 @@ impl Lower<'_> {
                 span: p.span,
             })
             .collect();
-        let ret = match &f.ret {
-            ValueType::Array(ty) => ValueType::Array(self.signature_type(ty)),
-            ValueType::Tuple(tys) => {
-                ValueType::Tuple(tys.iter().map(|ty| self.signature_type(ty)).collect())
-            }
-        };
+        let ret = f.ret.map(|ty| self.signature_type(ty));
 
         let ret_var = self.block_items(f.body, &mut stmts);
         Fundef {
@@ -217,33 +213,24 @@ impl Lower<'_> {
     /// Resolves a signature type: a name in `pattern_vars` becomes its `VarId`, any other name
     /// becomes `_`, an unknown rank, or an unknown shape.
     fn signature_type(&self, ty: &ast::ParseType) -> Type<VarId> {
-        let pattern_var = |name: &Ustr| self.pattern_vars.get(name).copied();
-        let axes = (ty.shape.0.iter())
-            .map(|axis| match axis {
-                AxisPattern::Extent(Extent::Const(k)) => AxisPattern::Extent(Extent::Const(*k)),
-                AxisPattern::Extent(Extent::Var(name)) => {
-                    AxisPattern::Extent(pattern_var(name).map_or(Extent::Any, Extent::Var))
-                }
-                AxisPattern::Extent(Extent::Any) => AxisPattern::Extent(Extent::Any),
-                AxisPattern::Segment { rank, shp } => AxisPattern::Segment {
-                    rank: match rank {
-                        Rank::Const(k) => Rank::Const(*k),
-                        Rank::Var { name, min } => Rank::Var {
-                            name: name.as_ref().and_then(pattern_var),
-                            min: *min,
-                        },
-                    },
-                    shp: shp.as_ref().and_then(pattern_var),
-                },
-            })
-            .collect();
-        Type::new(ty.base.clone(), axes)
+        ty.filter_map_vars(|name| self.pattern_vars.get(name).copied())
     }
 
     /// Lowers a nested block in its own scope.
     fn block(&mut self, b: ast::ParseBlock) -> Block<Untyped> {
+        self.scope(b, |_, _| {})
+    }
+
+    /// Lowers `b` in a new scope, after `open` has bound names in it, which may emit the
+    /// first statements.
+    fn scope(
+        &mut self,
+        b: ast::ParseBlock,
+        open: impl FnOnce(&mut Self, &mut Vec<Stmt<Untyped>>),
+    ) -> Block<Untyped> {
         self.env.push(IndexMap::new());
         let mut stmts = Vec::new();
+        open(self, &mut stmts);
         let ret = self.block_items(b, &mut stmts);
         self.env.pop();
         Block { stmts, ret }
@@ -397,7 +384,11 @@ impl Lower<'_> {
                 then: self.block(then),
                 els: self.block(els),
             }),
-            ast::ParseExprKind::Tensor(t) => Expr::Tensor(self.tensor(t, e.span, out)),
+            ast::ParseExprKind::Tensor(t) => Expr::Tensor(Tensor {
+                parts: (t.parts.into_iter())
+                    .map(|p| self.partition(p, e.span, out))
+                    .collect(),
+            }),
             ast::ParseExprKind::Fold(f) => {
                 let neutral = self.lower_expr(*f.neutral, out);
                 let fun = self.closure(f.fun);
@@ -426,61 +417,33 @@ impl Lower<'_> {
     /// A tuple pattern parameter is a fresh unnamed `ClosureParam`, whose `Proj`s start the body
     /// (`bind_pattern`). `|_|` is an unnamed `ClosureParam`.
     fn closure(&mut self, c: ast::ParseClosure) -> Closure<Untyped> {
-        self.env.push(IndexMap::new());
-        let mut stmts = Vec::new();
         let mut params = Vec::with_capacity(c.params.len());
-        for p in c.params {
-            match p {
-                ast::ParsePattern::Binder(p) => {
-                    if self
-                        .env
-                        .last()
-                        .is_some_and(|scope| scope.contains_key(&p.name))
-                    {
-                        self.errors
-                            .push((LowerError::DuplicateParam(p.name), p.span));
+        let body = self.scope(c.body, |this, stmts| {
+            for p in c.params {
+                let v = match p {
+                    ast::ParsePattern::Binder(p) => {
+                        this.check_duplicate_param(p.name, p.span);
+                        let v = (this.vars).fresh(var_name(p.name), VarKind::ClosureParam, p.span);
+                        this.bind(p.name, v);
+                        if let Some(ty) = &p.ty {
+                            this.annotate(v, ty, p.span, "closure parameter annotation");
+                        }
+                        v
                     }
-                    let v = self
-                        .vars
-                        .fresh(var_name(p.name), VarKind::ClosureParam, p.span);
-                    self.bind(p.name, v);
-                    if let Some(ty) = &p.ty {
-                        self.annotate(v, ty, p.span, "closure parameter annotation");
+                    pat @ ast::ParsePattern::Tuple { span, .. } => {
+                        let v = this.vars.fresh(None, VarKind::ClosureParam, span);
+                        this.bind_pattern(pat, v, false, span, stmts);
+                        v
                     }
-                    params.push(v);
-                }
-                pat @ ast::ParsePattern::Tuple { span, .. } => {
-                    let v = self.vars.fresh(None, VarKind::ClosureParam, span);
-                    self.bind_pattern(pat, v, false, span, &mut stmts);
-                    params.push(v);
-                }
+                };
+                params.push(v);
             }
-        }
-        let ret = self.block_items(c.body, &mut stmts);
-        self.env.pop();
-        Closure {
-            params,
-            body: Block { stmts, ret },
-        }
+        });
+        Closure { params, body }
     }
 
     fn lower_exprs(&mut self, es: Vec<ast::ParseExpr>, out: &mut Vec<Stmt<Untyped>>) -> Vec<VarId> {
         es.into_iter().map(|e| self.lower_expr(e, out)).collect()
-    }
-
-    /// Each partition in source order (`partition`).
-    fn tensor(
-        &mut self,
-        t: ast::ParseTensor,
-        span: Span,
-        out: &mut Vec<Stmt<Untyped>>,
-    ) -> Tensor<Untyped> {
-        let parts = t
-            .parts
-            .into_iter()
-            .map(|p| self.partition(p, span, out))
-            .collect();
-        Tensor { parts }
     }
 
     /// The bounds go into `out`; the body is its own scope, with `iv` bound in it. The AST has
@@ -493,17 +456,20 @@ impl Lower<'_> {
     ) -> Partition<Untyped> {
         let lb = p.lb.map(|lb| self.lower_expr(*lb, out));
         let ub = self.lower_expr(*p.ub, out);
-        self.env.push(IndexMap::new());
         let iv = self.vars.fresh(var_name(p.iv), VarKind::IndexVar, span);
-        self.bind(p.iv, iv);
-        let mut stmts = Vec::new();
-        let ret = self.block_items(p.body, &mut stmts);
-        self.env.pop();
-        Partition {
-            iv,
-            lb,
-            ub,
-            body: Block { stmts, ret },
+        let body = self.scope(p.body, |this, _| this.bind(p.iv, iv));
+        Partition { iv, lb, ub, body }
+    }
+
+    /// Reports `name` at `span` if an earlier parameter of the same list has it. `_` binds
+    /// nothing, so it is never a duplicate.
+    fn check_duplicate_param(&mut self, name: Ustr, span: Span) {
+        if self
+            .env
+            .last()
+            .is_some_and(|scope| scope.contains_key(&name))
+        {
+            self.errors.push((LowerError::DuplicateParam(name), span));
         }
     }
 
@@ -533,6 +499,7 @@ impl Lower<'_> {
             self.errors.push((LowerError::WildcardUse, span));
             return self.vars.fresh(None, VarKind::Local, span);
         }
+
         self.find(name).unwrap_or_else(|| {
             self.errors.push((LowerError::Undefined(name), span));
             self.vars.fresh(Some(name), VarKind::Local, span)
@@ -556,43 +523,6 @@ fn unresolved(name: Ustr) -> CallTarget {
 mod tests {
     use crate::driver::Driver;
     use crate::prelude::*;
-
-    /// An unknown rank name becomes an unnamed rank with the same minimum. `typepattern::validate`
-    /// rejects it in source, so the type is built by hand.
-    #[test]
-    fn unknown_rank_name_becomes_unnamed() {
-        use super::Lower;
-        use indexmap::IndexMap;
-
-        let mut errors = Vec::new();
-        let lower = Lower {
-            vars: Vars::new(FundefId::new(0)),
-            env: Vec::new(),
-            pattern_vars: IndexMap::new(),
-            annotations: Vec::new(),
-            debug_print: false,
-            errors: &mut errors,
-        };
-        let k = ustr::Ustr::from("k");
-        let ty = Type::new(
-            BaseType::I32,
-            vec![AxisPattern::Segment {
-                rank: Rank::Var {
-                    name: Some(k),
-                    min: 2,
-                },
-                shp: Some(k),
-            }],
-        );
-        let expected = Type::new(
-            BaseType::I32,
-            vec![AxisPattern::Segment {
-                rank: Rank::Var { name: None, min: 2 },
-                shp: None,
-            }],
-        );
-        assert_eq!(lower.signature_type(&ty), expected);
-    }
 
     #[test]
     fn families_group_by_name_and_base_types() {

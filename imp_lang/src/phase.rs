@@ -188,11 +188,11 @@ impl FromStr for Selection {
 /// The pass that runs now, as its index in `Pass::ALL`. Set by the driver.
 static CURRENT_PASS: AtomicU8 = AtomicU8::new(0);
 
-pub(crate) fn set_current_pass(pass: Pass) {
+pub fn set_current_pass(pass: Pass) {
     CURRENT_PASS.store(pass.index() as u8, Ordering::Relaxed);
 }
 
-pub(crate) fn current_pass() -> Pass {
+pub fn current_pass() -> Pass {
     Pass::ALL[CURRENT_PASS.load(Ordering::Relaxed) as usize]
 }
 

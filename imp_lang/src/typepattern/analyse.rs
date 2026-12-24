@@ -158,14 +158,17 @@ impl Prelude<'_> {
         self.e(arg, ParseExprKind::Const(Const::Usize(k)))
     }
 
+    /// Parameter `arg` itself.
+    fn param(&self, arg: usize) -> ParseExpr {
+        self.e(arg, ParseExprKind::Var(self.params[arg].name))
+    }
+
     fn dim(&self, arg: usize) -> ParseExpr {
-        let var = self.e(arg, ParseExprKind::Var(self.params[arg].name));
-        self.prf(arg, Prf::DimA(Box::new(var)))
+        self.prf(arg, Prf::DimA(Box::new(self.param(arg))))
     }
 
     fn shape_of(&self, arg: usize) -> ParseExpr {
-        let var = self.e(arg, ParseExprKind::Var(self.params[arg].name));
-        self.prf(arg, Prf::ShapeA(Box::new(var)))
+        self.prf(arg, Prf::ShapeA(Box::new(self.param(arg))))
     }
 
     fn sub(&self, arg: usize, x: ParseExpr, y: ParseExpr) -> ParseExpr {
@@ -191,16 +194,9 @@ impl Prelude<'_> {
                 self.prf(arg, Prf::SelVxA(Box::new(idx), Box::new(self.shape_of(*a))))
             }
             Measure::Segment { arg, start, end } => self.length(*arg, start, end),
-            Measure::Value(a) => self.e(arg, ParseExprKind::Var(self.params[*a].name)),
-            Measure::Elems(a) => {
-                let idx = self.e(
-                    arg,
-                    ParseExprKind::Array(ParseArray {
-                        elems: vec![self.usize(arg, 0)],
-                    }),
-                );
-                self.prf(arg, Prf::SelVxA(Box::new(idx), Box::new(self.shape_of(*a))))
-            }
+            Measure::Value(a) => self.param(*a),
+            // The first extent (`as_number`).
+            Measure::Elems(_) => self.num(&key),
         }
     }
 
@@ -210,8 +206,7 @@ impl Prelude<'_> {
             unreachable!("a shape variable that is not a parameter is defined by a segment");
         };
         let arg = *arg;
-        let zero = Len::default();
-        if *start == AxisRef::Front(zero.clone()) && *end == AxisRef::Back(zero) {
+        if start.is_front_zero() && end.is_back_zero() {
             return self.shape_of(arg);
         }
         let dropped = self.prf(
@@ -240,7 +235,7 @@ impl Prelude<'_> {
     fn index(&self, arg: usize, axis: &AxisRef) -> ParseExpr {
         match axis {
             AxisRef::Front(l) => self.len(arg, l),
-            AxisRef::Back(l) if *l == Len::default() => self.dim(arg),
+            AxisRef::Back(_) if axis.is_back_zero() => self.dim(arg),
             AxisRef::Back(l) => self.sub(arg, self.dim(arg), self.len(arg, l)),
         }
     }
@@ -257,7 +252,7 @@ impl Prelude<'_> {
             return self.len(arg, &l);
         }
         let end = self.index(arg, end);
-        if *start == AxisRef::Front(Len::default()) {
+        if start.is_front_zero() {
             return end;
         }
         self.sub(arg, end, self.index(arg, start))

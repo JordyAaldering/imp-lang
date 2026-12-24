@@ -117,16 +117,8 @@ pub fn entry(header: &str, tuple: bool, vals: &[Value]) -> String {
 fn write_type(v: &Value, out: &mut String) {
     out.push_str(v.elems.base());
     if !v.shp.is_empty() {
-        out.push('[');
-        for (k, x) in v.shp.iter().enumerate() {
-            if k > 0 {
-                out.push(',');
-            }
-
-            write!(out, "{x}").unwrap();
-        }
-
-        out.push(']');
+        let shp: Vec<String> = v.shp.iter().map(usize::to_string).collect();
+        write!(out, "[{}]", shp.join(",")).unwrap();
     }
 }
 
@@ -181,45 +173,32 @@ impl Printer<'_> {
 
         let n = shp[axis];
         let stride = self.strides[axis];
-        out.push('[');
-        if shp[axis..].contains(&0) {
-            // No elements: every level on one line, `[]` at the first zero axis, and every
-            // axis longer than 6 truncated. No element is read, so `start` may wrap.
-            for (k, i) in shown(true, n).into_iter().enumerate() {
-                if k > 0 {
-                    out.push_str(", ");
-                }
-
-                match i {
-                    Some(i) => self.level(
-                        axis + 1,
-                        start.wrapping_add(i.wrapping_mul(stride)),
-                        indent + 1,
-                        out,
-                    ),
-                    None => out.push_str("..."),
-                }
-            }
+        // No elements: every level on one line, `[]` at the first zero axis, and every axis
+        // longer than 6 truncated. No element is read, so `start` may wrap.
+        let empty = shp[axis..].contains(&0);
+        let left = shp.len() - axis;
+        let sep = if empty || left == 1 {
+            ", ".to_string()
         } else {
-            let left = shp.len() - axis;
-            let sep = if left == 1 {
-                ", ".to_string()
-            } else {
-                format!(",{}{}", "\n".repeat(left - 1), " ".repeat(indent + 1))
-            };
+            format!(",{}{}", "\n".repeat(left - 1), " ".repeat(indent + 1))
+        };
 
-            for (k, i) in shown(self.truncate, n).into_iter().enumerate() {
-                if k > 0 {
-                    out.push_str(&sep);
-                }
+        out.push('[');
+        for (k, i) in shown(empty || self.truncate, n).into_iter().enumerate() {
+            if k > 0 {
+                out.push_str(&sep);
+            }
 
-                match i {
-                    Some(i) => self.level(axis + 1, start + i * stride, indent + 1, out),
-                    None => out.push_str("..."),
-                }
+            match i {
+                Some(i) => self.level(
+                    axis + 1,
+                    start.wrapping_add(i.wrapping_mul(stride)),
+                    indent + 1,
+                    out,
+                ),
+                None => out.push_str("..."),
             }
         }
-
         out.push(']');
     }
 }
@@ -343,7 +322,7 @@ mod tests {
     #[test]
     fn truncated_1000_by_1000() {
         let data: Vec<i32> = (0..1_000_000).collect();
-        let want = "a.imp:4 i32[1000,1000] = [[0, 1, 2, ..., 997, 998, 999],
+        let want = "a.imp:3 i32[1000,1000] = [[0, 1, 2, ..., 997, 998, 999],
  [1000, 1001, 1002, ..., 1997, 1998, 1999],
  [2000, 2001, 2002, ..., 2997, 2998, 2999],
  ...,
@@ -351,15 +330,7 @@ mod tests {
  [998000, 998001, 998002, ..., 998997, 998998, 998999],
  [999000, 999001, 999002, ..., 999997, 999998, 999999]]
 ";
-        let got = entry(
-            "a.imp:4",
-            false,
-            &[Value {
-                shp: &[1000, 1000],
-                elems: Elems::I32(&data),
-            }],
-        );
-        assert_eq!(got, want);
+        assert_eq!(one(&[1000, 1000], Elems::I32(&data)), want);
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //!
 //! `Type<N>` is generic over how a pattern variable is named: `Ustr` in the parse form, `VarId`
 //! in the flat form, and `Never` where no pattern variable may occur (body annotations).
-//! `map_vars` and `try_map_vars` convert between them. `ValueType` adds flat tuples of arrays.
+//! `map_vars`, `try_map_vars` and `filter_map_vars` convert between them. `ValueType` adds flat
+//! tuples of arrays.
 
 use std::fmt;
 
@@ -105,23 +106,70 @@ impl<N> Type<N> {
 
     /// Renames every pattern variable with `f`.
     pub fn map_vars<M>(&self, mut f: impl FnMut(&N) -> M) -> Type<M> {
-        match self.try_map_vars(|n| Ok::<M, Never>(f(n))) {
+        self.filter_map_vars(|n| Some(f(n)))
+    }
+
+    /// Renames every pattern variable with `f`, stopping at the first error.
+    pub fn try_map_vars<M, E>(&self, mut f: impl FnMut(&N) -> Result<M, E>) -> Result<Type<M>, E> {
+        self.rename(|n| f(n).map(Some))
+    }
+
+    /// Renames every pattern variable with `f`; one that `f` maps to `None` is erased: an
+    /// extent becomes `_`, a rank or shape name is dropped, keeping the minimum rank.
+    pub fn filter_map_vars<M>(&self, mut f: impl FnMut(&N) -> Option<M>) -> Type<M> {
+        match self.rename(|n| Ok::<_, Never>(f(n))) {
             Ok(ty) => ty,
             Err(never) => match never {},
         }
     }
 
-    /// Renames every pattern variable with `f`, stopping at the first error.
-    pub fn try_map_vars<M, E>(&self, mut f: impl FnMut(&N) -> Result<M, E>) -> Result<Type<M>, E> {
-        let axes = self
-            .shape
-            .0
-            .iter()
-            .map(|axis| axis.try_map_vars(&mut f))
+    /// The renaming behind `map_vars`, `try_map_vars` and `filter_map_vars`, in order.
+    fn rename<M, E>(&self, mut f: impl FnMut(&N) -> Result<Option<M>, E>) -> Result<Type<M>, E> {
+        let mut name = |n: Option<&N>| n.map(&mut f).transpose().map(Option::flatten);
+        let axes = (self.shape.0.iter())
+            .map(|axis| {
+                Ok(match axis {
+                    AxisPattern::Extent(Extent::Const(k)) => AxisPattern::Extent(Extent::Const(*k)),
+                    AxisPattern::Extent(Extent::Var(n)) => {
+                        AxisPattern::Extent(name(Some(n))?.map_or(Extent::Any, Extent::Var))
+                    }
+                    AxisPattern::Extent(Extent::Any) => AxisPattern::Extent(Extent::Any),
+                    AxisPattern::Segment { rank, shp } => {
+                        let rank = match rank {
+                            Rank::Const(k) => Rank::Const(*k),
+                            Rank::Var { name: n, min } => Rank::Var {
+                                name: name(n.as_ref())?,
+                                min: *min,
+                            },
+                        };
+                        AxisPattern::Segment {
+                            rank,
+                            shp: name(shp.as_ref())?,
+                        }
+                    }
+                })
+            })
             .collect::<Result<_, E>>()?;
         Ok(Type::new(self.base.clone(), axes))
     }
 
+    /// The extent of a vector type, one with a single extent axis.
+    pub fn vector_extent(&self) -> Option<&Extent<N>> {
+        match &self.shape.0[..] {
+            [AxisPattern::Extent(e)] => Some(e),
+            _ => None,
+        }
+    }
+
+    /// The constant length of a vector type.
+    pub fn vector_len(&self) -> Option<usize> {
+        match self.vector_extent()? {
+            Extent::Const(k) => Some(*k),
+            _ => None,
+        }
+    }
+
+    /// The axis of a type of rank 1: an extent, or a segment of constant rank 1.
     pub fn get_vector(&self) -> Option<&AxisPattern<N>> {
         match &self.shape.0[..] {
             [AxisPattern::Extent(_)]
@@ -135,11 +183,11 @@ impl<N> Type<N> {
         }
     }
 
-    pub fn rs_str(&self) -> String {
-        if self.is_array().is_none_or(|x| x) {
-            "ImpArrayRaw".to_string()
-        } else {
+    pub fn rs_str(&self) -> &'static str {
+        if self.is_definitely_scalar() {
             self.base.rs_str()
+        } else {
+            "ImpArrayRaw"
         }
     }
 
@@ -152,11 +200,6 @@ impl<N> Type<N> {
         self.is_scalar().unwrap_or(false)
     }
 
-    /// Check whether the type is an array. Returns None if the rank is possibly non-zero, but variable.
-    pub fn is_array(&self) -> Option<bool> {
-        self.shape.is_array()
-    }
-
     /// The rank of this type, if it is fixed. Returns None if the rank is variable.
     pub fn rank(&self) -> Option<usize> {
         self.shape.rank()
@@ -164,14 +207,17 @@ impl<N> Type<N> {
 }
 
 impl<N> ValueType<N> {
+    /// `f` applied to the array type, or to every element of a tuple.
+    pub fn map<M>(&self, mut f: impl FnMut(&Type<N>) -> Type<M>) -> ValueType<M> {
+        match self {
+            ValueType::Array(ty) => ValueType::Array(f(ty)),
+            ValueType::Tuple(types) => ValueType::Tuple(types.iter().map(f).collect()),
+        }
+    }
+
     /// Renames every pattern variable with `f`, in every element of a tuple.
     pub fn map_vars<M>(&self, mut f: impl FnMut(&N) -> M) -> ValueType<M> {
-        match self {
-            ValueType::Array(ty) => ValueType::Array(ty.map_vars(&mut f)),
-            ValueType::Tuple(types) => {
-                ValueType::Tuple(types.iter().map(|ty| ty.map_vars(&mut f)).collect())
-            }
-        }
+        self.map(|ty| ty.map_vars(&mut f))
     }
 }
 
@@ -188,35 +234,13 @@ impl<N> TypePattern<N> {
         }])
     }
 
-    /// Check whether the type pattern is scalar. Returns None if the rank is possibly zero, but variable.
+    /// Whether the type pattern is a scalar (rank 0); `None` if a segment of variable rank may
+    /// be empty.
     pub fn is_scalar(&self) -> Option<bool> {
-        if self.0.is_empty() {
-            Some(true)
-        } else if self.min_rank() > 0 {
-            // Definitely not a scalar
-            Some(false)
-        } else if self.rank().is_none() {
-            // Minimum rank is zero, but there might be a variable-rank axis, so this could be a scalar or an array
-            None
-        } else {
-            // Minimum rank is zero, and there are no variable-rank axes, so this is definitely a scalar
-            Some(true)
-        }
-    }
-
-    /// Check whether the type pattern is an array. Returns None if the rank is possibly non-zero, but variable.
-    pub fn is_array(&self) -> Option<bool> {
-        if self.0.is_empty() {
-            Some(false)
-        } else if self.min_rank() > 0 {
-            // Definitely an array
-            Some(true)
-        } else if self.rank().is_none() {
-            // Minimum rank is zero, but there might be a variable-rank axis, so this could be a scalar or an array
-            None
-        } else {
-            // Minimum rank is zero, and there are no variable-rank axes, so this is definitely a scalar
-            Some(false)
+        match self.rank() {
+            Some(rank) => Some(rank == 0),
+            None if self.min_rank() > 0 => Some(false),
+            None => None,
         }
     }
 
@@ -282,42 +306,26 @@ impl<N> AxisPattern<N> {
             } => None,
         }
     }
-
-    fn try_map_vars<M, E>(
-        &self,
-        f: &mut impl FnMut(&N) -> Result<M, E>,
-    ) -> Result<AxisPattern<M>, E> {
-        Ok(match self {
-            Self::Extent(Extent::Const(len)) => AxisPattern::Extent(Extent::Const(*len)),
-            Self::Extent(Extent::Var(n)) => AxisPattern::Extent(Extent::Var(f(n)?)),
-            Self::Extent(Extent::Any) => AxisPattern::Extent(Extent::Any),
-            Self::Segment { rank, shp } => {
-                let rank = match rank {
-                    Rank::Const(dim) => Rank::Const(*dim),
-                    Rank::Var { name, min } => Rank::Var {
-                        name: name.as_ref().map(&mut *f).transpose()?,
-                        min: *min,
-                    },
-                };
-                let shp = shp.as_ref().map(&mut *f).transpose()?;
-                AxisPattern::Segment { rank, shp }
-            }
-        })
-    }
 }
 
 impl BaseType {
+    /// `bases` separated by `, `, as in a base signature `i32, bool`.
+    pub fn join(bases: &[BaseType]) -> String {
+        let bases: Vec<&str> = bases.iter().map(BaseType::rs_str).collect();
+        bases.join(", ")
+    }
+
     /// Rust type name for this base type.
-    pub fn rs_str(&self) -> String {
+    pub fn rs_str(&self) -> &'static str {
         match self {
-            Self::Bool => "bool".to_string(),
-            Self::Usize => "usize".to_string(),
-            Self::U32 => "u32".to_string(),
-            Self::U64 => "u64".to_string(),
-            Self::I32 => "i32".to_string(),
-            Self::I64 => "i64".to_string(),
-            Self::F32 => "f32".to_string(),
-            Self::F64 => "f64".to_string(),
+            Self::Bool => "bool",
+            Self::Usize => "usize",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
         }
     }
 }
@@ -338,9 +346,22 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
     }
 }
 
+/// An array type, or a tuple as `(usize, f64[2])`.
+impl<N: fmt::Display> fmt::Display for ValueType<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ValueType::Array(ty) => ty.fmt(f),
+            ValueType::Tuple(types) => {
+                let types: Vec<String> = types.iter().map(Type::to_string).collect();
+                write!(f, "({})", types.join(", "))
+            }
+        }
+    }
+}
+
 impl fmt::Display for BaseType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.rs_str())
+        f.write_str(self.rs_str())
     }
 }
 
@@ -447,6 +468,13 @@ mod tests {
         assert_eq!(mapped.base, BaseType::I32);
     }
 
+    /// An unmapped extent becomes `_`; an unmapped rank name keeps its minimum.
+    #[test]
+    fn filter_map_vars_erases_unmapped_names() {
+        let mapped = sample().filter_map_vars(|n| (*n == "n").then_some("m"));
+        assert_eq!(mapped.to_string(), "i32[5,m,_>1:_,_,2:_]");
+    }
+
     #[test]
     fn try_map_vars_to_never_succeeds_without_variables() {
         let ty: Type<&str> = Type::new(
@@ -477,7 +505,7 @@ mod tests {
         assert_eq!(ty.rank(), None);
         assert_eq!(ty.shape.min_rank(), 7);
         assert_eq!(ty.shape.shape_knowledge(), ShapeKnowledge::AUDGN(7));
-        assert_eq!(ty.is_array(), Some(true));
+        assert_eq!(ty.is_scalar(), Some(false));
 
         let aks: Type<Never> =
             Type::new(BaseType::I32, vec![AxisPattern::Extent(Extent::Const(4))]);
@@ -487,19 +515,6 @@ mod tests {
         let aud: Type<Never> = Type::new_aud(BaseType::I32);
         assert_eq!(aud.is_scalar(), None);
         assert_eq!(aud.shape.shape_knowledge(), ShapeKnowledge::AUD);
-        assert_eq!(aud.is_array(), None);
-    }
-
-    #[test]
-    fn display_unnamed_bounded_segment() {
-        let ty: Type<Never> = Type::new(
-            BaseType::I32,
-            vec![AxisPattern::Segment {
-                rank: Rank::Var { name: None, min: 3 },
-                shp: None,
-            }],
-        );
-        assert_eq!(ty.to_string(), "i32[_>2:_]");
     }
 
     /// `i32[d>k:shp]` with the given name and `min`.

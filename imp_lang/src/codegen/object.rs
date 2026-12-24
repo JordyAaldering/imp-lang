@@ -57,7 +57,7 @@ pub fn emit(ir: &str, ctx: &Ctx) -> Result<Object, Vec<Diagnostic>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::{llvm, test_util::typed};
+    use crate::{codegen::llvm, test_util::typed};
 
     #[test]
     fn empty_program_gives_an_elf_object() {

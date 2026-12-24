@@ -38,7 +38,6 @@ use imp::rt::FailKind;
 use inkwell::{
     IntPredicate,
     basic_block::BasicBlock,
-    intrinsics::Intrinsic,
     module::Linkage,
     types::{BasicMetadataTypeEnum, BasicType},
     values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue},
@@ -155,28 +154,15 @@ pub(super) fn emit_wrapper<'ctx>(
         for t in &tests {
             shapes.test(&mut g, t, next);
         }
-        let f = &p.fundefs[udf];
-        let call_args: Vec<BasicMetadataValueEnum> = (f.params.iter().zip(args).enumerate())
-            .map(|(i, (param, &arg))| {
-                let to_scalar = param.ty.is_definitely_scalar();
-                (g.represent(arg, &param.ty.base, w.scalar.params[i], to_scalar)).into()
-            })
-            .collect();
-        let udf_fn = g.callee_fn(Original::Udf(udf), shape);
-        let call = g.builder.build_call(udf_fn, &call_args, "").unwrap();
-        call.set_call_convention(FASTCC);
-        let mut result = call.try_as_basic_value().unwrap_basic();
+        let args = args.iter().copied().zip(w.scalar.params.iter().copied());
+        let mut result = g.call_body(udf, args, shape);
         if !shape {
-            result = g.represent_as(result, &f.ret, &w.ret);
+            result = g.represent_as(result, &p.fundefs[udf].ret, &w.ret);
         }
         g.builder.build_return(Some(&result)).unwrap();
         g.builder.position_at_end(next);
     }
-    let name_ptr = (g.builder)
-        .build_global_string_ptr(name.as_str(), "family")
-        .unwrap()
-        .as_pointer_value();
-    let name = (name_ptr, cx.usize(name.as_str().len() as u64));
+    let name = g.global_str(name.as_str(), "family");
     let loc = (loc[0].into_pointer_value(), loc[1].into_int_value());
     let kind = FailKind::NoMatchingUdf;
     let none = g.no_numbers();
@@ -243,11 +229,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// Calls `imp_rt_fail` with `NoMatchingUdf`, `w`'s family and `loc` unless `ok` holds;
     /// emission continues where it does.
     fn fail_no_matching_udf_unless(&self, ok: IntValue<'ctx>, w: &Wrapper<'ctx>, loc: Slice<'ctx>) {
-        let name_ptr = (self.builder)
-            .build_global_string_ptr(&w.name, "family")
-            .unwrap()
-            .as_pointer_value();
-        let name = (name_ptr, self.cx.usize(w.name.len() as u64));
+        let name = self.global_str(&w.name, "family");
         let kind = FailKind::NoMatchingUdf;
         self.fail_unless_with(ok, kind, loc, Some(name), self.no_numbers(), None);
     }
@@ -326,25 +308,13 @@ impl<'ctx> Shapes<'ctx> {
     /// A `Len`: its constant plus its measures. A sum that overflows jumps to `next`: a value
     /// occurrence can be any `usize`, and no argument has that many axes.
     fn len(&self, g: &FunGen<'_, 'ctx>, l: &Len, next: BasicBlock<'ctx>) -> IntValue<'ctx> {
-        let add = Intrinsic::find("llvm.uadd.with.overflow")
-            .and_then(|i| i.get_declaration(g.cx.module, &[g.cx.usize_t.into()]))
-            .expect("LLVM has `llvm.uadd.with.overflow`");
         let mut sum = g.cx.usize(l.axes as u64);
         for m in &l.plus {
             let m = self.num(g, m, next);
-            let result = (g.builder)
-                .build_call(add, &[sum.into(), m.into()], "")
-                .unwrap()
-                .try_as_basic_value()
-                .unwrap_basic()
-                .into_struct_value();
-            sum = (g.builder.build_extract_value(result, 0, ""))
-                .unwrap()
-                .into_int_value();
-            let overflowed = g.builder.build_extract_value(result, 1, "").unwrap();
-            let fits = (g.builder)
-                .build_not(overflowed.into_int_value(), "")
-                .unwrap();
+            let overflowed;
+            (sum, overflowed) =
+                rt::with_overflow("llvm.uadd", &g.builder, g.cx.module, g.cx.usize_t, sum, m);
+            let fits = g.builder.build_not(overflowed, "").unwrap();
             pass_or(g, fits, next);
         }
         sum

@@ -136,17 +136,7 @@ fn callee_exists<I: Inv>(
     Ok((*name, expected))
 }
 
-impl Repr for Program<Untyped> {
-    fn validate(&self) {
-        validate(self)
-    }
-
-    fn show(&self) -> String {
-        show(self)
-    }
-}
-
-impl Repr for Program<Typed> {
+impl<I: ValidateInv> Repr for Program<I> {
     fn validate(&self) {
         validate(self)
     }
@@ -173,7 +163,7 @@ pub fn validate<I: ValidateInv>(p: &Program<I>) {
 }
 
 /// Validates one fundef.
-pub(crate) struct Validator<'a, I: ValidateInv> {
+pub struct Validator<'a, I: ValidateInv> {
     p: &'a Program<I>,
     id: FundefId,
     f: &'a Fundef<I>,
@@ -187,7 +177,7 @@ pub(crate) struct Validator<'a, I: ValidateInv> {
 
 impl<I: ValidateInv> Validator<'_, I> {
     /// Panics, naming the broken `rule` and this fundef.
-    pub(crate) fn fail(&self, rule: &str, detail: String) -> ! {
+    pub fn fail(&self, rule: &str, detail: String) -> ! {
         panic!(
             "AST validator: rule `{rule}` broken in fn {}@{}: {detail}",
             self.f.name,
@@ -197,7 +187,7 @@ impl<I: ValidateInv> Validator<'_, I> {
 
     /// The callee rules for a `Call` with `nargs` arguments
     /// (`ValidateInv::check_callee`).
-    pub(crate) fn check_call(&self, callee: &I::Callee, nargs: usize) {
+    pub fn check_call(&self, callee: &I::Callee, nargs: usize) {
         if let Err((rule, detail)) = I::check_callee(callee, nargs, self.p) {
             self.fail(rule, detail);
         }
@@ -205,7 +195,7 @@ impl<I: ValidateInv> Validator<'_, I> {
 
     /// The rule `intrinsic is the body`, for an `Intrinsic` met while walking: it is the one
     /// `Fundef::intrinsic` finds, and its fundef has the signature this rule asks for.
-    pub(crate) fn check_intrinsic(&self, n: &Intrinsic<VarId>) {
+    pub fn check_intrinsic(&self, n: &Intrinsic<VarId>) {
         if !self.f.intrinsic().is_some_and(|i| std::ptr::eq(i, n)) {
             self.fail(INTRINSIC, "an intrinsic is not the whole body".to_string());
         }

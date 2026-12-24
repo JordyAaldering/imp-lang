@@ -47,7 +47,7 @@ use inkwell::{
 };
 
 use super::{
-    fundef::{DATA, DIM, FunGen, LEN, SHP},
+    fundef::{DATA, DIM, FunGen, LEN},
     rt::Slice,
 };
 use crate::prelude::*;
@@ -170,7 +170,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         match closed {
             Some(cell) => self.alloc_cells(result, cell_len, frame, cell, !single, &base, span),
             None => {
-                let null = self.null();
+                let null = self.cx.null();
                 let raw = self.raw(self.cx.usize(0), fdim, null, null);
                 self.builder.build_store(result, raw).unwrap();
             }
@@ -186,18 +186,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 if closed.is_none() {
                     let (alloc_bb, cont_bb) = g.branch_if_null(g.result_data(result), "alloc");
                     g.builder.position_at_end(alloc_bb);
-                    let shape = (
-                        g.field(cell, SHP).into_pointer_value(),
-                        g.field(cell, DIM).into_int_value(),
-                    );
+                    let shape = g.raw_shape(cell);
                     g.alloc_cells(result, cell_len, frame, shape, !single, &base, span);
                     g.builder.build_unconditional_branch(cont_bb).unwrap();
                     g.builder.position_at_end(cont_bb);
                 }
                 let raw = g.load_raw(result);
                 if g.cx.ctx.checks && !g.is_aks(p.body.ret) {
-                    let shp = g.field(raw, SHP).into_pointer_value();
-                    let dim = g.field(raw, DIM).into_int_value();
+                    let (shp, dim) = g.raw_shape(raw);
                     let cell_shp = g.elem_ptr(shp, fdim, &BaseType::Usize);
                     let cell_dim = g.builder.build_int_sub(dim, fdim, "").unwrap();
                     g.cell_shape_check((cell_shp, cell_dim), cell, span);
@@ -558,8 +554,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
 /// Whether vectors of types `a` and `b` surely have the same length: an equal constant or
 /// pattern variable as their one extent.
 fn same_length(a: &Type<VarId>, b: &Type<VarId>) -> bool {
-    match (a.get_vector(), b.get_vector()) {
-        (Some(AxisPattern::Extent(x)), Some(AxisPattern::Extent(y))) => x == y && *x != Extent::Any,
+    match (a.vector_extent(), b.vector_extent()) {
+        (Some(x), Some(y)) => x == y && *x != Extent::Any,
         _ => false,
     }
 }

@@ -31,17 +31,27 @@ impl fmt::Display for Const {
     }
 }
 
+impl Const {
+    pub fn base(&self) -> BaseType {
+        match self {
+            Const::Bool(_) => BaseType::Bool,
+            Const::Usize(_) => BaseType::Usize,
+            Const::U32(_) => BaseType::U32,
+            Const::U64(_) => BaseType::U64,
+            Const::I32(_) => BaseType::I32,
+            Const::I64(_) => BaseType::I64,
+            Const::F32(_) => BaseType::F32,
+            Const::F64(_) => BaseType::F64,
+        }
+    }
+}
+
 /// A constant with a type suffix unless the type is `usize` or `bool`. Most constants lex back
 /// as themselves (a negative one as a negative literal), but not all: NaN and infinity do not lex.
-pub(crate) fn constant(c: &Const) -> String {
+pub fn constant(c: &Const) -> String {
     match c {
         Const::Bool(_) | Const::Usize(_) => c.to_string(),
-        Const::U32(_) => format!("{c}u32"),
-        Const::U64(_) => format!("{c}u64"),
-        Const::I32(_) => format!("{c}i32"),
-        Const::I64(_) => format!("{c}i64"),
-        Const::F32(_) => format!("{c}f32"),
-        Const::F64(_) => format!("{c}f64"),
+        _ => format!("{c}{}", c.base()),
     }
 }
 

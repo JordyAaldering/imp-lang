@@ -30,8 +30,8 @@ pub(super) fn raw_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> 
     raw_t
 }
 
-/// Emits `x * y` on `usize` through `llvm.umul.with.overflow` (declared in `module` on first
-/// use) and returns `(product, overflowed)`, the product wrapped and `overflowed` an `i1`.
+/// Emits `x * y` on `usize` through `llvm.umul.with.overflow` and returns `(product,
+/// overflowed)`, the product wrapped and `overflowed` an `i1`.
 pub(super) fn umul_with_overflow<'ctx>(
     b: &Builder<'ctx>,
     module: &Module<'ctx>,
@@ -39,18 +39,32 @@ pub(super) fn umul_with_overflow<'ctx>(
     x: IntValue<'ctx>,
     y: IntValue<'ctx>,
 ) -> (IntValue<'ctx>, IntValue<'ctx>) {
-    let mul = Intrinsic::find("llvm.umul.with.overflow")
+    with_overflow("llvm.umul", b, module, usize_t, x, y)
+}
+
+/// Emits `x op y` on `usize` through `<op>.with.overflow` (`llvm.uadd`, `llvm.umul`, declared
+/// in `module` on first use) and returns the wrapped result and whether it overflowed, an `i1`.
+pub(super) fn with_overflow<'ctx>(
+    op: &str,
+    b: &Builder<'ctx>,
+    module: &Module<'ctx>,
+    usize_t: IntType<'ctx>,
+    x: IntValue<'ctx>,
+    y: IntValue<'ctx>,
+) -> (IntValue<'ctx>, IntValue<'ctx>) {
+    let name = format!("{op}.with.overflow");
+    let intrinsic = Intrinsic::find(&name)
         .and_then(|i| i.get_declaration(module, &[usize_t.into()]))
-        .expect("LLVM has `llvm.umul.with.overflow`");
+        .unwrap_or_else(|| panic!("LLVM has `{name}`"));
     let result = b
-        .build_call(mul, &[x.into(), y.into()], "")
+        .build_call(intrinsic, &[x.into(), y.into()], "")
         .unwrap()
         .try_as_basic_value()
         .unwrap_basic()
         .into_struct_value();
-    let product = b.build_extract_value(result, 0, "").unwrap();
+    let value = b.build_extract_value(result, 0, "").unwrap();
     let overflowed = b.build_extract_value(result, 1, "").unwrap();
-    (product.into_int_value(), overflowed.into_int_value())
+    (value.into_int_value(), overflowed.into_int_value())
 }
 
 /// Declares the runtime functions that generated code calls and defines `imp.alloc`.

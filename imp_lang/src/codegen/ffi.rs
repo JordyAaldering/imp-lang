@@ -89,7 +89,8 @@ use quote::{format_ident, quote};
 use crate::prelude::*;
 use crate::{
     codegen::{
-        LinkNames, ScalarPositions, TupleStruct, dispatch_plan, link_names, scalar_positions,
+        LinkNames, ScalarPositions, TupleStruct, dispatch_plan, join_or_void, link_names,
+        scalar_positions,
     },
     common::derivation::{AxisRef, Len, Measure, Test},
 };
@@ -126,16 +127,16 @@ pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>
         let mut params: Vec<TokenStream> = (f.params.iter().enumerate())
             .map(|(i, param)| {
                 let arg = format_ident!("arg{i}");
-                if !scalar(&param.ty) {
-                    quote! { #arg: *const ImpArrayRaw }
-                } else {
-                    let ty = ident(&param.ty.rs_str());
+                if param.ty.is_definitely_scalar() {
+                    let ty = ident(param.ty.rs_str());
                     quote! { #arg: #ty }
+                } else {
+                    quote! { #arg: *const ImpArrayRaw }
                 }
             })
             .collect();
         let ret = match &f.ret {
-            ValueType::Array(ty) => ident(&ty.rs_str()),
+            ValueType::Array(ty) => ident(ty.rs_str()),
             ValueType::Tuple(_) => {
                 let fam = (p
                     .families
@@ -207,9 +208,8 @@ fn rust_names(p: &Program<Typed>, names: &LinkNames) -> Result<Vec<Ident>, Vec<D
         .collect();
     let show = |fam: usize| {
         let ((name, sig), udfs) = p.families.get_index(fam).expect("a family index");
-        let sig: Vec<String> = sig.iter().map(|b| b.to_string()).collect();
         (
-            format!("`{name}({})`", sig.join(", ")),
+            format!("`{name}({})`", BaseType::join(sig)),
             p.fundefs[udfs[0]].span,
         )
     };
@@ -218,26 +218,18 @@ fn rust_names(p: &Program<Typed>, names: &LinkNames) -> Result<Vec<Ident>, Vec<D
     let mut idents = Vec::new();
     for (fam, (name, sig)) in p.families.keys().enumerate() {
         let name = if families_named[name] > 1 {
-            let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
-            let bases = if bases.is_empty() {
-                "void".to_string()
-            } else {
-                bases.join("_")
-            };
-            format!("{name}_{bases}")
+            let bases: Vec<&str> = sig.iter().map(BaseType::rs_str).collect();
+            format!("{name}_{}", join_or_void(bases, "_"))
         } else {
             name.to_string()
         };
-        let (name, id) = if NOT_RAW.contains(&name.as_str()) {
-            let name = format!("{name}_");
-            let id = ident(&name);
-            (name, id)
-        } else if RUST_KEYWORDS.contains(&name.as_str()) {
-            let id = Ident::new_raw(&name, Span::call_site());
-            (name, id)
-        } else {
-            let id = ident(&name);
-            (name, id)
+        let name = match NOT_RAW.contains(&name.as_str()) {
+            true => format!("{name}_"),
+            false => name,
+        };
+        let id = match RUST_KEYWORDS.contains(&name.as_str()) {
+            true => Ident::new_raw(&name, Span::call_site()),
+            false => ident(&name),
         };
         match taken.get(&name) {
             None => {
@@ -289,7 +281,7 @@ fn tuple_struct(t: &TupleStruct) -> TokenStream {
         let ty = if field.array {
             ident("ImpArrayRaw")
         } else {
-            ident(&field.base.rs_str())
+            ident(field.base.rs_str())
         };
         quote! { #f: #ty }
     });
@@ -308,19 +300,14 @@ fn tuple_of(names: &LinkNames, fam: FamilyId) -> &TupleStruct {
         .expect("a family whose UDFs return tuples has a tuple struct")
 }
 
-/// Whether the thunk passes a value of type `ty` as a plain scalar (as in `Type::rs_str`).
-fn scalar(ty: &Type<VarId>) -> bool {
-    ty.is_array() == Some(false)
-}
-
 /// Whether a UDF result is a plain scalar, which `codegen::llvm`'s thunk returns by value.
 fn scalar_result(ret: &ValueType) -> bool {
-    matches!(ret, ValueType::Array(ty) if scalar(ty))
+    matches!(ret, ValueType::Array(ty) if ty.is_definitely_scalar())
 }
 
 /// `T`, or `ImpArray<T>` unless `scalar`.
 fn rust_type(base: &BaseType, scalar: bool) -> TokenStream {
-    let base = ident(&base.rs_str());
+    let base = ident(base.rs_str());
     if scalar {
         quote! { #base }
     } else {
@@ -420,7 +407,7 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
         let mut args: Vec<TokenStream> = (f.params.iter().enumerate())
             .map(|(i, param)| {
                 let arg = format_ident!("arg{i}");
-                match (scalar_args[i], scalar(&param.ty)) {
+                match (scalar_args[i], param.ty.is_definitely_scalar()) {
                     (true, _) => quote! { #arg },
                     (false, true) => quote! { #arg.unwrap_scalar() },
                     (false, false) => {
@@ -436,11 +423,11 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
             args.insert(0, quote! { out.as_mut_ptr() });
         }
         let result = match &f.ret {
-            ValueType::Array(ty) => match (scalar(ty), scalar_ret) {
+            ValueType::Array(ty) => match (ty.is_definitely_scalar(), scalar_ret) {
                 (true, true) => quote! { r },
                 (true, false) => quote! { ImpArray::scalar(r) },
                 (false, _) => {
-                    let base = ident(&ty.base.rs_str());
+                    let base = ident(ty.base.rs_str());
                     quote! { unsafe { ImpArray::<#base>::from_raw(r) } }
                 }
             },
@@ -448,7 +435,7 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
                 let fields = (tuple_of(names, fam).fields.iter().enumerate()).map(|(i, field)| {
                     let f = format_ident!("f{i}");
                     if field.array {
-                        let base = ident(&field.base.rs_str());
+                        let base = ident(field.base.rs_str());
                         quote! { unsafe { ImpArray::<#base>::from_raw(r.#f) } }
                     } else {
                         quote! { r.#f }

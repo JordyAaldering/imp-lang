@@ -145,29 +145,23 @@ impl<'ctx> FunGen<'_, 'ctx> {
     pub(super) fn store_shape(&self, lhs: VarId, shape: StructValue<'ctx>) {
         let dim = self.field(shape, 0).into_int_value();
         let shp = self.field(shape, 1).into_pointer_value();
-        let null = self.null();
-        self.store(lhs, self.raw(self.cx.usize(0), dim, shp, null).into());
+        self.store(
+            lhs,
+            self.raw(self.cx.usize(0), dim, shp, self.cx.null()).into(),
+        );
     }
 
     /// The shape of `v` as a `.shape` clone returns it: `{ 0, null }` for a surely scalar `v`.
     pub(super) fn shape_of(&self, v: VarId) -> StructValue<'ctx> {
         let (dim, shp) = match self.is_scalar(v) {
-            true => (self.cx.usize(0), self.null()),
+            true => (self.cx.usize(0), self.cx.null()),
             false => {
                 let raw = self.load(v).into_struct_value();
                 let dim = self.field(raw, DIM).into_int_value();
                 (dim, self.field(raw, SHP).into_pointer_value())
             }
         };
-        let fields: [BasicValueEnum; 2] = [dim.into(), shp.into()];
-        let mut shape = self.cx.shape_t().get_undef();
-        for (i, field) in fields.into_iter().enumerate() {
-            shape = (self.builder)
-                .build_insert_value(shape, field, i as u32, "")
-                .unwrap()
-                .into_struct_value();
-        }
-        shape
+        self.build_struct(self.cx.shape_t(), [dim.into(), shp.into()])
     }
 
     /// Dry-runs `p`'s body with `iv` all zeros of length `n`, and returns the shape and
@@ -180,11 +174,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.shape_var = self.shape_position(&p.body);
         self.block(&p.body);
         (self.dry, self.shape_var) = saved;
-        let cell = self.raw_of(p.body.ret);
-        (
-            self.field(cell, SHP).into_pointer_value(),
-            self.field(cell, DIM).into_int_value(),
-        )
+        self.raw_shape(self.raw_of(p.body.ret))
     }
 
     /// Element `flat` of `data` if `inside` holds, else a zero of `base`, without a load: the
@@ -213,12 +203,6 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.build_unconditional_branch(cont_bb).unwrap();
         self.builder.position_at_end(cont_bb);
         self.builder.build_load(scalar_t, elem, "").unwrap()
-    }
-
-    /// The null pointer.
-    pub(super) fn null(&self) -> PointerValue<'ctx> {
-        let ptr_t = self.cx.ptr_t();
-        ptr_t.const_null()
     }
 }
 

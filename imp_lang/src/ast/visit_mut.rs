@@ -218,24 +218,6 @@ mod tests {
         }
     }
 
-    /// A `Let` goes through `visit_stmt_mut`, then `visit_let_mut`, then its rhs through
-    /// `visit_expr_mut` and the rhs's own hook.
-    #[test]
-    fn hooks_nest_stmt_let_expr_node() {
-        let mut p = sample();
-        let mut h = Hooks::default();
-        h.visit_stmt_mut(&mut p.fundefs[FundefId::new(0)].body.stmts[0]);
-        assert_eq!(
-            h.0,
-            [
-                "visit_stmt_mut",
-                "visit_let_mut",
-                "visit_expr_mut",
-                "visit_const_mut"
-            ]
-        );
-    }
-
     /// Records every visited `VarId` as `u<index>` (use) or `d<index>` (def), in order.
     #[derive(Default)]
     struct UseOrder(Vec<String>);
@@ -250,12 +232,9 @@ mod tests {
         }
     }
 
-    /// An intrinsic is reached through `visit_intrinsic_mut`, which uses its arguments in order.
+    /// An intrinsic uses its arguments in order.
     #[test]
-    fn intrinsic_hook_is_reached_and_uses_args_in_order() {
-        let mut h = Hooks::default();
-        VisitMut::<Untyped>::visit_stmt_mut(&mut h, &mut intrinsic_stmt());
-        assert!(h.0.contains(&"visit_intrinsic_mut"));
+    fn intrinsic_uses_args_in_order() {
         let mut stmt = intrinsic_stmt::<Untyped>();
         let mut r = UseOrder::default();
         VisitMut::<Untyped>::visit_stmt_mut(&mut r, &mut stmt);

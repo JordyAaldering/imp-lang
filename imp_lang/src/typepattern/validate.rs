@@ -81,7 +81,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use crate::common::derivation::{DeriveError, Underived, derive};
+use crate::common::derivation::{DeriveError, Underived, Use, derive};
 use crate::prelude::*;
 
 /// Not all patterns that can be constructed from the grammar are resolvable. This phase
@@ -216,16 +216,26 @@ fn return_clashes(
     param_names: &HashSet<Ustr>,
 ) -> Vec<Ustr> {
     let (mut number, mut shape) = (HashSet::new(), HashSet::new());
-    for (var, is_shape) in fundef.params.iter().flat_map(|p| pattern_uses(&p.ty)) {
-        (if is_shape { &mut shape } else { &mut number }).insert(var);
+    for (var, used) in fundef.params.iter().flat_map(|p| pattern_uses(&p.ty)) {
+        (if used == Use::Shape {
+            &mut shape
+        } else {
+            &mut number
+        })
+        .insert(var);
     }
     let param_clashes: HashSet<Ustr> = number.intersection(&shape).copied().collect();
     let mut clashes = Vec::new();
-    for (var, is_shape) in ret_types.iter().flat_map(pattern_uses) {
+    for (var, used) in ret_types.iter().flat_map(pattern_uses) {
         if param_names.contains(&var) {
             continue;
         }
-        (if is_shape { &mut shape } else { &mut number }).insert(var);
+        (if used == Use::Shape {
+            &mut shape
+        } else {
+            &mut number
+        })
+        .insert(var);
         if number.contains(&var)
             && shape.contains(&var)
             && !param_clashes.contains(&var)
@@ -242,9 +252,13 @@ fn return_clashes(
 fn clash_span(fundef: &ParseFundef, name: Ustr) -> Span {
     let (mut number, mut shape) = (false, false);
     for param in &fundef.params {
-        for (var, is_shape) in pattern_uses(&param.ty) {
+        for (var, used) in pattern_uses(&param.ty) {
             if var == name {
-                *(if is_shape { &mut shape } else { &mut number }) = true;
+                *(if used == Use::Shape {
+                    &mut shape
+                } else {
+                    &mut number
+                }) = true;
             }
         }
         if number && shape {
@@ -284,70 +298,46 @@ enum Misuse {
 /// constant rank 1) as a segment's shape. A wrong rank is reported instead of a wrong base
 /// type.
 fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Ustr, Misuse)> {
-    let param_ty = |name: Ustr| fundef.params.iter().find(|p| p.name == name).map(|p| &p.ty);
-    let is_vector = |shape: &[AxisPattern<Ustr>]| {
-        matches!(
-            shape,
-            [AxisPattern::Extent(_)]
-                | [AxisPattern::Segment {
-                    rank: Rank::Const(1),
-                    ..
-                }]
-        )
-    };
-    let mut misused = Vec::new();
-    for axis in &ty.shape.0 {
-        match axis {
-            AxisPattern::Extent(Extent::Var(len)) => {
-                if let Some(pty) = param_ty(*len) {
-                    if !pty.shape.0.is_empty() {
-                        misused.push((*len, Misuse::Extent));
-                    } else if pty.base != BaseType::Usize {
-                        misused.push((*len, Misuse::ExtentNotUsize));
-                    }
-                }
-            }
-            AxisPattern::Extent(Extent::Const(_) | Extent::Any) => {}
-            AxisPattern::Segment { rank, shp } => {
-                if let Rank::Var {
-                    name: Some(dim), ..
-                } = rank
-                    && let Some(pty) = param_ty(*dim)
-                {
-                    if !pty.shape.0.is_empty() {
-                        misused.push((*dim, Misuse::Rank));
-                    } else if pty.base != BaseType::Usize {
-                        misused.push((*dim, Misuse::RankNotUsize));
-                    }
-                }
-                if let Some(shp) = shp
-                    && let Some(pty) = param_ty(*shp)
-                {
-                    if !is_vector(&pty.shape.0) {
-                        misused.push((*shp, Misuse::Shape));
-                    } else if pty.base != BaseType::Usize {
-                        misused.push((*shp, Misuse::ShapeNotUsize));
-                    }
-                }
-            }
+    let misuse = |(var, used): (Ustr, Use)| {
+        let pty = &fundef.params.iter().find(|p| p.name == var)?.ty;
+        let (fits, wrong_rank, wrong_base) = match used {
+            Use::Extent => (
+                pty.shape.0.is_empty(),
+                Misuse::Extent,
+                Misuse::ExtentNotUsize,
+            ),
+            Use::Rank => (pty.shape.0.is_empty(), Misuse::Rank, Misuse::RankNotUsize),
+            Use::Shape => (
+                pty.get_vector().is_some(),
+                Misuse::Shape,
+                Misuse::ShapeNotUsize,
+            ),
+        };
+        if !fits {
+            Some((var, wrong_rank))
+        } else if pty.base != BaseType::Usize {
+            Some((var, wrong_base))
+        } else {
+            None
         }
-    }
-    misused
+    };
+    pattern_uses(ty).filter_map(misuse).collect()
 }
 
-/// The pattern variables a type names, in order, with repeats, each with whether it is used
-/// as a shape (else as a number: an extent or a rank).
-fn pattern_uses(ty: &ParseType) -> impl Iterator<Item = (Ustr, bool)> + '_ {
+/// The pattern variables a type names, in order, with repeats, each with its use.
+fn pattern_uses(ty: &ParseType) -> impl Iterator<Item = (Ustr, Use)> + '_ {
     ty.shape.0.iter().flat_map(|axis| match axis {
-        AxisPattern::Extent(Extent::Var(len)) => vec![(*len, false)],
+        AxisPattern::Extent(Extent::Var(len)) => vec![(*len, Use::Extent)],
         AxisPattern::Extent(Extent::Const(_) | Extent::Any) => vec![],
         AxisPattern::Segment { rank, shp } => {
             let dim = match rank {
                 Rank::Var { name, .. } => *name,
                 Rank::Const(_) => None,
             };
-            let dim = dim.map(|d| (d, false));
-            dim.into_iter().chain(shp.map(|s| (s, true))).collect()
+            let dim = dim.map(|d| (d, Use::Rank));
+            dim.into_iter()
+                .chain(shp.map(|s| (s, Use::Shape)))
+                .collect()
         }
     })
 }

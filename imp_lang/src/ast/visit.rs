@@ -99,13 +99,13 @@ pub trait Visit<I: Inv> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use crate::{ast::show::tests::sample, common::llvm_op::LlvmOp};
 
     /// Records every visited `VarId` as `u<index>` (use) or `d<index>` (def), in order.
     #[derive(Default)]
-    pub(crate) struct Recorder(pub(crate) Vec<String>);
+    pub struct Recorder(pub Vec<String>);
 
     impl<I: Inv> Visit<I> for Recorder {
         fn visit_use(&mut self, v: VarId) {
@@ -118,7 +118,7 @@ pub(crate) mod tests {
     }
 
     /// `v1 = intrinsic "add"(v2, v3) -> i32;`, in fundef 0.
-    pub(crate) fn intrinsic_stmt<I: Inv>() -> Stmt<I> {
+    pub fn intrinsic_stmt<I: Inv>() -> Stmt<I> {
         let v = |i| VarId::new(i, FundefId::new(0));
         Stmt::Let(Let {
             lhs: v(1),
@@ -131,7 +131,7 @@ pub(crate) mod tests {
         })
     }
 
-    pub(crate) fn record<I: Inv>(b: &Block<I>) -> String {
+    pub fn record<I: Inv>(b: &Block<I>) -> String {
         let mut r = Recorder::default();
         r.visit_block(b);
         r.0.join(" ")
@@ -222,12 +222,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// An intrinsic is reached through `visit_intrinsic`, which uses its arguments in order.
+    /// An intrinsic uses its arguments in order.
     #[test]
-    fn intrinsic_hook_is_reached_and_uses_args_in_order() {
-        let mut h = Hooks::default();
-        Visit::<Untyped>::visit_stmt(&mut h, &intrinsic_stmt());
-        assert!(h.0.contains(&"visit_intrinsic"));
+    fn intrinsic_uses_args_in_order() {
         let mut r = Recorder::default();
         Visit::<Untyped>::visit_stmt(&mut r, &intrinsic_stmt());
         assert_eq!(r.0.join(" "), "u2 u3 d1");

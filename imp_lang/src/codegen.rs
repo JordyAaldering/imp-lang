@@ -17,16 +17,17 @@ pub mod object;
 
 pub use dispatch_plan::dispatch_plan;
 pub use names::{LinkNames, TupleStruct, link_names};
+use names::join_or_void;
 
 use crate::prelude::*;
 
 /// The families that some call reaches through their dispatch wrapper, by family index.
-pub(crate) struct Reached(Vec<bool>);
+pub struct Reached(Vec<bool>);
 
 impl Reached {
     /// The families of `p` that some call reaches through `Callee::Wrapper`, in family
     /// order. Only these get a dispatch wrapper.
-    pub(crate) fn families(p: &Program<Typed>) -> Vec<FamilyId> {
+    pub fn families(p: &Program<Typed>) -> Vec<FamilyId> {
         let mut reached = Reached(vec![false; p.families.len()]);
         for f in p.fundefs.iter() {
             reached.visit_block(&f.body);
@@ -76,33 +77,4 @@ pub fn scalar_positions(p: &Program<Typed>, fam: FamilyId) -> ScalarPositions {
         ValueType::Tuple(_) => false,
     });
     ScalarPositions { params, ret }
-}
-
-#[cfg(test)]
-mod test_util {
-    use crate::driver::{Driver, Stop};
-    use crate::prelude::*;
-
-    /// `src` lowered and typed by the real pipeline (`crate::typed`), through
-    /// `typecheck::resolve_dispatch`. Panics on a diagnostic.
-    pub fn typed(src: &str) -> Program<Typed> {
-        let mut d = Driver::new(Ctx::new("IMPtest"), None);
-        match crate::typed(&mut d, src) {
-            Ok(p) => p,
-            Err(Stop::Errors(diags)) => panic!("{diags:?}"),
-            Err(Stop::Breakpoint { .. }) => unreachable!("no breakpoint is set"),
-        }
-    }
-
-    /// The family named `name`; panics unless there is exactly one.
-    pub fn family(p: &Program<Typed>, name: &str) -> FamilyId {
-        let mut ids = p
-            .families
-            .keys()
-            .enumerate()
-            .filter(|(_, (n, _))| n.as_str() == name);
-        let (i, _) = ids.next().unwrap_or_else(|| panic!("no family {name}"));
-        assert!(ids.next().is_none(), "several families named {name}");
-        <FamilyId as crate::common::index_vec::Idx>::new(i)
-    }
 }

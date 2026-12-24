@@ -179,25 +179,21 @@ impl<'src> Lexer<'src> {
         }
     }
 
-    /// Get the next character without consuming it.
     fn peek_char(&self) -> Option<char> {
         self.src[self.current..].chars().next()
     }
 
-    /// Get the character after the next one without consuming it.
     fn peek_next_char(&self) -> Option<char> {
         self.src[self.current..].chars().nth(1)
     }
 
-    /// Get the next character and consume it.
     fn next_char(&mut self) -> Option<char> {
         let c = self.peek_char()?;
         self.current += c.len_utf8();
         Some(c)
     }
 
-    /// Check whether the next character is equal to the expected character.
-    /// Consumes the next character iff it matches.
+    /// Consumes the next character iff it is `expected`.
     fn match_char(&mut self, expected: char) -> bool {
         if self.peek_char() == Some(expected) {
             self.current += expected.len_utf8();
@@ -207,8 +203,7 @@ impl<'src> Lexer<'src> {
         }
     }
 
-    /// Check whether the next character is equal to the expected string.
-    /// Consumes that many characters iff it matches.
+    /// Consumes `expected` iff the input continues with it.
     fn match_str(&mut self, expected: &str) -> bool {
         if self.src[self.current..].starts_with(expected) {
             self.current += expected.len();
@@ -242,15 +237,13 @@ impl<'src> Lexer<'src> {
     fn skip_whitespace(&mut self) {
         while let Some(c) = self.peek_char() {
             match c {
-                // Whitespace
                 ' ' | '\t' | '\r' | '\n' => {
                     self.current += 1;
                 }
-                // Single-line comment
+                // A line comment.
                 '/' if self.peek_next_char() == Some('/') => {
                     self.skip_while(|c| c != '\n');
                 }
-                // Done
                 _ => break,
             }
         }
@@ -375,37 +368,28 @@ impl<'source> Iterator for Lexer<'source> {
             c if c.is_ascii_digit() => {
                 self.skip_while(|c| c.is_ascii_digit());
 
-                let mut is_real = false;
-                if self.match_char('.') {
+                let fraction = self.match_char('.');
+                if fraction {
                     self.skip_while(|c| c.is_ascii_digit());
-                    is_real = true
-                };
-                if self.match_exponent() {
-                    is_real = true
                 }
+                let is_real = self.match_exponent() || fraction;
 
                 let src = self.src;
                 let digits = &src[start_idx..self.current];
-                let literal = |lexer: &Self| &src[start_idx..lexer.current];
-
-                if self.match_str("usize") {
-                    natural(digits, is_real, literal(self), UsizeValue)
-                } else if self.match_str("u32") {
-                    natural(digits, is_real, literal(self), U32Value)
-                } else if self.match_str("u64") {
-                    natural(digits, is_real, literal(self), U64Value)
-                } else if self.match_str("i32") {
-                    natural(digits, is_real, literal(self), I32Value)
-                } else if self.match_str("i64") {
-                    natural(digits, is_real, literal(self), I64Value)
-                } else if self.match_str("f32") {
-                    real(digits, literal(self), F32Value)
-                } else if self.match_str("f64") {
-                    real(digits, literal(self), F64Value)
-                } else if is_real {
-                    real(digits, digits, RealValue)
-                } else {
-                    natural(digits, false, digits, NatValue)
+                let suffix = ["usize", "u32", "u64", "i32", "i64", "f32", "f64"]
+                    .into_iter()
+                    .find(|suffix| self.match_str(suffix));
+                let literal = &src[start_idx..self.current];
+                match suffix {
+                    Some("usize") => natural(digits, is_real, literal, UsizeValue),
+                    Some("u32") => natural(digits, is_real, literal, U32Value),
+                    Some("u64") => natural(digits, is_real, literal, U64Value),
+                    Some("i32") => natural(digits, is_real, literal, I32Value),
+                    Some("i64") => natural(digits, is_real, literal, I64Value),
+                    Some("f32") => real(digits, literal, F32Value),
+                    Some("f64") => real(digits, literal, F64Value),
+                    _ if is_real => real(digits, literal, RealValue),
+                    _ => natural(digits, false, literal, NatValue),
                 }
             }
             c if c.is_ascii_alphabetic() || c == '_' => {

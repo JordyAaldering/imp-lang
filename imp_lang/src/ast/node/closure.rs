@@ -176,22 +176,8 @@ mod tests {
         (program(vars, k, vec![]), c)
     }
 
-    /// The fields in walk order, `true` for a def.
-    #[derive(Default)]
-    struct Fields(Vec<(bool, VarId)>);
-
-    impl<I: Inv> Visit<I> for Fields {
-        fn visit_use(&mut self, v: VarId) {
-            self.0.push((false, v));
-        }
-
-        fn visit_def(&mut self, v: VarId) {
-            self.0.push((true, v));
-        }
-    }
-
     fn fields(c: &Closure<Untyped>) -> Vec<(bool, VarId)> {
-        let mut f = Fields::default();
+        let mut f = crate::test_util::Fields::default();
         f.visit_closure(c);
         f.0
     }

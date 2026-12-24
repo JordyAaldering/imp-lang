@@ -241,25 +241,21 @@ fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Opti
     ))
 }
 
+/// The fundef's name of pattern variable `v`.
+fn var_name(vars: &Vars<Untyped>, v: &VarId) -> String {
+    vars[*v]
+        .name
+        .map_or_else(|| "?".to_owned(), |s| s.to_string())
+}
+
 /// `ty` with the fundef's names for its pattern variables.
 fn show_type(vars: &Vars<Untyped>, ty: &Type<VarId>) -> String {
-    ty.map_vars(|v| {
-        vars[*v]
-            .name
-            .map_or_else(|| "?".to_owned(), |s| s.to_string())
-    })
-    .to_string()
+    ty.map_vars(|v| var_name(vars, v)).to_string()
 }
 
 /// `ty` as written, a tuple as `(usize, f64[2])`.
 fn show_value_type(vars: &Vars<Untyped>, ty: &ValueType) -> String {
-    match ty {
-        ValueType::Array(ty) => show_type(vars, ty),
-        ValueType::Tuple(ts) => {
-            let ts: Vec<String> = ts.iter().map(|t| show_type(vars, t)).collect();
-            format!("({})", ts.join(", "))
-        }
-    }
+    ty.map_vars(|v| var_name(vars, v)).to_string()
 }
 
 /// A UDF's parameter names and its signature as written, for "no matching instance".
@@ -336,23 +332,7 @@ impl TypeInfer<'_> {
             Expr::Proj(Proj { tuple, .. }) if self.arity_fails(*tuple) => {
                 Err(TypeError::FromErrorOperand)
             }
-            rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)).map_err(|e| match e {
-                TypeError::BodiesDiffer { first, other } => TypeError::Invalid(format!(
-                    "the bodies of a comprehension differ in shape or base type: `{}` and `{}`",
-                    show_type(self.vars, &first),
-                    show_type(self.vars, &other)
-                )),
-                TypeError::ElementsDiffer {
-                    index,
-                    earlier,
-                    other,
-                } => TypeError::Invalid(format!(
-                    "array element {index} differs from the earlier elements in shape or base type: `{}` and `{}`",
-                    show_type(self.vars, &earlier),
-                    show_type(self.vars, &other)
-                )),
-                e => e,
-            }),
+            rhs => type_of(rhs, |v| self.ty(v), Some(&self.defs)),
         }
     }
 
@@ -366,7 +346,7 @@ impl TypeInfer<'_> {
         let (&[cond_var], &[update_var]) = (&w.cond.params[..], &w.update.params[..]) else {
             unreachable!("validate: a while closure takes one parameter");
         };
-        let bool_scalar = Type::new(BaseType::Bool, vec![]);
+        let bool_scalar = Type::scalar(BaseType::Bool);
         let Ok(state) = self.ty(w.init).cloned() else {
             for p in [cond_var, update_var] {
                 self.vars[p].ty = TypeState::Error;
@@ -407,10 +387,9 @@ impl TypeInfer<'_> {
         let name = target.name;
         let bases: BaseSignature = args.iter().map(|a| a.ty.base.clone()).collect();
         let Some(&family) = self.families.get(&(name, bases.clone())) else {
-            let bases: Vec<String> = bases.iter().map(|b| b.to_string()).collect();
             return Err(TypeError::Invalid(format!(
                 "no function `{name}` for ({})",
-                bases.join(", ")
+                BaseType::join(&bases)
             )));
         };
         let Some(callee) = resolve(family, self.sigs, args) else {
@@ -478,18 +457,9 @@ impl TypeInfer<'_> {
             }
             Ok(ValueType::Array(arr)) => arr,
         };
-        match fold_cells(neutral, arr) {
-            Ok(cells) => {
-                let cell = meet_type(neutral, &cells.ty).expect("`fold_cells` rejected a mismatch");
-                Ok((neutral.clone(), cell))
-            }
-            Err(TypeError::CellsDiffer { cell, neutral }) => Err(TypeError::Invalid(format!(
-                "the folded array's cells ({}) differ from the neutral element ({})",
-                show_type(self.vars, &cell),
-                show_type(self.vars, &neutral)
-            ))),
-            Err(e) => Err(e),
-        }
+        let cells = fold_cells(neutral, arr)?;
+        let cell = meet_type(neutral, &cells.ty).expect("`fold_cells` rejected a mismatch");
+        Ok((neutral.clone(), cell))
     }
 
     /// Walks the body with the accumulator `acc_var` typed `neutral`, widening it until the
@@ -542,9 +512,10 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
         self.defs.defs[*lhs] = Def::of(rhs);
         let ty = match self.infer(rhs, *span) {
             Ok(ty) => TypeState::Known(ty),
-            Err(TypeError::FromErrorOperand) => TypeState::Error,
             Err(e) => {
-                self.diags.push(e.at(*span));
+                if let Some(message) = e.message(|ty| show_type(self.vars, ty)) {
+                    self.diags.push(Diagnostic::error(*span, message));
+                }
                 TypeState::Error
             }
         };

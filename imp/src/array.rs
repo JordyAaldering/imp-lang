@@ -44,9 +44,7 @@ where
         Self { shp, data }
     }
 
-    /// Create a new vector (1-dimensional array) with the given length and data.
-    ///
-    /// The length of the data must match the specified length.
+    /// Create a vector (1-dimensional array) of `data`.
     pub fn vec(data: Vec<T>) -> Self {
         Self {
             shp: vec![data.len()],
@@ -115,24 +113,24 @@ where
     /// length 0 (`imp.alloc` gives `[]` a 1-byte buffer). A null buffer is neither read nor
     /// freed.
     pub unsafe fn from_raw(raw: ImpArrayRaw) -> Self {
-        let shp = if raw.shp_ptr.is_null() {
-            Vec::new()
-        } else {
-            let shp = unsafe { slice::from_raw_parts(raw.shp_ptr, raw.dim) }.to_vec();
-            unsafe { free(raw.shp_ptr as *mut c_void) };
-            shp
-        };
-
-        let data = if raw.data_ptr.is_null() {
-            Vec::new()
-        } else {
-            let data = unsafe { slice::from_raw_parts(raw.data_ptr as *const T, raw.len) }.to_vec();
-            unsafe { free(raw.data_ptr) };
-            data
-        };
-
-        Self { shp, data }
+        Self {
+            shp: unsafe { take(raw.shp_ptr, raw.dim) },
+            data: unsafe { take(raw.data_ptr as *mut T, raw.len) },
+        }
     }
+}
+
+/// The `len` values at `ptr`, `free`ing it, or nothing when `ptr` is null.
+///
+/// # Safety
+/// A non-null `ptr` is a `malloc`ed buffer of `len` initialised values, not used afterwards.
+unsafe fn take<U: Copy>(ptr: *mut U, len: usize) -> Vec<U> {
+    if ptr.is_null() {
+        return Vec::new();
+    }
+    let v = unsafe { slice::from_raw_parts(ptr, len) }.to_vec();
+    unsafe { free(ptr as *mut c_void) };
+    v
 }
 
 /// The buffer of `v`, which the caller now owns, or null when `v` is empty.
@@ -168,11 +166,7 @@ where
     T: Copy,
 {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let data: Vec<T> = iter.into_iter().collect();
-        Self {
-            shp: vec![data.len()],
-            data,
-        }
+        Self::vec(iter.into_iter().collect())
     }
 }
 

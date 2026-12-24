@@ -32,7 +32,7 @@ impl ParseExpr {
     /// Whether `self.0` parses back without parentheses around `self`: a name, a call (also of a
     /// primitive or `fold`) or a tuple. Otherwise `t.0.1` would lex `0.1` as a real, and `[x].0`
     /// would not parse.
-    pub(crate) fn is_bare_operand(&self) -> bool {
+    pub fn is_bare_operand(&self) -> bool {
         matches!(
             self.kind,
             ParseExprKind::Var(_)

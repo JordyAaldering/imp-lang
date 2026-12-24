@@ -25,6 +25,18 @@ fn expr(kind: ParseExprKind, span: Span) -> ParseExpr {
     ParseExpr { kind, span }
 }
 
+fn block(stmts: Vec<ParseStmt>, ret: ParseExpr) -> ParseBlock {
+    ParseBlock {
+        stmts,
+        ret: Box::new(ret),
+    }
+}
+
+/// `v`, negated if `negative`.
+fn negate_if<T: std::ops::Neg<Output = T>>(negative: bool, v: T) -> T {
+    if negative { -v } else { v }
+}
+
 /// For the index vector `[i, j, ..]` of a partition with index variable `iv`, the statements
 /// `let i = @selVxA([0], iv); let j = @selVxA([1], iv); ..`, each with the span of its name.
 fn index_lets(iv: Ustr, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
@@ -297,10 +309,7 @@ impl<'src> Parser<'src> {
             ret: ValueType::Array(ret),
             ret_span,
             shape_prelude: Vec::new(),
-            body: ParseBlock {
-                stmts: Vec::new(),
-                ret: Box::new(expr(ParseExprKind::Intrinsic(body), span)),
-            },
+            body: block(Vec::new(), expr(ParseExprKind::Intrinsic(body), span)),
             span,
         })
     }
@@ -360,11 +369,7 @@ impl<'src> Parser<'src> {
     /// ```
     fn parse_body(&mut self) -> ParseResult<ParseBlock> {
         let stmts = self.parse_stmts()?;
-        let ret = self.parse_expr(Floor::NONE)?;
-        Ok(ParseBlock {
-            stmts,
-            ret: Box::new(ret),
-        })
+        Ok(block(stmts, self.parse_expr(Floor::NONE)?))
     }
 
     /// ```bnf
@@ -375,9 +380,25 @@ impl<'src> Parser<'src> {
     fn parse_stmts(&mut self) -> ParseResult<Vec<ParseStmt>> {
         let mut stmts = Vec::new();
         while let Some(stmt) = self.parse_stmt()? {
-            stmts.extend(stmt);
+            stmts.push(stmt);
         }
         Ok(stmts)
+    }
+
+    /// ```bnf
+    /// <exprs> = <expr> ("," <expr>)*
+    /// ```
+    fn parse_exprs(&mut self) -> ParseResult<Vec<ParseExpr>> {
+        self.parse_items(Token::Comma, |p| p.parse_expr(Floor::NONE))
+    }
+
+    /// ```bnf
+    /// <args> = "(" <exprs>? ")"
+    /// ```
+    fn parse_args(&mut self) -> ParseResult<(Vec<ParseExpr>, Span)> {
+        self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
+            p.parse_expr(Floor::NONE)
+        })
     }
 
     /// ```bnf
@@ -391,7 +412,7 @@ impl<'src> Parser<'src> {
         let mut first = self.parse_expr(Floor::NONE)?;
         if self.matches(Token::Comma).is_some() {
             let mut elems = vec![first];
-            elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(Floor::NONE))?);
+            elems.extend(self.parse_exprs()?);
             let span_to = self.expect(Token::RParen)?;
             return Ok(expr(
                 ParseExprKind::Tuple(ParseTuple { elems }),
@@ -409,17 +430,14 @@ impl<'src> Parser<'src> {
     ///
     /// Returns `None`, without consuming anything, if the input does not start with a statement.
     /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern.
-    fn parse_stmt(&mut self) -> ParseResult<Option<Vec<ParseStmt>>> {
+    fn parse_stmt(&mut self) -> ParseResult<Option<ParseStmt>> {
         if let Some(span_from) = self.matches(Token::DebugPrint) {
             self.expect(Token::LParen)?;
             let (var, _) = self.parse_id()?;
             self.expect(Token::RParen)?;
             let span_to = self.expect(Token::Semicolon)?;
             let span = span_from.to(span_to);
-            return Ok(Some(vec![ParseStmt::DebugPrint(ParseDebugPrint {
-                var,
-                span,
-            })]));
+            return Ok(Some(ParseStmt::DebugPrint(ParseDebugPrint { var, span })));
         }
 
         let Some(span_from) = self.matches(Token::Let) else {
@@ -431,7 +449,7 @@ impl<'src> Parser<'src> {
         let rhs = self.parse_expr(Floor::NONE)?;
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
-        Ok(Some(vec![ParseStmt::Let(ParseLet { pat, rhs, span })]))
+        Ok(Some(ParseStmt::Let(ParseLet { pat, rhs, span })))
     }
 
     /// ```bnf
@@ -463,17 +481,13 @@ impl<'src> Parser<'src> {
             _ => None,
         };
         let (name, name_span) = self.parse_id()?;
-        Ok(match ty {
-            Some((ty, ty_span)) => ParseBinder {
-                name,
-                ty: Some(ty),
-                span: ty_span.to(name_span),
-            },
-            None => ParseBinder {
-                name,
-                ty: None,
-                span: name_span,
-            },
+        let span = ty
+            .as_ref()
+            .map_or(name_span, |(_, ty_span)| ty_span.to(name_span));
+        Ok(ParseBinder {
+            name,
+            ty: ty.map(|(ty, _)| ty),
+            span,
         })
     }
 
@@ -540,7 +554,7 @@ impl<'src> Parser<'src> {
         if stmts.is_empty() && !matches!(self.peek(), Some((Token::Colon, _))) {
             let mut elems = vec![first];
             if self.matches(Token::Comma).is_some() {
-                elems.extend(self.parse_items(Token::Comma, |p| p.parse_expr(Floor::NONE))?);
+                elems.extend(self.parse_exprs()?);
             }
             let span_to = self.expect(Token::RSquare)?;
             let kind = ParseExprKind::Array(ParseArray { elems });
@@ -548,11 +562,7 @@ impl<'src> Parser<'src> {
         }
 
         self.expect(Token::Colon)?;
-        let body = ParseBlock {
-            stmts,
-            ret: Box::new(first),
-        };
-        let mut parts = vec![self.parse_range(body)?];
+        let mut parts = vec![self.parse_range(block(stmts, first))?];
         while self.matches(Token::Semicolon).is_some() {
             parts.push(self.parse_partition()?);
         }
@@ -572,11 +582,7 @@ impl<'src> Parser<'src> {
         let stmts = self.parse_stmts()?;
         let ret = self.parse_expr(Floor::NONE)?;
         self.expect(Token::Colon)?;
-        let body = ParseBlock {
-            stmts,
-            ret: Box::new(ret),
-        };
-        self.parse_range(body)
+        self.parse_range(block(stmts, ret))
     }
 
     /// ```bnf
@@ -666,9 +672,10 @@ impl<'src> Parser<'src> {
                 ParseExprKind::Const(self.signed_const(token, false, span_from)?),
                 span_from,
             ),
-            Token::NatValue(v) => expr(ParseExprKind::Const(Const::Usize(v)), span_from),
+            Token::NatValue(v) | Token::UsizeValue(v) => {
+                expr(ParseExprKind::Const(Const::Usize(v)), span_from)
+            }
             Token::BoolValue(v) => expr(ParseExprKind::Const(Const::Bool(v)), span_from),
-            Token::UsizeValue(v) => expr(ParseExprKind::Const(Const::Usize(v)), span_from),
             Token::U32Value(v) => expr(ParseExprKind::Const(Const::U32(v)), span_from),
             Token::U64Value(v) => expr(ParseExprKind::Const(Const::U64(v)), span_from),
             Token::LParen => self.parse_paren(span_from)?,
@@ -713,23 +720,15 @@ impl<'src> Parser<'src> {
         };
         let constant = match literal {
             Token::I32Value(m) => {
-                let v = if negative {
-                    -i64::from(m)
-                } else {
-                    i64::from(m)
-                };
+                let v = negate_if(negative, i64::from(m));
                 Const::I32(i32::try_from(v).map_err(|_| overflow())?)
             }
             Token::I64Value(m) => {
-                let v = if negative {
-                    -i128::from(m)
-                } else {
-                    i128::from(m)
-                };
+                let v = negate_if(negative, i128::from(m));
                 Const::I64(i64::try_from(v).map_err(|_| overflow())?)
             }
-            Token::RealValue(v) | Token::F32Value(v) => Const::F32(if negative { -v } else { v }),
-            Token::F64Value(v) => Const::F64(if negative { -v } else { v }),
+            Token::RealValue(v) | Token::F32Value(v) => Const::F32(negate_if(negative, v)),
+            Token::F64Value(v) => Const::F64(negate_if(negative, v)),
             token => unreachable!("not a signed literal: {token:?}"),
         };
         Ok(constant)
@@ -784,10 +783,7 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_call(&mut self, name: Ustr, span_from: Span) -> ParseResult<ParseExpr> {
-        let (args, span_to) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_expr(Floor::NONE)
-            })?;
+        let (args, span_to) = self.parse_args()?;
         Ok(expr(
             ParseExprKind::Call(ParseCall { name, args }),
             span_from.to(span_to),
@@ -795,10 +791,7 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_prf_call(&mut self, name: &str, span_from: Span) -> ParseResult<ParseExpr> {
-        let (args, span_to) =
-            self.parse_items_enclosed(Token::LParen, Token::RParen, Token::Comma, |p| {
-                p.parse_expr(Floor::NONE)
-            })?;
+        let (args, span_to) = self.parse_args()?;
         let span = span_from.to(span_to);
         let prf = Self::prf(name, args, span)?;
         Ok(expr(ParseExprKind::Prf(prf), span))
@@ -917,10 +910,7 @@ impl<'src> Parser<'src> {
         };
         Ok(ParseClosure {
             params,
-            body: ParseBlock {
-                stmts: Vec::new(),
-                ret: Box::new(expr(body, span)),
-            },
+            body: block(Vec::new(), expr(body, span)),
             span,
         })
     }
@@ -943,11 +933,7 @@ impl<'src> Parser<'src> {
         } else {
             let ret = self.parse_expr(Floor::NONE)?;
             let span_to = ret.span;
-            let body = ParseBlock {
-                stmts: Vec::new(),
-                ret: Box::new(ret),
-            };
-            (body, span_to)
+            (block(Vec::new(), ret), span_to)
         };
         Ok(ParseClosure {
             params,
@@ -986,23 +972,19 @@ impl<'src> Parser<'src> {
     ///
     /// Exactly three arguments.
     fn parse_while(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
-        let arity = |span| ParseError::WhileArity.at(span);
+        // A token other than `expected` there means a wrong number of arguments.
+        let arity = |p: &mut Self, expected: Token| match p.next_or_eof()? {
+            Some((token, span)) if token == expected => Ok(span),
+            Some((_, span)) => Err(ParseError::WhileArity.at(span)),
+            None => Err(ParseError::WhileArity.at(p.eof)),
+        };
         self.expect(Token::LParen)?;
         let init = self.parse_expr(Floor::NONE)?;
-        let comma = |p: &mut Self| match p.next_or_eof()? {
-            Some((Token::Comma, span)) => Ok(span),
-            Some((_, span)) => Err(arity(span)),
-            None => Err(arity(p.eof)),
-        };
-        comma(self)?;
+        arity(self, Token::Comma)?;
         let cond = self.parse_fun_arg(1, "while")?;
-        comma(self)?;
+        arity(self, Token::Comma)?;
         let update = self.parse_fun_arg(1, "while")?;
-        let span_to = match self.next_or_eof()? {
-            Some((Token::RParen, span)) => span,
-            Some((_, span)) => return Err(arity(span)),
-            None => return Err(arity(self.eof)),
-        };
+        let span_to = arity(self, Token::RParen)?;
         let while_ = ParseWhile {
             init: Box::new(init),
             cond,
@@ -1098,28 +1080,25 @@ impl<'src> Parser<'src> {
                 let name = pattern_var(id);
                 if let Some(ge) = self.matches(Token::Ge) {
                     return Err(ParseError::RankBoundGe.at(ge));
-                } else if self.matches(Token::Gt).is_some() {
+                }
+                let min = if self.matches(Token::Gt).is_some() {
                     let k = match self.next()? {
                         (Token::NatValue(k), _) => k,
                         (token, span) => {
                             return Err(unexpected("a natural number bound", token, span));
                         }
                     };
-
                     self.expect(Token::Colon)?;
-                    let shp = self.parse_pattern_var()?;
-                    AxisPattern::Segment {
-                        rank: Rank::Var { name, min: k + 1 },
-                        shp,
-                    }
+                    k + 1
                 } else if self.matches(Token::Colon).is_some() {
-                    let shp = self.parse_pattern_var()?;
-                    AxisPattern::Segment {
-                        rank: Rank::Var { name, min: 0 },
-                        shp,
-                    }
+                    0
                 } else {
-                    AxisPattern::Extent(name.map_or(Extent::Any, Extent::Var))
+                    return Ok(AxisPattern::Extent(name.map_or(Extent::Any, Extent::Var)));
+                };
+                let shp = self.parse_pattern_var()?;
+                AxisPattern::Segment {
+                    rank: Rank::Var { name, min },
+                    shp,
                 }
             }
             _ => {

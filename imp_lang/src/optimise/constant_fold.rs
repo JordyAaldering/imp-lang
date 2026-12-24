@@ -107,20 +107,8 @@ fn fold_prf(p: &Prf<VarId>, known: &VarMap<Option<Const>>) -> Option<Const> {
         Prf::AddSxS(l, r) => u32_of(l)?.wrapping_add(u32_of(r)?),
         Prf::SubSxS(l, r) => u32_of(l)?.wrapping_sub(u32_of(r)?),
         Prf::MulSxS(l, r) => u32_of(l)?.wrapping_mul(u32_of(r)?),
-        Prf::DivSxS(l, r) => {
-            let (l, r) = (u32_of(l)?, u32_of(r)?);
-            if r == 0 {
-                return None;
-            }
-            l / r
-        }
-        Prf::ModSxS(l, r) => {
-            let (l, r) = (u32_of(l)?, u32_of(r)?);
-            if r == 0 {
-                return None;
-            }
-            l % r
-        }
+        Prf::DivSxS(l, r) => u32_of(l)?.checked_div(u32_of(r)?)?,
+        Prf::ModSxS(l, r) => u32_of(l)?.checked_rem(u32_of(r)?)?,
         _ => return None,
     };
     Some(Const::U32(folded))

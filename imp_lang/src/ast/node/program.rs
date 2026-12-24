@@ -13,7 +13,7 @@ pub struct ParseProgram {
 impl ParseProgram {
     /// Every fundef's checks (`ParseFundef::validate`); `Repr::validate` calls this. Named `check`
     /// rather than `validate` so that call cannot resolve to `Repr::validate` itself. Panics on a broken rule (a compiler bug).
-    pub(crate) fn check(&self) {
+    pub fn check(&self) {
         self.fundefs.iter().for_each(ParseFundef::validate);
     }
 }
@@ -36,12 +36,8 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Program<F> {
     /// the invariant.
     fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Program<T> {
         let Program { fundefs, families } = self;
-        let mut rebuilt = IndexVec::new();
-        for f in fundefs {
-            rebuilt.push(r.rebuild_fundef(f));
-        }
         Program {
-            fundefs: rebuilt,
+            fundefs: fundefs.into_iter().map(|f| r.rebuild_fundef(f)).collect(),
             families,
         }
     }
