@@ -61,8 +61,11 @@
 //!   an invariant violation (`fundef.rs`, `check_operands`): an operand that is not surely a
 //!   scalar, a binary primitive whose operands differ in base type, `@andSxS`/`@orSxS`/`@notS` on a
 //!   non-`bool`, and arithmetic (`@addSxS` ... `@modSxS`, `@negS`) on a `bool`.
-//! - `ctx.target` is passed to LLVM unchanged (`None` is the host). A triple that LLVM does
-//!   not know, such as Rust's `riscv64gc-*`, panics with "LLVM does not know target `<t>`".
+//! - `ctx.target` is a Rust triple (`None` is the host), mapped to LLVM's by `llvm_target`:
+//!   RISC-V ISA letters (`riscv64gc` is `riscv64` with `+m,+a,+f,+d,+c` and a `target-abi`
+//!   module flag `lp64d`) and `armv7`'s FPU features. Other triples pass through. A triple that
+//!   LLVM does not know is an error "LLVM does not know target `<t>`", reported at the start of
+//!   the source, as there is no better position.
 //! - A module that fails `Module::verify` is a compiler bug: it panics with the verifier's
 //!   message and the IR.
 //! - `debug_print` (only with `ctx.debug_print`, which `lower` applies) calls
@@ -90,9 +93,9 @@
 //!   of measures that overflows fails its test.
 //! - Folds (`fold.rs`): one flat loop over the frame, the closure's body inlined per cell
 //!   (no call); a non-scalar cell is a copy of its part of the array, not a view, so it may
-//!   escape. Unless the neutral is surely a scalar, the split is checked before the loop, also
-//!   for an empty frame, and fails with `FoldSplit`. A frame or cell length that overflows
-//!   fails with `ShapeOverflow`.
+//!   escape. Unless the neutral is surely a scalar or `rules::fold_cells` proves the split, the
+//!   split is checked before the loop, also for an empty frame, and fails with `FoldSplit`. A
+//!   frame or cell length that overflows fails with `ShapeOverflow`.
 //! - Whiles (`while_.rs`): one loop over the lhs slot, which holds the state; `cond` and
 //!   `update` are inlined, not called. The `update` result is converted to the state's
 //!   representation. A `while` that never stops hangs.
@@ -110,8 +113,8 @@
 //! `rt.rs` (the runtime declarations, `%ImpArrayRaw` and `imp.alloc`).
 //!
 //! `target_machine` is shared with `codegen::object`, so both agree on the target. It initialises
-//! every LLVM target once, so cross targets work. The machine uses the generic CPU without extra
-//! features, position-independent code and the default code model.
+//! every LLVM target once, so cross targets work. The machine uses the generic CPU with the
+//! features of `llvm_target`, position-independent code and the default code model.
 //!
 //! ## Limitations
 //!
@@ -123,6 +126,7 @@ use std::sync::Once;
 use inkwell::{
     OptimizationLevel,
     context::Context,
+    module::FlagBehavior,
     targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple},
 };
 
@@ -140,10 +144,17 @@ pub(crate) mod test_jit;
 mod while_;
 
 pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
-    let machine = target_machine(ctx);
+    let machine = target_machine(ctx).map_err(|d| vec![d])?;
     let context = Context::create();
     let module = context.create_module(&ctx.module_name);
     module.set_triple(&machine.get_triple());
+    if let Some(abi) = ctx.target.as_deref().and_then(|t| llvm_target(t).abi) {
+        module.add_metadata_flag(
+            "target-abi",
+            FlagBehavior::Error,
+            context.metadata_string(abi),
+        );
+    }
     module.set_data_layout(&machine.get_target_data().get_data_layout());
     let usize_t = context.ptr_sized_int_type(&machine.get_target_data(), None);
     rt::declare_runtime(&context, &module, usize_t);
@@ -198,27 +209,117 @@ pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>>
 }
 
 /// The target machine for `ctx.target` (the host when `None`), shared by `codegen::llvm` and
-/// `codegen::object`. Panics if LLVM does not know the target.
-pub fn target_machine(ctx: &Ctx) -> TargetMachine {
+/// `codegen::object`. A Rust triple is mapped to LLVM's first (`llvm_target`). An error if LLVM
+/// does not know the target, reported at the start of the source, as there is no better position.
+pub fn target_machine(ctx: &Ctx) -> Result<TargetMachine, Diagnostic> {
     static INIT: Once = Once::new();
     INIT.call_once(|| Target::initialize_all(&InitializationConfig::default()));
-    let triple = match &ctx.target {
-        Some(t) => TargetTriple::create(t),
-        None => TargetMachine::get_default_triple(),
+    let t = match &ctx.target {
+        Some(t) => llvm_target(t),
+        None => LlvmTarget {
+            triple: TargetMachine::get_default_triple()
+                .as_str()
+                .to_string_lossy()
+                .into_owned(),
+            features: String::new(),
+            abi: None,
+        },
     };
-    let name = triple.as_str().to_string_lossy().into_owned();
-    let target = Target::from_triple(&triple)
-        .unwrap_or_else(|e| panic!("LLVM does not know target `{name}`: {}", e.to_string()));
+    let shown = ctx.target.as_deref().unwrap_or(&t.triple);
+    let triple = TargetTriple::create(&t.triple);
+    let target = Target::from_triple(&triple).map_err(|e| {
+        Diagnostic::error(
+            Span::default(),
+            format!("LLVM does not know target `{shown}`: {}", e.to_string()),
+        )
+    })?;
     target
         .create_target_machine(
             &triple,
             "generic",
-            "",
+            &t.features,
             OptimizationLevel::Default,
             RelocMode::PIC,
             CodeModel::Default,
         )
-        .unwrap_or_else(|| panic!("LLVM cannot create a target machine for `{name}`"))
+        .ok_or_else(|| {
+            Diagnostic::error(
+                Span::default(),
+                format!("LLVM cannot create a target machine for `{shown}`"),
+            )
+        })
+}
+
+/// A Rust target triple as LLVM wants it: `triple`, CPU `features` and the `target-abi` module
+/// flag, if not LLVM's default.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LlvmTarget {
+    pub triple: String,
+    pub features: String,
+    pub abi: Option<&'static str>,
+}
+
+/// Maps a Rust target triple to LLVM's, following rustc's target specs. Most triples are the
+/// same; the mismatches are RISC-V, whose arch carries the ISA extensions (`riscv64gc` is
+/// `riscv64` with `+m,+a,+f,+d,+c` and the `lp64d` ABI), and `thumbv7neon`, which is `armv7`
+/// with NEON. The hard-float `armv7` triples get rustc's FPU features; these follow rustc's
+/// Linux-style triples, so a bare-metal hard-float triple (`thumbv7em-none-eabihf`) passes
+/// through without FPU features. Anything else (including an unknown RISC-V extension) passes
+/// through unchanged.
+pub fn llvm_target(rust: &str) -> LlvmTarget {
+    let (arch, rest) = rust.split_once('-').unwrap_or((rust, ""));
+    let unchanged = || LlvmTarget {
+        triple: rust.to_owned(),
+        features: String::new(),
+        abi: None,
+    };
+    let with_arch = |arch: &str, features: &str, abi| LlvmTarget {
+        triple: if rest.is_empty() {
+            arch.to_owned()
+        } else {
+            format!("{arch}-{rest}")
+        },
+        features: features.to_owned(),
+        abi,
+    };
+    let hard_float = rest.ends_with("eabihf");
+    if let Some((bits, isa)) = (arch.strip_prefix("riscv32").map(|isa| ("32", isa)))
+        .or_else(|| arch.strip_prefix("riscv64").map(|isa| ("64", isa)))
+    {
+        let isa = isa.replace('g', "imafd");
+        let mut letters = isa.chars();
+        let base = match letters.next() {
+            Some('i') => "",
+            Some('e') => "+e",
+            _ => return unchanged(),
+        };
+        let mut features: Vec<String> = (!base.is_empty())
+            .then(|| base.to_owned())
+            .into_iter()
+            .collect();
+        for c in letters {
+            if !"mafdc".contains(c) {
+                return unchanged();
+            }
+            features.push(format!("+{c}"));
+        }
+        // The float ABI follows the widest float extension, as in rustc's specs.
+        let abi = match (bits, isa.contains('d'), isa.contains('f'), base == "+e") {
+            ("32", true, _, _) => Some("ilp32d"),
+            ("64", true, _, _) => Some("lp64d"),
+            ("32", _, true, _) => Some("ilp32f"),
+            ("64", _, true, _) => Some("lp64f"),
+            ("32", _, _, true) => Some("ilp32e"),
+            ("64", _, _, true) => Some("lp64e"),
+            _ => None,
+        };
+        return with_arch(&format!("riscv{bits}"), &features.join(","), abi);
+    }
+    match arch {
+        "thumbv7neon" => with_arch("armv7", "+v7,+thumb-mode,+thumb2,+vfp3,+neon", None),
+        "armv7" if hard_float => with_arch("armv7", "+v7,+vfp3,-d32,+thumb2,-neon", None),
+        _ => unchanged(),
+    }
 }
 
 #[cfg(test)]
@@ -260,8 +361,167 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "LLVM does not know target `riscv64gc-unknown-linux-gnu`")]
-    fn unknown_triple_panics() {
-        target_machine(&ctx_for(Some("riscv64gc-unknown-linux-gnu")));
+    fn unknown_triple_is_an_error() {
+        let Err(d) = target_machine(&ctx_for(Some("nonsense64-unknown-linux-gnu"))) else {
+            panic!("expected an error");
+        };
+        assert!(
+            d.message
+                .starts_with("LLVM does not know target `nonsense64-unknown-linux-gnu`"),
+            "{d:?}"
+        );
+    }
+
+    fn mapped(rust: &str) -> (String, String, Option<&'static str>) {
+        let t = llvm_target(rust);
+        (t.triple, t.features, t.abi)
+    }
+
+    #[test]
+    fn riscv_isa_letters_become_features() {
+        let cases = [
+            (
+                "riscv64gc-unknown-linux-gnu",
+                "riscv64-unknown-linux-gnu",
+                "+m,+a,+f,+d,+c",
+                Some("lp64d"),
+            ),
+            (
+                "riscv64gc-unknown-none-elf",
+                "riscv64-unknown-none-elf",
+                "+m,+a,+f,+d,+c",
+                Some("lp64d"),
+            ),
+            (
+                "riscv64imac-unknown-none-elf",
+                "riscv64-unknown-none-elf",
+                "+m,+a,+c",
+                None,
+            ),
+            (
+                "riscv32gc-unknown-linux-gnu",
+                "riscv32-unknown-linux-gnu",
+                "+m,+a,+f,+d,+c",
+                Some("ilp32d"),
+            ),
+            (
+                "riscv32i-unknown-none-elf",
+                "riscv32-unknown-none-elf",
+                "",
+                None,
+            ),
+            (
+                "riscv32im-unknown-none-elf",
+                "riscv32-unknown-none-elf",
+                "+m",
+                None,
+            ),
+            (
+                "riscv32imc-unknown-none-elf",
+                "riscv32-unknown-none-elf",
+                "+m,+c",
+                None,
+            ),
+            (
+                "riscv32imac-unknown-none-elf",
+                "riscv32-unknown-none-elf",
+                "+m,+a,+c",
+                None,
+            ),
+            (
+                "riscv32imafc-unknown-none-elf",
+                "riscv32-unknown-none-elf",
+                "+m,+a,+f,+c",
+                Some("ilp32f"),
+            ),
+            (
+                "riscv32e-unknown-none-elf",
+                "riscv32-unknown-none-elf",
+                "+e",
+                Some("ilp32e"),
+            ),
+        ];
+        for (rust, triple, features, abi) in cases {
+            assert_eq!(
+                mapped(rust),
+                (triple.to_owned(), features.to_owned(), abi),
+                "{rust}"
+            );
+        }
+    }
+
+    #[test]
+    fn arm_hard_float_gets_fpu_features() {
+        assert_eq!(
+            mapped("thumbv7neon-unknown-linux-gnueabihf"),
+            (
+                "armv7-unknown-linux-gnueabihf".to_owned(),
+                "+v7,+thumb-mode,+thumb2,+vfp3,+neon".to_owned(),
+                None
+            )
+        );
+        assert_eq!(
+            mapped("armv7-unknown-linux-gnueabihf").1,
+            "+v7,+vfp3,-d32,+thumb2,-neon"
+        );
+        assert_eq!(mapped("armv7-unknown-linux-gnueabi").1, "");
+    }
+
+    #[test]
+    fn other_triples_pass_through() {
+        for rust in [
+            "x86_64-unknown-linux-gnu",
+            "i586-unknown-linux-gnu",
+            "i686-pc-windows-msvc",
+            "aarch64-apple-darwin",
+            "wasm32-unknown-unknown",
+            "riscv64gcv-unknown-linux-gnu",
+            "riscv",
+        ] {
+            assert_eq!(
+                mapped(rust),
+                (rust.to_owned(), String::new(), None),
+                "{rust}"
+            );
+        }
+    }
+
+    /// Every mapped triple gives a target machine, where LLVM was built with that target.
+    #[test]
+    fn mapped_triples_give_target_machines() {
+        for rust in [
+            "riscv64gc-unknown-linux-gnu",
+            "riscv32imac-unknown-none-elf",
+            "riscv32e-unknown-none-elf",
+            "thumbv7neon-unknown-linux-gnueabihf",
+            "armv7-unknown-linux-gnueabihf",
+            "i586-unknown-linux-gnu",
+            "i686-unknown-linux-gnu",
+            "wasm32-unknown-unknown",
+            "aarch64-apple-darwin",
+        ] {
+            let _ = target_machine(&ctx_for(None)); // initialises the targets
+            let triple = TargetTriple::create(&llvm_target(rust).triple);
+            if Target::from_triple(&triple).is_err() {
+                continue; // LLVM was built without this target
+            }
+            target_machine(&ctx_for(Some(rust))).unwrap_or_else(|d| panic!("{rust}: {d:?}"));
+        }
+    }
+
+    #[test]
+    fn riscv_abi_is_a_module_flag() {
+        let ctx = ctx_for(Some("riscv64gc-unknown-linux-gnu"));
+        let triple = TargetTriple::create(&llvm_target("riscv64gc-unknown-linux-gnu").triple);
+        let _ = target_machine(&ctx_for(None));
+        if Target::from_triple(&triple).is_err() {
+            return; // LLVM was built without RISC-V
+        }
+        let ir = codegen(&typed(""), &ctx).unwrap();
+        assert!(
+            ir.contains("target triple = \"riscv64-unknown-linux-gnu\""),
+            "{ir}"
+        );
+        assert!(ir.contains("!\"target-abi\", !\"lp64d\""), "{ir}");
     }
 }

@@ -1,0 +1,5 @@
+ambiguous split of `a`: the rank of `d1`, `d2` cannot be derived
+  at 3:6 `i32[d1:s1, d2:s2] a`
+
+pattern variable `n` is used both as a number (an extent or a rank) and as a shape
+  at 3:37 `i32[_:n] c`

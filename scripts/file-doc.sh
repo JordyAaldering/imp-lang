@@ -6,6 +6,7 @@ source "$(dirname "$0")/lib.sh"
 
 [[ $# -gt 0 ]] || die "usage: file-doc.sh <file-or-directory>..."
 for arg in "$@"; do
+    arg="$(caller_path "$arg")"
     [[ -e "$arg" ]] || die "no such file or directory: $arg"
     while IFS= read -r f; do
         echo "== ${f#"$ROOT"/}"

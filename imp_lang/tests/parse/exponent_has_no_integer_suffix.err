@@ -1,0 +1,2 @@
+real number `1e5` cannot have an integer suffix
+  at 3:5 `1e5i32`

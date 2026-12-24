@@ -1,3 +1,1 @@
-if (|| Some(shp0.len() == 0 && shp1.len() >= 1usize.checked_add(data0[0])?))()
-    == Some(true)
-{
+if (|| Some(shp1.len() >= 1usize.checked_add(data0[0])?))() == Some(true) {

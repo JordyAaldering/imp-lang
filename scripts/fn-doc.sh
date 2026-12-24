@@ -6,7 +6,7 @@
 source "$(dirname "$0")/lib.sh"
 
 name="${1:?usage: fn-doc.sh <function-name> [<file-or-directory>]}"
-path="${2:-$SRC}"
+path="$(caller_path "${2:-$SRC}")"
 [[ -e "$path" ]] || die "no such file or directory: $path"
 
 found=0

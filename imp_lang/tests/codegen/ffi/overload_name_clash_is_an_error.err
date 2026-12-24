@@ -1,0 +1,3 @@
+the Rust function `foo_i32` of `foo_i32(i32)` clashes with that of `foo(i32)`
+  at 4:1 `fn foo_i32(i32 a) -> i32 { a }`
+  label at 2:1 `fn foo(i32 a) -> i32 { a }`: also `foo_i32` in Rust

@@ -1,0 +1,4 @@
+//! A literal with an exponent is real, so it cannot have an integer suffix.
+fn f() -> i32 {
+    1e5i32
+}

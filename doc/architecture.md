@@ -6,7 +6,8 @@ The decisions behind it, and the alternatives that were rejected, are in
 
 ## Pipeline
 
-`lib.rs::compile` names every pass once, in order (`scripts/phases.sh` lists them). Passes are
+`lib.rs` names every pass once, in order (`scripts/phases.sh` lists them): the private `typed`
+runs the passes up to `typecheck::resolve_dispatch`, and `compile` the rest. Passes are
 grouped into phases, one module each (`phase.rs`):
 
 ```

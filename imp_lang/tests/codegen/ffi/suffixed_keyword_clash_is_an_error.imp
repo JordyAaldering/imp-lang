@@ -1,0 +1,3 @@
+//! `self` gets a `_` suffix in Rust, which a UDF named `self_` already is.
+fn self_(i32 a) -> i32 { a }
+fn self(i32 a) -> i32 { a }

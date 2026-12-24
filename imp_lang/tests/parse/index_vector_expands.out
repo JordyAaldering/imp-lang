@@ -1,13 +1,13 @@
 let a = [
-    let i = @selVxA([0], {{$A:__parse[0-9]+}});
+    let i = @selVxA([0], {{$A:parse'[0-9]+}});
     let j = @selVxA([1], {{$A}});
     x : {{$A}} < [m, n]
 ];
 
 let b = [
-    let i = @selVxA([0], {{$B:__parse[0-9]+}});
+    let i = @selVxA([0], {{$B:parse'[0-9]+}});
     let y = i;
     y : [1] <= {{$B}} < [m]
 ];
 
-let c = [x : {{__parse[0-9]+}} < []];
+let c = [x : {{parse'[0-9]+}} < []];

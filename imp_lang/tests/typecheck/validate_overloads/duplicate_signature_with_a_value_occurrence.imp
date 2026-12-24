@@ -1,0 +1,4 @@
+//! Two UDFs whose value occurrences refer to the same parameter have the same signature, whatever
+//! the names of the parameters.
+fn f(usize n, i32[n] a) -> i32 { 0i32 }
+fn f(usize m, i32[m] b) -> i32 { 1i32 }

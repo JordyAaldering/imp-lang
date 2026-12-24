@@ -548,8 +548,8 @@ fn max_extent(extents: impl Iterator<Item = Extent<VarId>>) -> Extent<VarId> {
 pub struct Cells {
     /// The type of one cell.
     pub ty: Type<VarId>,
-    /// Whether every cell is proven to have the neutral element's shape, so the run-time split
-    /// check could be skipped (`codegen::llvm` still emits it).
+    /// Whether every cell is proven to have the neutral element's shape, so `codegen::llvm`
+    /// skips the run-time split check.
     pub proven: bool,
 }
 

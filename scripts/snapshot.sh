@@ -9,7 +9,7 @@
 # output identical.
 source "$(dirname "$0")/lib.sh"
 
-dir="${1:?usage: snapshot.sh <dir>}"
+dir="$(caller_path "${1:?usage: snapshot.sh <dir>}")"
 mkdir -p "$dir"
 dir="$(cd "$dir" && pwd)"
 [[ -z "$(ls -A "$dir")" ]] || die "'$dir' is not empty"

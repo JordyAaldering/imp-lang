@@ -37,6 +37,7 @@ use super::{
     clone::{CloneKind, Clones, Original},
     dispatch::Wrapper,
     rt::{self, Slice},
+    tensor::Checked,
 };
 use crate::prelude::*;
 use crate::{
@@ -320,6 +321,10 @@ pub(super) struct FunGen<'a, 'ctx> {
     /// In dry mode, the variable whose value is used only for its shape, if any: a call that
     /// defines it goes to a `.shape` clone.
     pub(super) shape_var: Option<VarId>,
+    /// The bound checks (`tensor.rs`) already emitted in the enclosing blocks, and in the
+    /// current one up to here. Each dominates the current point, and an SSA variable never
+    /// changes, so it need not run again. `block` drops those emitted inside it.
+    pub(super) checked: Vec<Checked>,
 }
 
 impl<'a, 'ctx> FunGen<'a, 'ctx> {
@@ -349,6 +354,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             slots,
             dry: false,
             shape_var: None,
+            checked: Vec::new(),
         }
     }
 
@@ -363,14 +369,18 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             .unwrap();
     }
 
-    /// The block's statements; its `ret` is left for the caller to load.
+    /// The block's statements; its `ret` is left for the caller to load. The checks emitted
+    /// inside it are forgotten after it (`checked`): the code after a loop or a `Cond` need
+    /// not have run them.
     pub(super) fn block(&mut self, b: &Block<Typed>) {
+        let outer = self.checked.len();
         for s in &b.stmts {
             match s {
                 Stmt::Let(l) => self.let_(l.lhs, &l.rhs, l.span),
                 Stmt::DebugPrint(p) => self.debug_print(p.var, p.span),
             }
         }
+        self.checked.truncate(outer);
     }
 
     /// `debug_print(var)`: calls `imp_rt_debug_print` with `span`'s `<file>:<line>` as
@@ -2059,7 +2069,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         }
     }
 
-    /// Literals of non-scalar elements: `pairs`, cells whose shape is
+    /// Literals of non-scalar elements: `pairs`, a nested literal, cells whose shape is
     /// known only at run time, empty cells, and a scalar boxed next to an any-rank element.
     #[test]
     fn literals_of_cells() {
@@ -2067,6 +2077,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn pairs(i32 x) -> i32[2,2] { let r = [x, x]; [r, r] }
             fn st(i32[n] a, i32[n] b) -> i32[2,n] { [a, b] }
             fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }
+            fn nest() -> i32[2,2] { [[1i32, 2i32], [3i32, 4i32]] }
         ");
         type Two = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
         unsafe {
@@ -2086,6 +2097,9 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             );
             let r = out::<i32>(|o| m.call(o, 1, &ImpArray::scalar(7i32).into_raw()));
             assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 7][..]));
+            let nest = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw)>("IMP_nest__void");
+            let r = out::<i32>(|o| nest.call(o));
+            assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
         }
     }
 

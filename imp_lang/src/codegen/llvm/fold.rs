@@ -13,12 +13,11 @@
 //! perhaps to the host, which frees its buffers. An array that is surely a scalar is boxed
 //! first.
 //!
-//! Unless the neutral is surely a scalar, a split check runs before the loop, also for an
-//! empty frame: it fails with `FoldSplit` (the array's shape, the neutral's) if the array's
-//! rank is below the neutral's or a trailing extent differs. It runs even when `fold_cells`
-//! proves the split, as long as `typepattern::analyse` may bind pattern variables at the wrong
-//! axis. The frame and the cell length fail with `ShapeOverflow` (the array's shape) when their
-//! product overflows `usize`, which only an empty array's can.
+//! Unless the neutral is surely a scalar or `fold_cells` proves the split, a split check runs
+//! before the loop, also for an empty frame: it fails with `FoldSplit` (the array's shape, the
+//! neutral's) if the array's rank is below the neutral's or a trailing extent differs. The
+//! frame and the cell length fail with `ShapeOverflow` (the array's shape) when their product
+//! overflows `usize`, which only an empty array's can.
 
 use imp::rt::FailKind;
 use inkwell::{
@@ -36,14 +35,14 @@ use crate::typecheck::rules::fold_cells;
 impl<'ctx> FunGen<'_, 'ctx> {
     /// A fold, its accumulator in `lhs`'s slot. Per cell, the accumulator and the cell are
     /// assigned to the closure's two parameters, its body is emitted inline, and its result is
-    /// the new accumulator. `span` locates the split check.
+    /// the new accumulator. `span` locates the split check, which is omitted when `fold_cells`
+    /// proves the split.
     pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Typed>, span: Span) {
         self.assign(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
-        let cell_is_scalar = fold_cells(neutral_ty, arr_ty)
-            .expect("typecheck::type_infer checked the split")
-            .ty
-            .is_definitely_scalar();
+        let cells =
+            fold_cells(neutral_ty, arr_ty).expect("typecheck::type_infer checked the split");
+        let cell_is_scalar = cells.ty.is_definitely_scalar();
         let base = arr_ty.base.clone();
         let (neutral_rank, arr_rank) = (neutral_ty.rank(), arr_ty.rank());
         let arr = self.raw_of(f.arr);
@@ -55,6 +54,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         };
         let dn = match neutral_rank {
             Some(0) => self.cx.usize(0),
+            Some(dn) if cells.proven => self.cx.usize(dn as u64),
             _ => {
                 let neutral = self.raw_of(f.neutral);
                 let dn = match neutral_rank {
@@ -160,7 +160,13 @@ mod tests {
 
     use imp::{ImpArray, ImpArrayRaw};
 
-    use crate::codegen::llvm::test_jit::{Jit, assert_aborts, jit};
+    use imp::rt::FailKind;
+
+    use crate::prelude::*;
+    use crate::{
+        codegen::llvm::test_jit::{Jit, assert_aborts, jit},
+        test_util::run_to_with,
+    };
 
     type Scalar1 = unsafe extern "C" fn(*const ImpArrayRaw) -> i32;
     type Out1 = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw);
@@ -418,6 +424,25 @@ mod tests {
             "<input>:9: fold: array of shape [2, 3] has no cells of the neutral element's shape [5]",
             || bad(vec![2, 3]),
         );
+    }
+
+    /// A split that `rules::fold_cells` proves (`colsum`, `sumlast`: the cell and the neutral
+    /// are both `[n]`) has no run-time check; one it does not (`bad`: `[n]` and `[5]`) has.
+    #[test]
+    fn proven_split_is_not_checked() {
+        let ir = run_to_with(FOLDS, Pass::Codegen(Codegen::Llvm), Ctx::new("IMPtest")).unwrap();
+        let split_check = format!("@imp_rt_fail(i32 {}", FailKind::FoldSplit as u32);
+        let checks = |name: &str| {
+            let mut fns = ir.split("\ndefine ").filter(|f| {
+                f.lines()
+                    .next()
+                    .is_some_and(|l| l.contains(&format!("@IMP_{name}__")))
+            });
+            let f = fns.next().unwrap_or_else(|| panic!("no `{name}` in {ir}"));
+            f.contains(&split_check)
+        };
+        assert!(!checks("colsum") && !checks("sumlast"), "{ir}");
+        assert!(checks("bad"), "{ir}");
     }
 
     /// The split is checked before the loop, so also for an empty frame.

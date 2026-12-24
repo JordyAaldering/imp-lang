@@ -2,7 +2,10 @@
 //!
 //! The bounds of every partition are checked first: a bound must be a vector (`BoundRank`),
 //! `lb` and `ub` must have one length (`BoundLength`), and every partition's `ub` the first's
-//! (`PartitionLength`); each check is skipped when the types show it. The frame shape is
+//! (`PartitionLength`); each check is skipped when the types show it. `BoundRank` and
+//! `BoundLength` are also skipped on variables they already checked in this or an enclosing
+//! block (`FunGen::checked`), such as a nested comprehension's bound from outside, and
+//! `BoundLength` when `lb` and `ub` are one variable. The frame shape is
 //! the element-wise max of the `ub`s. The result's shape is the frame shape followed by the
 //! cell shape, its element count a product that fails with `ShapeOverflow` when it
 //! overflows. It is zero-filled unless it has a single partition without `lb`. The
@@ -49,6 +52,15 @@ use super::{
 };
 use crate::prelude::*;
 use crate::typecheck::rules::{meet_type, normal_form};
+
+/// A bound check that `FunGen::checked` records as emitted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Checked {
+    /// `BoundRank` on the variable.
+    Rank(VarId),
+    /// `BoundLength` on `lb` and `ub`.
+    Length(VarId, VarId),
+}
 
 /// The bounds of one partition, read before its loops.
 struct Bounds<'ctx> {
@@ -324,14 +336,17 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// Reads `p`'s bounds. Unless the types show it, each bound is checked to be a vector
-    /// (`BoundRank`), then `lb` and `ub` to have one length (`BoundLength`).
+    /// (`BoundRank`), then `lb` and `ub` to have one length (`BoundLength`). A check already
+    /// emitted on the same variables in this or an enclosing block (`FunGen::checked`) is
+    /// skipped, and so is `BoundLength` when `lb` and `ub` are one variable.
     fn bounds(&mut self, p: &Partition<Typed>, span: Span) -> Bounds<'ctx> {
         let lb = p.lb.map(|lb| self.raw_of(lb));
         let ub = self.raw_of(p.ub);
         for (v, raw) in p.lb.zip(lb).into_iter().chain([(p.ub, ub)]) {
-            if self.ty(v).rank() == Some(1) {
+            if self.ty(v).rank() == Some(1) || self.checked.contains(&Checked::Rank(v)) {
                 continue;
             }
+            self.checked.push(Checked::Rank(v));
             let dim = self.field(raw, DIM).into_int_value();
             let is_vector = (self.builder)
                 .build_int_compare(IntPredicate::EQ, dim, self.cx.usize(1), "")
@@ -341,8 +356,11 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
         let ub_len = self.field(ub, LEN).into_int_value();
         if let (Some(lb_var), Some(lb)) = (p.lb, lb)
+            && lb_var != p.ub
             && !same_length(self.ty(lb_var), self.ty(p.ub))
+            && !self.checked.contains(&Checked::Length(lb_var, p.ub))
         {
+            self.checked.push(Checked::Length(lb_var, p.ub));
             let lb_len = self.field(lb, LEN).into_int_value();
             let same = (self.builder)
                 .build_int_compare(IntPredicate::EQ, lb_len, ub_len, "")
@@ -550,7 +568,7 @@ fn same_length(a: &Type<VarId>, b: &Type<VarId>) -> bool {
 mod tests {
     use std::mem::MaybeUninit;
 
-    use imp::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, ImpArrayRaw, rt::FailKind};
 
     use crate::prelude::*;
     use crate::{
@@ -1089,5 +1107,47 @@ mod tests {
                 out::<i32>(|o| unsafe { f.call(o) });
             },
         );
+    }
+
+    /// The number of `kind` failures in the `.body` of the UDF whose link name starts with
+    /// `name`, in the codegen::llvm IR of `src`.
+    fn fails_in_body(src: &str, name: &str, kind: FailKind) -> usize {
+        let ir = run_to_with(src, Pass::Codegen(Codegen::Llvm), Ctx::new("IMPtest")).unwrap();
+        let body = (ir.split("\ndefine "))
+            .find(|f| {
+                f.lines()
+                    .next()
+                    .is_some_and(|l| l.contains(&format!("@{name}")) && l.contains(".body("))
+            })
+            .unwrap_or_else(|| panic!("no `.body` of `{name}`: {ir}"));
+        body.matches(&format!("@imp_rt_fail(i32 {},", kind as u32))
+            .count()
+    }
+
+    /// `lb == ub`: one `BoundRank`, and no `BoundLength` of `u` with itself.
+    #[test]
+    fn same_lb_and_ub_are_checked_once() {
+        let src = "fn s(usize[d:t] u) -> usize[_:_] { [1 : u <= iv < u] }";
+        assert_eq!(fails_in_body(src, "IMP_s__", FailKind::BoundRank), 1);
+        assert_eq!(fails_in_body(src, "IMP_s__", FailKind::BoundLength), 0);
+    }
+
+    /// A nested comprehension does not re-check a bound that the enclosing one checked.
+    #[test]
+    fn nested_bound_checked_outside_is_not_rechecked() {
+        let src = "fn n(usize[d:t] u, usize[e:r] v) -> usize[_:_] {
+            [[1 : v <= iv < u] : v <= iv < u] }";
+        assert_eq!(fails_in_body(src, "IMP_n__", FailKind::BoundRank), 2);
+        assert_eq!(fails_in_body(src, "IMP_n__", FailKind::BoundLength), 1);
+    }
+
+    /// A check inside a loop body need not have run after the loop, so it runs again there:
+    /// in the body, in its dry run (the cell of `x` is not closed) and after the loop.
+    #[test]
+    fn check_inside_a_body_is_forgotten_after_it() {
+        let src = "fn c(usize[d:t] u) -> usize[_:_] {
+            let x = [[1 : iv < u] : iv < [2]];
+            [x : iv < u] }";
+        assert_eq!(fails_in_body(src, "IMP_c__", FailKind::BoundRank), 3);
     }
 }

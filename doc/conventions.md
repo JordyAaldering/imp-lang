@@ -3,7 +3,8 @@
 ## Phase modules
 
 A phase is a module (`typecheck`) holding one or more passes. A pass is one entry in `Pass`, one
-line in `lib.rs::compile`, and one entry function of one of the driver's three shapes (in place,
+line in `lib.rs` (`compile`, or the private `typed` it calls for the passes up to
+`typecheck::resolve_dispatch`), and one entry function of one of the driver's three shapes (in place,
 by value, or emit; see [architecture.md](architecture.md)), in its own file named after the pass
 (`typecheck/type_infer.rs`). It may run several traversals, or none. Every pass module, and the
 module of a phase with one pass, begins with a `//!` header in this shape:

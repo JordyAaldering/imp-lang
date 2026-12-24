@@ -73,7 +73,8 @@ The base types are `bool`, `usize`, `u32`, `u64`, `i32`, `i64`, `f32` and `f64`.
 
 A literal's suffix gives its type: `3i32`, `2.5f64`, `7u64`. Without a suffix, an integer
 literal is a `usize` and a real literal is an `f32`. A `usize` literal cannot be negative, so
-write `-1i32`. Booleans are `true` and `false`.
+write `-1i32`. A real literal has a fraction, an exponent, or both: `1.5`, `1e5`, `2.5E-3f64`.
+Booleans are `true` and `false`.
 
 An array literal lists its elements: `[1, 2, 3]` is a `usize[3]`, `[x]` is a one-element
 vector, and `[]` is the empty array.
@@ -351,9 +352,10 @@ binds nothing:
 let (q, _) = divmod(17, 5);
 ```
 
-Tuples are flat. A tuple cannot hold another tuple, be an array element, or be an argument.
-These limits keep tuples free: a tuple is just several return values, laid out side by side,
-with no pointer to follow. An array of tuples would be stored as several arrays anyway.
+Tuples are flat. A tuple cannot hold another tuple or be an array element. These limits keep
+tuples free: a tuple is just several values, laid out side by side, with no pointer to follow.
+An array of tuples would be stored as several arrays anyway. Tuple parameters, such as
+`fn f((i32, i32) t)`, are planned but not supported yet.
 
 ### Body annotations
 
@@ -726,7 +728,9 @@ The host includes `<name>.rs`, which has one Rust function per family:
 - The function is named after the IMP function. When the name has several families, the base
   types of the arguments are appended: `add_i32_i32` next to `add_f64_f64`. Both `add`
   functions in section 1 take two `i32`s, so they are one family and the Rust function is
-  just `add`. A Rust keyword gets a `_` suffix (`mod_`).
+  just `add`. A Rust keyword is a raw identifier (`r#mod`), or gets a `_` suffix where Rust
+  forbids that (`self_`). Two functions with the same Rust name (`foo_i32` for `foo(i32)` next
+  to `foo(u32)`, and a function named `foo_i32`) are a compile error.
 - An argument that is a scalar in every instance of the family is a plain Rust value (`usize`,
   `f64`, ...). Any other argument is an `ImpArray<T>`, built with `ImpArray::new(shape, data)`,
   `ImpArray::vec(data)` or `ImpArray::scalar(value)`. The data is in row-major order.

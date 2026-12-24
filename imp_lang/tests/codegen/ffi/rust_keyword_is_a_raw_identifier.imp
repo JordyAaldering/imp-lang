@@ -1,0 +1,3 @@
+//! A Rust keyword cannot name the function as it is, so it is a raw identifier; the error still
+//! names `mod`.
+fn mod(i32 a, i32 b) -> i32 { a }

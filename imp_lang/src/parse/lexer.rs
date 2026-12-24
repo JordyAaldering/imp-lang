@@ -152,6 +152,9 @@ pub enum LexError {
     /// An integer literal that does not fit its type, such as `99999999999i32`.
     #[error("integer literal `{0}` does not fit its type")]
     IntegerOverflow(String),
+    /// A real literal whose value is not finite in its type, such as `1e39f32`.
+    #[error("real literal `{0}` does not fit its type")]
+    RealOverflow(String),
     /// A string literal without a closing `"` on its line.
     #[error("unterminated string literal")]
     UnterminatedString,
@@ -222,6 +225,20 @@ impl<'src> Lexer<'src> {
         }
     }
 
+    /// Consumes an exponent `(e|E)[+|-]<digits>` iff one follows. An `e` or `E` not followed by
+    /// a digit (optionally after a sign) is left alone, so `1else` stays `1` and `else`.
+    fn match_exponent(&mut self) -> bool {
+        let rest = self.src[self.current..].as_bytes();
+        let sign = matches!(rest.get(1), Some(b'+' | b'-')) as usize;
+        let is_exponent = matches!(rest.first(), Some(b'e' | b'E'))
+            && rest.get(1 + sign).is_some_and(u8::is_ascii_digit);
+        if is_exponent {
+            self.current += 1 + sign;
+            self.skip_while(|c| c.is_ascii_digit());
+        }
+        is_exponent
+    }
+
     fn skip_whitespace(&mut self) {
         while let Some(c) = self.peek_char() {
             match c {
@@ -265,6 +282,20 @@ fn keyword_or_identifier(word: &str) -> Token {
         "let" => Let,
         "debug_print" => DebugPrint,
         _ => Identifier(Ustr::from(word)),
+    }
+}
+
+/// A real literal of type `T`, or an error when its value is not finite in `T`, such as
+/// `1e39f32` (an unsuffixed real is `f32`). `literal` is the whole literal, suffix included,
+/// for the error.
+fn real<T: FromStr + Into<f64> + Copy>(
+    digits: &str,
+    literal: &str,
+    make: impl FnOnce(T) -> Token,
+) -> Result<Token, LexError> {
+    match digits.parse::<T>() {
+        Ok(v) if v.into().is_finite() => Ok(make(v)),
+        _ => Err(LexError::RealOverflow(literal.to_string())),
     }
 }
 
@@ -349,6 +380,9 @@ impl<'source> Iterator for Lexer<'source> {
                     self.skip_while(|c| c.is_ascii_digit());
                     is_real = true
                 };
+                if self.match_exponent() {
+                    is_real = true
+                }
 
                 let src = self.src;
                 let digits = &src[start_idx..self.current];
@@ -365,11 +399,11 @@ impl<'source> Iterator for Lexer<'source> {
                 } else if self.match_str("i64") {
                     natural(digits, is_real, literal(self), I64Value)
                 } else if self.match_str("f32") {
-                    Ok(F32Value(digits.parse().unwrap()))
+                    real(digits, literal(self), F32Value)
                 } else if self.match_str("f64") {
-                    Ok(F64Value(digits.parse().unwrap()))
+                    real(digits, literal(self), F64Value)
                 } else if is_real {
-                    Ok(RealValue(digits.parse().unwrap()))
+                    real(digits, digits, RealValue)
                 } else {
                     natural(digits, false, digits, NatValue)
                 }
@@ -412,7 +446,11 @@ mod tests {
 
     #[rstest]
     #[case("42.0i32", LexError::NotANaturalNumber("42.0".to_string()))]
+    #[case("1e5i32", LexError::NotANaturalNumber("1e5".to_string()))]
     #[case("99999999999i32", LexError::IntegerOverflow("99999999999i32".to_string()))]
+    #[case("1e39f32", LexError::RealOverflow("1e39f32".to_string()))]
+    #[case("1e400f64", LexError::RealOverflow("1e400f64".to_string()))]
+    #[case("1e39", LexError::RealOverflow("1e39".to_string()))]
     #[case("\"abc\nx", LexError::UnterminatedString)]
     #[case("$", LexError::UnexpectedCharacter('$'))]
     fn malformed_tokens_are_errors(#[case] src: &str, #[case] expected: LexError) {
@@ -449,5 +487,18 @@ mod tests {
     fn keywords_are_whole_words(#[case] src: &str, #[case] expected: Token) {
         let tokens: Vec<_> = Lexer::new(src).map(|t| t.unwrap().0).collect();
         assert_eq!(tokens, [expected]);
+    }
+
+    #[rstest]
+    #[case("1e5", vec![Token::RealValue(1e5)])]
+    #[case("2.5E-3", vec![Token::RealValue(2.5e-3)])]
+    #[case("1e+5f32", vec![Token::F32Value(1e5)])]
+    #[case("1e5f64", vec![Token::F64Value(1e5)])]
+    #[case("1e", vec![Token::NatValue(1), Token::Identifier(Ustr::from("e"))])]
+    #[case("1e+", vec![Token::NatValue(1), Token::Identifier(Ustr::from("e")), Token::Add])]
+    #[case("1else", vec![Token::NatValue(1), Token::Else])]
+    fn exponents_make_real_literals(#[case] src: &str, #[case] expected: Vec<Token>) {
+        let tokens: Vec<_> = Lexer::new(src).map(|t| t.unwrap().0).collect();
+        assert_eq!(tokens, expected);
     }
 }

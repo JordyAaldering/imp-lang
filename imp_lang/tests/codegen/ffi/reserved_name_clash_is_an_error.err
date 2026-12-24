@@ -1,0 +1,6 @@
+the Rust function `Ok` of `Ok(i32)` clashes with a name that the generated Rust uses
+  at 2:1 `fn Ok(i32 a) -> i32 { a }`
+the Rust function `IMP_RT` of `IMP_RT(i32)` clashes with a name that the generated Rust uses
+  at 3:1 `fn IMP_RT(i32 a) -> i32 { a }`
+the Rust function `IMP_foo__i32_0` of `IMP_foo__i32_0(i32)` clashes with a name that the generated Rust uses
+  at 5:1 `fn IMP_foo__i32_0(i32 a) -> i32 { a }`

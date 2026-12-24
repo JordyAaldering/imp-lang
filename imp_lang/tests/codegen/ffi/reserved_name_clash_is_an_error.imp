@@ -1,0 +1,5 @@
+//! A function may not take a name that the generated Rust defines or calls unqualified.
+fn Ok(i32 a) -> i32 { a }
+fn IMP_RT(i32 a) -> i32 { a }
+fn foo(i32 a) -> i32 { a }
+fn IMP_foo__i32_0(i32 a) -> i32 { a }

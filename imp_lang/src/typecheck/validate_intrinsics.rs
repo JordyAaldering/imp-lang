@@ -54,10 +54,13 @@ pub fn validate_intrinsics<I: Inv>(p: &mut Program<I>, ctx: &Ctx) -> Result<(), 
         let Some(i) = f.intrinsic() else {
             continue;
         };
-        let bits = *usize_bits.get_or_insert_with(|| {
-            let machine = target_machine(ctx);
-            machine.get_target_data().get_pointer_byte_size(None) * 8
-        });
+        let bits = match usize_bits {
+            Some(bits) => bits,
+            None => {
+                let machine = target_machine(ctx).map_err(|d| vec![d])?;
+                *usize_bits.insert(machine.get_target_data().get_pointer_byte_size(None) * 8)
+            }
+        };
         let params: Vec<BaseType> = f.params.iter().map(|p| p.ty.base.clone()).collect();
         let args: Vec<ScalarTy> = params.iter().map(|b| ScalarTy::of(b, bits)).collect();
         let ret = ScalarTy::of(&i.ret, bits);

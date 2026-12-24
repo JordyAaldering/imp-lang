@@ -1,0 +1,4 @@
+//! A value occurrence is part of the signature: in `f(usize n, i32[n] a)` the extent of `a` is
+//! the value of `n`, in `f(usize m, i32[k] a)` it is any extent, so both are accepted here.
+fn f(usize n, i32[n] a) -> i32 { 0i32 }
+fn f(usize m, i32[k] a) -> i32 { 1i32 }

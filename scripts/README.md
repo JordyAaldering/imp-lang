@@ -1,7 +1,8 @@
 # Scripts
 
-Small helpers for working on IMP, used by both humans and Claude. Run them from anywhere. Each
-script starts with a usage comment. Output is kept short because agents read it.
+Small helpers for working on IMP, used by both humans and Claude. Run them from anywhere; path
+arguments are relative to the current directory. Each script starts with a usage comment. Output
+is kept short because agents read it.
 
 ## Design docs (`doc/design/<feature>.md`)
 

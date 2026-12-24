@@ -16,11 +16,16 @@
 //! ## Implementation
 //!
 //! `lexer.rs` scans on demand and yields a `LexError` for a malformed token, which the parser
-//! reports when it consumes that token; `parser.rs` peeks one token and never backtracks. An item of a
-//! body is a statement iff it starts with `let` or `debug_print`; otherwise it is the result.
-//! After a `(`, the first expression is parsed once: a `,` makes it a tuple, a `)` a grouping;
-//! either then continues as the left operand of any operators after it. `operator.rs` holds the
-//! precedence table.
+//! reports when it consumes that token. A number literal is `<digits>[.<digits>][<exponent>]` with
+//! an optional suffix, where `<exponent>` is `(e|E)[+|-]<digits>`. An `e` or `E` starts an exponent
+//! only when a digit follows it, possibly after a sign; otherwise it starts a name. A literal with
+//! a fraction or an exponent is real: it takes a float suffix (`f32`, `f64`) or none, and an
+//! integer suffix on it, or a value that is not finite in its type, is a `LexError`. `parser.rs`
+//! peeks one token and never backtracks. An item of a body is a statement iff it starts with `let`
+//! or `debug_print`; otherwise it is the result. After a `(`, the first expression is parsed once:
+//! a `,` makes it a tuple, a `)` a grouping; either then continues as the left operand of any
+//! operators after it, as does an array literal, comprehension or conditional. `operator.rs` holds
+//! the precedence table.
 //! Parsing stops at the first error. The parser returns it as a `ParseError` (`error.rs`) with
 //! its span, which `scanparse` turns into one diagnostic.
 

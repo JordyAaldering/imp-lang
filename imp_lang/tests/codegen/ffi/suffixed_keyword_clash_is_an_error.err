@@ -1,0 +1,3 @@
+the Rust function `self_` of `self(i32)` clashes with that of `self_(i32)`
+  at 3:1 `fn self(i32 a) -> i32 { a }`
+  label at 2:1 `fn self_(i32 a) -> i32 { a }`: also `self_` in Rust

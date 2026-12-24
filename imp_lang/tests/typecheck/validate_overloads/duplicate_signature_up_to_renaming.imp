@@ -1,0 +1,4 @@
+//! Two UDFs whose parameter types differ only in the names of pattern variables have the same
+//! signature, whatever their return types.
+fn f(i32[n] a) -> i32 { 0i32 }
+fn f(i32[m] b) -> i32[m] { b }

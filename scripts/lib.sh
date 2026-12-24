@@ -2,10 +2,23 @@
 # Script output is kept short on purpose: it is mostly read by agents.
 set -euo pipefail
 
+# The directory the script was called from, before the `cd` below: relative path arguments are
+# relative to it (see `caller_path`).
+CALLER_PWD="$PWD"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DESIGN="$ROOT/doc/design"
 SRC="$ROOT/imp_lang/src"
 cd "$ROOT"
+
+# A path argument as given by the caller, which is relative to `CALLER_PWD`, made usable from the
+# repository root, where the scripts run: relative to the root when it lies below it (so output
+# and diagnostics stay short), absolute otherwise.
+caller_path() {
+    local p="$1"
+    [[ "$p" == /* ]] || p="$CALLER_PWD/$p"
+    [[ "$p" == "$ROOT"/* ]] && p="${p#"$ROOT"/}"
+    echo "$p"
+}
 
 die() { echo "$(basename "$0"): $*" >&2; exit 1; }
 

@@ -1,0 +1,3 @@
+//! A clash among the parameters is reported together with an ambiguous split, as one that the
+//! return type completes is.
+fn f(i32[d1:s1, d2:s2] a, i32[n] b, i32[_:n] c) -> i32 { 1i32 }

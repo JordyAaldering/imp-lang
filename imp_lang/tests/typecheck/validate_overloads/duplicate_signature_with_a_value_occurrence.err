@@ -1,0 +1,3 @@
+two members of the overload family `f(usize, i32)` have the same parameter types
+  at 4:1 `fn f(usize m, i32[m] b) -> i32 { 1i32 }`
+  label at 3:1 `fn f(usize n, i32[n] a) -> i32 { 0i32 }`: same parameter types as this member

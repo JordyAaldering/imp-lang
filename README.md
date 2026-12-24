@@ -179,12 +179,19 @@ Two traps:
 - `.out`: fragments are maximal runs of non-blank positive lines, in order. The first negative
   line ends the last fragment. A line matches anywhere
   within one output line (a substring). The lines of a fragment match consecutive output
-  lines. Each fragment starts at the earliest line after the previous fragment; earlier
-  fragments are never revisited. Then each negative line is tried against every output line,
+  lines. Each fragment starts at the earliest line after the previous ordered fragment;
+  earlier fragments are never revisited. An **unordered fragment** (below) is the exception.
+  Then each negative line is tried against every output line,
   with the final captures. If a fragment fails, only that is reported. Otherwise the report
   lists every negative line that matched (`negative line N `text` matches output line M
   `out``), then the numbered output. A file without positive or negative lines is an error;
   one with only negative lines is valid.
+- **Unordered fragment**: a fragment whose first line starts with `{{*}}` matches at the
+  earliest start from output line 1, wherever the other fragments matched (it may overlap
+  them), and does not move the start of the next ordered fragment. Its lines are still
+  consecutive. Captures still carry over in file order, so a capture an unordered fragment
+  binds is usable by every later line. `{{*}}` on any other line, on a negative line,
+  followed by nothing, or in an `.err` file is an error.
 - `.err`: blank lines are dropped on both sides. The line counts must be equal and each
   pattern must match its summary line fully, so every diagnostic is listed, in order. A
   case lists every diagnostic, one rule per case, not one diagnostic.
@@ -192,7 +199,7 @@ Two traps:
 ### Writing an expected file
 
 There is no bless mode. Run `scripts/run.sh <case>.imp <pass>`, keep only the lines that
-show the rule the case is named for, and replace fresh names (`__parse3`, the form `parse`
+show the rule the case is named for, and replace fresh names (`parse'3`, the form `parse`
 produces) with captures. Check that the output really shows the rule. If it does not, the
 compiler is wrong, so do not copy it. For `.err`, write the summary from the position and the
 source text.
@@ -202,3 +209,5 @@ only the instructions that show the rule. A negative line for a call must match 
 not the name, because the runtime `declare` lines are always present.
 
 Fragments match in order, so an IR case also pins the order in which LLVM emits the functions.
+Make a fragment whose position is not part of the rule unordered: start its first line with
+`{{*}}` (see `tests/codegen/llvm/bool_is_zeroext_in_the_thunk_only.out`).

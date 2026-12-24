@@ -1,0 +1,5 @@
+//! `self`, `Self`, `super` and `crate` cannot be raw identifiers, so they get a `_` suffix.
+fn self(i32 a) -> i32 { a }
+fn Self(i32 a) -> i32 { a }
+fn super(i32 a) -> i32 { a }
+fn crate(i32 a) -> i32 { a }

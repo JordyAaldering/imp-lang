@@ -27,15 +27,15 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Type patterns
 
-- [ ] `typepattern::validate` is order-dependent and counts unconstrained rank captures per function
+- [x] `typepattern::validate` is order-dependent and counts unconstrained rank captures per function
       instead of per argument. `foo(i32[d1:shp1,d2:shp2] a, i32[d1] b)` is rejected but should be
       accepted.
-- [ ] `codegen::llvm` can skip a fold's run-time split check when `rules::fold_cells` proves the
+- [x] `codegen::llvm` can skip a fold's run-time split check when `rules::fold_cells` proves the
       split (fold-array Q13), now that `typepattern::analyse` binds extents correctly (atp-segments
       S4).
 - [ ] Return patterns are trusted, never checked at run time (atp-segments Q6, Q12). Add
       post-checks of results (debug builds at least), as in the type-patterns paper.
-- [ ] `derive` reports only the clash when a signature has both an underived parameter and a
+- [x] `derive` reports only the clash when a signature has both an underived parameter and a
       clash among its parameters (`f(i32[d1:s1, d2:s2] a, i32[n] b, i32[_:n] c)` gives only
       the `n` error), while a clash completed by the return type is reported alongside the
       ambiguous split (atp-segments F4 check). Return both errors from `derive`?
@@ -57,7 +57,12 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 - [ ] With `same(i32[d:s] a, i32[d:s] b)` next to `same(i32[d:s] a, i32[n] b)`, dispatch
       always picks the second, so the first is unreachable (llvm-codegen S13 check). Probably
       the overload ordering in `typecheck::sort_overloads`, like the item above.
-- [ ] `typecheck::sort_overloads` sorts with a comparator that is not a total order (`Equal` for
+- [ ] The duplicate-signature check in `typecheck::validate_overloads` compares patterns
+      syntactically, so members that match the same arguments (`h(i32[d:s] a)` next to
+      `h(i32[_:_] a)`, `i32[n]` vs `i32[_]`, `i32[1:s]` vs `i32[n]`) pass it and then panic in
+      `typecheck::sort_overloads` with "No clear ordering" instead of a diagnostic. Belongs with
+      precision and ambiguity (items above).
+- [x] `typecheck::sort_overloads` sorts with a comparator that is not a total order (`Equal` for
       unordered instances). `sort_by` may panic on that since Rust 1.81. Use a topological sort of
       the "more precise than" relation instead.
 - [ ] Accept an ambiguous pair when a third instance covers exactly their overlap (decided,
@@ -76,21 +81,21 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Phases
 
-- [ ] `codegen::llvm` panics on nested array literals ("non-scalar literal elements in codegen::llvm
+- [x] `codegen::llvm` panics on nested array literals ("non-scalar literal elements in codegen::llvm
       (S22)") (found in atp-segments S7 check).
 - [ ] Dependent return extents (`fn iota(usize n) -> usize[n]`) are accepted by
       `typepattern::validate` but lowered to `_`, so the dependency on the argument's value is lost
       (ast-refactor Q28, Q81).
-- [ ] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
-- [ ] Fresh names from `let (a, b) = e;` (`__parse1`, `__parse2`, ...) can clash with user names, and a
+- [x] Float literals have no exponent notation: `1e5f32` lexes as `1` and the name `e5f32`.
+- [x] Fresh names from `let (a, b) = e;` (`__parse1`, `__parse2`, ...) can clash with user names, and a
       clash silently changes the program: `let __parse1 = x; let (a, b) = g(x); __parse1` returns the
       tuple, not `x` (deferred, ast-refactor Q76; F10 check, finding 1).
-- [ ] Nothing can follow an array literal, conditional or comprehension: `[x].0` and `[x][0]`
+- [x] Nothing can follow an array literal, conditional or comprehension: `[x].0` and `[x][0]`
       give "expected RBrace, found Dot" (`parse_expr` does not call `parse_operators` after
       them; F10 check). This covers binary operators too: `parse_expr` returns right after
       `parse_bracket`, so `[a : i < n][k]` and `[n] + 1` do not parse, while `shp - [1, 1]`
       does (tensor-brackets S2 check).
-- [ ] `lower`: an unbound name in a body annotation (`let i32[nn] z = a;`) gets "pattern
+- [x] `lower`: an unbound name in a body annotation (`let i32[nn] z = a;`) gets "pattern
       variable `nn` in a body annotation: not supported yet" instead of the unbound-name
       diagnostic used everywhere else (`lower.rs`, `annotate`; ast-refactor F24 check).
 - [ ] `typecheck::type_infer`: return-type and annotation checks ignore pattern variables
@@ -98,12 +103,17 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
       pattern-variable resolution (Q32, Q52). The same erasure drops minimum ranks, so
       `fn f() -> i32[_>0:_] { 5i32 }` is accepted (while F3, Q24); fix together with symbolic
       segments (Q52), then `type_infer.rs`'s `return_type_check_drops_its_minimum_rank` flips.
-- [ ] `typecheck::type_infer` folds: the cells are checked against the neutral's type
+- [x] `typecheck::type_infer` folds: the cells are checked against the neutral's type
       (`rules::fold_cells`), but each call result only against the current (possibly widened)
       accumulator. So neutral `i32[5]`, a first result `i32[_]`, then a result `i32[6]` is accepted:
       sound for dispatch, but looser than the intended `foldfun :: (T[d:shp], T[d:shp]) ->
       T[d:shp]`. The `type_infer.rs` header and `fold` doc should say which type each is checked
       against (ast-refactor F27 check, finding 1).
+- [ ] `typecheck::type_infer` folds: check each call result against the neutral's type, not
+      only against the current (possibly widened) accumulator, so that neutral `i32[5]`, a
+      first result `i32[_]`, then a result `i32[6]` is rejected, as the intended
+      `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]` requires. Currently a Limitation in the
+      `type_infer.rs` header.
 - [ ] Comprehension coverage is not checked (tensor-partitions Q2, Q6, Q7): an element that no
       partition covers is 0. A statically uncovered element, as in `[7 : [2] <= i < [4]]`,
       should be a compile-time error, with one rule for any number of partitions; and once
@@ -129,12 +139,12 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 - [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
       folds it, so `fold(0i32, +, [arr[iv] : iv < shp])` copies `arr`. Fuse the two loops
       (fold-array, Performance model).
-- [ ] `codegen::ffi` does not check generated Rust function names for clashes (`foo_i32` from
+- [x] `codegen::ffi` does not check generated Rust function names for clashes (`foo_i32` from
       overloading next to a UDF called `foo_i32`) or for Rust keywords. Same problem as Q98
       solved for link names (ast-refactor S20, listed under Limitations in `codegen/ffi.rs`).
-- [ ] `codegen::ffi`: a position that is a scalar in every UDF still gets `let shp0: &[usize] =
+- [x] `codegen::ffi`: a position that is a scalar in every UDF still gets `let shp0: &[usize] =
       &[];` and an always-true `shp0.len() == 0` test. Cosmetic (ast-refactor F32 check, finding 3).
-- [ ] `codegen::llvm` repeats its bound checks: an always-true `BoundLength` comparison of a length
+- [x] `codegen::llvm` repeats its bound checks: an always-true `BoundLength` comparison of a length
       with itself when `lb` and `ub` are the same variable (`lb <= iv < lb`), a `BoundRank`
       check on that variable for each of `lb` and `ub`, and rank checks re-run on every
       iteration when a nested comprehension or fold uses a bound already checked outside. O2
@@ -144,27 +154,29 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Infrastructure
 
-- [ ] `ctx.target` is handed to LLVM unchanged, so `build.rs` passes Rust's `TARGET` as an
+- [x] `ctx.target` is handed to LLVM unchanged, so `build.rs` passes Rust's `TARGET` as an
       LLVM triple. Most agree, but some Rust triples are unknown to LLVM (`riscv64gc-*`, where
       LLVM wants `riscv64-*` plus target features) and `codegen::llvm` panics. Map Rust triples to
       LLVM triples (and CPU features) before cross-compiling to such targets (llvm-codegen S16).
-- [ ] A tuple parameter type does not parse: `fn f((i32, i32) t)` errors at 1:6. The `parse`
-      golden cases use `let t = (a, b)` instead (scp-integration-tests check, finding 2).
+- [ ] Tuple parameters (`fn f((i32, i32) t)`) are planned but not supported: parameters
+      (`ParseParam.ty`, `Param.ty`) are array types only, so this errors at 1:6 with "expected a
+      base type". Needs a design doc (AST change). The `parse` golden cases use `let t = (a, b)`
+      instead (scp-integration-tests check, finding 2).
 - [ ] Intrinsics: `freeze` is not supported, because inkwell 0.11 has no `build_freeze`. Call
       `LLVMBuildFreeze` unsafely if it is needed (intrinsics Q14).
 - [ ] Intrinsics: the stdlib conversion table assumes a 64-bit `usize` (`usize`↔`u64`/`i64` are
       `bitcast`, and `usize` is 64 bits wide in the `width` table). Make it target-dependent
       (intrinsics P11).
-- [ ] The compiler does not reject two members of one function family with the same signature,
+- [x] The compiler does not reject two members of one function family with the same signature,
       whether or not one is an intrinsic (intrinsics plan review, finding 3).
-- [ ] `scripts/run.sh` cannot open a relative file path when run from another directory
+- [x] `scripts/run.sh` cannot open a relative file path when run from another directory
       (integration-tests S4 check).
-- [ ] Golden `.out` fragments match in order, so an IR (`codegen/llvm`) case pins the order in which
+- [x] Golden `.out` fragments match in order, so an IR (`codegen/llvm`) case pins the order in which
       LLVM emits functions. Add an unordered-fragment form (integration-tests F8 check).
 - [ ] The `codegen::llvm` unit tests (`codegen/llvm/*.rs`, run through `test_jit`) mostly test
       run-time behaviour: wrapping, selection, comprehension bounds, the abort paths. Move them to
       stdlib tests once the stdlib has a test harness; the examples cover only happy paths.
-- [ ] `codegen::test_util::typed` repeats the pipeline of `compile` up to
+- [x] `codegen::test_util::typed` repeats the pipeline of `compile` up to
       `typecheck::resolve_dispatch` (and skips `typecheck::validate_intrinsics`). A driver call that
       returns the `Program` after a pass would replace it.
 - [ ] Generate `compile` from `Pass` instead of writing one line per pass by hand. Hard part: the
@@ -173,9 +185,9 @@ Say we instead do this pairwise, then we will always add similar numbers, and th
 
 ## Code duplication
 
-- [ ] `Printer` and `ParsePrinter` (`ast/show.rs`) each have `write`, `indent` and `nested`, so
+- [x] `Printer` and `ParsePrinter` (`ast/show.rs`) each have `write`, `indent` and `nested`, so
       a layout that is the same in both forms is written twice: `Tensor::show` and
       `ParseTensor::show` are identical. A shared layout trait would let one generic function
       print both.
-- [ ] `Prf` lists its unary and binary variants three times (`operands`, `operands_mut`,
+- [x] `Prf` lists its unary and binary variants three times (`operands`, `operands_mut`,
       `split`). A macro could list them once.

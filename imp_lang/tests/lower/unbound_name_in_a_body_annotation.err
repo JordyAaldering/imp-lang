@@ -1,0 +1,5 @@
+`nn` is not defined
+  at 3:28 `let i32[nn] z = a;`
+
+pattern variable `n` in a body annotation: not supported yet
+  at 3:47 `let i32[n] w = a;`

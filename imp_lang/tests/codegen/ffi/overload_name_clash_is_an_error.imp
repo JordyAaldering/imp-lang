@@ -1,0 +1,4 @@
+//! `foo(i32)` next to `foo(u32)` is `foo_i32` in Rust, which a UDF named `foo_i32` also is.
+fn foo(i32 a) -> i32 { a }
+fn foo(u32 a) -> u32 { a }
+fn foo_i32(i32 a) -> i32 { a }

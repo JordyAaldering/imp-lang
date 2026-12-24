@@ -35,7 +35,7 @@
 //!                    k = Extent(shp, Front(0)), shp = Elems(shp)
 //!                    RankEq(shp, 1), RankGe(a, k), EqualVec(Elems(shp), Segment(a, Front(0), Front(k)))
 //! k(i32[d1:s1, d2:s2] a)   Underived { args: [(a, [d1, d2])] }
-//! c(i32[n] a, i32[_:n] b)  Clash([n])
+//! c(i32[n] a, i32[_:n] b)  Clash { names: [n], underived: None }
 //! v(usize[n] n)            Value([n])
 //! ```
 //!
@@ -77,7 +77,9 @@
 //! (`foo(i32[n] a, usize n)`), the value occurrence is checked against it.
 //!
 //! Before the fixpoint, a name used both as a number (an extent or a rank) and as a shape is a
-//! `Clash`, so a number is never compared as a shape or the other way around. Then a
+//! `Clash`, so a number is never compared as a shape or the other way around. The fixpoint
+//! still runs, with its tests discarded, only to report an ambiguous split along with the clash
+//! (`f(i32[d1:s1, d2:s2] a, i32[n] b, i32[_:n] c)`). Without a clash, a
 //! parameter used in a pattern whose type does not fit its use is a `Value` error: a
 //! number must be a `usize` scalar, a shape a `usize` vector, and no parameter may be in its
 //! own pattern. So a value is read only from data of the type its read assumes, without
@@ -175,8 +177,12 @@ pub struct Derivation<N> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeriveError<N> {
     Underived(Underived<N>),
-    /// The names used both as a number (an extent or a rank) and as a shape, in source order.
-    Clash(Vec<N>),
+    /// The names used both as a number (an extent or a rank) and as a shape, in source order,
+    /// and the ambiguous split of the signature, if it has one besides.
+    Clash {
+        names: Vec<N>,
+        underived: Option<Underived<N>>,
+    },
     /// The parameters used in a pattern whose type does not fit the use, or that occur in their
     /// own pattern, in parameter order.
     Value(Vec<N>),
@@ -332,12 +338,11 @@ pub fn derive<N: Clone + Eq + Hash>(
         .filter(|(_, (num, shape))| *num && *shape)
         .map(|(v, _)| v.clone())
         .collect();
-    if !clashes.is_empty() {
-        return Err(DeriveError::Clash(clashes));
-    }
-    let misfits = misfits(params, &uses);
-    if !misfits.is_empty() {
-        return Err(DeriveError::Value(misfits));
+    if clashes.is_empty() {
+        let misfits = misfits(params, &uses);
+        if !misfits.is_empty() {
+            return Err(DeriveError::Value(misfits));
+        }
     }
     let values = (params.iter())
         .map(|(name, _)| uses.get(name).map(|&(_, shape)| (name.clone(), shape)))
@@ -352,7 +357,14 @@ pub fn derive<N: Clone + Eq + Hash>(
             break;
         }
     }
-    s.finish().map_err(DeriveError::Underived)
+    match (s.finish(), clashes.is_empty()) {
+        (Ok(d), true) => Ok(d),
+        (Err(u), true) => Err(DeriveError::Underived(u)),
+        (d, false) => Err(DeriveError::Clash {
+            names: clashes,
+            underived: d.err(),
+        }),
+    }
 }
 
 /// Per name in `items`, in source order: whether it is used as a number, and as a shape.
@@ -884,7 +896,10 @@ mod tests {
 
     fn clash(sig: &str) -> Vec<&'static str> {
         match derived(sig).1 {
-            Err(DeriveError::Clash(vars)) => vars.iter().map(|v| v.as_str()).collect(),
+            Err(DeriveError::Clash {
+                names,
+                underived: None,
+            }) => names.iter().map(|v| v.as_str()).collect(),
             other => panic!("`{sig}` is a clash, not {other:?}"),
         }
     }
@@ -1060,6 +1075,22 @@ mod tests {
         assert_eq!(clash("c(i32[_:n] a, i32[n] b)"), ["n"]);
         assert_eq!(clash("c(i32[d:s] a, i32[s:t] b)"), ["s"]);
         assert_eq!(clash("c(i32[n:n] a)"), ["n"]);
+    }
+
+    /// A clash is reported together with an ambiguous split elsewhere in the signature.
+    #[test]
+    fn clash_with_underived() {
+        let sig = "f(i32[d1:s1, d2:s2] a, i32[n] b, i32[_:n] c)";
+        match derived(sig).1 {
+            Err(DeriveError::Clash {
+                names,
+                underived: Some(u),
+            }) => {
+                assert_eq!(names, [Ustr::from("n")]);
+                assert_eq!(u.args, [(0, vec![Ustr::from("d1"), Ustr::from("d2")])]);
+            }
+            other => panic!("`{sig}` is a clash and an ambiguous split, not {other:?}"),
+        }
     }
 
     /// A named rank's bound is tested once, after its definition.

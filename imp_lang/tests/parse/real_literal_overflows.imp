@@ -1,0 +1,4 @@
+//! A real literal whose value is not finite in its type is an error.
+fn f() -> f32 {
+    1e39f32
+}

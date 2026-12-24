@@ -206,8 +206,10 @@ macro_rules! phase_log {
 
 pub(crate) use phase_log;
 
-/// Fresh names for one run of a pass: the pass name, with `::` as `_`, plus a counter
-/// (`__parse1`, `__parse2`, ...). Clashes with user names are not prevented yet.
+/// Fresh names for one run of a pass: the pass name, with `::` as `_`, then `'` and a counter
+/// (`parse'1`, `parse'2`, ...). The lexer never accepts `'` in an identifier, so a fresh name
+/// cannot clash with a user name. Such names reach only printed output and LLVM value names
+/// (which may hold any character), never a mangled symbol or a Rust identifier.
 pub struct PassId {
     pass: Pass,
     id: usize,
@@ -220,7 +222,7 @@ impl PassId {
 
     pub fn next(&mut self) -> String {
         self.id += 1;
-        format!("__{}{}", self.pass.name().replace("::", "_"), self.id)
+        format!("{}'{}", self.pass.name().replace("::", "_"), self.id)
     }
 }
 

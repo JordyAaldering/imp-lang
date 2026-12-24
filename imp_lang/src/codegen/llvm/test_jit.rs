@@ -38,7 +38,7 @@ pub fn jit_with(src: &str, ctx: Ctx) -> Jit {
     module
         .run_passes(
             "default<O2>",
-            &target_machine(&ctx),
+            &target_machine(&ctx).unwrap_or_else(|d| panic!("{d:?}")),
             PassBuilderOptions::create(),
         )
         .unwrap_or_else(|e| panic!("the O2 pipeline failed: {}", e.to_string()));

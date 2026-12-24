@@ -35,30 +35,9 @@ pub struct Partition<I: Inv> {
 }
 
 impl ParseNode for ParseTensor {
-    /// `[e : iv < n]` on one line for one partition without statements. Otherwise `[` and `]`
-    /// on their own lines, with the partitions one level deeper, separated by `;`.
+    /// `[ .. ]` around the partitions, separated by `;`, through `show_tensor`.
     fn show(&self, p: &mut ParsePrinter) {
-        let ParseTensor { parts } = self;
-        if let [part] = parts.as_slice()
-            && part.body.stmts.is_empty()
-        {
-            p.write("[");
-            part.show_line(p);
-            p.write("]");
-            return;
-        }
-        p.write("[\n");
-        p.nested(|p| {
-            for (i, part) in parts.iter().enumerate() {
-                part.show(p);
-                if i + 1 < parts.len() {
-                    p.write(";");
-                }
-                p.write("\n");
-            }
-        });
-        p.indent();
-        p.write("]");
+        show_tensor(&self.parts, p);
     }
 
     /// `parts` is not empty, then each partition.
@@ -69,8 +48,63 @@ impl ParseNode for ParseTensor {
     }
 }
 
-impl ParsePartition {
+/// A partition as `show_tensor` lays it out, for printer `P`.
+trait ShowPartition<P: Layout> {
+    fn has_stmts(&self) -> bool;
+
+    /// Each statement on its own line.
+    fn show_stmts(&self, p: &mut P);
+
     /// `result : lb <= iv < ub`, without the statements and without an indent.
+    fn show_line(&self, p: &mut P);
+}
+
+/// `[e : iv < n]` on one line for one partition without statements. Otherwise `[` and `]` on
+/// their own lines, with the partitions one level deeper, separated by `;`. The same in both
+/// forms.
+fn show_tensor<P: Layout, T: ShowPartition<P>>(parts: &[T], p: &mut P) {
+    if let [part] = parts
+        && !part.has_stmts()
+    {
+        p.write("[");
+        part.show_line(p);
+        p.write("]");
+        return;
+    }
+    p.write("[\n");
+    p.nested(|p| {
+        for (i, part) in parts.iter().enumerate() {
+            show_partition(part, p);
+            if i + 1 < parts.len() {
+                p.write(";");
+            }
+            p.write("\n");
+        }
+    });
+    p.indent();
+    p.write("]");
+}
+
+/// The partition's lines in a block-layout comprehension: each statement on its own line, then
+/// the indent and `result : lb <= iv < ub`, with no newline after it.
+fn show_partition<P: Layout, T: ShowPartition<P>>(part: &T, p: &mut P) {
+    part.show_stmts(p);
+    p.indent();
+    part.show_line(p);
+}
+
+impl ShowPartition<ParsePrinter> for ParsePartition {
+    fn has_stmts(&self) -> bool {
+        !self.body.stmts.is_empty()
+    }
+
+    fn show_stmts(&self, p: &mut ParsePrinter) {
+        for s in &self.body.stmts {
+            s.show(p);
+        }
+    }
+
+    /// `result : lb <= iv < ub`.
     fn show_line(&self, p: &mut ParsePrinter) {
         let ParsePartition { iv, lb, ub, body } = self;
         body.ret.show(p);
@@ -85,14 +119,9 @@ impl ParsePartition {
 }
 
 impl ParseNode for ParsePartition {
-    /// The partition's lines in a block-layout comprehension: each statement on its own line,
-    /// then the indent and `result : lb <= iv < ub`, with no newline after it.
+    /// The partition's lines in a block-layout comprehension, through `show_partition`.
     fn show(&self, p: &mut ParsePrinter) {
-        for s in &self.body.stmts {
-            s.show(p);
-        }
-        p.indent();
-        self.show_line(p);
+        show_partition(self, p);
     }
 
     /// None of its own: `lb`, `ub`, `body`.
@@ -136,32 +165,12 @@ impl<I: Inv> Node<I> for Tensor<I> {
         }
     }
 
-    /// `[ .. ]` around the partitions, separated by `;`, laid out as `ParseTensor::show`.
+    /// `[ .. ]` around the partitions, separated by `;`, through `show_tensor`.
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
     {
-        let Tensor { parts } = self;
-        if let [part] = parts.as_slice()
-            && part.body.stmts.is_empty()
-        {
-            p.write("[");
-            part.show_line(p);
-            p.write("]");
-            return;
-        }
-        p.write("[\n");
-        p.nested(|p| {
-            for (i, part) in parts.iter().enumerate() {
-                part.show(p);
-                if i + 1 < parts.len() {
-                    p.write(";");
-                }
-                p.write("\n");
-            }
-        });
-        p.indent();
-        p.write("]");
+        show_tensor(&self.parts, p);
     }
 
     /// `parts` is not empty. The `Validator` scopes each `iv` in `visit_partition`.
@@ -216,17 +225,12 @@ impl<I: Inv> Node<I> for Partition<I> {
         }
     }
 
-    /// As `ParsePartition::show`: each statement, then the indent and
-    /// `result : lb <= (iv: type) < ub`. `iv` is bare while it has no type.
+    /// The partition's lines in a block-layout comprehension, through `show_partition`.
     fn show(&self, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
     {
-        for s in &self.body.stmts {
-            s.show(p);
-        }
-        p.indent();
-        self.show_line(p);
+        show_partition(self, p);
     }
 
     /// None: no checks of its own. The `Validator` scopes `iv` in `visit_partition`.
@@ -248,12 +252,19 @@ impl<I: Inv> Node<I> for Partition<I> {
     }
 }
 
-impl<I: Inv> Partition<I> {
-    /// `result : lb <= (iv: type) < ub`, without the statements and without an indent.
-    fn show_line(&self, p: &mut Printer<'_, I>)
-    where
-        I: ShowInv,
-    {
+impl<I: ShowInv> ShowPartition<Printer<'_, I>> for Partition<I> {
+    fn has_stmts(&self) -> bool {
+        !self.body.stmts.is_empty()
+    }
+
+    fn show_stmts(&self, p: &mut Printer<'_, I>) {
+        for s in &self.body.stmts {
+            s.show(p);
+        }
+    }
+
+    /// `result : lb <= (iv: type) < ub`. `iv` is bare while it has no type.
+    fn show_line(&self, p: &mut Printer<'_, I>) {
         let Partition { iv, lb, ub, body } = self;
         p.write(&p.var(body.ret));
         p.write(" : ");

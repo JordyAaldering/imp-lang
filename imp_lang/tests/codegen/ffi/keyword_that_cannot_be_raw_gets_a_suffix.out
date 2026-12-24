@@ -1,0 +1,9 @@
+pub fn self_(arg0: i32)
+
+function: "self",
+
+pub fn Self_(arg0: i32)
+
+pub fn super_(arg0: i32)
+
+pub fn crate_(arg0: i32)

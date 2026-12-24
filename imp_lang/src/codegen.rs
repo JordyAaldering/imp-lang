@@ -80,23 +80,18 @@ pub fn scalar_positions(p: &Program<Typed>, fam: FamilyId) -> ScalarPositions {
 
 #[cfg(test)]
 mod test_util {
+    use crate::driver::{Driver, Stop};
     use crate::prelude::*;
-    use crate::{typecheck, typepattern};
 
-    /// `src` lowered and typed through `typecheck::resolve_dispatch`. Panics on a diagnostic.
+    /// `src` lowered and typed by the real pipeline (`crate::typed`), through
+    /// `typecheck::resolve_dispatch`. Panics on a diagnostic.
     pub fn typed(src: &str) -> Program<Typed> {
-        let ctx = Ctx::new("IMPtest");
-        let run = || -> Result<Program<Typed>, Vec<crate::diag::Diagnostic>> {
-            let mut ast = crate::parse::scanparse(src, &ctx)?;
-            typepattern::validate(&mut ast, &ctx)?;
-            typepattern::analyse(&mut ast, &ctx)?;
-            let mut ir = crate::lower::lower(ast, &ctx)?;
-            typecheck::validate_overloads(&mut ir, &ctx)?;
-            typecheck::sort_overloads(&mut ir, &ctx)?;
-            typecheck::type_infer(&mut ir, &ctx)?;
-            typecheck::resolve_dispatch(ir, &ctx)
-        };
-        run().unwrap_or_else(|diags| panic!("{diags:?}"))
+        let mut d = Driver::new(Ctx::new("IMPtest"), None);
+        match crate::typed(&mut d, src) {
+            Ok(p) => p,
+            Err(Stop::Errors(diags)) => panic!("{diags:?}"),
+            Err(Stop::Breakpoint { .. }) => unreachable!("no breakpoint is set"),
+        }
     }
 
     /// The family named `name`; panics unless there is exactly one.

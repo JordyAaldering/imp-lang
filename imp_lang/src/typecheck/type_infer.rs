@@ -73,11 +73,12 @@
 //!   names the meet of the earlier elements and the offending element's type.
 //! - A comprehension's leading extent on axis `d` is the max of the partitions' `ub` elements
 //!   when all are constants, the pattern variable when all are the same one, else `_`.
-//! - The accumulator starts as the neutral element's type. A function result that provably
-//!   differs from it (base type, rank, a constant extent) is an error. The cell is met
-//!   with the neutral and never widens the accumulator; a less precise result
-//!   widens the accumulator to the join and the body is typed again, until stable. Only
-//!   the last iteration's diagnostics are kept.
+//! - The accumulator starts as the neutral element's type. The cells are checked against the
+//!   neutral's type (`fold_cells`), but each function result only against the current
+//!   accumulator, which may already be widened: a result that provably differs from it
+//!   (base type, rank, a constant extent) is an error. The cell is met with the neutral and
+//!   never widens the accumulator; a less precise result widens the accumulator to the join
+//!   and the body is typed again, until stable. Only the last iteration's diagnostics are kept.
 //! - An `Intrinsic` (the body of an intrinsic declaration) has the scalar type of its `ret`;
 //!   its parameters already have their declared scalar types (`rules::type_of`).
 //! - Declared parameter types and annotations are put in `normal_form` first, so `join` and
@@ -109,6 +110,10 @@
 //! - A body's type is checked against the declared return type only after
 //!   `erase_pattern_vars`: base type, tuple arity, constant ranks and constant extents.
 //!   A pattern variable is not compared, so `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` passes.
+//! - A fold's function result is checked against the current, possibly widened, accumulator
+//!   and not against the neutral's type, so with neutral `i32[5]`, a first result `i32[_]`
+//!   and then a result `i32[6]` is accepted. Sound for dispatch, but looser than the intended
+//!   `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`.
 //! - Inherits `typecheck::sort_overloads`'s ordering limits.
 
 use indexmap::IndexMap;
@@ -437,9 +442,11 @@ impl TypeInfer<'_> {
     /// A fold types its closure in place. The first parameter is the accumulator, which
     /// starts as the neutral element's type; the second is the meet of the cell from
     /// `fold_cells` and the neutral, where `fold_cells` also rejects a split that
-    /// provably fails. The body is walked, and its result is joined
-    /// with the accumulator: a result that provably differs from it is an error, a less
-    /// precise one widens the accumulator and the body is walked again until stable. Only
+    /// provably fails (so the cells are checked against the neutral's type). The body is
+    /// walked, and its result is joined with the current, possibly widened, accumulator, not
+    /// the neutral's type: a result that provably differs from it is an error, a less
+    /// precise one widens the accumulator and the body is walked again until stable. This is
+    /// looser than the intended `foldfun` type (see Limitations). Only
     /// the last walk's diagnostics are kept. The cell never widens the accumulator. A
     /// fold that fails before the loop types its parameters `Error` and walks the body once.
     fn fold(&mut self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {

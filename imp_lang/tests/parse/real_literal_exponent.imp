@@ -1,0 +1,9 @@
+//! A real literal may have an exponent `(e|E)[+|-]<digits>`, after the digits or the
+//! fraction, and is then real like `1.0`.
+fn f() -> f32 {
+    let a = 1e5;
+    let b = 2.5E-3f32;
+    let c = -1e+2f64;
+    let d = 1e5f64;
+    a
+}

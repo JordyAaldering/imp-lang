@@ -1,0 +1,3 @@
+//! A UDF with the same parameter types as an intrinsic of its family is a duplicate.
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+fn sqrt(f64 a) -> f64 { a }

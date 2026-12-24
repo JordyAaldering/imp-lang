@@ -17,7 +17,8 @@
 //!
 //! `show` builds one `Printer` per fundef and calls `Fundef::show`. Every node prints itself
 //! (`Node::show`, in its node file) through the `Printer`'s methods; the `Printer` only holds
-//! the output, the depth and the names.
+//! the output, the depth and the names. The output and the depth are behind `Layout`, which
+//! `ParsePrinter` shares, so a layout that is the same in both forms is written once.
 //!
 //! `show_parse` prints an AST as IMP-like source, for `-b` on the phases that produce one.
 //! Calls are printed by name (`add(a, b)`, not `a + b`), constants with their type suffix
@@ -170,6 +171,31 @@ pub fn show<I: ShowInv>(p: &Program<I>) -> String {
     out
 }
 
+/// The layout shared by `Printer` and `ParsePrinter`: the output and the depth. A layout that
+/// is the same in both forms is one function generic over `Layout` (`tensor::show_tensor`).
+pub(crate) trait Layout: Sized {
+    fn out(&mut self) -> &mut String;
+
+    fn depth(&mut self) -> &mut usize;
+
+    fn write(&mut self, s: &str) {
+        self.out().push_str(s);
+    }
+
+    /// Indents a new line to the current depth.
+    fn indent(&mut self) {
+        let indent = "    ".repeat(*self.depth());
+        self.out().push_str(&indent);
+    }
+
+    /// Runs `f` one level deeper.
+    fn nested(&mut self, f: impl FnOnce(&mut Self)) {
+        *self.depth() += 1;
+        f(self);
+        *self.depth() -= 1;
+    }
+}
+
 /// The state of `show` for one fundef. Node files print through its methods.
 pub(crate) struct Printer<'a, I: ShowInv> {
     p: &'a Program<I>,
@@ -179,23 +205,17 @@ pub(crate) struct Printer<'a, I: ShowInv> {
     depth: usize,
 }
 
+impl<I: ShowInv> Layout for Printer<'_, I> {
+    fn out(&mut self) -> &mut String {
+        &mut self.out
+    }
+
+    fn depth(&mut self) -> &mut usize {
+        &mut self.depth
+    }
+}
+
 impl<I: ShowInv> Printer<'_, I> {
-    pub(crate) fn write(&mut self, s: &str) {
-        self.out.push_str(s);
-    }
-
-    /// Indents a new line to the current depth.
-    pub(crate) fn indent(&mut self) {
-        self.out.push_str(&"    ".repeat(self.depth));
-    }
-
-    /// Runs `f` one level deeper.
-    pub(crate) fn nested(&mut self, f: impl FnOnce(&mut Self)) {
-        self.depth += 1;
-        f(self);
-        self.depth -= 1;
-    }
-
     pub(crate) fn var(&self, v: VarId) -> String {
         self.names.get(v)
     }
@@ -568,23 +588,17 @@ pub(crate) struct ParsePrinter {
     depth: usize,
 }
 
+impl Layout for ParsePrinter {
+    fn out(&mut self) -> &mut String {
+        &mut self.out
+    }
+
+    fn depth(&mut self) -> &mut usize {
+        &mut self.depth
+    }
+}
+
 impl ParsePrinter {
-    pub(crate) fn write(&mut self, s: &str) {
-        self.out.push_str(s);
-    }
-
-    /// Indents a new line to the current depth.
-    pub(crate) fn indent(&mut self) {
-        self.out.push_str(&"    ".repeat(self.depth));
-    }
-
-    /// Runs `f` one level deeper.
-    pub(crate) fn nested(&mut self, f: impl FnOnce(&mut Self)) {
-        self.depth += 1;
-        f(self);
-        self.depth -= 1;
-    }
-
     /// `exprs`, comma-separated.
     pub(crate) fn exprs(&mut self, exprs: &[ParseExpr]) {
         for (i, expr) in exprs.iter().enumerate() {

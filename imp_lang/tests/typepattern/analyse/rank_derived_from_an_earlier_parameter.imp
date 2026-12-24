@@ -1,0 +1,3 @@
+//! A rank variable that an earlier parameter defines splits a later parameter's pattern:
+//! validation does not depend on parameter order.
+fn h(i32[d1] b, i32[d1:s1, d2:s2] a) -> i32 { 1i32 }

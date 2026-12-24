@@ -141,6 +141,35 @@ pub enum Prf<Op> {
     NeSxS(Op, Op),
 }
 
+/// `split!(prf)`: the first operand of a `&Prf` or `&mut Prf`, and the second one for binary
+/// primitives, as `(a, Option<b>)` with the reference kind of `prf`. The one place that lists
+/// which primitives are unary and which binary, for `operands` and `operands_mut`.
+macro_rules! split {
+    ($prf:expr) => {{
+        use Prf::*;
+        match $prf {
+            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
+            SelVxA(a, b)
+            | ReshapeVxA(a, b)
+            | TakeSxV(a, b)
+            | DropSxV(a, b)
+            | AddSxS(a, b)
+            | SubSxS(a, b)
+            | MulSxS(a, b)
+            | DivSxS(a, b)
+            | ModSxS(a, b)
+            | AndSxS(a, b)
+            | OrSxS(a, b)
+            | LtSxS(a, b)
+            | LeSxS(a, b)
+            | GtSxS(a, b)
+            | GeSxS(a, b)
+            | EqSxS(a, b)
+            | NeSxS(a, b) => (a, Some(b)),
+        }
+    }};
+}
+
 impl<Op> Prf<Op> {
     pub fn nameof(&self) -> &'static str {
         use Prf::*;
@@ -232,59 +261,14 @@ impl<Op> Prf<Op> {
 
     /// The operands, in order.
     pub fn operands(&self) -> impl Iterator<Item = &Op> {
-        let (a, b) = self.split();
+        let (a, b) = split!(self);
         std::iter::once(a).chain(b)
     }
 
     /// The operands, in order, mutably.
     pub fn operands_mut(&mut self) -> impl Iterator<Item = &mut Op> {
-        use Prf::*;
-        let (a, b) = match self {
-            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
-            SelVxA(a, b)
-            | ReshapeVxA(a, b)
-            | TakeSxV(a, b)
-            | DropSxV(a, b)
-            | AddSxS(a, b)
-            | SubSxS(a, b)
-            | MulSxS(a, b)
-            | DivSxS(a, b)
-            | ModSxS(a, b)
-            | AndSxS(a, b)
-            | OrSxS(a, b)
-            | LtSxS(a, b)
-            | LeSxS(a, b)
-            | GtSxS(a, b)
-            | GeSxS(a, b)
-            | EqSxS(a, b)
-            | NeSxS(a, b) => (a, Some(b)),
-        };
+        let (a, b) = split!(self);
         std::iter::once(a).chain(b)
-    }
-
-    /// The first operand, and the second one for binary primitives.
-    fn split(&self) -> (&Op, Option<&Op>) {
-        use Prf::*;
-        match self {
-            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
-            SelVxA(a, b)
-            | ReshapeVxA(a, b)
-            | TakeSxV(a, b)
-            | DropSxV(a, b)
-            | AddSxS(a, b)
-            | SubSxS(a, b)
-            | MulSxS(a, b)
-            | DivSxS(a, b)
-            | ModSxS(a, b)
-            | AndSxS(a, b)
-            | OrSxS(a, b)
-            | LtSxS(a, b)
-            | LeSxS(a, b)
-            | GtSxS(a, b)
-            | GeSxS(a, b)
-            | EqSxS(a, b)
-            | NeSxS(a, b) => (a, Some(b)),
-        }
     }
 }
 

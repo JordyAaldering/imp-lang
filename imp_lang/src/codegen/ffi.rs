@@ -30,8 +30,15 @@
 //! ## Edge cases
 //!
 //! - The function is named `<name>`, or `<name>_<base sig>` (`void` for no parameters) when
-//!   the name has several families. A Rust keyword (`RUST_KEYWORDS`, such as `mod`) gets a `_`
-//!   suffix (`mod_`); `NoMatchingUdf` still reports the IMP name.
+//!   the name has several families. A Rust keyword (`RUST_KEYWORDS`, such as `mod`) is a raw
+//!   identifier (`r#mod`), except those Rust does not allow raw (`NOT_RAW`: `self`, `Self`,
+//!   `super`, `crate`, `_`), which get a `_` suffix (`self_`); `NoMatchingUdf` still reports
+//!   the IMP name.
+//! - A function name that is already taken is an error, not renamed, so that the name the
+//!   host calls does not depend on other functions: by an earlier family's function (`foo_i32`
+//!   for `foo(i32)` next to `foo(u32)`, and a UDF named `foo_i32`; `self_` and `self`), by a
+//!   UDF's link name (a UDF named `IMP_foo__i32`), or by a `RESERVED` name that the file
+//!   defines or calls unqualified (`IMP_RT`, `Ok`, `Err`, `Some`).
 //! - A parameter position that is surely a scalar in every UDF of the family
 //!   (`scalar_positions`) is exposed as `T`, any other as `ImpArray<T>`; a scalar UDF
 //!   parameter receives `unwrap_scalar()`, which the plan's rank test has proven safe. The
@@ -62,21 +69,17 @@
 //! ## Implementation
 //!
 //! Every item is built as a `quote!` token stream, which is parsed into a `syn::File` and
-//! printed with `prettyplease`. Every emitted name is a valid identifier and, after the `_`
-//! suffix, not a keyword, so the parse cannot fail.
+//! printed with `prettyplease`. Every emitted name is a valid identifier, and a keyword only
+//! as a raw identifier, so the parse cannot fail.
 //!
-//! Families in family order. The `extern "C"` block declares the UDFs in `FundefId` order; a
-//! family function tests them in `dispatch_plan` order. Each argument's shape that some test of
-//! the plan reads is bound once as `shp<i>` (`&[]` for a scalar position), and likewise its data
-//! as `data<i>`; an unread shape or data is not bound, so the generated Rust has no unused
-//! variable. The tests become a short-circuit `&&` chain on these slices, in a closure when
-//! some `Len` is a sum (`Cond::sums`); every branch ends in `return`, so moving an argument
-//! there is fine.
-//!
-//! ## Limitations
-//!
-//! - A generated name may clash with another family's (`foo_i32` for `foo(i32)` next to
-//!   `foo(u32)`, and a UDF named `foo_i32`, or `mod_` next to `mod`); this is not checked.
+//! Families in family order. The `extern "C"` block declares the UDFs in `FundefId` order; a family
+//! function tests them in `dispatch_plan` order. Each argument's shape that some test of the plan
+//! reads is bound once as `shp<i>` (`&[]` for a scalar position), and likewise its data as
+//! `data<i>`; an unread shape or data is not bound, so the generated Rust has no unused variable.
+//! Tests that always hold are dropped: `RankGe(_, 0)`, and `RankEq(i, 0)` for a scalar position
+//! `i`, so a scalar position's shape is usually not bound at all. The tests become a short-circuit
+//! `&&` chain on these slices, in a closure when some `Len` is a sum (`Cond::sums`); every branch
+//! ends in `return`, so moving an argument there is fine.
 
 use std::collections::{HashMap, HashSet};
 
@@ -91,8 +94,9 @@ use crate::{
     common::derivation::{AxisRef, Len, Measure, Test},
 };
 
-/// The strict and reserved Rust keywords (edition 2024), which cannot name a wrapper; they get
-/// a `_` suffix. Weak keywords such as `union` are valid function names.
+/// The strict and reserved Rust keywords (edition 2024), which cannot name a family function
+/// as they are; they become raw identifiers (`r#mod`). Weak keywords such as `union` are valid
+/// function names.
 const RUST_KEYWORDS: &[&str] = &[
     "Self", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue",
     "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if",
@@ -101,12 +105,16 @@ const RUST_KEYWORDS: &[&str] = &[
     "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
+/// The names that Rust does not allow as raw identifiers; they get a `_` suffix (`self_`).
+const NOT_RAW: &[&str] = &["Self", "crate", "self", "super", "_"];
+
+/// The value-namespace names, besides the UDFs' link names, that the generated file defines or
+/// that its family functions call unqualified, so no family function may take them.
+const RESERVED: &[&str] = &["IMP_RT", "Ok", "Err", "Some"];
+
 pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let names = link_names(p);
-    let mut families_named: HashMap<Ustr, usize> = HashMap::new();
-    for (name, _) in p.families.keys() {
-        *families_named.entry(*name).or_default() += 1;
-    }
+    let fn_names = rust_names(p, &names)?;
 
     let mut seen = HashSet::new();
     let tuples: Vec<TokenStream> = (names.tuples.iter().flatten())
@@ -147,26 +155,8 @@ pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>
         }
     });
 
-    let fns = p
-        .families
-        .iter()
-        .enumerate()
-        .map(|(fam, ((name, sig), _))| {
-            let fn_name = if families_named[name] > 1 {
-                let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
-                let bases = if bases.is_empty() {
-                    "void".to_string()
-                } else {
-                    bases.join("_")
-                };
-                format!("{name}_{bases}")
-            } else if RUST_KEYWORDS.contains(&name.as_str()) {
-                format!("{name}_")
-            } else {
-                name.to_string()
-            };
-            family_fn(p, &names, FamilyId::new(fam), &ident(&fn_name))
-        });
+    let fns = (fn_names.iter().enumerate())
+        .map(|(fam, fn_name)| family_fn(p, &names, FamilyId::new(fam), fn_name));
 
     // `IMP_RT` keeps the `imp::rt` symbols that `codegen::llvm`'s object calls in the link. A
     // `static mut`, because a plain `static` of raw pointers is not `Sync`.
@@ -193,9 +183,97 @@ pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>
 }
 
 /// `s` as a Rust identifier. `Ident::new` panics if `s` is not one, but accepts a keyword,
-/// which only fails when the file is parsed; see `RUST_KEYWORDS`.
+/// which only fails when the file is parsed; family functions are named by `rust_names`.
 fn ident(s: &str) -> Ident {
     Ident::new(s, Span::call_site())
+}
+
+/// The Rust function of every family, in family order: `<name>`, or `<name>_<base sig>`
+/// (`void` for no parameters) when the name has several families. A keyword becomes a raw
+/// identifier (`r#mod`), or gets a `_` suffix if Rust does not allow that (`self_`).
+///
+/// A name that an earlier family's function, a UDF's link name or a `RESERVED` name already
+/// takes is an error rather than renamed, so that the name the host calls never depends on
+/// other functions.
+fn rust_names(p: &Program<Typed>, names: &LinkNames) -> Result<Vec<Ident>, Vec<Diagnostic>> {
+    let mut families_named: HashMap<Ustr, usize> = HashMap::new();
+    for (name, _) in p.families.keys() {
+        *families_named.entry(*name).or_default() += 1;
+    }
+    // Every taken name, with the family whose function took it (`None`: not a family's).
+    let mut taken: HashMap<String, Option<usize>> = (RESERVED.iter().map(|s| s.to_string()))
+        .chain(names.udfs.iter().cloned())
+        .map(|s| (s, None))
+        .collect();
+    let show = |fam: usize| {
+        let ((name, sig), udfs) = p.families.get_index(fam).expect("a family index");
+        let sig: Vec<String> = sig.iter().map(|b| b.to_string()).collect();
+        (
+            format!("`{name}({})`", sig.join(", ")),
+            p.fundefs[udfs[0]].span,
+        )
+    };
+
+    let mut diags = Vec::new();
+    let mut idents = Vec::new();
+    for (fam, (name, sig)) in p.families.keys().enumerate() {
+        let name = if families_named[name] > 1 {
+            let bases: Vec<String> = sig.iter().map(BaseType::rs_str).collect();
+            let bases = if bases.is_empty() {
+                "void".to_string()
+            } else {
+                bases.join("_")
+            };
+            format!("{name}_{bases}")
+        } else {
+            name.to_string()
+        };
+        let (name, id) = if NOT_RAW.contains(&name.as_str()) {
+            let name = format!("{name}_");
+            let id = ident(&name);
+            (name, id)
+        } else if RUST_KEYWORDS.contains(&name.as_str()) {
+            let id = Ident::new_raw(&name, Span::call_site());
+            (name, id)
+        } else {
+            let id = ident(&name);
+            (name, id)
+        };
+        match taken.get(&name) {
+            None => {
+                taken.insert(name, Some(fam));
+            }
+            Some(other) => {
+                let (this, span) = show(fam);
+                let d = match other {
+                    Some(other) => {
+                        let (other, other_span) = show(*other);
+                        Diagnostic::error(
+                            span,
+                            format!(
+                                "the Rust function `{name}` of {this} clashes with that of {other}"
+                            ),
+                        )
+                        .with_label(other_span, format!("also `{name}` in Rust"))
+                    }
+                    None => Diagnostic::error(
+                        span,
+                        format!(
+                            "the Rust function `{name}` of {this} clashes with a name that the \
+                             generated Rust uses"
+                        ),
+                    ),
+                };
+                diags.push(d);
+            }
+        }
+        idents.push(id);
+    }
+    if diags.is_empty() {
+        Ok(idents)
+    } else {
+        Err(diags)
+    }
 }
 
 /// `n` as an unsuffixed integer literal.
@@ -281,12 +359,19 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
     // Bind only the shapes and data some test reads, so the generated Rust has no unused
     // variable: `read` is the union of the UDFs' reads.
     let mut read = Cond::default();
-    // `RankGe(_, 0)` always holds, and rustc warns about the useless comparison.
+    // Drop the tests that always hold: `RankGe(_, 0)`, about which rustc warns as a useless
+    // comparison, and `RankEq(i, 0)` for a position `i` that is a scalar in every UDF, whose
+    // shape is `&[]` (so `shp<i>` is not bound unless another test reads it).
+    let always = |t: &&Test| match t {
+        Test::RankGe(_, l) => l.axes == 0 && l.plus.is_empty(),
+        Test::RankEq(i, l) => scalar_args[*i] && l.axes == 0 && l.plus.is_empty(),
+        _ => false,
+    };
     let plan: Vec<_> = (dispatch_plan(p, fam).into_iter())
         .map(|(udf, tests)| {
             let mut c = Cond::default();
             let cond: Vec<TokenStream> = (tests.iter())
-                .filter(|t| !matches!(t, Test::RankGe(_, l) if l.axes == 0 && l.plus.is_empty()))
+                .filter(|t| !always(t))
                 .map(|t| c.test(t))
                 .collect();
             read.shapes.extend(&c.shapes);

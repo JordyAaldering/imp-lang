@@ -36,6 +36,9 @@
 //!   parameter name in the return type is left to the parameter-name checks below. A parameter name with a
 //!   misuse error gets no clash error: `fn f(usize n, i32[n] a, i32[_:n] b)` reports
 //!   only that `n` is not a vector.
+//! - A clash and an ambiguous split are both reported, whether the clash is among the
+//!   parameters or completed by the return type: `fn f(i32[d1:s1, d2:s2] a, i32[n] b,
+//!   i32[_:n] c)` reports the split of `a` and the clash of `n`.
 //! - The return type may use return-only variables and `_:_`: it is static information.
 //! - A parameter in its own pattern is rejected: `fn f(usize[n] n)`. A parameter named
 //!   in another parameter's pattern is checked like one in the return type (below), and
@@ -60,13 +63,13 @@
 //!
 //! ## Implementation
 //!
-//! Calls `derive` on the parameter types and turns its error into diagnostics: one per
-//! underived parameter at that parameter, one per clashing name that is not a misused parameter
-//! at the parameter found by `clash_span`. `return_clashes` adds the names that clash only with
-//! the return types counted, reported at the return type. The own-pattern and parameter-name checks
-//! walk the types by name, and report a misused parameter name at the parameter whose type
-//! names it, or at the return type (`ParseFundef::ret_span`). Every message is a
-//! `PatternError`.
+//! Calls `derive` on the parameter types and turns its errors into diagnostics: one per
+//! underived parameter at that parameter, then one per clashing name that is not a misused
+//! parameter at the parameter found by `clash_span`. `return_clashes` adds the names that clash
+//! only with the return types counted, reported at the return type. The own-pattern and
+//! parameter-name checks walk the types by name, and report a misused parameter name at the
+//! parameter whose type names it, or at the return type (`ParseFundef::ret_span`). Every
+//! message is a `PatternError`.
 //!
 //! ## Limitations
 //!
@@ -78,7 +81,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use crate::common::derivation::{DeriveError, derive};
+use crate::common::derivation::{DeriveError, Underived, derive};
 use crate::prelude::*;
 
 /// Not all patterns that can be constructed from the grammar are resolvable. This phase
@@ -150,18 +153,13 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
         .collect();
     match derive(&params) {
         Ok(_) => {}
-        Err(DeriveError::Underived(underived)) => {
-            for (arg, vars) in underived.args {
-                let param = &fundef.params[arg];
-                let error = PatternError::AmbiguousSplit {
-                    param: param.name,
-                    vars,
-                };
-                diags.push(error.at(param.span));
-            }
-        }
+        Err(DeriveError::Underived(underived)) => ambiguous_splits(fundef, underived, diags),
         // A misused parameter's clash follows from the misuse, so only the misuse is reported.
-        Err(DeriveError::Clash(names)) => {
+        // The split first, as with a clash completed by the return type.
+        Err(DeriveError::Clash { names, underived }) => {
+            if let Some(underived) = underived {
+                ambiguous_splits(fundef, underived, diags);
+            }
             for name in names.into_iter().filter(|name| !misused.contains(name)) {
                 diags.push(PatternError::Clash(name).at(clash_span(fundef, name)));
             }
@@ -192,6 +190,19 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
         if reported.insert(var) {
             diags.push(PatternError::Misused { var, misuse }.at(fundef.ret_span));
         }
+    }
+}
+
+/// An `AmbiguousSplit` error per parameter that `underived` leaves with a segment of unknown
+/// rank.
+fn ambiguous_splits(fundef: &ParseFundef, underived: Underived<Ustr>, diags: &mut Vec<Diagnostic>) {
+    for (arg, vars) in underived.args {
+        let param = &fundef.params[arg];
+        let error = PatternError::AmbiguousSplit {
+            param: param.name,
+            vars,
+        };
+        diags.push(error.at(param.span));
     }
 }
 

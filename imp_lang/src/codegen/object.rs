@@ -39,7 +39,7 @@ impl Repr for Object {
 }
 
 pub fn emit(ir: &str, ctx: &Ctx) -> Result<Object, Vec<Diagnostic>> {
-    let machine = target_machine(ctx);
+    let machine = target_machine(ctx).map_err(|d| vec![d])?;
     let context = Context::create();
     let buffer = MemoryBuffer::create_from_memory_range_copy(ir.as_bytes(), &ctx.module_name);
     let module = context

@@ -19,14 +19,16 @@
 //!
 //! `mod pattern` compiles each expected line into a `fancy_regex` (literals escaped, `{{re}}`,
 //! `{{$N:re}}` as a named group, `{{$N}}` as `\k<N>` or the captured text) and matches `.out`
-//! fragments in order without revisiting, then every negative line (`{{!}}`) against the whole
+//! fragments in file order, ordered ones without revisiting and unordered ones (first line
+//! starts with `{{*}}`) anywhere, then every negative line (`{{!}}`) against the whole
 //! output, and `.err` line by line. `mod runner` reads the directives of the `.imp` before
 //! compiling it.
 
 mod pattern {
     //! The expected-file matcher. Every expected line is whitespace-normalised, split into
     //! literal text and `{{ }}` patterns, and compiled to a regex when it is tried, because
-    //! `{{$N}}` depends on the captures bound so far. A line starting with `{{!}}` is negative.
+    //! `{{$N}}` depends on the captures bound so far. A line starting with `{{!}}` is negative;
+    //! a fragment whose first line starts with `{{*}}` is unordered.
 
     use fancy_regex::{Regex, escape};
     use std::collections::{HashMap, HashSet};
@@ -54,6 +56,9 @@ mod pattern {
 
     /// The prefix of a negative line.
     const NEG: &str = "{{!}}";
+
+    /// The prefix of the first line of an unordered fragment.
+    const ANY: &str = "{{*}}";
 
     /// Captured texts, by name.
     type Bindings = HashMap<String, String>;
@@ -92,6 +97,11 @@ mod pattern {
     fn parse_pattern(inner: &str) -> Result<Seg, String> {
         if inner == "!" {
             return Err("`{{!}}` is only allowed at the start of a line".to_string());
+        }
+        if inner == "*" {
+            return Err(
+                "`{{*}}` is only allowed at the start of the first line of a fragment".to_string(),
+            );
         }
         let Some(body) = inner.strip_prefix('$') else {
             return Ok(Seg::Re(inner.to_string()));
@@ -138,10 +148,17 @@ mod pattern {
         Regex::new(&re).map_err(|e| format!("invalid regex `{re}`: {e}"))
     }
 
+    /// A maximal run of non-blank positive lines.
+    struct Frag {
+        /// Its first line starts with `{{*}}`: it may match anywhere in the output.
+        unordered: bool,
+        lines: Vec<Line>,
+    }
+
     /// The parsed expected file.
     struct Expected {
-        /// Fragments: maximal runs of non-blank positive lines.
-        frags: Vec<Vec<Line>>,
+        /// Fragments, in file order.
+        frags: Vec<Frag>,
         /// Negative lines (`{{!}}` prefix removed), in file order.
         negs: Vec<Line>,
     }
@@ -149,9 +166,10 @@ mod pattern {
     /// Parses the expected file into fragments and negative lines, and checks every line
     /// statically: pattern syntax, one definition per capture name, no use before definition,
     /// and that the regex compiles. A negative line starts with `{{!}}`, binds no name, and
-    /// may only follow positive lines. With `allow_negs` false (`.err`), any negative line is
-    /// an error, reported before the other negative-line checks.
-    fn parse_expected(expected: &str, allow_negs: bool) -> Result<Expected, String> {
+    /// may only follow positive lines. A fragment is unordered when its first line starts
+    /// with `{{*}}`. With `is_out` false (`.err`), any negative line or `{{*}}` is an error,
+    /// reported before the other checks of that line.
+    fn parse_expected(expected: &str, is_out: bool) -> Result<Expected, String> {
         let mut exp = Expected {
             frags: Vec::new(),
             negs: Vec::new(),
@@ -168,7 +186,7 @@ mod pattern {
             let at = |e: &str| format!("line {no}: {e}");
             let neg = text.starts_with(NEG);
             if neg {
-                if !allow_negs {
+                if !is_out {
                     return Err(at("negative lines are not allowed in an .err file"));
                 }
                 text = text[NEG.len()..].trim().to_string();
@@ -178,6 +196,21 @@ mod pattern {
                 open = false;
             } else if !exp.negs.is_empty() {
                 return Err(at("positive line after a negative line"));
+            }
+            let unordered = !neg && text.starts_with(ANY);
+            if unordered {
+                if !is_out {
+                    return Err(at("`{{*}}` is not allowed in an .err file"));
+                }
+                if open {
+                    return Err(at(
+                        "`{{*}}` is only allowed at the start of the first line of a fragment",
+                    ));
+                }
+                text = text[ANY.len()..].trim().to_string();
+                if text.is_empty() {
+                    return Err(at("empty line after `{{*}}`"));
+                }
             }
             let segs = parse_segs(&text).map_err(|e| at(&e))?;
             let mut names = Vec::new();
@@ -200,10 +233,13 @@ mod pattern {
                 continue;
             }
             if !open {
-                exp.frags.push(Vec::new());
+                exp.frags.push(Frag {
+                    unordered,
+                    lines: Vec::new(),
+                });
                 open = true;
             }
-            exp.frags.last_mut().unwrap().push(line);
+            exp.frags.last_mut().unwrap().lines.push(line);
         }
         Ok(exp)
     }
@@ -240,12 +276,14 @@ mod pattern {
             .collect()
     }
 
-    /// Matches `.out` fragments against the actual text, in order, without revisiting, then
-    /// checks that no negative line matches any output line.
+    /// Matches `.out` fragments against the actual text, in file order, then checks that no
+    /// negative line matches any output line.
     ///
-    /// Each fragment matches at the first start (from the cursor) where each of its lines
-    /// matches somewhere in the consecutive output lines. A failed fragment is reported
-    /// alone; otherwise every failing negative line is reported.
+    /// Each fragment matches at the first start where each of its lines matches somewhere in
+    /// the consecutive output lines. An ordered fragment starts searching at the cursor and
+    /// moves it past its match, so ordered fragments never revisit; an unordered one searches
+    /// from output line 1 and leaves the cursor alone. Captures carry over in file order. A
+    /// failed fragment is reported alone; otherwise every failing negative line is reported.
     pub fn match_out(expected: &str, actual: &str) -> Result<(), String> {
         let Expected { frags, negs } =
             parse_expected(expected, true).map_err(|e| format!("invalid expected file: {e}"))?;
@@ -255,12 +293,13 @@ mod pattern {
         let out: Vec<String> = actual.lines().map(normalise).collect();
         let mut cursor = 0;
         let mut bindings = Bindings::new();
-        for (fi, frag) in frags.iter().enumerate() {
+        for (fi, Frag { unordered, lines: frag }) in frags.iter().enumerate() {
             let k = frag.len();
-            let mut best = (0, cursor); // (lines matched, start)
+            let from = if *unordered { 0 } else { cursor };
+            let mut best = (0, from); // (lines matched, start)
             let mut found = None;
             if out.len() >= k {
-                for s in cursor..=out.len() - k {
+                for s in from..=out.len() - k {
                     let mut b = bindings.clone();
                     let mut n = 0;
                     while n < k && try_line(&frag[n], &out[s + n], &mut b, false)? {
@@ -279,14 +318,15 @@ mod pattern {
                 let text: Vec<_> = frag.iter().map(|l| format!("  {}", l.text)).collect();
                 let unmatched = &frag[best.0];
                 return Err(format!(
-                    "fragment {} (expected lines {}-{}) not found from output line {}:\n{}\n\
+                    "{}fragment {} (expected lines {}-{}) not found from output line {}:\n{}\n\
                      best start: output line {}, {} of {} lines matched; \
                      first unmatched: expected line {} `{}`\n\
                      actual output:\n{}",
+                    if *unordered { "unordered " } else { "" },
                     fi + 1,
                     frag[0].no,
                     frag[k - 1].no,
-                    cursor + 1,
+                    from + 1,
                     text.join("\n"),
                     best.1 + 1,
                     best.0,
@@ -297,7 +337,9 @@ mod pattern {
                 ));
             };
             bindings = b;
-            cursor = s + k;
+            if !unordered {
+                cursor = s + k;
+            }
         }
         let mut failed = Vec::new();
         for neg in &negs {
@@ -334,7 +376,7 @@ mod pattern {
             .map_err(|e| format!("invalid expected file: {e}"))?
             .frags
             .into_iter()
-            .flatten()
+            .flat_map(|f| f.lines)
             .collect();
         let out: Vec<String> = actual
             .lines()
@@ -481,6 +523,44 @@ mod pattern {
         #[test]
         fn fragment_retries_later_starts() {
             assert!(match_out("a\nb", "a\nx\na\nb").is_ok());
+        }
+
+        #[test]
+        fn unordered_fragment_matches_anywhere() {
+            assert!(match_out("b\n\n{{*}} a", "a\nb").is_ok());
+            assert!(match_out("{{*}} b\n\n{{*}} a", "a\nb").is_ok());
+            assert!(match_out("{{*}} a\nb", "x\na\nb").is_ok());
+            assert!(match_out("{{*}} a\nb", "a\nx\nb").is_err());
+            let e = err_of(match_out("a\n\n{{*}} z", "a"));
+            assert!(e.contains("unordered fragment 2"), "{e}");
+        }
+
+        #[test]
+        fn unordered_fragment_leaves_the_cursor() {
+            // `b` is found before the ordered `a`, but `c` must still follow `a`.
+            assert!(match_out("a\n\n{{*}} b\n\nc", "b\na\nc").is_ok());
+            assert!(match_out("a\n\n{{*}} c\n\nb", "b\na\nc").is_err());
+            // It may match lines an ordered fragment also matched.
+            assert!(match_out("a\n\n{{*}} a", "a").is_ok());
+        }
+
+        #[test]
+        fn unordered_fragment_captures_carry_over_in_file_order() {
+            let e = "{{*}} def {{$F:[a-z]+}}\n\ncall {{$F}}";
+            assert!(match_out(e, "call g\ndef g").is_ok());
+            assert!(match_out(e, "call h\ndef g").is_err());
+        }
+
+        #[test]
+        fn bad_unordered_markers_are_case_errors() {
+            for src in ["a\n{{*}} b", "a {{*}} b", "{{!}} {{*}} a"] {
+                let e = err_of(match_out(src, "a\nb"));
+                assert!(e.contains("first line of a fragment"), "{src}: {e}");
+            }
+            let e = err_of(match_out("{{*}}", "a"));
+            assert!(e.contains("empty line after `{{*}}`"), "{e}");
+            let e = err_of(match_err("{{*}} a", "a"));
+            assert!(e.contains("not allowed in an .err"), "{e}");
         }
 
         #[test]

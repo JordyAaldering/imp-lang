@@ -1,0 +1,16 @@
+//! An array literal, comprehension or conditional is an operand like any other: selection,
+//! projection and binary operators continue it with the usual precedence. A conditional's
+//! operators apply to the whole conditional, as in a Rust expression.
+fn f(bool c, usize n, usize k, i32 x, i32 y, usize[_] shp) -> i32 {
+    let a1 = [x][0];
+    let a2 = [x, y][k] + 1;
+    let a3 = [n] + 1;
+    let a4 = shp - [1, 1] * [2, 2];
+    let a5 = -[x][0];
+    let a6 = [(x, y)][0].1;
+    let c1 = [x : i < [n]][k];
+    let c2 = [x : i < [n]] + [y : i < [n]];
+    let i1 = if c { x } else { y } + 1;
+    let i2 = x * if c { x } else { y } * 2;
+    x
+}

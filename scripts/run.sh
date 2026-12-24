@@ -4,7 +4,8 @@
 # last pass of the given phase. Defaults to `codegen::llvm`, the generated LLVM IR.
 source "$(dirname "$0")/lib.sh"
 
-file="${1:?usage: run.sh <file.imp> [<pass-or-phase>]}"
+file="$(caller_path "${1:?usage: run.sh <file.imp> [<pass-or-phase>]}")"
+[[ -f "$file" ]] || die "no such file: $file"
 pass="${2:-codegen::llvm}"
 # Build separately so that compiler warnings do not drown the output; show errors only.
 if ! out=$(cargo build -q -p imp_lang 2>&1); then

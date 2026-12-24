@@ -52,7 +52,7 @@ mod prelude {
     #[allow(unused_imports)]
     pub(super) use super::super::{
         clone::CloneFresh,
-        show::{ParsePrinter, Printer, ShowInv},
+        show::{Layout, ParsePrinter, Printer, ShowInv},
         validate::{ValidateInv, Validator},
     };
     #[allow(unused_imports)]

@@ -31,7 +31,8 @@
 //! - A body annotation that names any variable is an error: pattern variables in annotations
 //!   are not supported yet; locals are never allowed. A name counts as a pattern
 //!   variable only while it still resolves to that pattern variable, so a shadowing local or
-//!   a copy (`let m = n;`) gets the "local" message.
+//!   a copy (`let m = n;`) gets the "local" message. An unbound name gets the usual
+//!   "not defined" message.
 //! - A copy `let y = x` binds the name, so a variable may have several source names; it keeps the
 //!   first.
 //! - A `debug_print` of an unbound name is reported even when the print is dropped.
@@ -342,7 +343,7 @@ impl Lower<'_> {
 
     /// Records the annotation `ty` on `var`, or reports the first name in it, as
     /// part of a `what`. A name counts as a local when it resolves to a variable other than its
-    /// pattern variable.
+    /// pattern variable; an unbound name is reported as undefined.
     fn annotate(&mut self, var: VarId, ty: &ast::ParseType, span: Span, what: &'static str) {
         match ty.try_map_vars(|name| Err::<Never, Ustr>(*name)) {
             Ok(ty) => self.annotations.push(Annotation {
@@ -351,13 +352,12 @@ impl Lower<'_> {
                 span,
             }),
             Err(name) => {
-                let is_local = self
-                    .find(name)
-                    .is_some_and(|v| self.pattern_vars.get(&name) != Some(&v));
-                let error = if is_local {
-                    LowerError::LocalInAnnotation { name, what }
-                } else {
-                    LowerError::PatternVarInAnnotation { name, what }
+                let error = match self.find(name) {
+                    None => LowerError::Undefined(name),
+                    Some(v) if self.pattern_vars.get(&name) == Some(&v) => {
+                        LowerError::PatternVarInAnnotation { name, what }
+                    }
+                    Some(_) => LowerError::LocalInAnnotation { name, what },
                 };
                 self.errors.push((error, span));
             }
@@ -644,7 +644,9 @@ fn f(usize x) -> usize { x }";
 
         let src = "fn f(i32[m] x) -> i32 { let k = 1; let i32[m] c = x; let i32[k] e = x; \
                    let s = fold(0i32, |a, a| a, [x]); _ }";
-        let ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
+        // `analyse` binds `m` in the prelude, as in the pipeline.
+        let mut ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
+        crate::typepattern::analyse(&mut ast, &Ctx::new("IMPtest")).unwrap();
         let Err(errors) = super::lower_program(ast, &Ctx::new("IMPtest")) else {
             panic!("lowering succeeds");
         };

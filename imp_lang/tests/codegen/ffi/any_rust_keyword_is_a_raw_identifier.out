@@ -1,4 +1,4 @@
-pub fn type_(arg0: i32)
+pub fn r#type(arg0: i32)
 
 Err(ImpError::NoMatchingUdf {
     function: "type",

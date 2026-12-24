@@ -477,14 +477,17 @@ impl<'src> Parser<'src> {
         })
     }
 
+    /// A conditional, array literal or comprehension is a primary like any other: selections,
+    /// projections and the binary operators after `floor` continue it, so `[x][0]`, `[n] + 1`
+    /// and `if c { a } else { b } + 1` (which is `(if c { a } else { b }) + 1`, as in a Rust
+    /// expression) parse.
     fn parse_expr(&mut self, floor: Floor) -> ParseResult<ParseExpr> {
-        if let Some((Token::If, _)) = self.peek() {
-            self.parse_cond()
-        } else if let Some((Token::LSquare, _)) = self.peek() {
-            self.parse_bracket()
-        } else {
-            self.parse_binary(floor)
-        }
+        let left = match self.peek() {
+            Some((Token::If, _)) => self.parse_cond()?,
+            Some((Token::LSquare, _)) => self.parse_bracket()?,
+            _ => return self.parse_binary(floor),
+        };
+        self.parse_operators(left, floor)
     }
 
     /// ```bnf
@@ -582,8 +585,8 @@ impl<'src> Parser<'src> {
     /// ```
     ///
     /// Called after the separator, with the partition's already parsed `body`. An index vector
-    /// of names `[i, j]` is sugar: the index variable is a fresh `__parseN`, and the body starts
-    /// with `let i = @selVxA([0], __parseN); let j = @selVxA([1], __parseN);`, each statement and its
+    /// of names `[i, j]` is sugar: the index variable is a fresh `parse'N`, and the body starts
+    /// with `let i = @selVxA([0], parse'N); let j = @selVxA([1], parse'N);`, each statement and its
     /// parts having the span of its name. A repeated name is an error.
     fn parse_range(&mut self, mut body: ParseBlock) -> ParseResult<ParsePartition> {
         let lb = self.parse_expr(Floor::BOUND)?;
@@ -850,7 +853,7 @@ impl<'src> Parser<'src> {
     /// A function argument of `fold` (`arity` 2) or `while` (`arity` 1). `arity` is always 1 or
     /// 2, and `what` names the construct (`"fold"` or `"while"`) in errors. A closure must take
     /// exactly `arity` parameters. A bare function `g` becomes the closure
-    /// `|__parse1, .., __parseN| g(__parse1, .., __parseN)` with `arity` fresh parameters, a
+    /// `|parse'1, .., parse'N| g(parse'1, .., parse'N)` with `arity` fresh parameters, a
     /// primitive `@p` the same with `@p(..)`. A bare operator is read with `arity` operands: a
     /// binary operator when `arity` is 2 (`-` is `sub`), a unary one when it is 1 (`-` is
     /// `neg`). Every part has the span of the name. A `(` after it is an error: the
