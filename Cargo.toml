@@ -9,6 +9,7 @@ members = [
     "examples/matmul",
     "examples/nbody",
     "examples/perlin",
+    "examples/potts",
     "examples/stencil",
     "examples/voronoi",
     "examples/xoshiro",

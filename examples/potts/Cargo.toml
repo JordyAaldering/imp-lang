@@ -1,0 +1,14 @@
+[package]
+name = "potts"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+imp = { path = "../../imp" }
+minifb = "0.29"
+
+[build-dependencies]
+imp_lang = { path = "../../imp_lang" }
+
+[dev-dependencies]
+rstest = "0.29"

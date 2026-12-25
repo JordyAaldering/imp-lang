@@ -8,6 +8,7 @@ The syntax is even wrong in some cases.
 - `Cells` a smoke test of the LLVM backend on a real host link; `scripts/test.sh` runs it too. It grows into the examples of the llvm-codegen design.
 - `Matmul` a canonical matrix multiplication example; can't do without one :D.
 - `Mandelbrot` generates a Mandelbrot set with _imp_ and visualizes the output through Rust.
+- `Potts` a Cellular Potts Model of cell sorting: two kinds of cells start out mixed, and separate because of differences in adhesion. Copy attempts run in parallel on a checkerboard, unlike the sequential original. Based on the [Artistoo](https://artistoo.net/examples.html) examples.
 - `Stencil` a simple nine-point stencil computation. Reads an image through Rust, applies the stencil with _imp_, and outputs the result through Rust.
 
 Others to add:
