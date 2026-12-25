@@ -1,10 +1,4 @@
 //! Cell sorting with the Cellular Potts Model.
-//!
-//! Two kinds of cells start out mixed. Cells of the first kind stick to each other the most, so
-//! over time they gather in the middle, surrounded by cells of the second kind.
-//!
-//! Graner & Glazier (1992), Simulation of biological cell sorting using a two-dimensional extended
-//! Potts model. See <https://artistoo.net/examples.html> for this and other examples of the model.
 
 #[cfg(test)]
 mod test_potts;

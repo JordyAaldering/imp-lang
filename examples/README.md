@@ -1,38 +1,43 @@
-This will be filled with a bunch of nice examples.
-Just a rough idea right now, none of the code will compile.
-The syntax is even wrong in some cases.
-
 # Examples
 
-- `Basics` small programs with asserted results; `scripts/test.sh` runs it as the end-to-end test.
-- `Bellman-Ford` interactive shortest paths on a grid with obstacles. Every sweep updates the distances of all cells at once, unlike A*, which visits one cell at a time.
-- `Cells` a smoke test of the LLVM backend on a real host link; `scripts/test.sh` runs it too. It grows into the examples of the llvm-codegen design.
-- `Matmul` a canonical matrix multiplication example; can't do without one :D.
-- `Mandelbrot` generates a Mandelbrot set with _imp_ and visualizes the output through Rust.
-- `Potts` a Cellular Potts Model of cell sorting: two kinds of cells start out mixed, and separate because of differences in adhesion. Copy attempts run in parallel on a checkerboard, unlike the sequential original. Based on the [Artistoo](https://artistoo.net/examples.html) examples.
-- `Stencil` a simple nine-point stencil computation. Reads an image through Rust, applies the stencil with _imp_, and outputs the result through Rust.
+Every example is a Rust crate with an IMP module in `src/<name>.imp`.
+The module does the computation.
+The Rust code in `src/main.rs` is the host: it handles input, output and windows.
 
-Others to add:
+Run an example, or its tests, from anywhere in the repository:
 
-- `N-body` simulation of gravitational forces.
-- `Blocked matmul` a blocked matrix multiplication, based on the SaC implementation by Thomas Koopman.
-- `Game of Life`; obviously!
-- Swarm computation
+```sh
+cargo run --release -p <name>
+cargo test -p <name>
+```
 
-The following have implementations in SaC in the IntegrationTests project (`sac-inttest-copy`):
-- fft.sac
-- flash.sac
-- fmg.sac
-- mandelbrot.sac
-- matmul.sac
-- nbody.sac
-- quickhull.sac
-- stencil.sac
+## Interactive and animated
 
-I've been working on a synthesizer. I think there might be some stuff in there that could work well in _imp_.
+These open a window, except for `conway`, which prints to the terminal.
+Escape closes the window.
 
-Any other cool things we might want???
-- Some sort of simulation might be cool
-- In Green Software some students worked on a Cell Simulation, that might be a good fit.
+- [`conway`](conway/): Conway's Game of Life.
+  Takes a pattern in the RLE format, of which there are a few in [conway/assets/](conway/assets/): `cargo run --release -p conway -- --clear examples/conway/assets/gosperglidergun.rle` (this path is relative to the root of the repository).
+  Ctrl+C stops it.
+- [`mandelbrot`](mandelbrot/): the Mandelbrot set, coloured by escape time.
+  Drag with the left mouse button to zoom in on a region, and right click to go back.
+- [`pathfinding`](pathfinding/): shortest paths on a grid, with the Bellman-Ford algorithm.
+  Left click to place the start and the end in turns, and right click to add or remove a wall.
+  Cells are coloured by their distance from the start.
+- [`potts`](potts/): cell sorting with the Cellular Potts Model.
+  Two kinds of cells start out mixed, and separate because of differences in adhesion.
+- [`voronoi`](voronoi/): a Voronoi diagram of moving points.
+  Every pixel gets the colour of the point closest to it.
 
-voxel light propagation? (like i do in my game: https://github.com/JordyAaldering/bevy-voxel-game-tutorial)
+## Numerical
+
+These print their result, except for `stencil`, which writes an image.
+
+- [`matmul`](matmul/): matrix multiplication, in a naive version and one that first transposes the second matrix, so that both are read along their rows.
+  Takes the sizes `u v w`, to multiply a `u`×`v` by a `v`×`w` matrix: `cargo run --release -p matmul -- 2 3 4`.
+- [`nbody`](nbody/): simulates the gravity between the Sun and the four giant planets.
+  Takes the number of time steps.
+- [`perlin`](perlin/): two-dimensional Perlin noise.
+- [`stencil`](stencil/): blurs an image with a 5×5 binomial kernel.
+  Reads `netherrack.png` from [stencil/assets/](stencil/assets/), and writes `blurred.png` next to it.
+- [`xoshiro`](xoshiro/): the xoshiro256 random number generators, with uniform and normal distributions, and independent streams for parallel computations.
