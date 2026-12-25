@@ -1,0 +1,226 @@
+//
+// Mini-stdlib
+//
+
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn mul(usize a, usize b) -> usize { @mulSxS(a, b) }
+fn div(usize a, usize b) -> usize { @divSxS(a, b) }
+fn mod(usize a, usize b) -> usize { @modSxS(a, b) }
+fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
+
+fn add(u64 a, u64 b) -> u64 { @addSxS(a, b) }
+fn sub(u64 a, u64 b) -> u64 { @subSxS(a, b) }
+fn mul(u64 a, u64 b) -> u64 { @mulSxS(a, b) }
+fn eq(u64 a, u64 b) -> bool { @eqSxS(a, b) }
+
+fn add(f64 a, f64 b) -> f64 { @addSxS(a, b) }
+fn sub(f64 a, f64 b) -> f64 { @subSxS(a, b) }
+fn mul(f64 a, f64 b) -> f64 { @mulSxS(a, b) }
+
+fn sel(usize idx, usize[n] arr) -> usize { @selVxA([idx], arr) }
+fn sel(usize idx, u64[n] arr) -> u64 { @selVxA([idx], arr) }
+
+intrinsic fn tou64(usize) -> u64 = "bitcast";
+intrinsic fn tof64(u64) -> f64 = "uitofp";
+
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+intrinsic fn log(f64) -> f64 = "llvm.log";
+intrinsic fn cos(f64) -> f64 = "llvm.cos";
+intrinsic fn sin(f64) -> f64 = "llvm.sin";
+
+/// Shift left (<<)
+intrinsic fn shl(u64, u64) -> u64 = "shl";
+
+/// Shift right (>>)
+intrinsic fn shr(u64, u64) -> u64 = "lshr";
+
+/// Bitwise and (&)
+intrinsic fn bitand(u64, u64) -> u64 = "and";
+
+/// Bitwise or (|)
+intrinsic fn bitor(u64, u64) -> u64 = "or";
+
+/// Bitwise xor (^)
+intrinsic fn xor(u64, u64) -> u64 = "xor";
+
+//
+// Xoshiro256
+//
+// The state is a `u64[4]` that must not be all zeros. Every generator returns the next random
+// number and the next state.
+//
+
+/// Rotate left, for 0 < k < 64
+fn rotl(u64 x, u64 k) -> u64 {
+    bitor(shl(x, k), shr(x, 64u64 - k))
+}
+
+/// The state transition shared by all generators. Works on scalars, so that the loop in `jump`
+/// does not allocate a state per step.
+fn step(u64 s0, u64 s1, u64 s2, u64 s3) -> (u64, u64, u64, u64) {
+    let t = shl(s1, 17u64);
+    let s2 = xor(s2, s0);
+    let s3 = xor(s3, s1);
+    let s1 = xor(s1, s2);
+    let s0 = xor(s0, s3);
+    let s2 = xor(s2, t);
+    let s3 = rotl(s3, 45u64);
+    (s0, s1, s2, s3)
+}
+
+fn step(u64[4] state) -> u64[4] {
+    let (s0, s1, s2, s3) = step(state[0], state[1], state[2], state[3]);
+    [s0, s1, s2, s3]
+}
+
+/// xoshiro256++
+fn xoshiro256pp(u64[4] state) -> (u64, u64[4]) {
+    let result = rotl(state[0] + state[3], 23u64) + state[0];
+    (result, step(state))
+}
+
+/// xoshiro256+, the fastest. Its lowest bits are weak, but `to_uniform` drops those.
+fn xoshiro256p(u64[4] state) -> (u64, u64[4]) {
+    (state[0] + state[3], step(state))
+}
+
+/// xoshiro256**
+fn xoshiro256ss(u64[4] state) -> (u64, u64[4]) {
+    let result = rotl(state[1] * 5u64, 7u64) * 9u64;
+    (result, step(state))
+}
+
+//
+// Seeding
+//
+
+fn splitmix64(u64 x) -> u64 {
+    let x = x + 11400714819323198485u64;
+    let z = xor(x, shr(x, 30u64)) * 13787848793156543929u64;
+    let z = xor(z, shr(z, 27u64)) * 10723151780598845931u64;
+    xor(z, shr(z, 31u64))
+}
+
+/// Expand a seed into a state. Reading the system time is an effect, so the host does that.
+fn srand256(u64 seed) -> u64[4] {
+    let s1 = splitmix64(seed);
+    let s2 = splitmix64(s1);
+    let s3 = splitmix64(s2);
+    [seed, s1, s2, s3]
+}
+
+//
+// Independent streams
+//
+
+/// Row j holds the 256 coefficients of the polynomial x^(2^j * 2^192) modulo the characteristic
+/// polynomial of `step`, 64 per element, lowest first.
+fn jump_table() -> u64[128] {
+    // TODO: hexadecimal literals are not supported yet; xoshiro.sac has the hexadecimal values.
+    [
+        8566230491382795199u64, 14195432079911694259u64, 8606660816089834049u64, 4111957640723818037u64,
+        9642632856229172222u64, 11867064756100516765u64, 16856330451662011260u64, 13434503485047193776u64,
+        12417825295353045766u64, 831261675249726387u64, 12680182555470367564u64, 3974359005322953895u64,
+        3471952264695098183u64, 14529178312219801590u64, 15296546475889941027u64, 6291050394359669476u64,
+        2745087842186707615u64, 12393904502873921042u64, 2550189519353877540u64, 17035606019536615162u64,
+        5978148241814884487u64, 17853286588678211235u64, 2907429629360199525u64, 9864348409097608687u64,
+        4588260437061352132u64, 18162001828272340203u64, 17317809018024778906u64, 2402824911783676969u64,
+        18327786074891277319u64, 4411556553155789306u64, 8603935434409860371u64, 4916826213355126083u64,
+        1902535563301018670u64, 7068315160770680151u64, 1599165925709955142u64, 5927836167896777616u64,
+        6399085644616378399u64, 6001246941281285046u64, 15762202742184630721u64, 3300794501082884706u64,
+        10760887073976696527u64, 4033788700243049497u64, 18131888178803630326u64, 16795421951253860926u64,
+        13500486058460940769u64, 11347946021253405703u64, 12182445830294004248u64, 6057282148546776759u64,
+        437571882754427154u64, 7893328970658356476u64, 3671049086112650507u64, 14174618261270314089u64,
+        6011849294940249340u64, 13695452612006679873u64, 17185371480290742712u64, 12760682394315319972u64,
+        13742604364794470921u64, 2773497207249142691u64, 10661507694330946348u64, 5029049058343974346u64,
+        7336001838411474775u64, 15490420409004143351u64, 12168799151982759198u64, 3131626619580846913u64,
+        12662656544456402877u64, 1943430181535092785u64, 5118455430133858143u64, 1246876646797299799u64,
+        6888512596570423933u64, 17473529142505127129u64, 9132901834213677810u64, 1988419789537807242u64,
+        10312415621411053990u64, 247302734976162099u64, 5388269639770721485u64, 10651082294109001750u64,
+        15946811278783324778u64, 13502550638015397526u64, 11250690452639644398u64, 603861719105980658u64,
+        16996817083692689307u64, 14387144646411336650u64, 7266660013976156052u64, 17771748845227287877u64,
+        3008318504743533758u64, 6998130848495718356u64, 15098410650554007862u64, 3138396825312520110u64,
+        18073613431848113536u64, 5860485044009231113u64, 13662604259495075083u64, 18218841412070090603u64,
+        3010544531116636914u64, 10693114042994123599u64, 329353428158914896u64, 12926338519016206446u64,
+        7836207709239722028u64, 14599028737407627629u64, 13439676396938371928u64, 18149262243709693392u64,
+        2540988426308995619u64, 934056043549533293u64, 13515462231379702179u64, 17135318531569214893u64,
+        1373074494505092265u64, 18000360901748476740u64, 6695299629124230633u64, 7352363163696983011u64,
+        8126644986863770553u64, 15004339000282877743u64, 12201909766020690900u64, 15408158381916259727u64,
+        8214949415738357492u64, 7033669998349597643u64, 6481163536528309699u64, 1642341891767816518u64,
+        6860125498486395905u64, 14853199007373478202u64, 1470721022113294829u64, 14333101121535237184u64,
+        8852377239465924111u64, 13260055034757985173u64, 15300737976365507500u64, 17929647459153558915u64,
+        2536483826586914373u64, 3725289697707973595u64, 4034643510756756878u64, 11119744660186488792u64
+    ]
+}
+
+/// Advance by 2^j * 2^192 steps, for j < 32
+fn jump(u64[4] state, u64[128] table, usize j) -> u64[4] {
+    let (_, r0, r1, r2, r3, _, _, _, _) = while(
+        (0, 0u64, 0u64, 0u64, 0u64, state[0], state[1], state[2], state[3]),
+        |(b, _, _, _, _, _, _, _, _)| b < 256,
+        |(b, r0, r1, r2, r3, s0, s1, s2, s3)| {
+            let word = table[j * 4 + b / 64];
+            let bit = bitand(shr(word, tou64(b % 64)), 1u64);
+            // Adds the state to the result when the bit is set
+            let r0 = xor(r0, bit * s0);
+            let r1 = xor(r1, bit * s1);
+            let r2 = xor(r2, bit * s2);
+            let r3 = xor(r3, bit * s3);
+            let (s0, s1, s2, s3) = step(s0, s1, s2, s3);
+            (b + 1, r0, r1, r2, r3, s0, s1, s2, s3)
+        }
+    );
+    [r0, r1, r2, r3]
+}
+
+/// Advance by k * 2^192 steps in O(log(k)), for k < 2^32
+fn advance(u64[4] state, usize k) -> u64[4] {
+    let table = jump_table();
+    let (_, state) = while(
+        (0, state),
+        |(j, _)| j < 32,
+        |(j, state)| {
+            let bit = bitand(shr(tou64(k), tou64(j)), 1u64);
+            let state = if bit == 1u64 { jump(state, table, j) } else { state };
+            (j + 1, state)
+        }
+    );
+    state
+}
+
+/// The position of index `iv` in the row-major order of an array of shape `shp`
+fn to_row_major(usize[d] iv, usize[d] shp) -> usize {
+    let (_, res) = while(
+        (0, 0),
+        |(l, _)| l < d,
+        |(l, res)| (l + 1, res * shp[l] + iv[l])
+    );
+    res
+}
+
+/// An array of states that are 2^192 steps apart, for use in parallel computations. The first is
+/// `state` itself. O(p log(p)) for p states, but every state is computed independently.
+fn seed_arr(usize[d] shp, u64[4] state) -> u64[_:_] {
+    // TODO: the result is a u64[d:shp,4], but the compiler cannot prove that for an unknown d.
+    [advance(state, to_row_major(iv, shp)) : iv < shp]
+}
+
+//
+// Distributions
+//
+
+/// Convert a random number to U(a, b)
+fn to_uniform(u64 x, f64 a, f64 b) -> f64 {
+    let eps = 1.1102230246251565e-16f64; // 2^-53
+    a + (b - a) * (tof64(shr(x, 11u64)) * eps)
+}
+
+/// Convert two random numbers to two independent samples of N(mean, stddev), using the Box-Muller
+/// transform
+fn to_normal(u64 x1, u64 x2, f64 mean, f64 stddev) -> (f64, f64) {
+    let u1 = to_uniform(x1, 0f64, 1f64);
+    let u2 = to_uniform(x2, 0f64, 1f64);
+    let r = sqrt(-2f64 * log(u1));
+    let theta = 6.283185307179586f64 * u2; // 2 * pi
+    (mean + stddev * (r * cos(theta)), mean + stddev * (r * sin(theta)))
+}
