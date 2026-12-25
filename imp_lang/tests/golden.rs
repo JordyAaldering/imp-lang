@@ -293,7 +293,14 @@ mod pattern {
         let out: Vec<String> = actual.lines().map(normalise).collect();
         let mut cursor = 0;
         let mut bindings = Bindings::new();
-        for (fi, Frag { unordered, lines: frag }) in frags.iter().enumerate() {
+        for (
+            fi,
+            Frag {
+                unordered,
+                lines: frag,
+            },
+        ) in frags.iter().enumerate()
+        {
             let k = frag.len();
             let from = if *unordered { 0 } else { cursor };
             let mut best = (0, from); // (lines matched, start)

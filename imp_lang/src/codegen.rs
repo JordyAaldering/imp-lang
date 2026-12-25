@@ -16,8 +16,8 @@ mod names;
 pub mod object;
 
 pub use dispatch_plan::dispatch_plan;
-pub use names::{LinkNames, TupleStruct, link_names};
 use names::join_or_void;
+pub use names::{LinkNames, TupleStruct, link_names};
 
 use crate::prelude::*;
 
