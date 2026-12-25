@@ -885,6 +885,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pathfinding"
+version = "0.1.0"
+dependencies = [
+ "imp",
+ "imp_lang",
+ "minifb",
+ "rstest",
+]
+
+[[package]]
 name = "perlin"
 version = "0.1.0"
 dependencies = [

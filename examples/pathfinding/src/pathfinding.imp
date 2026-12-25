@@ -1,0 +1,157 @@
+//
+// Mini-stdlib
+//
+
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+fn sub(usize a, usize b) -> usize { @subSxS(a, b) }
+fn mul(usize a, usize b) -> usize { @mulSxS(a, b) }
+fn div(usize a, usize b) -> usize { @divSxS(a, b) }
+fn mod(usize a, usize b) -> usize { @modSxS(a, b) }
+fn eq(usize a, usize b) -> bool { @eqSxS(a, b) }
+fn ne(usize a, usize b) -> bool { @neSxS(a, b) }
+fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
+fn gt(usize a, usize b) -> bool { @gtSxS(a, b) }
+
+fn and(bool a, bool b) -> bool { @andSxS(a, b) }
+fn or(bool a, bool b) -> bool { @orSxS(a, b) }
+
+fn sel(usize[2] iv, usize[2:shp] arr) -> usize { @selVxA(iv, arr) }
+fn sel(usize[2] iv, bool[2:shp] arr) -> bool { @selVxA(iv, arr) }
+fn sel(usize[2] iv, u32[2:shp] arr) -> u32 { @selVxA(iv, arr) }
+
+fn min(usize a, usize b) -> usize { if a < b { a } else { b } }
+fn max(usize a, usize b) -> usize { if a > b { a } else { b } }
+
+intrinsic fn tousize(u32) -> usize = "zext";
+intrinsic fn tou32(usize) -> u32 = "trunc";
+
+//
+// Shortest paths
+//
+// - `walls[i,j]` is whether cell [i,j] is impassable.
+// - `dist[i,j]` is the number of steps from the start to cell [i,j]. A step goes to one of the
+//   (at most) four cells that share an edge. The distance of a cell that cannot be reached is
+//   rows * cols, which is more than the length of any shortest path.
+//
+// Functions that run per cell take `rows` and `cols` as arguments. Reading them from the shape of
+// an array allocates, and nothing is freed yet.
+//
+
+/// The smallest distance among the neighbours of cell [i,j]
+fn nearest(usize rows, usize cols, usize[rows,cols] dist, usize i, usize j) -> usize {
+    let unreachable = rows * cols;
+    // `&&` evaluates both sides, so the bounds checks have to be conditionals
+    let up    = if i > 0        { dist[[i - 1, j]] } else { unreachable };
+    let down  = if i + 1 < rows { dist[[i + 1, j]] } else { unreachable };
+    let left  = if j > 0        { dist[[i, j - 1]] } else { unreachable };
+    let right = if j + 1 < cols { dist[[i, j + 1]] } else { unreachable };
+    min(min(up, down), min(left, right))
+}
+
+/// One Bellman-Ford sweep: relax the edges into every cell, all at the same time
+fn relax(bool[rows,cols] walls, usize[rows,cols] dist) -> usize[rows,cols] {
+    [
+        if walls[[i,j]] {
+            rows * cols
+        } else {
+            min(dist[[i,j]], nearest(rows, cols, dist, i, j) + 1)
+        }
+    : [i,j] < [rows,cols]]
+}
+
+/// Whether a and b differ anywhere
+fn differ(usize[rows,cols] a, usize[rows,cols] b) -> bool {
+    // A fold would first build an array of the comparisons, for every sweep.
+    let n = rows * cols;
+    let (_, found) = while((0, false), |(p, found)| if found { false } else { p < n }, |(p, _)| {
+        let i = p / cols;
+        let j = p % cols;
+        (p + 1, a[[i,j]] != b[[i,j]])
+    });
+    found
+}
+
+/// The distance from cell [si,sj], which must not be a wall, to every cell
+fn distances(bool[rows,cols] walls, usize si, usize sj) -> usize[rows,cols] {
+    let init = [
+        if (i == si) && (j == sj) { 0 } else { rows * cols }
+    : [i,j] < [rows,cols]];
+    // Sweep until nothing changes
+    let (_, dist) = while((init, relax(walls, init)), |(old, new)| differ(old, new), |(_, new)| {
+        (new, relax(walls, new))
+    });
+    dist
+}
+
+/// The cell at distance k on a shortest path to cell [i,j], as the index i * cols + j
+fn path_cell(usize rows, usize cols, usize[rows,cols] dist, usize i, usize j, usize k) -> usize {
+    // Keep moving to a neighbour that is one step closer to the start
+    let (i, j) = while((i, j), |(i, j)| dist[[i,j]] > k, |(i, j)| {
+        let d = nearest(rows, cols, dist, i, j);
+        let up    = if i > 0        { dist[[i - 1, j]] == d } else { false };
+        let down  = if i + 1 < rows { dist[[i + 1, j]] == d } else { false };
+        let left  = if j > 0        { dist[[i, j - 1]] == d } else { false };
+        if up { (i - 1, j) } else {
+            if down { (i + 1, j) } else {
+                if left { (i, j - 1) } else { (i, j + 1) }
+            }
+        }
+    });
+    i * cols + j
+}
+
+/// A shortest path from the start to cell [ei,ej], both included. Cell [i,j] is given as the index
+/// i * cols + j. The path is empty if the cell cannot be reached.
+///
+/// Every element walks back from the end by itself. This takes more steps than a single walk, but
+/// the elements are independent, and there is no array to update in every step.
+fn path(usize[rows,cols] dist, usize ei, usize ej) -> usize[_] {
+    let d = dist[[ei,ej]];
+    let n = if d == rows * cols { 0 } else { d + 1 };
+    [path_cell(rows, cols, dist, ei, ej, k) : [k] < [n]]
+}
+
+//
+// Visualisation
+//
+
+/// One 8-bit channel of the colour at d / m between `near` and `far`
+fn mix_channel(usize near, usize far, usize unit, usize d, usize m) -> usize {
+    let a = near / unit % 256;
+    let b = far / unit % 256;
+    (a * (m - d) + b * d) / m * unit
+}
+
+/// Colour every cell by its distance, from `near` at the start to `far` at the most distant cell
+fn heatmap(
+    bool[rows,cols] walls, usize[rows,cols] dist,
+    u32 near, u32 far, u32 wall, u32 unreached
+) -> u32[rows,cols] {
+    let unreachable = rows * cols;
+    let reached = [
+        let d = dist[[i,j]];
+        if d == unreachable { 0 } else { d }
+    : [i,j] < [rows,cols]];
+    let m = max(1, fold(0, max, reached));
+    let a = tousize(near);
+    let b = tousize(far);
+    [
+        let d = dist[[i,j]];
+        if walls[[i,j]] { wall } else {
+            if d == unreachable { unreached } else {
+                tou32(
+                    mix_channel(a, b, 65536, d, m)
+                    + mix_channel(a, b, 256, d, m)
+                    + mix_channel(a, b, 1, d, m)
+                )
+            }
+        }
+    : [i,j] < [rows,cols]]
+}
+
+/// Draw every cell as a square of size x size pixels, with a line along its top and left edges
+fn draw_cells(u32[rows,cols] colors, usize size, u32 line) -> u32[_,_] {
+    [
+        if (y % size == 0) || (x % size == 0) { line } else { colors[[y / size, x / size]] }
+    : [y,x] < [rows * size, cols * size]]
+}

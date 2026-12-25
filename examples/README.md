@@ -5,6 +5,7 @@ The syntax is even wrong in some cases.
 # Examples
 
 - `Basics` small programs with asserted results; `scripts/test.sh` runs it as the end-to-end test.
+- `Bellman-Ford` interactive shortest paths on a grid with obstacles. Every sweep updates the distances of all cells at once, unlike A*, which visits one cell at a time.
 - `Cells` a smoke test of the LLVM backend on a real host link; `scripts/test.sh` runs it too. It grows into the examples of the llvm-codegen design.
 - `Matmul` a canonical matrix multiplication example; can't do without one :D.
 - `Mandelbrot` generates a Mandelbrot set with _imp_ and visualizes the output through Rust.
@@ -33,7 +34,5 @@ I've been working on a synthesizer. I think there might be some stuff in there t
 Any other cool things we might want???
 - Some sort of simulation might be cool
 - In Green Software some students worked on a Cell Simulation, that might be a good fit.
-
-Astar? (Pathfinding)
 
 voxel light propagation? (like i do in my game: https://github.com/JordyAaldering/bevy-voxel-game-tutorial)
