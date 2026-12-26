@@ -145,7 +145,11 @@ mod tests {
     }
 
     /// A program of one fundef over `vars`, whose body returns `ret`.
-    fn program<I: Inv>(vars: Vars<I>, ret: VarId, annotations: I::Annotations) -> Program<I> {
+    fn program<I: Inv<Ownership = ()>>(
+        vars: Vars<I>,
+        ret: VarId,
+        annotations: I::Annotations,
+    ) -> Program<I> {
         let f = Fundef {
             name: sym("f"),
             params: vec![],
@@ -154,6 +158,7 @@ mod tests {
             vars,
             pattern_vars: IndexMap::new(),
             annotations,
+            ownership: (),
             body: Block { stmts: vec![], ret },
             span: Span::default(),
         };

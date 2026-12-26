@@ -30,6 +30,7 @@ if [ -n "$items" ]; then
             "") echo "run.sh: empty item in the flag list" >&2; exit 1 ;;
             checks) flags+=(--checks) ;;
             debug_print) flags+=(--debug-print) ;;
+            stats) flags+=(--stats) ;;
             *) echo "run.sh: unknown flag \`$item\`" >&2; exit 1 ;;
         esac
     done

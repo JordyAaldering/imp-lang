@@ -45,7 +45,7 @@ pub struct TupleField {
     pub array: bool,
 }
 
-pub fn link_names(p: &Program<Typed>) -> LinkNames {
+pub fn link_names(p: &Program<Counted>) -> LinkNames {
     let mut used = HashSet::new();
     let mut udfs = IndexVec::new();
     for f in p.fundefs.iter() {
@@ -118,7 +118,7 @@ pub(super) fn join_or_void<S: std::borrow::Borrow<str>>(parts: Vec<S>, sep: &str
 
 /// The struct for a family's results, if they are tuples. `typecheck::validate_overloads`
 /// guarantees one arity and one base type per element across the family.
-fn tuple_struct(p: &Program<Typed>, members: &[FundefId]) -> Option<TupleStruct> {
+fn tuple_struct(p: &Program<Counted>, members: &[FundefId]) -> Option<TupleStruct> {
     let rets: Vec<&Vec<Type<VarId>>> = members
         .iter()
         .map(|&f| match &p.fundefs[f].ret {
@@ -150,7 +150,7 @@ fn tuple_struct(p: &Program<Typed>, members: &[FundefId]) -> Option<TupleStruct>
     })
 }
 
-fn mangle_type(f: &Fundef<Typed>, ty: &Type<VarId>) -> String {
+fn mangle_type(f: &Fundef<Counted>, ty: &Type<VarId>) -> String {
     let shape = if ty.shape.0.is_empty() {
         "0".to_string()
     } else {
@@ -160,7 +160,7 @@ fn mangle_type(f: &Fundef<Typed>, ty: &Type<VarId>) -> String {
     format!("{}_{shape}", ty.base.rs_str())
 }
 
-fn mangle_axis(f: &Fundef<Typed>, axis: &AxisPattern<VarId>) -> String {
+fn mangle_axis(f: &Fundef<Counted>, axis: &AxisPattern<VarId>) -> String {
     let name = |v: &Option<VarId>| v.map_or("X".to_string(), |v| var_name(f, v));
     match axis {
         AxisPattern::Extent(Extent::Const(k)) => k.to_string(),
@@ -178,7 +178,7 @@ fn mangle_axis(f: &Fundef<Typed>, axis: &AxisPattern<VarId>) -> String {
 }
 
 /// The source name of the pattern variable `v`.
-fn var_name(f: &Fundef<Typed>, v: VarId) -> String {
+fn var_name(f: &Fundef<Counted>, v: VarId) -> String {
     let (name, _) = (f.pattern_vars.iter())
         .find(|&(_, &var)| var == v)
         .expect("a parameter type names only the fundef's pattern variables");
@@ -188,7 +188,7 @@ fn var_name(f: &Fundef<Typed>, v: VarId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{family, typed};
+    use crate::test_util::{counted, family};
 
     const FOO: &str = "
 fn foo(i32[5] a) -> usize { 1 }
@@ -200,7 +200,7 @@ fn qux(usize[_:_] a) -> usize { 7 }
 fn baz() -> usize { 6 }
 ";
 
-    fn udf_names(p: &Program<Typed>) -> Vec<String> {
+    fn udf_names(p: &Program<Counted>) -> Vec<String> {
         let n = link_names(p);
         (p.fundefs.iter_enumerated())
             .map(|(id, f)| format!("{}: {}", f.name, n.udfs[id]))
@@ -209,7 +209,7 @@ fn baz() -> usize { 6 }
 
     #[test]
     fn udfs_are_mangled_by_their_parameter_types() {
-        let p = typed(FOO);
+        let p = counted(FOO);
         let mut names = udf_names(&p);
         names.sort();
         assert_eq!(
@@ -230,7 +230,7 @@ fn baz() -> usize { 6 }
     /// the interner's state, which two processes could differ in.
     #[test]
     fn names_are_deterministic() {
-        let (a, b) = (typed(FOO), typed(FOO));
+        let (a, b) = (counted(FOO), counted(FOO));
         assert_eq!(udf_names(&a), udf_names(&b));
         let (na, nb) = (link_names(&a), link_names(&b));
         assert_eq!(
@@ -241,7 +241,7 @@ fn baz() -> usize { 6 }
 
     #[test]
     fn wrappers_are_named_by_name_and_base_signature() {
-        let p = typed(FOO);
+        let p = counted(FOO);
         let n = link_names(&p);
         let mut names: Vec<&String> = n.wrappers.iter().collect();
         names.sort();
@@ -259,7 +259,7 @@ fn baz() -> usize { 6 }
 
     #[test]
     fn tuple_structs_follow_the_c_layout() {
-        let p = typed(
+        let p = counted(
             "
 fn f(i32 x, i32 y) -> (i32, i32) { (x, y) }
 fn f(i32[n] x, i32 y) -> (i32[n], i32) { (x, y) }
@@ -287,7 +287,7 @@ fn h(i32 x) -> i32 { x }
     /// Each clash of the mangling gets a suffix on the later name.
     #[test]
     fn clashing_names_get_a_suffix() {
-        let p = typed(
+        let p = counted(
             "
 fn foo(i32[n_5] a) -> usize { 1 }
 fn foo(i32[n, 5] a) -> usize { 2 }

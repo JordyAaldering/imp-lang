@@ -306,10 +306,14 @@ impl ParseNode for Prf<Box<ParseExpr>> {
 }
 
 impl<I: Inv> Node<I> for Prf<VarId> {
-    /// Uses each operand, in order.
+    /// Uses each operand, in order. `@setVxAxS` consumes its second one, the array.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
-        for a in self.operands() {
-            v.visit_use(*a);
+        for (i, a) in self.operands().into_iter().enumerate() {
+            if i == 1 && matches!(self, Prf::SetVxAxS(..)) {
+                v.visit_consume(*a);
+            } else {
+                v.visit_use(*a);
+            }
         }
     }
 

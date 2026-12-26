@@ -9,6 +9,7 @@ mod optimise;
 mod parse;
 mod phase;
 mod prelude;
+mod refcount;
 #[cfg(test)]
 mod test_util;
 mod typecheck;
@@ -27,6 +28,7 @@ pub fn compile(d: &mut Driver, src: &str) -> Result<Output, Stop> {
     let mut ir = typed(d, src)?;
     d.run(Optimise(O::ConstantFold), &mut ir, optimise::constant_fold)?;
     d.run(Optimise(O::DeadCodeRemoval), &mut ir, optimise::dead_code_removal)?;
+    let ir = d.run_into(Refcount, ir, refcount::refcount)?;
     let ll = d.emit(Codegen(C::Llvm), &ir, codegen::llvm::codegen)?;
     let obj = d.run_into(Codegen(C::Object), ll.as_str(), codegen::object::emit)?;
     let rs = d.emit(Codegen(C::Ffi), &ir, codegen::ffi::codegen)?;

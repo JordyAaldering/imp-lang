@@ -22,6 +22,8 @@ pub enum Pass {
     Lower,
     Typecheck(Typecheck),
     Optimise(Optimise),
+    /// Reference counting
+    Refcount,
     Codegen(Codegen),
 }
 
@@ -58,7 +60,7 @@ pub enum Optimise {
     DeadCodeRemoval,
 }
 
-/// The passes of the `codegen` phase.
+/// The passes of the `codegen` phase, on `Program<Counted>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Codegen {
     /// LLVM IR code generation
@@ -71,7 +73,7 @@ pub enum Codegen {
 
 impl Pass {
     /// Every pass, in pipeline order.
-    pub const ALL: [Pass; 15] = [
+    pub const ALL: [Pass; 16] = [
         Pass::Read,
         Pass::Parse,
         Pass::Typepattern(Typepattern::Validate),
@@ -84,6 +86,7 @@ impl Pass {
         Pass::Typecheck(Typecheck::ResolveDispatch),
         Pass::Optimise(Optimise::ConstantFold),
         Pass::Optimise(Optimise::DeadCodeRemoval),
+        Pass::Refcount,
         Pass::Codegen(Codegen::Llvm),
         Pass::Codegen(Codegen::Object),
         Pass::Codegen(Codegen::Ffi),
@@ -98,6 +101,7 @@ impl Pass {
             Self::Lower => "lower",
             Self::Typecheck(_) => "typecheck",
             Self::Optimise(_) => "optimise",
+            Self::Refcount => "refcount",
             Self::Codegen(_) => "codegen",
         }
     }
@@ -122,6 +126,7 @@ impl Pass {
             Self::Typecheck(Tc::ResolveDispatch) => "typecheck::resolve_dispatch",
             Self::Optimise(O::ConstantFold) => "optimise::constant_fold",
             Self::Optimise(O::DeadCodeRemoval) => "optimise::dead_code_removal",
+            Self::Refcount => "refcount",
             Self::Codegen(C::Llvm) => "codegen::llvm",
             Self::Codegen(C::Object) => "codegen::object",
             Self::Codegen(C::Ffi) => "codegen::ffi",

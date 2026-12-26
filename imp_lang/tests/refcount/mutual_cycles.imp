@@ -1,0 +1,12 @@
+//! Cycles of two families. `hop_back` calls `hop` through a dispatch wrapper, and `each_back`
+//! calls `each` in a comprehension body and `folded_back` calls `folded` in a closure. All are
+//! still cycles, so the tail call that passes a new array owns it in the callee.
+fn head(i32[n] a) -> i32 { @selVxA([0], a) }
+fn bump(i32[n] a) -> i32[n] { [@selVxA([j], a) : [j] < [n]] }
+fn hop(bool c, i32[1] a) -> i32 { @selVxA([0], a) }
+fn hop(bool c, i32[n] a) -> i32 { if c { head(a) } else { hop_back(c, bump(a)) } }
+fn hop_back(bool c, i32[n] a) -> i32 { hop(c, a) }
+fn each(bool c, i32[n] a) -> i32 { if c { head(a) } else { each_back(c, bump(a)) } }
+fn each_back(bool c, i32[n] a) -> i32 { @selVxA([0], [each(c, a) : [j] < [1]]) }
+fn folded(bool c, i32[n] a) -> i32 { if c { head(a) } else { folded_back(c, bump(a)) } }
+fn folded_back(bool c, i32[n] a) -> i32 { fold(0i32, |acc, x| folded(c, a), a) }

@@ -35,13 +35,14 @@
 //!
 //! ## Implementation
 //!
-//! A `Rebuild<Untyped, Typed>` with only the three required methods; the default walk does the
+//! A `Rebuild<Untyped, Typed>` with only the required methods; the default walk does the
 //! rest.
 //!
 //! ## Limitations
 //!
 //! - None.
 
+use crate::common::ty::Never;
 use crate::prelude::*;
 
 pub fn resolve_dispatch(p: Program<Untyped>, _: &Ctx) -> Result<Program<Typed>, Vec<Diagnostic>> {
@@ -71,4 +72,11 @@ impl Rebuild<Untyped, Typed> for ResolveDispatch {
     /// Drops the annotations: `typecheck::type_infer` proved them, and later phases only make types
     /// more precise.
     fn rebuild_annotations(&mut self, _: Vec<Annotation>) {}
+
+    /// Not inferred yet: `refcount` does.
+    fn rebuild_ownership(&mut self, (): ()) {}
+
+    fn rebuild_ref_count(&mut self, n: Never) -> Never {
+        match n {}
+    }
 }

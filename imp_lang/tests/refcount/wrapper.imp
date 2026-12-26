@@ -1,0 +1,18 @@
+//! A call through a dispatch wrapper consumes an argument that any UDF of the family owns. A
+//! tail call through one owns the parameter only in the UDFs that can call the caller again.
+//! A call through a wrapper also consumes an array that any UDF of the family takes as a
+//! scalar: `go` releases nothing after its tail call, and `keeps_it`, which still needs `a`,
+//! retains it first. A wrapper whose UDFs all only read an argument does not consume it.
+fn pick(i32[1] a) -> i32 { @selVxA([0], a) }
+fn pick(i32[n] a) -> i32 { @selVxA([0], @setVxAxS([0], a, 1i32)) }
+fn through_wrapper(i32[n] a) -> i32 { let x = pick(a); x }
+fn bump(i32[n] a) -> i32[n] { [@selVxA([j], a) : [j] < [n]] }
+fn walk(bool c, i32[1] a) -> i32 { @selVxA([0], a) }
+fn walk(bool c, i32[n] a) -> i32 { if c { @selVxA([0], a) } else { walk(c, bump(a)) } }
+fn wide(i32[d:s] y) -> i32[d:s] { y }
+fn go(bool c, i32 x, i32[d:s] y) -> i32 { if c { x } else { go(c, wide(y), y) } }
+fn go(bool c, i32[n] x, i32[d:s] y) -> i32 { @selVxA([0], x) }
+fn keeps_it(bool c, i32[d:s] a, i32[d:s] b) -> (i32, i32[d:s]) { (go(c, a, b), a) }
+fn sum(i32[1] x) -> i32 { @selVxA([0], x) }
+fn sum(i32[n] x) -> i32 { @selVxA([0], x) }
+fn only_reads(i32[_] a) -> i32 { sum(a) }

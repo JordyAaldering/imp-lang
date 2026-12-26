@@ -99,13 +99,17 @@ where
     }
 }
 
-/// Copies the data into a new array.
+/// Shares the array: takes one more reference to its descriptor, without copying.
 impl<T> Clone for ImpArray<T>
 where
     T: Copy,
 {
     fn clone(&self) -> Self {
-        Self::new(self.shape().to_vec(), self.data().to_vec())
+        unsafe { Desc::retain(self.desc) };
+        Self {
+            desc: self.desc,
+            elem: PhantomData,
+        }
     }
 }
 
@@ -159,10 +163,10 @@ mod tests {
     }
 
     #[test]
-    fn clone_copies_the_data() {
+    fn clone_shares_the_data() {
         let a = ImpArray::vec(vec![1, 2]);
         let b = a.clone();
-        assert_ne!(a.data().as_ptr(), b.data().as_ptr());
+        assert_eq!(a.data().as_ptr(), b.data().as_ptr());
         drop(a);
         assert_eq!((b.shape(), b.data()), (&[2][..], &[1, 2][..]));
     }

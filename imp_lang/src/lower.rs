@@ -202,6 +202,7 @@ impl Lower<'_> {
             vars: self.vars,
             pattern_vars: self.pattern_vars,
             annotations: self.annotations,
+            ownership: (),
             body: Block {
                 stmts,
                 ret: ret_var,

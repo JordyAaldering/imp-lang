@@ -7,7 +7,7 @@
 //! types are constants, others are read at run time.
 //!
 //! A cell that is surely a scalar (`rules::fold_cells`, as in `typecheck::type_infer`) is loaded
-//! directly; any other is a fresh `%ImpArrayRaw` holding a copy of the array's trailing shape and
+//! directly; any other is a fresh `%ImpArray` holding a copy of the array's trailing shape and
 //! of its data at offset `k * cell length`. It is a copy, not a view into the array's buffers,
 //! because the closure body may return its cell, which then escapes as the accumulator and
 //! perhaps to the host, which frees its buffers. An array that is surely a scalar is boxed
@@ -37,7 +37,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// assigned to the closure's two parameters, its body is emitted inline, and its result is
     /// the new accumulator. `span` locates the split check, which is omitted when `fold_cells`
     /// proves the split.
-    pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Typed>, span: Span) {
+    pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Counted>, span: Span) {
         self.assign(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
         let cells =
@@ -45,7 +45,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let cell_is_scalar = cells.ty.is_definitely_scalar();
         let base = arr_ty.base.clone();
         let (neutral_rank, arr_rank) = (neutral_ty.rank(), arr_ty.rank());
-        let arr = self.raw_of(f.arr);
+        let arr = self.array_of(f.arr);
         let shp = self.field(arr, SHP).into_pointer_value();
         let data = self.field(arr, DATA).into_pointer_value();
         let da = match arr_rank {
@@ -56,7 +56,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             Some(0) => self.cx.usize(0),
             Some(dn) if cells.proven => self.cx.usize(dn as u64),
             _ => {
-                let neutral = self.raw_of(f.neutral);
+                let neutral = self.array_of(f.neutral);
                 let dn = match neutral_rank {
                     Some(dn) => self.cx.usize(dn as u64),
                     None => self.field(neutral, DIM).into_int_value(),
@@ -72,13 +72,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
             let cell = if cell_is_scalar {
                 (g.load_elem(data, k, &base), true)
             } else {
-                let cell_shp = g.alloc(dn, &BaseType::Usize, false);
+                let desc = g.new_desc(dn);
+                let cell_shp = g.desc_shape(desc);
                 g.copy_usizes(cell_shp, g.elem_ptr(shp, lead, &BaseType::Usize), dn);
                 let offset = g.builder.build_int_mul(k, clen, "").unwrap();
                 let cell_data = g.alloc(clen, &base, false);
                 let from = g.elem_ptr(data, offset, &base);
                 g.copy_elems(cell_data, from, clen, &base);
-                (g.raw(clen, dn, cell_shp, cell_data).into(), false)
+                (g.finish_array(desc, clen, dn, cell_data).into(), false)
             };
             let [acc_var, cell_var] = f.fun.params[..] else {
                 panic!("a fold closure has two parameters");

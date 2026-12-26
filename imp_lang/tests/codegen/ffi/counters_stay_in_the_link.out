@@ -1,0 +1,6 @@
+static mut IMP_RT: [*const (); 4] = [
+    imp::rt::imp_rt_fail as _,
+    imp::rt::imp_rt_debug_print as _,
+    imp::rt::imp_rt_free_vec as _,
+    imp::rt::imp_rt_count as _,
+];

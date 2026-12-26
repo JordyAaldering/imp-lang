@@ -2,7 +2,8 @@
 //!
 //! `build_module` compiles one `.imp` file of a host crate into `OUT_DIR` and tells Cargo to
 //! link it, so a host's `build.rs` is a single call. A host with `debug_assertions` keeps
-//! `debug_print` and the debug checks, also when its profile is not the dev profile.
+//! `debug_print`, the debug checks and the counters of `imp::stats`, also when its profile is not
+//! the dev profile.
 //!
 //! It writes `<module>.ll`, `<module>.o`, `<module>.rs` and `lib<module>.a` (one member,
 //! `<module>.o`), and links `lib<module>.a` statically. Errors panic with the rendered
@@ -26,6 +27,7 @@ pub fn build_module(infile: &str, module_name: &str) {
     let mut ctx = Ctx::new(module_name);
     ctx.debug_print = debug;
     ctx.checks = debug;
+    ctx.stats = debug;
     ctx.file = infile.to_owned();
     ctx.target = Some(env::var("TARGET").unwrap());
 

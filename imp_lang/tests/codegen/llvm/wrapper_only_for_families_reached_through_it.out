@@ -1,4 +1,4 @@
 call fastcc i32 @IMP_bar__i32_0.body(
 
-define internal fastcc i64 @IMP_foo__i32(%ImpArrayRaw %0, ptr %1, i64 %2)
+define internal fastcc i64 @IMP_foo__i32(%ImpArray %0, ptr %1, i64 %2)
 {{!}} @IMP_bar__i32(

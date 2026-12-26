@@ -12,8 +12,8 @@
 //! closure. The dry run only needs the shape, which it takes from `init`: exact when the state
 //! type's shape is fixed, an approximation when it has `_` extents.
 //!
-//! Nothing is hoisted or run speculatively yet, although aborts are unspecified. Each
-//! iteration's old state is not freed.
+//! Nothing is hoisted or run speculatively yet, although aborts are unspecified. Temporaries
+//! still leak.
 //!
 //! A `while` that never stops hangs. This relies on UDFs having no `mustprogress` or
 //! `willreturn` attribute: with either, LLVM may delete or assume away a side-effect-free
@@ -28,7 +28,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// A `while`, its state in `lhs`'s slot. The head assigns the state to `cond`'s parameter,
     /// emits its body and branches on the result; the loop body does the same with `update`,
     /// whose result becomes the state.
-    pub(super) fn while_(&mut self, lhs: VarId, w: &While<Typed>) {
+    pub(super) fn while_(&mut self, lhs: VarId, w: &While<Counted>) {
         let context = self.cx.context;
         let state_ty = self.vars[lhs].ty.clone();
         let init = self.represent_as(self.load(w.init), &self.vars[w.init].ty, &state_ty);
@@ -59,7 +59,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// Assigns the state in `lhs`'s slot to `c`'s one parameter, emits its body inline and
     /// loads the result.
-    fn run_on_state(&mut self, lhs: VarId, c: &Closure<Typed>) -> BasicValueEnum<'ctx> {
+    fn run_on_state(&mut self, lhs: VarId, c: &Closure<Counted>) -> BasicValueEnum<'ctx> {
         let [param] = c.params[..] else {
             panic!("a while closure has one parameter");
         };

@@ -1,0 +1,143 @@
+fn set_row@{{\d+}}(
+
+_12: i32[_:_] = if c {
+retain row;
+row
+} else {
+
+fn capture_consumed@{{\d+}}(
+
+retain a;
+_13: i32[n] = set@{{\d+}}(_11, a, _12);
+_14: i32 = head@{{\d+}}(_13);
+release _13;
+_14 : (parse'1: usize[1]) < _6
+];
+release _6;
+_15
+
+fn init_captured@{{\d+}}(
+
+retain a;
+_11: i32[n] = while(a, |s: i32[n]| { c }, |s#2: i32[n]| {
+_8: usize = 0;
+_9: i32 = head@{{\d+}}(a);
+_10: i32[n] = set@{{\d+}}(_8, s#2, _9);
+_10
+});
+release a;
+_11
+
+fn fold_own_neutral@{{\d+}}(own i32[1] a: i32[1])
+
+retain a;
+_3: i32[1] = fold(a, |acc: i32[1], x: i32[1]| {
+release x;
+acc
+}, a);
+release a;
+_3
+
+fn one_of_two@{{\d+}}(
+
+t: (i32[n], i32[n]) = pair@{{\d+}}(a, b);
+_7: usize = 0;
+_8: i32[n] = t.0;
+_9: i32 = 1i32;
+c: i32[n] = set@{{\d+}}(_7, _8, _9);
+_11: usize = 0;
+_12: i32[n] = t.1;
+_13: i32 = head@{{\d+}}(_12);
+release t.1;
+_14: i32[n] = set@{{\d+}}(_11, c, _13);
+_14
+
+fn one_branch@{{\d+}}(
+
+_8: i32[n] = set@{{\d+}}(_6, a, _7);
+_8
+} else {
+release a;
+_9: i32 = 1i32;
+
+fn after_branch@{{\d+}}(
+
+x: i32 = if c {
+retain a;
+_6: i32[n] = keep@{{\d+}}(a);
+_7: i32 = head@{{\d+}}(_6);
+release _6;
+_7
+} else {
+_8: i32 = 1i32;
+_8
+};
+_10: i32 = head@{{\d+}}(a);
+release a;
+y: i32[2] = [x, _10];
+_12: i32 = head@{{\d+}}(y);
+release y;
+_12
+
+fn owned_unused@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+_4: usize[1] = @shapeA(a);
+release a;
+n: usize = @selVxA(_3, _4);
+
+fn shape_in_cell@{{\d+}}(
+
+shp: usize[_] = @shapeA(a);
+_3: usize = 2;
+_4: usize[1] = [_3];
+_9: i32[2,d:shp] = [
+retain a;
+a : (parse'2: usize[1]) < _4
+];
+release _4;
+release shp;
+_9
+
+fn dead_for_a_while@{{\d+}}(
+
+b: i32[n] = keep@{{\d+}}(a);
+x: i32 = head@{{\d+}}(b);
+release b;
+_7: i32[1] = [x];
+y: i32 = head@{{\d+}}(_7);
+release _7;
+_9: i32[1] = [y];
+z: i32 = head@{{\d+}}(_9);
+release _9;
+z
+
+fn printed@{{\d+}}(
+
+retain a;
+b: i32[n] = set@{{\d+}}(_5, a, _6);
+debug_print(a);
+release a;
+b
+
+fn go@{{\d+}}(bool c: bool, i32 x: i32, own i32[d:s] y: i32[d:s])
+
+s: usize[_] = @shapeA(y);
+release s;
+_7: i32 = if c {
+release y;
+x
+} else {
+retain y;
+_5: i32[_:_] = wide@{{\d+}}(y);
+_6: i32 = go@wrapper(c, _5, y);
+_6
+};
+_7
+
+fn last_go@{{\d+}}(bool c: bool, i32 x: i32, own i32[d:s] y: i32[d:s])
+
+_5: i32[_:_] = wide@{{\d+}}(y);
+_6: i32 = last_go@wrapper(c, _5, x);
+_6
+};
+_7

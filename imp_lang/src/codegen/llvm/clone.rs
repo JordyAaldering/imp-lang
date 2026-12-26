@@ -48,7 +48,7 @@ pub(super) struct Clones<'ctx> {
 }
 
 /// Emits every queued clone, and the clones that those request, until none is left.
-pub(super) fn emit_pending<'ctx>(cx: &Cx<'_, 'ctx>, callees: &Callees<'ctx>, p: &Program<Typed>) {
+pub(super) fn emit_pending<'ctx>(cx: &Cx<'_, 'ctx>, callees: &Callees<'ctx>, p: &Program<Counted>) {
     loop {
         let next = callees.clones.pending.borrow_mut().pop();
         let Some((original, function)) = next else {
@@ -99,14 +99,14 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// Dry-runs `p`'s body with `iv` all zeros of length `n`, and returns the shape and
     /// rank of its result.
-    pub(super) fn dry_run(&mut self, p: &Partition<Typed>, n: IntValue<'ctx>) -> Slice<'ctx> {
+    pub(super) fn dry_run(&mut self, p: &Partition<Counted>, n: IntValue<'ctx>) -> Slice<'ctx> {
         let iv_data = self.alloc(n, &BaseType::Usize, true);
         self.set_iv(p.iv, n, iv_data);
         let saved = self.dry;
         self.dry = true;
         self.block(&p.body);
         self.dry = saved;
-        self.raw_shape(self.raw_of(p.body.ret))
+        self.array_shape(self.array_of(p.body.ret))
     }
 
     /// Element `flat` of `data` if `inside` holds, else a zero of `base`, without a load: the

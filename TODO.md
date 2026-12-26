@@ -7,8 +7,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 ## Memory
 
 - [ ] A result can hold the same buffer twice: `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }`
-      returns two descriptors with one data buffer, and the host's two `ImpArray`s free it
-      twice, a double free. Belongs with reference counting.
+      returns one descriptor twice for one reference, so dropping the host's second `ImpArray` is
+      a use after free. With `dup(a.clone())` the host's own `a` can dangle too. Belongs with
+      reference counting.
 
 ## Type patterns
 

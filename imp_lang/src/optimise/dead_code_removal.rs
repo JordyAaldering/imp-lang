@@ -3,7 +3,7 @@
 //! Removes `Let`s whose variable is never used, in function bodies and in every nested block
 //! (conditionals, comprehensions and closure bodies of `fold` and `while`).
 //!
-//! **Runs:** after `optimise::constant_fold`. **Input:** `Program<Typed>`.
+//! **Runs:** after `optimise::constant_fold`, before `refcount`. **Input:** `Program<Typed>`.
 //! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a
 //! `DebugPrint`, or it defines a pattern variable. Every `DebugPrint` is kept.
 //!
@@ -78,6 +78,7 @@ impl Visit<Typed> for HasPrint {
                 self.seen = true;
                 s.walk(self);
             }
+            Stmt::RefCount(n) => match *n {},
         }
     }
 }
@@ -100,6 +101,7 @@ impl VisitMut<Typed> for DeadCode {
                     self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs]
                 }
                 Stmt::DebugPrint(_) => true,
+                Stmt::RefCount(n) => match *n {},
             };
             if live {
                 s.walk_mut(self);

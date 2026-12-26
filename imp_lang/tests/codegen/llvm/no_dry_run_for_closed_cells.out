@@ -1,2 +1,2 @@
-define internal fastcc %ImpArrayRaw @IMP_rows__i32_m_n.body(
+define internal fastcc %ImpArray @IMP_rows__i32_m_n.body(
 {{!}} {{^dry:}}

@@ -133,6 +133,8 @@ pub struct Fundef<I: Inv> {
     pub pattern_vars: IndexMap<Ustr, VarId>,
     /// Body annotations, until `typecheck::type_infer` proves them.
     pub annotations: I::Annotations,
+    /// Which parameters the function owns, once `refcount` has inferred it.
+    pub ownership: I::Ownership,
     /// Starts with the former shape prelude.
     pub body: Block<I>,
     pub span: Span,
@@ -154,10 +156,10 @@ impl<I: Inv> Fundef<I> {
         (self.body.ret == *lhs).then_some(i)
     }
 
-    /// `fn add@3(i32 x, i32 y) -> i32 {`, with the pattern variables in a comment, then the
-    /// body one level deeper and `}`, then one `// annotation:` line per annotation. Unlike a
-    /// nested block (`Block::show`), the body puts its `ret` on its own line even without
-    /// statements.
+    /// `fn add@3(own i32[_] x, i32 y) -> i32 {`, an owned parameter marked `own`, with the pattern
+    /// variables in a comment, then the body one level deeper and `}`, then one `// annotation:`
+    /// line per annotation. Unlike a nested block (`Block::show`), the body puts its `ret` on its
+    /// own line even without statements.
     pub fn show(&self, id: FundefId, p: &mut Printer<'_, I>)
     where
         I: ShowInv,
@@ -165,9 +167,14 @@ impl<I: Inv> Fundef<I> {
         let params: Vec<String> = self
             .params
             .iter()
-            .map(|param| {
+            .enumerate()
+            .map(|(i, param)| {
+                let own = match I::ownership(&self.ownership).get(i) {
+                    Some(Ownership::Owned) => "own ",
+                    Some(Ownership::Borrowed) | None => "",
+                };
                 format!(
-                    "{} {}",
+                    "{own}{} {}",
                     param.ty.map_vars(|v| p.var(*v)),
                     p.typed_var(param.var)
                 )
@@ -214,7 +221,8 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Fundef<F> {
     type Out = Fundef<T>;
 
     /// `vars` through `rebuild_var_type` (in `VarId` order), then `annotations` through
-    /// `rebuild_annotations`, then `body` through `rebuild_block`.
+    /// `rebuild_annotations`, `ownership` through `rebuild_ownership`, then `body` through
+    /// `rebuild_block`.
     fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Fundef<T> {
         let Fundef {
             name,
@@ -224,11 +232,13 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Fundef<F> {
             vars,
             pattern_vars,
             annotations,
+            ownership,
             body,
             span,
         } = self;
         let vars = vars.map_types(|v, ty| r.rebuild_var_type(v, ty));
         let annotations = r.rebuild_annotations(annotations);
+        let ownership = r.rebuild_ownership(ownership);
         let body = r.rebuild_block(body);
         Fundef {
             name,
@@ -238,6 +248,7 @@ impl<F: Inv, T: Inv> RebuildNode<F, T> for Fundef<F> {
             vars,
             pattern_vars,
             annotations,
+            ownership,
             body,
             span,
         }

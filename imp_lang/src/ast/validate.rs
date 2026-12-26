@@ -23,9 +23,15 @@
 //! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined.
 //! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
 //!   only for a `CallTarget` that `typecheck::type_infer` has resolved.
-//! - **argument count** (`Typed`): a `Call` has as many arguments as the UDF has parameters, or
-//!   as the family's base signature has types for a `Wrapper`. In `Program<Untyped>` a wrong
-//!   count is a user error, which `typecheck::type_infer` reports.
+//! - **ownership** (`Counted`): a fundef has one `Ownership` per parameter, and a surely-scalar
+//!   parameter is borrowed.
+//! - **counted place** (`Counted`): the place of a `retain` or `release` is an array variable or
+//!   an existing component of a tuple variable, and is not surely a scalar (in `RefCount`).
+//! - **balanced references** (`Counted`): every reference to an array is given up exactly once
+//!   on every path (`balance.rs`, after the other rules).
+//! - **argument count** (`Typed`, `Counted`): a `Call` has as many arguments as the UDF has
+//!   parameters, or as the family's base signature has types for a `Wrapper`. In `Program<Untyped>`
+//!   a wrong count is a user error, which `typecheck::type_infer` reports.
 //! - **intrinsic is the body**: an `Intrinsic` is the whole body of its fundef
 //!   (`Fundef::intrinsic`), its arguments are the parameters in order, and the parameters and
 //!   the return type are the rank-0 scalars of its types. Limitation: a future IMP-level
@@ -51,6 +57,7 @@
 //! the parse form has no traversal; `impl Repr for ParseProgram` only calls into it. A broken
 //! check panics with a plain message, not a named rule.
 
+use super::balance::check_balance;
 use super::show::{ShowInv, show, show_parse};
 use crate::driver::Repr;
 use crate::prelude::*;
@@ -65,6 +72,7 @@ const TYPE_VARS: &str = "types name only pattern variables";
 const ANNOTATION: &str = "annotation variable defined";
 const CALLEE: &str = "callee exists";
 const ARGS: &str = "argument count";
+const OWNERSHIP: &str = "ownership";
 const INTRINSIC: &str = "intrinsic is the body";
 
 /// What the validator checks per invariant.
@@ -76,6 +84,14 @@ pub trait ValidateInv: ShowInv {
         nargs: usize,
         p: &Program<Self>,
     ) -> Result<(), (&'static str, String)>;
+
+    /// Checks `f`'s `ownership`. `Err` holds the details.
+    fn check_ownership(_f: &Fundef<Self>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The checks of the whole program that run after every fundef has passed the other rules.
+    fn check_program(_p: &Program<Self>) {}
 }
 
 /// A callee is resolved only once `typecheck::type_infer` writes `CallTarget::resolved`; then it
@@ -100,15 +116,51 @@ impl ValidateInv for Typed {
         nargs: usize,
         p: &Program<Self>,
     ) -> Result<(), (&'static str, String)> {
-        let (name, expected) = callee_exists(callee, p)?;
-        if nargs != expected {
-            return Err((
-                ARGS,
-                format!("{nargs} arguments to `{name}`, which takes {expected}"),
-            ));
+        resolved_callee(callee, nargs, p)
+    }
+}
+
+impl ValidateInv for Counted {
+    fn check_callee(
+        callee: &Callee,
+        nargs: usize,
+        p: &Program<Self>,
+    ) -> Result<(), (&'static str, String)> {
+        resolved_callee(callee, nargs, p)
+    }
+
+    fn check_ownership(f: &Fundef<Self>) -> Result<(), String> {
+        let (owners, params) = (f.ownership.len(), f.params.len());
+        if owners != params {
+            return Err(format!("{owners} entries for {params} parameters"));
+        }
+        for (param, ownership) in f.params.iter().zip(&f.ownership) {
+            if param.ty.is_definitely_scalar() && *ownership == Ownership::Owned {
+                return Err(format!("the scalar v{} is owned", param.var.index()));
+            }
         }
         Ok(())
     }
+
+    fn check_program(p: &Program<Self>) {
+        check_balance(p);
+    }
+}
+
+/// The rules `callee exists` and `argument count`, for a resolved callee.
+fn resolved_callee<I: Inv>(
+    callee: &Callee,
+    nargs: usize,
+    p: &Program<I>,
+) -> Result<(), (&'static str, String)> {
+    let (name, expected) = callee_exists(callee, p)?;
+    if nargs != expected {
+        return Err((
+            ARGS,
+            format!("{nargs} arguments to `{name}`, which takes {expected}"),
+        ));
+    }
+    Ok(())
 }
 
 /// The `callee exists` rule. Returns the family's name and the number of arguments the callee
@@ -160,6 +212,7 @@ pub fn validate<I: ValidateInv>(p: &Program<I>) {
         }
         .fundef();
     }
+    I::check_program(p);
 }
 
 /// Validates one fundef.
@@ -183,6 +236,12 @@ impl<I: ValidateInv> Validator<'_, I> {
             self.f.name,
             self.id.index()
         )
+    }
+
+    /// The type of `v`, after the range and owner rules.
+    pub fn var_type(&self, v: VarId) -> &I::VarType {
+        self.check_var(v);
+        &self.f.vars[v].ty
     }
 
     /// The callee rules for a `Call` with `nargs` arguments
@@ -232,9 +291,13 @@ impl<I: ValidateInv> Validator<'_, I> {
             vars,
             pattern_vars,
             annotations,
+            ownership: _,
             body,
             span: _,
         } = self.f;
+        if let Err(detail) = I::check_ownership(self.f) {
+            self.fail(OWNERSHIP, detail);
+        }
         if vars.owner() != self.id {
             self.fail(
                 OWNER,
@@ -394,6 +457,7 @@ mod tests {
         ast::show::tests::sample,
         common::llvm_op::LlvmOp,
         driver::{Driver, Stop},
+        test_util::counted,
     };
 
     fn f0(p: &mut Program<Untyped>) -> &mut Fundef<Untyped> {
@@ -528,6 +592,7 @@ mod tests {
             vars,
             pattern_vars: IndexMap::from([(n_sym, n)]),
             annotations: vec![],
+            ownership: (),
             body: Block {
                 stmts: vec![],
                 ret: n,
@@ -614,6 +679,23 @@ mod tests {
         validate(&p);
     }
 
+    #[test]
+    #[should_panic(expected = "rule `ownership` broken in fn f@0: 2 entries for 1 parameters")]
+    fn too_many_ownerships() {
+        let mut p = counted("fn f(i32 x) -> i32 { x }");
+        let ownership = &mut p.fundefs[FundefId::new(0)].ownership;
+        ownership.push(Ownership::Borrowed);
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `ownership` broken in fn f@0: the scalar v0 is owned")]
+    fn an_owned_scalar() {
+        let mut p = counted("fn f(i32 x) -> i32 { x }");
+        p.fundefs[FundefId::new(0)].ownership[0] = Ownership::Owned;
+        validate(&p);
+    }
+
     /// `fn g@0(i32 x) -> i32 { r = <callee>(x, ..); r }` with `nargs` copies of `x`, in the
     /// family `g(i32)`.
     fn typed(callee: Callee, nargs: usize) -> Program<Typed> {
@@ -645,6 +727,7 @@ mod tests {
             vars,
             pattern_vars: IndexMap::new(),
             annotations: (),
+            ownership: (),
             body,
             span: Span::default(),
         });

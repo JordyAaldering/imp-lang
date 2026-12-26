@@ -46,10 +46,10 @@ impl ParseNode for ParseWhile {
 }
 
 impl<I: Inv> Node<I> for While<I> {
-    /// Uses `init`, then `cond`, then `update`, each through `visit_closure`.
+    /// Consumes `init`, then `cond`, then `update`, each through `visit_closure`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let While { init, cond, update } = self;
-        v.visit_use(*init);
+        v.visit_consume(*init);
         v.visit_closure(cond);
         v.visit_closure(update);
     }
@@ -130,6 +130,7 @@ mod tests {
     use indexmap::IndexMap;
 
     use super::*;
+    use crate::common::ty::Never;
     use crate::{
         ast::{clone::with_clone_fresh, validate::validate},
         typecheck::type_infer,
@@ -205,6 +206,7 @@ mod tests {
             vars,
             pattern_vars: IndexMap::new(),
             annotations: vec![],
+            ownership: (),
             body,
             span: Span::default(),
         };
@@ -292,6 +294,12 @@ mod tests {
 
         fn rebuild_annotations(&mut self, a: Vec<Annotation>) -> Vec<Annotation> {
             a
+        }
+
+        fn rebuild_ownership(&mut self, (): ()) {}
+
+        fn rebuild_ref_count(&mut self, n: Never) -> Never {
+            match n {}
         }
 
         fn rebuild_block(&mut self, n: Block<Untyped>) -> Block<Untyped> {

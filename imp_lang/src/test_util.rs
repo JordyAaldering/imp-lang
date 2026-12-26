@@ -42,8 +42,13 @@ pub fn typed(src: &str) -> Program<Typed> {
     }
 }
 
+/// `typed(src)` after `refcount`, without the optimisations between them.
+pub fn counted(src: &str) -> Program<Counted> {
+    crate::refcount::refcount(typed(src), &Ctx::new("IMPtest")).unwrap()
+}
+
 /// The family named `name`; panics unless there is exactly one.
-pub fn family(p: &Program<Typed>, name: &str) -> FamilyId {
+pub fn family<I: Inv>(p: &Program<I>, name: &str) -> FamilyId {
     let mut ids = (p.families.keys().enumerate()).filter(|(_, (n, _))| n.as_str() == name);
     let (i, _) = ids.next().unwrap_or_else(|| panic!("no family {name}"));
     assert!(ids.next().is_none(), "several families named {name}");

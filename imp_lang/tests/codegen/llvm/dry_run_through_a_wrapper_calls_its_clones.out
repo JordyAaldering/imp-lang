@@ -1,5 +1,5 @@
-define internal fastcc %ImpArrayRaw @IMP_mk__i32.dry(%ImpArrayRaw %0, ptr %1, i64 %2)
+define internal fastcc %ImpArray @IMP_mk__i32.dry(%ImpArray %0, ptr %1, i64 %2)
 
-call fastcc %ImpArrayRaw @IMP_mk__i32_0.dry(
+call fastcc %ImpArray @IMP_mk__i32_0.dry(
 
-call fastcc %ImpArrayRaw @IMP_mk__i32_n.dry(
+call fastcc %ImpArray @IMP_mk__i32_n.dry(

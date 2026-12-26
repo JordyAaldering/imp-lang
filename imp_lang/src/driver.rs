@@ -45,6 +45,9 @@ pub struct Ctx {
     /// Turn on the debug checks in the generated code: out-of-bounds selection, cell shape
     /// disagreement, and the `@reshapeVxA` element count.
     pub checks: bool,
+    /// Count arrays and buffers in `imp::stats`, through `imp_rt_count`, which exists only when
+    /// the host has `debug_assertions`.
+    pub stats: bool,
     /// Run the validators even in a release build of the compiler.
     pub validate: bool,
     pub module_name: String,
@@ -63,6 +66,7 @@ impl Ctx {
         Ctx {
             debug_print: false,
             checks: false,
+            stats: false,
             validate: false,
             module_name: module_name.into(),
             file: "<input>".to_owned(),

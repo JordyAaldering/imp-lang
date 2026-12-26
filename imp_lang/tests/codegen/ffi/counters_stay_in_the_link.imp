@@ -1,0 +1,3 @@
+//! With `stats`, the output also references `imp_rt_count`.
+//@ flags: stats
+fn z() -> i32 { 1i32 }

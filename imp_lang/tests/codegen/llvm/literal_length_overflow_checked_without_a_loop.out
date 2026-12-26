@@ -1,4 +1,4 @@
-define internal fastcc %ImpArrayRaw @IMP_m__i32_0__i32_d0_s.body(
+define internal fastcc %ImpArray @IMP_m__i32_0__i32_d0_s.body(
 
 call { i64, i1 } @llvm.umul.with.overflow.i64(i64 2, i64 %{{[0-9]+}})
 

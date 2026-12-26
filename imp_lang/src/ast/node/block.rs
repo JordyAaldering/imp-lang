@@ -45,13 +45,13 @@ impl ParseNode for ParseBlock {
 }
 
 impl<I: Inv> Node<I> for Block<I> {
-    /// Each statement through `visit_stmt`, in order, then uses `ret`.
+    /// Each statement through `visit_stmt`, in order, then consumes `ret`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Block { stmts, ret } = self;
         for s in stmts {
             v.visit_stmt(s);
         }
-        v.visit_use(*ret);
+        v.visit_consume(*ret);
     }
 
     /// Moves the statements out, passes each to `rewrite_stmt` in order, and stores the new

@@ -43,10 +43,10 @@ impl ParseNode for ParseFold {
 }
 
 impl<I: Inv> Node<I> for Fold<I> {
-    /// Uses `neutral`, uses `arr`, then `fun` through `visit_closure`.
+    /// Consumes `neutral`, uses `arr`, then `fun` through `visit_closure`.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Fold { neutral, fun, arr } = self;
-        v.visit_use(*neutral);
+        v.visit_consume(*neutral);
         v.visit_use(*arr);
         v.visit_closure(fun);
     }

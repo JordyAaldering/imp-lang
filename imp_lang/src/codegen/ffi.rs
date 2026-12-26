@@ -6,7 +6,7 @@
 //! tests pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`. The calls follow
 //! `codegen::llvm`'s thunk ABI.
 //!
-//! **Runs:** last, after `codegen::object`. **Input:** `Program<Typed>`; names from `link_names`.
+//! **Runs:** last, after `codegen::object`. **Input:** `Program<Counted>`; names from `link_names`.
 //! **Output:** a `.rs` file that the host `include!`s (see `examples/basics/src/main.rs`).
 //!
 //! ## Examples
@@ -63,8 +63,10 @@
 //!   be a scalar, `T[_:_]`), as `ImpArray<T>`, which is one descriptor pointer; the callee
 //!   takes over the argument's reference. A tuple result goes through an out-pointer `out` as
 //!   the first parameter, filled into a `MaybeUninit`. The output also holds
-//!   `#[used] static mut IMP_RT`, which references `imp_rt_fail` and `imp_rt_debug_print` so
-//!   that the linker keeps them (`mut`, because raw pointers are not `Sync`).
+//!   `#[used] static mut IMP_RT`, which references `imp_rt_fail`, `imp_rt_debug_print`,
+//!   `imp_rt_free_vec` and, with `ctx.stats`, `imp_rt_count`, so that the linker keeps them (`mut`,
+//!   because raw pointers are not `Sync`). `imp_rt_count` exists only if `imp` has
+//!   `debug_assertions`, so a host that sets them differently for `imp` does not compile.
 //!
 //! ## Implementation
 //!
@@ -116,7 +118,7 @@ const NOT_RAW: &[&str] = &["Self", "crate", "self", "super", "_"];
 /// that its family functions call unqualified, so no family function may take them.
 const RESERVED: &[&str] = &["IMP_RT", "Ok", "Err", "Some"];
 
-pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
+pub fn codegen(p: &Program<Counted>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let names = link_names(p);
     let fn_names = rust_names(p, &names)?;
 
@@ -163,14 +165,19 @@ pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>
 
     // `IMP_RT` keeps the `imp::rt` symbols that `codegen::llvm`'s object calls in the link. A
     // `static mut`, because a plain `static` of raw pointers is not `Sync`.
+    let mut runtime = vec!["imp_rt_fail", "imp_rt_debug_print", "imp_rt_free_vec"];
+    if ctx.stats {
+        runtime.push("imp_rt_count");
+    }
+    let n = Literal::usize_unsuffixed(runtime.len());
+    let runtime = runtime.into_iter().map(ident);
     let file = quote! {
         #[allow(unused_imports)]
         use imp::*;
 
         #[used]
-        static mut IMP_RT: [*const (); 2] = [
-            imp::rt::imp_rt_fail as _,
-            imp::rt::imp_rt_debug_print as _,
+        static mut IMP_RT: [*const (); #n] = [
+            #(imp::rt::#runtime as _,)*
         ];
 
         #(#tuples)*
@@ -198,7 +205,7 @@ fn ident(s: &str) -> Ident {
 /// A name that an earlier family's function, a UDF's link name or a `RESERVED` name already
 /// takes is an error rather than renamed, so that the name the host calls never depends on
 /// other functions.
-fn rust_names(p: &Program<Typed>, names: &LinkNames) -> Result<Vec<Ident>, Vec<Diagnostic>> {
+fn rust_names(p: &Program<Counted>, names: &LinkNames) -> Result<Vec<Ident>, Vec<Diagnostic>> {
     let mut families_named: HashMap<&str, usize> = HashMap::new();
     for (name, sig) in p.families.keys() {
         *families_named
@@ -313,7 +320,12 @@ fn rust_type(base: &BaseType, scalar: bool) -> TokenStream {
 
 /// The safe Rust function of `fam`: one `if` per UDF of its plan, then `Err`. The calls follow
 /// `codegen::llvm`'s thunk ABI.
-fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ident) -> TokenStream {
+fn family_fn(
+    p: &Program<Counted>,
+    names: &LinkNames,
+    fam: FamilyId,
+    fn_name: &Ident,
+) -> TokenStream {
     let ((name, sig), udfs) = p
         .families
         .get_index(fam.index())

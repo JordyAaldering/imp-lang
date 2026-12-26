@@ -30,11 +30,11 @@ impl ParseNode for ParseTuple {
 }
 
 impl<I: Inv> Node<I> for Tuple {
-    /// Uses each element, in order.
+    /// Consumes each element, in order.
     fn walk<V: Visit<I> + ?Sized>(&self, v: &mut V) {
         let Tuple { elems } = self;
         for a in elems {
-            v.visit_use(*a);
+            v.visit_consume(*a);
         }
     }
 

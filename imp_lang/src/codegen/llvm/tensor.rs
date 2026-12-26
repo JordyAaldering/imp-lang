@@ -35,9 +35,11 @@
 //! with an empty `iv`, and gives a rank-0 array. A static `iv` lives in entry-block allocas
 //! (one element even for length 0); a run-time length gets its buffer from `imp.alloc`, once,
 //! before the loop. Every iteration overwrites it, which is safe because only a copy of the
-//! body's value outlives the iteration. A static length 0 (`iv < []`) emits only the first
-//! partition's body, once: its value is the result. Where that value is a `usize` array, it
-//! may be `iv` itself, so there `iv` gets its buffers from `imp.alloc` instead.
+//! body's value outlives the iteration. The descriptor of such an `iv` is on the stack too,
+//! with a count of 1 that the loop holds. A static length 0 (`iv < []`) emits only the first
+//! partition's body, once: its value is the result. Where that value is a `usize` array, it may
+//! be `iv` itself, so there `iv` gets its descriptor from `imp.desc` and its data from
+//! `imp.alloc` instead.
 
 use imp::rt::FailKind;
 use inkwell::{
@@ -47,8 +49,8 @@ use inkwell::{
 };
 
 use super::{
-    fundef::{DATA, DIM, FunGen, LEN},
-    rt::Slice,
+    fundef::{DATA, DESC, DIM, FunGen, LEN},
+    rt::{self, Slice},
 };
 use crate::prelude::*;
 use crate::typecheck::rules::{meet_type, normal_form};
@@ -76,7 +78,7 @@ struct Bounds<'ctx> {
 
 impl<'ctx> FunGen<'_, 'ctx> {
     /// A comprehension, stored in `lhs`'s slot. `span` locates the bound checks.
-    pub(super) fn tensor(&mut self, lhs: VarId, t: &Tensor<Typed>, span: Span) {
+    pub(super) fn tensor(&mut self, lhs: VarId, t: &Tensor<Counted>, span: Span) {
         let bounds: Vec<Bounds<'ctx>> = t.parts.iter().map(|p| self.bounds(p, span)).collect();
         self.partition_length_checks(t, &bounds, span);
         let first = &t.parts[0];
@@ -89,9 +91,12 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 // That value may be `iv` itself (also through a call or a `Cond`), so `iv`
                 // lives on the heap: the result may outlive this frame.
                 let one = self.cx.usize(1);
-                let shp = self.alloc(one, &BaseType::Usize, true);
+                let zero = self.cx.usize(0);
+                let desc = self.new_desc(one);
+                let shp = self.desc_shape(desc);
+                self.store_elem(shp, zero, &BaseType::Usize, zero.into());
                 let iv_data = self.alloc(one, &BaseType::Usize, false);
-                let iv = self.raw(self.cx.usize(0), one, shp, iv_data);
+                let iv = self.finish_array(desc, zero, one, iv_data);
                 self.store(first.iv, iv.into());
             } else {
                 let iv_data = self.entry_alloca(self.cx.usize_t.array_type(1), "iv");
@@ -105,7 +110,13 @@ impl<'ctx> FunGen<'_, 'ctx> {
             Some(k) => self.cx.usize(k as u64),
             None => bounds[0].n,
         };
-        let shp = self.alloc(dim, &BaseType::Usize, false);
+        let scalar_cells = t.parts.iter().all(|p| self.is_scalar(p.body.ret));
+        // With scalar cells the frame shape is the result's, so it goes into its descriptor.
+        let desc = scalar_cells.then(|| self.new_desc(dim));
+        let shp = match desc {
+            Some(desc) => self.desc_shape(desc),
+            None => self.alloc(dim, &BaseType::Usize, false),
+        };
         self.count_loop(dim, |g, d| {
             let extents = bounds.iter().map(|b| g.usize_at(b.ub, d));
             let max = extents
@@ -122,9 +133,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
             g.store_elem(shp, d, &BaseType::Usize, max.into());
         });
         let single = t.parts.len() == 1 && first.lb.is_none();
-        if t.parts.iter().any(|p| !self.is_scalar(p.body.ret)) {
+        let Some(desc) = desc else {
             return self.tensor_of_cells(lhs, t, &bounds, (shp, dim), single, span);
-        }
+        };
         let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
         let base = self.base(lhs).clone();
         let data = self.alloc(len, &base, !single);
@@ -138,19 +149,19 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 g.store_elem(data, pos, &base, g.load(p.body.ret));
             });
         }
-        self.assign(lhs, self.raw(len, dim, shp, data).into(), false);
+        self.assign(lhs, self.finish_array(desc, len, dim, data).into(), false);
     }
 
     /// A comprehension whose cells are not all surely scalars, stored in `lhs`'s slot.
     /// `frame` is the frame shape and its rank, `single` whether its one partition has no `lb`.
-    /// The result is built in an entry-block `%ImpArrayRaw` slot: allocated up front when the
+    /// The result is built in an entry-block `%ImpArray` slot: allocated up front when the
     /// cell is closed, otherwise by the first body that runs, from that cell's shape. Each
     /// cell is copied in at `position * cell length`; with `ctx.checks`, one whose body is not
     /// AKS is first compared with the result's cell shape (`CellShape` at `span`).
     fn tensor_of_cells(
         &mut self,
         lhs: VarId,
-        t: &Tensor<Typed>,
+        t: &Tensor<Counted>,
         bounds: &[Bounds<'ctx>],
         frame: Slice<'ctx>,
         single: bool,
@@ -158,7 +169,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     ) {
         let base = self.base(lhs).clone();
         let (fshp, fdim) = frame;
-        let result = self.entry_alloca(self.cx.raw_t, "result");
+        let result = self.entry_alloca(self.cx.array_t, "result");
         let cell_len = self.entry_alloca(self.cx.usize_t, "cell_len");
         let cell_ty = (t.parts.iter())
             .map(|p| self.ty(p.body.ret).clone())
@@ -170,9 +181,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
         match closed {
             Some(cell) => self.alloc_cells(result, cell_len, frame, cell, !single, &base, span),
             None => {
+                // A null `desc` marks the result as not yet allocated.
                 let null = self.cx.null();
-                let raw = self.raw(self.cx.usize(0), fdim, null, null);
-                self.builder.build_store(result, raw).unwrap();
+                let array = self.array_value(self.cx.usize(0), fdim, null, null, null);
+                self.builder.build_store(result, array).unwrap();
             }
         }
         for (p, b) in t.parts.iter().zip(bounds).rev() {
@@ -182,25 +194,25 @@ impl<'ctx> FunGen<'_, 'ctx> {
                     _ => g.position(fshp, iv_data, b.n),
                 };
                 g.block(&p.body);
-                let cell = g.raw_of(p.body.ret);
+                let cell = g.array_of(p.body.ret);
                 if closed.is_none() {
-                    let (alloc_bb, cont_bb) = g.branch_if_null(g.result_data(result), "alloc");
+                    let (alloc_bb, cont_bb) = g.branch_if_null(g.result_desc(result), "alloc");
                     g.builder.position_at_end(alloc_bb);
-                    let shape = g.raw_shape(cell);
+                    let shape = g.array_shape(cell);
                     g.alloc_cells(result, cell_len, frame, shape, !single, &base, span);
                     g.builder.build_unconditional_branch(cont_bb).unwrap();
                     g.builder.position_at_end(cont_bb);
                 }
-                let raw = g.load_raw(result);
+                let array = g.load_array(result);
                 if g.cx.ctx.checks && !g.is_aks(p.body.ret) {
-                    let (shp, dim) = g.raw_shape(raw);
+                    let (shp, dim) = g.array_shape(array);
                     let cell_shp = g.elem_ptr(shp, fdim, &BaseType::Usize);
                     let cell_dim = g.builder.build_int_sub(dim, fdim, "").unwrap();
                     g.cell_shape_check((cell_shp, cell_dim), cell, span);
                 }
                 let clen = g.load_usize(cell_len);
                 let start = g.builder.build_int_mul(pos, clen, "").unwrap();
-                let data = g.field(raw, DATA).into_pointer_value();
+                let data = g.field(array, DATA).into_pointer_value();
                 let to = g.elem_ptr(data, start, &base);
                 let from = g.field(cell, DATA).into_pointer_value();
                 g.copy_elems(to, from, clen, &base);
@@ -208,14 +220,16 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
         if closed.is_none() {
             // No body ran: the cell shape comes from a dry run of the first partition.
-            let (dry_bb, cont_bb) = self.branch_if_null(self.result_data(result), "dry");
+            let (dry_bb, cont_bb) = self.branch_if_null(self.result_desc(result), "dry");
             self.builder.position_at_end(dry_bb);
             let cell = self.dry_run(&t.parts[0], bounds[0].n);
             self.alloc_cells(result, cell_len, frame, cell, true, &base, span);
             self.builder.build_unconditional_branch(cont_bb).unwrap();
             self.builder.position_at_end(cont_bb);
         }
-        self.assign(lhs, self.load_raw(result).into(), false);
+        let array = self.load_array(result);
+        self.store_desc(array);
+        self.assign(lhs, array.into(), false);
     }
 
     /// Branches on whether `ptr` is null, and returns the block taken then, named `name`, and
@@ -235,22 +249,24 @@ impl<'ctx> FunGen<'_, 'ctx> {
         (then_bb, cont_bb)
     }
 
-    /// The `data` of the `%ImpArrayRaw` in the slot `result`.
-    fn result_data(&self, result: PointerValue<'ctx>) -> PointerValue<'ctx> {
-        self.field(self.load_raw(result), DATA).into_pointer_value()
+    /// The `desc` of the `%ImpArray` in the slot `result`.
+    fn result_desc(&self, result: PointerValue<'ctx>) -> PointerValue<'ctx> {
+        self.field(self.load_array(result), DESC)
+            .into_pointer_value()
     }
 
-    /// The `%ImpArrayRaw` in the slot `slot`.
-    fn load_raw(&self, slot: PointerValue<'ctx>) -> StructValue<'ctx> {
+    /// The `%ImpArray` in the slot `slot`.
+    fn load_array(&self, slot: PointerValue<'ctx>) -> StructValue<'ctx> {
         (self.builder)
-            .build_load(self.cx.raw_t, slot, "")
+            .build_load(self.cx.array_t, slot, "")
             .unwrap()
             .into_struct_value()
     }
 
     /// Allocates a comprehension's result of shape `frame ++ cell` (each a shape and its rank),
-    /// zero-filled if `zeroed`, into the slot `result`, and stores the cell's element count in
-    /// `cell_len`. Both counts fail with `ShapeOverflow` at `span`, reporting the whole shape.
+    /// zero-filled if `zeroed`, into the slot `result` (its descriptor still without length and
+    /// data pointer), and stores the cell's element count in `cell_len`. Both counts fail with
+    /// `ShapeOverflow` at `span`, reporting the whole shape.
     #[allow(clippy::too_many_arguments)]
     fn alloc_cells(
         &mut self,
@@ -264,15 +280,16 @@ impl<'ctx> FunGen<'_, 'ctx> {
     ) {
         let ((fshp, fdim), (cshp, cdim)) = (frame, cell);
         let dim = self.builder.build_int_add(fdim, cdim, "").unwrap();
-        let shp = self.alloc(dim, &BaseType::Usize, false);
+        let desc = self.new_desc(dim);
+        let shp = self.desc_shape(desc);
         self.copy_usizes(shp, fshp, fdim);
         self.copy_usizes(self.elem_ptr(shp, fdim, &BaseType::Usize), cshp, cdim);
         let clen = self.extent_product(shp, fdim, dim, dim, span);
         let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
         let data = self.alloc(len, base, zeroed);
         self.builder.build_store(cell_len, clen).unwrap();
-        let raw = self.raw(len, dim, shp, data);
-        self.builder.build_store(result, raw).unwrap();
+        let array = self.array_value(len, dim, shp, data, desc);
+        self.builder.build_store(result, array).unwrap();
     }
 
     /// The shape and rank of a closed cell type, computed from the fundef's pattern
@@ -299,7 +316,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                     let extent = self.represent(value, &BaseType::Usize, self.is_scalar(*v), true);
                     Ok(extent.into_int_value())
                 }
-                AxisPattern::Segment { shp: Some(s), .. } => Err(self.raw_of(*s)),
+                AxisPattern::Segment { shp: Some(s), .. } => Err(self.array_of(*s)),
                 _ => unreachable!("the cell is closed"),
             })
             .collect();
@@ -335,15 +352,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// (`BoundRank`), then `lb` and `ub` to have one length (`BoundLength`). A check already
     /// emitted on the same variables in this or an enclosing block (`FunGen::checked`) is
     /// skipped, and so is `BoundLength` when `lb` and `ub` are one variable.
-    fn bounds(&mut self, p: &Partition<Typed>, span: Span) -> Bounds<'ctx> {
-        let lb = p.lb.map(|lb| self.raw_of(lb));
-        let ub = self.raw_of(p.ub);
-        for (v, raw) in p.lb.zip(lb).into_iter().chain([(p.ub, ub)]) {
+    fn bounds(&mut self, p: &Partition<Counted>, span: Span) -> Bounds<'ctx> {
+        let lb = p.lb.map(|lb| self.array_of(lb));
+        let ub = self.array_of(p.ub);
+        for (v, array) in p.lb.zip(lb).into_iter().chain([(p.ub, ub)]) {
             if self.ty(v).rank() == Some(1) || self.checked.contains(&Checked::Rank(v)) {
                 continue;
             }
             self.checked.push(Checked::Rank(v));
-            let dim = self.field(raw, DIM).into_int_value();
+            let dim = self.field(array, DIM).into_int_value();
             let is_vector = (self.builder)
                 .build_int_compare(IntPredicate::EQ, dim, self.cx.usize(1), "")
                 .unwrap();
@@ -375,7 +392,12 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// Unless the types show it, checks that every partition's `ub` has the first's length
     /// (`PartitionLength`). With `bounds`' checks, all bounds then have one length.
-    fn partition_length_checks(&mut self, t: &Tensor<Typed>, bounds: &[Bounds<'ctx>], span: Span) {
+    fn partition_length_checks(
+        &mut self,
+        t: &Tensor<Counted>,
+        bounds: &[Bounds<'ctx>],
+        span: Span,
+    ) {
         let ub0 = t.parts[0].ub;
         for (p, b) in t.parts.iter().zip(bounds).skip(1) {
             if same_length(self.ty(ub0), self.ty(p.ub)) {
@@ -394,7 +416,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// per-axis loops; `iv_data` is `iv`'s buffer.
     fn index_loops(
         &mut self,
-        p: &Partition<Typed>,
+        p: &Partition<Counted>,
         b: &Bounds<'ctx>,
         body: &mut dyn FnMut(&mut Self, Option<IntValue<'ctx>>, PointerValue<'ctx>),
     ) {
@@ -458,12 +480,18 @@ impl<'ctx> FunGen<'_, 'ctx> {
         });
     }
 
-    /// Stores in `iv`'s slot the vector of length `n` whose data is `iv_data`; its shape
-    /// `[n]` is an entry-block alloca.
+    /// Stores in `iv`'s slot the vector of length `n` whose data is `iv_data`. Its
+    /// descriptor, which holds its shape `[n]`, is an entry-block alloca with count 1: the
+    /// loop holds that reference, so no release frees it.
     pub(super) fn set_iv(&self, iv: VarId, n: IntValue<'ctx>, iv_data: PointerValue<'ctx>) {
-        let shp = self.entry_alloca(self.cx.usize_t, "iv_shp");
-        self.builder.build_store(shp, n).unwrap();
-        self.store(iv, self.raw(n, self.cx.usize(1), shp, iv_data).into());
+        // The header and the one extent of a vector's shape.
+        let words = rt::desc_type(self.cx.context, self.cx.usize_t).count_fields() + 1;
+        let desc = self.entry_alloca(self.cx.usize_t.array_type(words), "iv_desc");
+        let one = self.cx.usize(1);
+        rt::init_desc(&self.builder, self.cx.context, self.cx.usize_t, desc, one);
+        let shp = self.desc_shape(desc);
+        self.store_elem(shp, self.cx.usize(0), &BaseType::Usize, n.into());
+        self.store(iv, self.finish_array(desc, n, one, iv_data).into());
     }
 
     /// The lower bound on axis `d`: `lb[d]`, or 0 without `lb`.
@@ -612,6 +640,26 @@ mod tests {
             (vec![2, 3], vec![0, 0, 0, 0, 5, 6])
         );
         assert_eq!(from(&j, vec![0, 5], a()), (vec![2, 3], vec![0; 6]));
+    }
+
+    /// `iv` passed to a UDF and returned by it is copied into each cell, for a static and a
+    /// run-time length. The cells are open, so the first one, or a dry run, allocates.
+    #[test]
+    fn index_vector_through_a_call() {
+        let j = jit("
+            fn id(usize[d] v) -> usize[_] { v }
+            fn s(usize n) -> usize[_,_,_] { [id(iv) : iv < [n, 2]] }
+            fn r(usize[d] u) -> usize[_:_] { [id(iv) : iv < u] }
+        ");
+        let s = |n: usize| parts(call!(j, "IMP_s__usize_0"(n) -> arr usize));
+        assert_eq!(s(2), (vec![2, 2, 2], vec![0, 0, 0, 1, 1, 0, 1, 1]));
+        assert_eq!(s(0), (vec![0, 2, 2], vec![]));
+        let r = |u: Vec<usize>| {
+            let u = ImpArray::vec(u);
+            parts(call!(j, "IMP_r__usize_d"(arr u) -> arr usize))
+        };
+        assert_eq!(r(vec![1, 2]), (vec![1, 2, 2], vec![0, 0, 0, 1]));
+        assert_eq!(r(vec![0]), (vec![0, 1], vec![]));
     }
 
     /// A zero extent gives an empty result, in both kinds of loop.
@@ -889,8 +937,9 @@ mod tests {
     }
 
     /// `[iv : iv < []]` returned from a function, directly (`ivs`) and through the `.dry`
-    /// clone of a dry run (`none`), has its data on the heap: dropping the result frees it,
-    /// which aborts on a stack pointer, and no `iv` alloca is left in the IR.
+    /// clone of a dry run (`none`), has its data on the heap: no `iv` alloca is left in the IR
+    /// of either. Dropping the result of `ivs` also frees that data, which aborts on a stack
+    /// pointer; `none` returns a buffer of its own, so the IR check alone covers the clone.
     #[test]
     fn empty_iv_returned_from_a_function() {
         let src = "fn ivs() -> usize[_:_] { [iv : iv < []] }
@@ -910,7 +959,7 @@ mod tests {
         });
         assert_eq!(ivs_fns.clone().count(), 2, "`.body` and `.dry`: {ir}");
         for f in ivs_fns {
-            assert!(!f.contains("%iv_shp") && !f.contains("[1 x i64]"), "{f}");
+            assert!(!f.contains("%iv_desc") && !f.contains("[1 x i64]"), "{f}");
         }
     }
 

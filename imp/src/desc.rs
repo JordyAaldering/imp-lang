@@ -11,6 +11,8 @@
 //!   `vec_align` are the layout that it was allocated with, spare capacity included.
 //! - An empty `Vec` is dropped at once, and the data pointer is null.
 //! - Counts are not atomic, so a descriptor must stay on one thread.
+//! - Under `debug_assertions`, `imp::stats` counts every descriptor made and freed here, and every
+//!   freed data buffer that came from IMP. A `Vec`'s buffer is not counted.
 
 use std::{
     alloc::{Layout, handle_alloc_error},
@@ -19,7 +21,15 @@ use std::{
     ptr::{self, NonNull},
 };
 
-use crate::rt::imp_rt_free_vec;
+use crate::rt::{Counter, imp_rt_free_vec};
+
+/// Counts one event in `imp::stats`, if that exists.
+fn count(counter: Counter) {
+    #[cfg(debug_assertions)]
+    crate::stats::count(counter);
+    #[cfg(not(debug_assertions))]
+    let _ = counter;
+}
 
 /// The header of a descriptor. The `dim` extents of the shape follow it in the same block, so
 /// it is only used through a pointer to the whole block.
@@ -83,6 +93,7 @@ impl Desc {
             let extents = (&raw mut (*desc.as_ptr()).shp).cast::<usize>();
             extents.copy_from_nonoverlapping(shp.as_ptr(), shp.len());
         }
+        count(Counter::ArrayAllocated);
         desc
     }
 
@@ -105,7 +116,12 @@ impl Desc {
             if (*d).count > 0 {
                 return;
             }
+            count(Counter::ArrayFreed);
             if (*d).vec_bytes == 0 {
+                // The data pointer of an empty host array is null.
+                if !(*d).data.is_null() {
+                    count(Counter::BufferFreed);
+                }
                 free((*d).data);
             } else {
                 imp_rt_free_vec((*d).data, (*d).vec_bytes, (*d).vec_align);
@@ -130,43 +146,59 @@ mod tests {
         }
     }
 
+    /// Asserts, under `debug_assertions`, that `run` leaves no array and no buffer behind.
+    fn assert_balanced(run: impl FnOnce()) {
+        #[cfg(debug_assertions)]
+        let before = (crate::stats::live(), crate::stats::live_buffers());
+        run();
+        #[cfg(debug_assertions)]
+        assert_eq!((crate::stats::live(), crate::stats::live_buffers()), before);
+    }
+
     #[test]
     fn vec_with_spare_capacity() {
-        let mut data = Vec::with_capacity(16);
-        data.extend([1i32, 2, 3, 4, 5, 6]);
-        let (ptr, capacity) = (data.as_ptr(), data.capacity());
+        assert_balanced(|| {
+            let mut data = Vec::with_capacity(16);
+            data.extend([1i32, 2, 3, 4, 5, 6]);
+            let (ptr, capacity) = (data.as_ptr(), data.capacity());
 
-        let desc = Desc::new(&[2, 3], data);
-        let (d, shp) = read(desc);
-        assert_eq!((d.count, d.len, d.dim, shp), (1, 6, 2, &[2, 3][..]));
-        assert_eq!(d.data.cast_const(), ptr.cast());
-        assert_eq!((d.vec_bytes, d.vec_align), (capacity * 4, 4));
+            let desc = Desc::new(&[2, 3], data);
+            let (d, shp) = read(desc);
+            assert_eq!((d.count, d.len, d.dim, shp), (1, 6, 2, &[2, 3][..]));
+            assert_eq!(d.data.cast_const(), ptr.cast());
+            assert_eq!((d.vec_bytes, d.vec_align), (capacity * 4, 4));
 
-        unsafe {
-            Desc::retain(desc);
-            assert_eq!(read(desc).0.count, 2);
-            Desc::release(desc);
-            assert_eq!(read(desc).0.count, 1);
-            Desc::release(desc);
-        }
+            unsafe {
+                Desc::retain(desc);
+                assert_eq!(read(desc).0.count, 2);
+                Desc::release(desc);
+                assert_eq!(read(desc).0.count, 1);
+                Desc::release(desc);
+            }
+        });
     }
 
     #[test]
     fn empty_vec_has_no_buffer() {
-        let desc = Desc::new(&[2, 0], Vec::<i32>::with_capacity(8));
-        let (d, shp) = read(desc);
-        assert_eq!((d.len, shp), (0, &[2, 0][..]));
-        assert!(d.data.is_null());
-        assert_eq!(d.vec_bytes, 0);
-        unsafe { Desc::release(desc) };
+        assert_balanced(|| {
+            let desc = Desc::new(&[2, 0], Vec::<i32>::with_capacity(8));
+            let (d, shp) = read(desc);
+            assert_eq!((d.len, shp), (0, &[2, 0][..]));
+            assert!(d.data.is_null());
+            assert_eq!(d.vec_bytes, 0);
+            unsafe { Desc::release(desc) };
+        });
     }
 
     #[test]
     fn malloced_buffer() {
-        let desc = Desc::new(&[0], Vec::<i32>::new());
-        unsafe { (*desc.as_ptr()).data = malloc(4) };
-        let (d, shp) = read(desc);
-        assert_eq!((d.vec_bytes, shp), (0, &[0][..]));
-        unsafe { Desc::release(desc) };
+        assert_balanced(|| {
+            let desc = Desc::new(&[0], Vec::<i32>::new());
+            unsafe { (*desc.as_ptr()).data = malloc(4) };
+            count(Counter::BufferAllocated);
+            let (d, shp) = read(desc);
+            assert_eq!((d.vec_bytes, shp), (0, &[0][..]));
+            unsafe { Desc::release(desc) };
+        });
     }
 }

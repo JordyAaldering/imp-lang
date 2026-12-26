@@ -115,8 +115,8 @@ a silent pass. Look at the actual text with `scripts/run.sh <case>.imp <pass>`.
 
 A **directive** is a line `//@ <key>: <value>` in the header block of the `.imp`: the run of
 lines from line 1 that start with `//` in column 1. It may sit before or after the `//!`
-line. The only key is `flags`, a comma-separated list of `checks` and `debug_print`, which
-set the compiler flags `--checks` and `--debug-print` for that case:
+line. The only key is `flags`, a comma-separated list of `checks`, `debug_print` and `stats`,
+which set the compiler flags `--checks`, `--debug-print` and `--stats` for that case:
 
 ```
 //! `debug_print` is kept with the flag.

@@ -57,13 +57,13 @@ pub fn emit(ir: &str, ctx: &Ctx) -> Result<Object, Vec<Diagnostic>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{codegen::llvm, test_util::typed};
+    use crate::{codegen::llvm, test_util::counted};
 
     #[test]
     fn empty_program_gives_an_elf_object() {
         let mut ctx = Ctx::new("IMPtest");
         ctx.target = Some("x86_64-unknown-linux-gnu".to_owned());
-        let ir = llvm::codegen(&typed(""), &ctx).unwrap();
+        let ir = llvm::codegen(&counted(""), &ctx).unwrap();
         let obj = emit(&ir, &ctx).unwrap();
         assert_eq!(&obj.0[..4], b"\x7fELF");
         assert_eq!(obj.show(), format!("object: {} bytes\n", obj.0.len()));

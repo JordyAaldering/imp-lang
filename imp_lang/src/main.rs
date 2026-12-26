@@ -31,6 +31,10 @@ pub struct Options {
     #[arg(long("checks"))]
     pub checks: bool,
 
+    /// Count arrays in `imp::stats`; the host needs `debug_assertions`.
+    #[arg(long("stats"))]
+    pub stats: bool,
+
     /// Validate the program after every phase, also in a release build.
     #[arg(long("validate"))]
     pub validate: bool,
@@ -68,6 +72,7 @@ fn compile(options: &Options) -> ExitCode {
     let mut ctx = Ctx::new(format!("IMP{stem}"));
     ctx.debug_print = options.debug_print;
     ctx.checks = options.checks;
+    ctx.stats = options.stats;
     ctx.file = file_name.clone();
     ctx.validate = options.validate;
     let mut d = Driver::new(ctx, options.b.as_ref().map(Selection::last));

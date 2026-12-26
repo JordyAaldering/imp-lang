@@ -1,0 +1,52 @@
+fn bump@{{\d+}}(i32[n] a: i32[n])
+
+fn head@{{\d+}}(i32[n] a: i32[n])
+
+fn go@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+_7: i32[n] = bump@{{\d+}}(a);
+release a;
+_8: i32 = go@{{\d+}}(c, _7);
+_8
+};
+
+fn find@{{\d+}}(bool c: bool, i32[n] a: i32[n])
+
+_6: i32 = head@{{\d+}}(a);
+_6
+} else {
+_7: i32 = find@{{\d+}}(c, a);
+_7
+};
+
+fn swap@{{\d+}}(bool c: bool, i32[n] a: i32[n], i32[n] b: i32[n])
+
+_8: i32 = swap@{{\d+}}(c, b, a);
+_8
+};
+
+fn pass@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+_7: i32 = fresh@{{\d+}}(c, a);
+_7
+};
+
+fn fresh@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+fn count@{{\d+}}(bool c: bool, own i32[d:s] a: i32[d:s])
+
+fn count_param@{{\d+}}(bool c: bool, own i32[d:s] a: i32[d:s], i32 x: i32)
+
+_5: i32 = count_param@{{\d+}}(c, x, x);
+_5
+};
+
+fn not_recursive@{{\d+}}(i32[n] a: i32[n])
+
+fn first@{{\d+}}(i32 x: i32, i32 y: i32)
+
+fn non_tail@{{\d+}}(bool c: bool, i32[n] a: i32[n])
+
+fn nested@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+fn before_print@{{\d+}}(bool c: bool, own i32[n] a: i32[n])

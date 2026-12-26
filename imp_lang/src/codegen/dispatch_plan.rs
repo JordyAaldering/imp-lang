@@ -14,7 +14,7 @@ pub type DispatchPlan = Vec<(FundefId, Vec<Test>)>;
 
 /// The plan for `family`: its UDFs in the order `typecheck::sort_overloads` left them, with their
 /// tests.
-pub fn dispatch_plan(p: &Program<Typed>, family: FamilyId) -> DispatchPlan {
+pub fn dispatch_plan(p: &Program<Counted>, family: FamilyId) -> DispatchPlan {
     let (_, udfs) =
         (p.families.get_index(family.index())).expect("a FamilyId indexes Program::families");
     udfs.iter()
@@ -33,7 +33,7 @@ mod tests {
     use super::*;
     use crate::{
         common::derivation::{AxisRef, AxisRef::*, Len, Measure, Measure::*, Test::*, eval::eval},
-        test_util::{family, typed},
+        test_util::{counted, family},
     };
 
     fn len(axes: usize, plus: Vec<Measure>) -> Len {
@@ -50,7 +50,7 @@ mod tests {
 
     /// The tests of each UDF of the only family named `name`, in plan order.
     fn plan(src: &str, name: &str) -> Vec<Vec<Test>> {
-        let p = typed(src);
+        let p = counted(src);
         dispatch_plan(&p, family(&p, name))
             .into_iter()
             .map(|(_, t)| t)

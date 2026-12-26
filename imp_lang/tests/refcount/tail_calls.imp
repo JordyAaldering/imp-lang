@@ -1,0 +1,34 @@
+//! A tail call in a recursive cycle owns the parameters that get anything but a borrowed array
+//! of the caller. `go` passes a new array, `find` passes its own along and `swap` swaps two.
+//! `pass` passes its own too, but `fresh` makes `pass` own it, and then `fresh` owns it as well.
+//! `count` passes a scalar, `count_param` a scalar parameter. `not_recursive` is in no cycle.
+//! `non_tail` passes a new array, but not in tail position. `nested` has its tail call in the
+//! `then` of a nested `if`. A `debug_print` follows the one of `before_print`, which still
+//! defines the result.
+//@ flags: debug_print
+fn bump(i32[n] a) -> i32[n] { [@selVxA([j], a) : [j] < [n]] }
+fn head(i32[n] a) -> i32 { @selVxA([0], a) }
+fn go(bool c, i32[n] a) -> i32 { if c { head(a) } else { go(c, bump(a)) } }
+fn find(bool c, i32[n] a) -> i32 { if c { head(a) } else { find(c, a) } }
+fn swap(bool c, i32[n] a, i32[n] b) -> i32 { if c { head(a) } else { swap(c, b, a) } }
+fn pass(bool c, i32[n] a) -> i32 { if c { head(a) } else { fresh(c, a) } }
+fn fresh(bool c, i32[n] a) -> i32 { if c { head(a) } else { pass(c, bump(a)) } }
+fn count(bool c, i32[d:s] a) -> i32 { if c { 0i32 } else { count(c, 5i32) } }
+fn count_param(bool c, i32[d:s] a, i32 x) -> i32 { if c { x } else { count_param(c, x, x) } }
+fn not_recursive(i32[n] a) -> i32 { head(bump(a)) }
+fn first(i32 x, i32 y) -> i32 { x }
+fn non_tail(bool c, i32[n] a) -> i32 {
+    if c { head(a) } else { first(non_tail(c, bump(a)), head(a)) }
+}
+fn nested(bool c, i32[n] a) -> i32 {
+    if c { if c { nested(c, bump(a)) } else { head(a) } } else { head(a) }
+}
+fn before_print(bool c, i32[n] a) -> i32 {
+    if c {
+        head(a)
+    } else {
+        let x = before_print(c, bump(a));
+        debug_print(c);
+        x
+    }
+}

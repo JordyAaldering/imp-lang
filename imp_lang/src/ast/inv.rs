@@ -1,24 +1,32 @@
 //! The invariants of the flat form: what changes between `Program<Untyped>` (from `lower` to
-//! `typecheck::type_infer`) and `Program<Typed>` (from `typecheck::resolve_dispatch` on).
+//! `typecheck::type_infer`), `Program<Typed>` (from `typecheck::resolve_dispatch` to the last
+//! optimisation) and `Program<Counted>` (from `refcount` on).
 //! `typecheck::type_infer` fills the `Untyped` slots, and `typecheck::resolve_dispatch` unwraps
-//! them.
+//! them. `refcount` adds the reference counting, after which no optimisation may run.
 
 use std::fmt::Debug;
 
 use crate::common::ty::Never;
 use crate::prelude::*;
 
-/// An invariant of the flat form: the types that differ between `Untyped` and `Typed`.
-pub trait Inv {
-    /// `VarInfo::ty`. Untyped: `TypeState`; Typed: `ValueType`.
+/// An invariant of the flat form: the types that differ between `Untyped`, `Typed` and `Counted`.
+pub trait Inv: Sized {
+    /// `VarInfo::ty`. Untyped: `TypeState`; Typed and Counted: `ValueType`.
     type VarType: Clone + Debug;
 
-    /// The callee of a `Call`. Untyped: `CallTarget`; Typed: `Callee`.
+    /// The callee of a `Call`. Untyped: `CallTarget`; Typed and Counted: `Callee`.
     type Callee: Clone + Debug;
 
-    /// `Fundef::annotations`. Untyped: `Vec<Annotation>`; Typed: `()`, because
+    /// `Fundef::annotations`. Untyped: `Vec<Annotation>`; Typed and Counted: `()`, because
     /// `typecheck::type_infer` has proven them all.
     type Annotations: Clone + Debug;
+
+    /// `Fundef::ownership`. Counted: one `Ownership` per parameter; the others: `()`.
+    type Ownership: Clone + Debug;
+
+    /// The payload of `Stmt::RefCount`. Counted: `RefCount`; the others: `Never`, so the
+    /// statement cannot occur.
+    type RefCount: Clone + Debug + Node<Self>;
 
     /// Renames the `VarId`s inside a variable's type with `f`, for `clone_block_fresh`.
     fn map_var_type(ty: &Self::VarType, f: impl FnMut(VarId) -> VarId) -> Self::VarType;
@@ -28,9 +36,15 @@ pub trait Inv {
 #[derive(Clone, Copy, Debug)]
 pub struct Untyped;
 
-/// From `typecheck::resolve_dispatch` on: every variable has a type and every call a callee.
+/// From `typecheck::resolve_dispatch` to the last optimisation: every variable has a type and
+/// every call a callee.
 #[derive(Clone, Copy, Debug)]
 pub struct Typed;
+
+/// From `refcount` on: as `Typed`, every fundef says which parameters it owns, and bodies may
+/// count references.
+#[derive(Clone, Copy, Debug)]
+pub struct Counted;
 
 impl Inv for Untyped {
     type VarType = TypeState;
@@ -38,6 +52,10 @@ impl Inv for Untyped {
     type Callee = CallTarget;
 
     type Annotations = Vec<Annotation>;
+
+    type Ownership = ();
+
+    type RefCount = Never;
 
     fn map_var_type(ty: &TypeState, mut f: impl FnMut(VarId) -> VarId) -> TypeState {
         match ty {
@@ -55,9 +73,39 @@ impl Inv for Typed {
 
     type Annotations = ();
 
+    type Ownership = ();
+
+    type RefCount = Never;
+
     fn map_var_type(ty: &ValueType, mut f: impl FnMut(VarId) -> VarId) -> ValueType {
         ty.map_vars(|v| f(*v))
     }
+}
+
+impl Inv for Counted {
+    type VarType = ValueType;
+
+    type Callee = Callee;
+
+    type Annotations = ();
+
+    type Ownership = Vec<Ownership>;
+
+    type RefCount = RefCount;
+
+    fn map_var_type(ty: &ValueType, f: impl FnMut(VarId) -> VarId) -> ValueType {
+        Typed::map_var_type(ty, f)
+    }
+}
+
+/// Who gives up the reference to an array argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ownership {
+    /// The callee gets the caller's reference, and must give it up.
+    Owned,
+    /// The callee only reads the array, and the caller keeps its reference until the call
+    /// returns. A surely-scalar parameter is always borrowed.
+    Borrowed,
 }
 
 /// `Untyped::VarType`. `Error` means typing failed and was reported: a use of it reports

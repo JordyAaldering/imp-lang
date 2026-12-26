@@ -27,7 +27,7 @@ pub struct Reached(Vec<bool>);
 impl Reached {
     /// The families of `p` that some call reaches through `Callee::Wrapper`, in family
     /// order. Only these get a dispatch wrapper.
-    pub fn families(p: &Program<Typed>) -> Vec<FamilyId> {
+    pub fn families(p: &Program<Counted>) -> Vec<FamilyId> {
         let mut reached = Reached(vec![false; p.families.len()]);
         for f in p.fundefs.iter() {
             reached.visit_block(&f.body);
@@ -39,9 +39,9 @@ impl Reached {
     }
 }
 
-impl Visit<Typed> for Reached {
+impl Visit<Counted> for Reached {
     /// Marks the family of a `Call` through a dispatch wrapper.
-    fn visit_expr(&mut self, e: &Expr<Typed>) {
+    fn visit_expr(&mut self, e: &Expr<Counted>) {
         if let Expr::Call(Call {
             callee: Callee::Wrapper(fam),
             ..
@@ -66,7 +66,7 @@ pub struct ScalarPositions {
 
 /// The `ScalarPositions` of family `fam`; `ret` is `false` for a tuple result. Panics if `fam`
 /// is not a family of `p`.
-pub fn scalar_positions(p: &Program<Typed>, fam: FamilyId) -> ScalarPositions {
+pub fn scalar_positions(p: &Program<Counted>, fam: FamilyId) -> ScalarPositions {
     let ((_, sig), udfs) =
         (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
     let params = (0..sig.len())

@@ -4,6 +4,7 @@ use indexmap::IndexMap;
 
 use super::prelude::*;
 use super::{Fundef, ParseFundef};
+use crate::ast::{Callee, Ownership};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseProgram {
@@ -27,6 +28,46 @@ pub struct Program<I: Inv> {
     /// The overload families and their UDFs, in source order until `typecheck::sort_overloads`
     /// sorts them. A `FamilyId` is an index into this map.
     pub families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>>,
+}
+
+impl<I: Inv> Program<I> {
+    /// The UDFs that a call of `callee` may run: the UDF itself, or through a dispatch wrapper
+    /// every UDF of its family.
+    pub fn callee_udfs<'a>(&'a self, callee: &'a Callee) -> &'a [FundefId] {
+        match callee {
+            Callee::Udf { udf, .. } => std::slice::from_ref(udf),
+            Callee::Wrapper(family) => &self.families[family.index()],
+        }
+    }
+
+    /// Whether a call of `callee` owns an argument, where `of` says whether a UDF owns the
+    /// parameter it goes to: a dispatch wrapper owns what any UDF of its family owns.
+    pub fn callee_ownership(
+        &self,
+        callee: &Callee,
+        of: impl Fn(FundefId) -> Ownership,
+    ) -> Ownership {
+        let udfs = self.callee_udfs(callee);
+        if udfs.iter().any(|&udf| of(udf) == Ownership::Owned) {
+            Ownership::Owned
+        } else {
+            Ownership::Borrowed
+        }
+    }
+
+    /// Whether a call of `callee` consumes its argument `i`: some UDF it may run owns the
+    /// parameter it goes to, or surely takes a scalar there. A dispatch wrapper with only some
+    /// such UDFs consumes too, so that a tail call from one of them holds no array across it.
+    pub fn call_consumes(
+        &self,
+        callee: &Callee,
+        i: usize,
+        of: impl Fn(FundefId) -> Ownership,
+    ) -> bool {
+        let scalar = |&udf: &FundefId| self.fundefs[udf].params[i].ty.is_definitely_scalar();
+        self.callee_ownership(callee, of) == Ownership::Owned
+            || self.callee_udfs(callee).iter().any(scalar)
+    }
 }
 
 impl<F: Inv, T: Inv> RebuildNode<F, T> for Program<F> {

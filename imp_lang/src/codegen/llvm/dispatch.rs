@@ -7,7 +7,7 @@
 //! trailing arguments (a string and its length).
 //!
 //! A parameter or the result of a wrapper is a plain scalar where every UDF of the family has
-//! one there (`scalar_positions`), and an `%ImpArrayRaw` otherwise. A tuple result is a struct
+//! one there (`scalar_positions`), and an `%ImpArray` otherwise. A tuple result is a struct
 //! whose elements follow the same rule per position, like the fields of the family's tuple
 //! struct (`Wrapper::ret`). A caller converts its arguments and the result as for a UDF. The
 //! rank of a scalar position is checked at the call site (`call_wrapper`): an argument there
@@ -27,7 +27,7 @@
 //!
 //! ```llvm
 //! ; foo(i32[5] a), foo(i32[n] a), and a call `foo(x)` with `x: i32[m]`
-//! define internal fastcc i64 @IMP_foo__i32(%ImpArrayRaw %0, ptr %1, i64 %2) {
+//! define internal fastcc i64 @IMP_foo__i32(%ImpArray %0, ptr %1, i64 %2) {
 //!   ; dim == 1 && shp[0] == 5: return IMP_foo__i32_5.body(%0)
 //!   ; dim == 1: return IMP_foo__i32_n.body(%0)
 //!   ; else imp_rt_fail(NoMatchingUdf, %1, %2, "foo", ...)
@@ -72,7 +72,7 @@ pub(super) struct Wrapper<'ctx> {
 /// call site's `ptr` and `usize` length; `internal` and `fastcc`.
 pub(super) fn declare_wrapper<'ctx>(
     cx: &Cx<'_, 'ctx>,
-    p: &Program<Typed>,
+    p: &Program<Counted>,
     names: &LinkNames,
     fam: FamilyId,
 ) -> Wrapper<'ctx> {
@@ -93,7 +93,7 @@ pub(super) fn declare_wrapper<'ctx>(
     };
     let repr = |base: &BaseType, scalar: bool| match scalar {
         true => cx.scalar_type(base),
-        false => cx.raw_t.into(),
+        false => cx.array_t.into(),
     };
     let mut params: Vec<BasicMetadataTypeEnum> = (sig.iter().zip(&scalar.params))
         .map(|(base, &s)| repr(base, s).into())
@@ -118,7 +118,7 @@ pub(super) fn declare_wrapper<'ctx>(
 pub(super) fn emit_wrapper<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
-    p: &Program<Typed>,
+    p: &Program<Counted>,
     fam: FamilyId,
     function: FunctionValue<'ctx>,
     dry: bool,

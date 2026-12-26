@@ -1,0 +1,26 @@
+//! The Design's examples. `set` writes its array and `sel` only reads it. `g` passes one array
+//! for both parameters of `f`, `h` updates a copy of the name, and `dup` returns its array twice.
+fn set(usize i, i32[n] arr, i32 s) -> i32[n] { @setVxAxS([i], arr, s) }
+fn sel(usize i, i32[n] arr) -> i32 { @selVxA([i], arr) }
+fn f(i32[n] a, i32[n] b) -> i32 {
+    let c = set(0, a, 9i32);
+    let x = sel(0, c);
+    let y = sel(0, b);
+    add(x, y)
+}
+fn add(i32 x, i32 y) -> i32 { x }
+fn g(i32[n] x) -> i32 { f(x, x) }
+fn h(i32[n] a) -> i32 {
+    let b = a;
+    let c = set(0, b, 9i32);
+    add(sel(0, c), sel(0, a))
+}
+fn incr(i32[n] a) -> i32[n] {
+    let a0 = sel(0, a);
+    set(0, a, add(a0, 1i32))
+}
+fn both(i32[n] a) -> (i32[n], i32[n]) {
+    let b = set(0, a, 9i32);
+    (a, b)
+}
+fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }

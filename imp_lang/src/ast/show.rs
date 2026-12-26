@@ -8,7 +8,8 @@
 //! a failed typing prints as `<error>`. A callee prints as `add@3` (the UDF `FundefId` 3),
 //! `add@wrapper` (the family's dispatch wrapper), or `add?` (not resolved yet). The fundef
 //! header names the fundef with its id (`fn add@3(..)`) and lists `pattern_vars` as
-//! `name=variable` (`n=n#2`); the body annotations follow the fundef, one `// annotation:` line
+//! `name=variable` (`n=n#2`), and marks a parameter that the fundef owns (`own i32[n] a`) once
+//! `refcount` has run; the body annotations follow the fundef, one `// annotation:` line
 //! each. Blocks are laid out as in `show_parse`.
 //!
 //! `show` never panics on a malformed program, so `-b` can show what the validator rejects.
@@ -45,6 +46,8 @@ pub trait ShowInv: Inv + Sized {
     /// `add@3`, `add@wrapper`, or `add?`.
     fn callee(callee: &Self::Callee, p: &Program<Self>) -> String;
     fn annotations(annotations: &Self::Annotations) -> &[Annotation];
+    /// One entry per parameter, or none before `refcount`.
+    fn ownership(ownership: &Self::Ownership) -> &[Ownership];
 }
 
 impl ShowInv for Untyped {
@@ -66,6 +69,10 @@ impl ShowInv for Untyped {
     fn annotations(annotations: &Vec<Annotation>) -> &[Annotation] {
         annotations
     }
+
+    fn ownership(_: &()) -> &[Ownership] {
+        &[]
+    }
 }
 
 impl ShowInv for Typed {
@@ -79,6 +86,28 @@ impl ShowInv for Typed {
 
     fn annotations(_: &()) -> &[Annotation] {
         &[]
+    }
+
+    fn ownership(_: &()) -> &[Ownership] {
+        &[]
+    }
+}
+
+impl ShowInv for Counted {
+    fn var_type(ty: &ValueType, names: &Names) -> Option<String> {
+        Typed::var_type(ty, names)
+    }
+
+    fn callee(callee: &Callee, p: &Program<Self>) -> String {
+        resolved_callee(callee, p)
+    }
+
+    fn annotations(_: &()) -> &[Annotation] {
+        &[]
+    }
+
+    fn ownership(ownership: &Vec<Ownership>) -> &[Ownership] {
+        ownership
     }
 }
 
@@ -372,6 +401,7 @@ pub mod tests {
                 kind: AnnotationKind::Type(vector(Extent::Any)),
                 span: Span::default(),
             }],
+            ownership: (),
             body: b.block(t),
             vars: b.vars,
             span: Span::default(),
@@ -445,6 +475,7 @@ pub mod tests {
             ret_span: Span::default(),
             pattern_vars: IndexMap::new(),
             annotations: vec![],
+            ownership: (),
             body: b.block(y),
             vars: b.vars,
             span: Span::default(),
@@ -466,6 +497,7 @@ pub mod tests {
             ret_span: Span::default(),
             pattern_vars: IndexMap::new(),
             annotations: vec![],
+            ownership: (),
             body: b.block(r),
             vars: b.vars,
             span: Span::default(),
@@ -509,6 +541,7 @@ pub mod tests {
             vars: b.vars,
             pattern_vars,
             annotations: vec![],
+            ownership: (),
             body: Block {
                 stmts: b.stmts,
                 ret,

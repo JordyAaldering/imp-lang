@@ -64,7 +64,7 @@ Around each call the driver:
    before validating, so a malformed result can still be inspected next to the validator's
    message.
 
-`Ctx` holds the CLI options (`--debug-print`, `--checks`, `validate`), the module
+`Ctx` holds the CLI options (`--debug-print`, `--checks`, `--stats`, `validate`), the module
 name, the target triple, the source data (`file`, `line_starts`), and the current pass. Passes
 only read it. Apart from the driver setting the current pass, `compile` is the only writer: it
 fills `line_starts` right after `read`.

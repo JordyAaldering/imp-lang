@@ -4,7 +4,8 @@
 //! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry (formatted by
 //! `rt::print`). Both write to stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the
 //! matching codes, so the numbering is shared by construction. `imp_rt_free_vec` frees a data
-//! buffer that came from a Rust `Vec`, on behalf of an array descriptor.
+//! buffer that came from a Rust `Vec`, on behalf of an array descriptor. `imp_rt_count` counts one
+//! `Counter` event for `imp::stats`, and exists only under `debug_assertions`, as that module does.
 //!
 //! ## Edge cases
 //!
@@ -12,7 +13,8 @@
 //!   is used only by `NoMatchingUdf` (the family's name); other kinds pass it empty.
 //! - A number read from `a` or `b` that is missing (a slice shorter than the kind expects, a
 //!   codegen bug) prints as `?`, so the line is still written.
-//! - An unknown `kind` (a compiler bug) still prints a line and aborts.
+//! - An unknown `kind` (a compiler bug) still prints a line and aborts. So does an unknown
+//!   `Counter` code.
 //! - A pointer whose length is 0 may be null; it is never read.
 //! - A `debug_print` value with an unknown `base` (a compiler bug) prints as type and value `?`.
 //! - So does a value whose `len` is not the product of its extents (also a compiler bug); an
@@ -108,6 +110,36 @@ impl BaseCode {
     /// The base type with code `code`, if any.
     pub fn from_u32(code: u32) -> Option<BaseCode> {
         Self::ALL.into_iter().find(|b| *b as u32 == code)
+    }
+}
+
+/// An event that `imp::stats` counts, passed to `imp_rt_count` as `counter as u32`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counter {
+    /// A descriptor was allocated.
+    ArrayAllocated = 0,
+    /// A descriptor's count reached 0.
+    ArrayFreed = 1,
+    /// IMP allocated a buffer other than a descriptor.
+    BufferAllocated = 2,
+    /// Such a buffer was freed, by IMP or by the host.
+    BufferFreed = 3,
+}
+
+impl Counter {
+    #[cfg(debug_assertions)]
+    const ALL: [Counter; 4] = [
+        Self::ArrayAllocated,
+        Self::ArrayFreed,
+        Self::BufferAllocated,
+        Self::BufferFreed,
+    ];
+
+    /// The counter with code `code`, if any.
+    #[cfg(debug_assertions)]
+    pub fn from_u32(code: u32) -> Option<Counter> {
+        Self::ALL.into_iter().find(|c| *c as u32 == code)
     }
 }
 
@@ -258,6 +290,17 @@ pub unsafe extern "C" fn imp_rt_debug_print(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn imp_rt_free_vec(data: *mut c_void, bytes: usize, align: usize) {
     unsafe { dealloc(data.cast(), Layout::from_size_align_unchecked(bytes, align)) };
+}
+
+/// Counts one event, a `Counter` code, in this thread's `imp::stats`.
+#[cfg(debug_assertions)]
+#[unsafe(no_mangle)]
+pub extern "C" fn imp_rt_count(counter: u32) {
+    match Counter::from_u32(counter) {
+        Some(counter) => crate::stats::count(counter),
+        // Unwinding out of an `extern "C"` function aborts.
+        None => panic!("runtime counter of unknown code {counter}"),
+    }
 }
 
 /// The safe view of `v`, or `None` when its base code is unknown or its `len` is not the

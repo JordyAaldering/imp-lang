@@ -6,8 +6,14 @@
 //! whose walk goes through `Prf::operands`, itself an exhaustive match. Every `VarId` field is
 //! visited exactly once, as a use (`visit_use`) or a def (`visit_def`). Uses: operands of
 //! `Prf`, `Intrinsic`, `Call`, `Array`, `Tuple`, `Proj::tuple`, `Cond::cond`, `Partition::lb`/`ub`,
-//! `Fold::neutral`, `Fold::arr`, `DebugPrint::var`, `Block::ret`. Defs:
-//! `Let::lhs`, `Partition::iv` and `Closure::params`. Parameters are not in the `Block`.
+//! `Fold::neutral`, `Fold::arr`, `DebugPrint::var`, `RefCount`'s `Place::var`, `Block::ret`.
+//! Defs: `Let::lhs`, `Partition::iv` and `Closure::params`. Parameters are not in the `Block`.
+//!
+//! Some uses consume: the value moves on with a reference of its own. These go through
+//! `visit_consume`, which by default calls `visit_use`: the elements of a `Tuple`,
+//! `Block::ret`, `While::init`, `Fold::neutral` and the array of `Prf::SetVxAxS`. The arguments
+//! of a `Call` may consume too, depending on the callee, so a traversal that needs to know
+//! overrides `visit_call`.
 //!
 //! Order (a contract later phases rely on): a `Let`'s rhs before its `lhs`; a
 //! comprehension's partitions in source order, each its `lb`, `ub`, then `iv`, then its body;
@@ -32,6 +38,10 @@ pub trait Visit<I: Inv> {
     }
 
     fn visit_debug_print(&mut self, n: &DebugPrint) {
+        Node::<I>::walk(n, self)
+    }
+
+    fn visit_ref_count(&mut self, n: &I::RefCount) {
         Node::<I>::walk(n, self)
     }
 
@@ -93,6 +103,11 @@ pub trait Visit<I: Inv> {
 
     /// An operand.
     fn visit_use(&mut self, _v: VarId) {}
+
+    /// A use that consumes the value.
+    fn visit_consume(&mut self, v: VarId) {
+        self.visit_use(v)
+    }
 
     /// A `Let` lhs, a comprehension's `iv` or a closure parameter.
     fn visit_def(&mut self, _v: VarId) {}
@@ -170,6 +185,80 @@ pub mod tests {
         assert_eq!(r.0.join(" "), "u1 u7 d8 d9 u8 u9 d10 u10");
     }
 
+    /// `release v1;`, in fundef 0.
+    pub fn ref_count_stmt() -> Stmt<Counted> {
+        Stmt::RefCount(RefCount {
+            op: RefCountOp::Release,
+            place: Place {
+                var: VarId::new(1, FundefId::new(0)),
+                elem: None,
+            },
+        })
+    }
+
+    /// Records as `Recorder` does, but a consuming use as `c<index>`.
+    #[derive(Default)]
+    struct Consumes(Recorder);
+
+    impl<I: Inv> Visit<I> for Consumes {
+        fn visit_use(&mut self, v: VarId) {
+            Visit::<I>::visit_use(&mut self.0, v);
+        }
+
+        fn visit_consume(&mut self, v: VarId) {
+            self.0.0.push(format!("c{}", v.index()));
+        }
+    }
+
+    /// The elements of a tuple, `ret`, a fold's `neutral`, a while's `init` and the array of
+    /// `@setVxAxS` are consumed, and every other use is not.
+    #[test]
+    fn consuming_uses_go_through_visit_consume() {
+        let p = sample();
+        let consumed = |b: &Block<Untyped>| {
+            let mut r = Consumes::default();
+            r.visit_block(b);
+            (r.0.0.into_iter())
+                .filter(|v| v.starts_with('c'))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        // f@0: the comprehension body's `ret`, the tuple `(w, s)`, and the body's `ret`.
+        assert_eq!(consumed(&p.fundefs[FundefId::new(0)].body), "c8 c9 c10 c11");
+        // sum@1: the fold's `neutral` (1) among the `ret`s.
+        assert_eq!(
+            consumed(&p.fundefs[FundefId::new(1)].body),
+            "c6 c1 c10 c11 c1 c13"
+        );
+        let v = |i| VarId::new(i, FundefId::new(0));
+        let mut r = Consumes::default();
+        Visit::<Untyped>::visit_prf(&mut r, &Prf::SetVxAxS(v(1), v(2), v(3)));
+        Visit::<Untyped>::visit_prf(&mut r, &Prf::SelVxA(v(4), v(5)));
+        assert_eq!(r.0.0, ["u1", "c2", "u3", "u4", "u5"]);
+        let closure = |p| Closure::<Untyped> {
+            params: vec![v(p)],
+            body: Block {
+                stmts: vec![],
+                ret: v(p),
+            },
+        };
+        let mut r = Consumes::default();
+        r.visit_expr(&Expr::While(While {
+            init: v(6),
+            cond: closure(7),
+            update: closure(8),
+        }));
+        assert_eq!(r.0.0, ["c6", "c7", "c8"]);
+    }
+
+    /// A `RefCount` uses its place's variable, without consuming it.
+    #[test]
+    fn ref_count_uses_its_place() {
+        let mut r = Consumes::default();
+        r.visit_stmt(&ref_count_stmt());
+        assert_eq!(r.0.0, ["u1"]);
+    }
+
     /// Records the name of every hook it is called through, then walks as the default does.
     #[derive(Default)]
     struct Hooks(Vec<&'static str>);
@@ -193,6 +282,7 @@ pub mod tests {
         visit_call: Call<I>, visit_prf: Prf<VarId>, visit_intrinsic: Intrinsic<VarId>,
         visit_tensor: Tensor<I>, visit_partition: Partition<I>, visit_fold: Fold<I>,
         visit_array: Array, visit_const: Const, visit_tuple: Tuple, visit_proj: Proj,
+        visit_ref_count: I::RefCount,
     }
 
     /// Every node is reached through its own hook, from `visit_block` on.
@@ -204,6 +294,7 @@ pub mod tests {
             h.visit_block(&f.body);
         }
         Visit::<Untyped>::visit_stmt(&mut h, &intrinsic_stmt());
+        h.visit_stmt(&ref_count_stmt());
         for hook in ALL_HOOKS {
             assert!(h.0.contains(hook), "{hook} is never called");
         }

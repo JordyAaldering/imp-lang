@@ -1,0 +1,58 @@
+fn set@{{\d+}}(usize i: usize, own i32[n] arr: i32[n], i32 s: i32)
+
+_8: i32[n] = @setVxAxS(_7, arr, s);
+release _7;
+_8
+
+fn sel@{{\d+}}(usize i: usize, i32[n] arr: i32[n])
+
+fn f@{{\d+}}(own i32[n] a: i32[n], i32[n] b: i32[n])
+
+c: i32[n] = set@{{\d+}}(_6, a, _7);
+_9: usize = 0;
+x: i32 = sel@{{\d+}}(_9, c);
+release c;
+_11: usize = 0;
+y: i32 = sel@{{\d+}}(_11, b);
+
+fn add@{{\d+}}(i32 x: i32, i32 y: i32)
+
+fn g@{{\d+}}(own i32[n] x: i32[n])
+
+retain x;
+_5: i32 = f@{{\d+}}(x, x);
+release x;
+_5
+
+fn h@{{\d+}}(own i32[n] a: i32[n])
+
+retain a;
+c: i32[n] = set@{{\d+}}(_5, a, _6);
+_8: usize = 0;
+_9: i32 = sel@{{\d+}}(_8, c);
+release c;
+_10: usize = 0;
+_11: i32 = sel@{{\d+}}(_10, a);
+release a;
+
+fn incr@{{\d+}}(own i32[n] a: i32[n])
+
+a0: i32 = sel@{{\d+}}(_5, a);
+_7: usize = 0;
+_8: i32 = 1i32;
+_9: i32 = add@{{\d+}}(a0, _8);
+_10: i32[n] = set@{{\d+}}(_7, a, _9);
+_10
+
+fn both@{{\d+}}(own i32[n] a: i32[n])
+
+retain a;
+b: i32[n] = set@{{\d+}}(_5, a, _6);
+_8: (i32[n], i32[n]) = (a, b);
+_8
+
+fn dup@{{\d+}}(own i32[n] a: i32[n])
+
+retain a;
+_5: (i32[n], i32[n]) = (a, a);
+_5

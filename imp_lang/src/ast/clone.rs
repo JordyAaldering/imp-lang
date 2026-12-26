@@ -36,7 +36,7 @@ fn defs_in_block<'a, I: Inv>(b: &'a Block<I>, map: &mut VarMap<Option<&'a Expr<I
                 }
                 map[*lhs] = Some(rhs);
             }
-            Stmt::DebugPrint(_) => {}
+            Stmt::DebugPrint(_) | Stmt::RefCount(_) => {}
         }
     }
 }

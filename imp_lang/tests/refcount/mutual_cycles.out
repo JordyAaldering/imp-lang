@@ -1,0 +1,15 @@
+fn hop@{{\d+}}(bool c: bool, i32[1] a: i32[1])
+
+fn hop@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+fn hop_back@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+fn each@{{\d+}}(bool c: bool, i32[n] a: i32[n])
+
+fn each_back@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+fn folded@{{\d+}}(bool c: bool, i32[n] a: i32[n])
+
+fn folded_back@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+{{*}} _{{\d+}}: i32 = hop@wrapper(c, a);

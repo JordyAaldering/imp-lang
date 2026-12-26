@@ -1,0 +1,14 @@
+define internal void @imp.release(ptr %0) {
+
+%{{$null:[0-9]+}} = icmp eq ptr %{{$data:[0-9]+}}, null
+br i1 %{{$null}}, label %free_data, label %buffer
+
+free_data: {{.*}}
+call void @free(ptr %{{$data}})
+br label %free_desc
+
+call void @imp_rt_free_vec(ptr %{{$data}}, i64 %{{.*}}, i64 %{{.*}})
+br label %free_desc
+
+free_desc: {{.*}}
+call void @free(ptr %0)

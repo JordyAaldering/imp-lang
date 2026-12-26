@@ -1,0 +1,7 @@
+{{*}} call ptr @imp.alloc({{.*}})
+call void @imp_rt_count(i32 2)
+
+{{*}} define internal ptr @imp.desc(i64 {{.*}})
+
+{{*}} call void @imp_rt_count(i32 0)
+ret ptr %desc

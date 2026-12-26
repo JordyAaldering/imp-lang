@@ -4,7 +4,7 @@
 //! the host ABI with `call!`, which is the one place that writes it down for thunks that take or
 //! return arrays or tuples; scalar-only thunks may also be called through `Jit::get`.
 //! `assert_aborts` runs a test that should abort in a child process, `child_stderr` one whose
-//! stderr a test checks.
+//! stderr a test checks. `jit_program` runs a `Program<Counted>` that a test has changed.
 
 use std::ptr::NonNull;
 
@@ -30,10 +30,27 @@ pub fn jit(src: &str) -> Jit {
     jit_with(src, Ctx::new("IMPtest"))
 }
 
-/// `src` compiled with `ctx`. Panics on a diagnostic.
-pub fn jit_with(src: &str, ctx: Ctx) -> Jit {
+/// `src` compiled with `ctx`, counting for `imp::stats` where that exists. Panics on a
+/// diagnostic.
+pub fn jit_with(src: &str, mut ctx: Ctx) -> Jit {
+    ctx.stats = cfg!(debug_assertions);
     let ir = run_to_with(src, Pass::Codegen(Codegen::Llvm), ctx.clone())
         .unwrap_or_else(|d| panic!("{d:?}"));
+    load(&ir, &ctx)
+}
+
+/// `p` compiled for the host with a default `Ctx`, as `jit` does for a source. Its users
+/// check `imp::stats`, which exists only under `debug_assertions`.
+#[cfg(debug_assertions)]
+pub fn jit_program(p: &Program<Counted>) -> Jit {
+    let mut ctx = Ctx::new("IMPtest");
+    ctx.stats = true;
+    let ir = crate::codegen::llvm::codegen(p, &ctx).unwrap_or_else(|d| panic!("{d:?}"));
+    load(&ir, &ctx)
+}
+
+/// Optimises `ir` and loads it into an execution engine.
+fn load(ir: &str, ctx: &Ctx) -> Jit {
     // The engine borrows the context for as long as the test runs, so the context is leaked.
     let context: &'static Context = Box::leak(Box::new(Context::create()));
     let buffer = MemoryBuffer::create_from_memory_range_copy(ir.as_bytes(), &ctx.module_name);
@@ -43,7 +60,7 @@ pub fn jit_with(src: &str, ctx: Ctx) -> Jit {
     module
         .run_passes(
             "default<O2>",
-            &target_machine(&ctx).unwrap_or_else(|d| panic!("{d:?}")),
+            &target_machine(ctx).unwrap_or_else(|d| panic!("{d:?}")),
             PassBuilderOptions::create(),
         )
         .unwrap_or_else(|e| panic!("the O2 pipeline failed: {}", e.to_string()));
@@ -56,6 +73,12 @@ pub fn jit_with(src: &str, ctx: Ctx) -> Jit {
             "imp_rt_debug_print",
             imp::rt::imp_rt_debug_print as *const () as usize,
         ),
+        (
+            "imp_rt_free_vec",
+            imp::rt::imp_rt_free_vec as *const () as usize,
+        ),
+        #[cfg(debug_assertions)]
+        ("imp_rt_count", imp::rt::imp_rt_count as *const () as usize),
     ];
     // O2 drops the declarations that nothing calls.
     for (name, addr) in runtime {
@@ -77,8 +100,7 @@ impl Jit {
 
 /// Calls a thunk of a `Jit`: `call!(j, "IMP_f__i32_n"(arr a, 3i32) -> arr i32)`.
 ///
-/// An argument is a scalar, `arr a` (hands the `ImpArray` `a` over) or `lend a` (the thunk
-/// reads the array of the variable `a`, which still holds it after the call). The thunk's
+/// An argument is a scalar or `arr a`, which hands the `ImpArray` `a` over. The thunk's
 /// parameter types are taken from the arguments, so a number needs its suffix. The result is a
 /// scalar type, `arr T` for an `ImpArray<T>`, or a pair such as `(arr i32, bool)`.
 ///
@@ -93,11 +115,6 @@ macro_rules! call {
     // parameter type and what is passed. Hygiene keeps the `arg` of each expansion distinct.
     (@args $j:expr, $name:tt, $ret:tt, [$($done:tt)*] arr $a:expr $(, $($rest:tt)*)?) => {{
         let arg = $a;
-        call!(@args $j, $name, $ret, [$($done)* _ (arg);] $($($rest)*)?)
-    }};
-    // A bit copy of the handle that is never dropped, so `a` keeps its reference.
-    (@args $j:expr, $name:tt, $ret:tt, [$($done:tt)*] lend $a:ident $(, $($rest:tt)*)?) => {{
-        let arg = std::mem::ManuallyDrop::new(unsafe { std::ptr::read(&$a) });
         call!(@args $j, $name, $ret, [$($done)* _ (arg);] $($($rest)*)?)
     }};
     (@args $j:expr, $name:tt, $ret:tt, [$($done:tt)*] $a:expr $(, $($rest:tt)*)?) => {{

@@ -58,6 +58,40 @@ summarised under Design).
 - Q15 [answered] Do the `.shape` clones of dry runs stay, now that a returned shape needs an owner? → No,
   they are removed first. A dry run then also computes the data of its one cell.
 - Q16 [answered] Are the deviations logged under S3 (two) and S6 (five) acceptable? → Yes, all of them.
+- Q17 [answered] After S7b the timings are 18 to 22% over S1's, above the limit of 10%. The S7b check timed
+  S1, S6 and S7b interleaved: S1 and S6 are equal, so the cause is S7, and the log's S7a column puts it
+  in S7a. Most of it looks like page faults on leaked descriptors. Is the excess accepted until S14
+  frees them, with S14's timings as the gate? (asked in: implement) → Yes. S14 times the three tests
+  again and compares them with S1's; if they are still over 10%, look at the user time first.
+- Q18 [answered] Are the deviations logged under S7a (two) and S7b (one) acceptable? S7a (1), boxed scalars
+  keep a real descriptor until S14 adds the views, is a choice; the others are edits outside the
+  steps' file lists. (asked in: implement) → Yes, all of them.
+- Q19 [answered] Is F3's deviation acceptable, `1i32` in the S7a (5) test where the plan has `1`? → Yes.
+- Q20 [answered] Are the deviations logged under S8, S9, S10 and S12 acceptable? S8 (1) is a choice: decision 12 counts
+  every `imp.alloc` in `live_buffers()`, but the code leaves out descriptors, which `live()` already
+  covers. The others are a golden flag `stats` and edits outside the steps' file lists. (asked in:
+  implement) → Yes, all of them. Decision 12 now says that `live_buffers()` leaves out descriptors.
+- Q21 [answered] `CLAUDE.md` does not mention `Counted` or the phase `refcount`. May it be updated, and in
+  which step: F4 or S16? (asked in: implement) → Yes, in S16.
+- Q22 [answered] A tail call that passes an array for a surely-scalar parameter only reads it, so the
+  insertion rules release it after the call, and a wrapper does the same (decision 13). Then
+  `fn go(bool c, i32 x, i32[d:s] y) -> i32 { if c { x } else { go(c, wide(y), y) } }`, where `wide`
+  returns `i32[d:s]`, holds one array per step, against Q11. Should the array be released before the
+  call, once its scalar is loaded? This changes decisions 4 and 13, S13, S14, and possibly S12's
+  check. (asked in: implement) → Yes. Passing an array for a surely-scalar parameter is a consuming
+  use: the scalar is loaded, the array released, and then the call is made. An array that is used
+  again gets an extra `retain`.
+- Q23 [answered] Decision 4 consumes an array passed for a surely-scalar parameter. Through a dispatch
+  wrapper, S13 takes that to mean surely scalar in every UDF of the family (or owned by one). If
+  only some UDFs take a scalar there and none owns it, the wrapper borrows, so a tail call from the
+  scalar UDF keeps one array per step, against Q11. Is that acceptable? (asked in: implement)
+  → No. It follows from Q11 and Q22: a call consumes an argument if any UDF that it may run owns the
+  parameter or surely takes a scalar there (decided by the fixer).
+- Q24 [answered] Are the deviations logged under S13 acceptable? (1) Edits outside the step's file list:
+  `call_consumes` and `Place::of`, shared by the insertion and the balance check, the dropped
+  `allow(dead_code)`, and a JIT test of `dup`. (2) Two existing tests changed, since `refcount` now
+  counts in their programs. → Yes, all of them.
+  (asked in: implement)
 
 ## Design
 
@@ -122,8 +156,9 @@ and does not affect typing, overloading or dispatch.
   reference, and releases it after the call if that was the last use. So if one call passes `x` to
   both an owned and a borrowed parameter, or to two owned ones, the callee sees a count above 1.
 - A borrowed argument needs no counting, unless the call is its last use.
-- A dispatch wrapper's parameter is owned if it is owned in any UDF of the family. If the chosen
-  UDF borrows it, the wrapper releases it after the call. The host interface owns every array
+- A dispatch wrapper's parameter is owned if it is owned, or surely a scalar, in any UDF of the
+  family. If the chosen UDF borrows it, the wrapper releases it after the call, and if that UDF
+  takes a scalar, before the call. The host interface owns every array
   argument and does the same.
 
 ```imp
@@ -341,7 +376,10 @@ let c = incr(a)?;           // in place
    default calls `visit_use`, so existing traversals do not change. `Tuple` (every element),
    `Block` (`ret`), `While` (`init`), `Fold` (`neutral`) and `Prf::SetVxAxS` (the array) call it.
    `Call` depends on its callee, so `refcount` and the validator override `visit_call`. An array
-   passed for a surely-scalar parameter is only read.
+   passed for a surely-scalar parameter is consumed (Q22): the caller loads the scalar and gives up
+   the reference before the call. This does not make a parameter of the caller owned, so ownership
+   inference does not change: a borrowed one gets a `retain` first. A call through a wrapper consumes
+   an argument if any UDF of the family owns it or surely takes a scalar there (Q23).
 5. **Hidden reads.** `codegen::llvm` reads pattern variables that only the *types* of a
    comprehension's cells name (`closed_cell_shape`). A `Tensor` therefore also reads every
    variable named in the type of each partition's `body.ret`. Without this, an update could
@@ -386,15 +424,17 @@ let c = incr(a)?;           // in place
     comprehension's stack `iv` and the stack views below are not arrays that were created, so they do
     not count. The heap `iv` of a static `iv < []` does, because it can be the result.
     `live()` does not see buffers that belong to no array, so `imp::stats` also has a
-    `#[doc(hidden)]` `live_buffers()`, for our own tests: plus 1 for every non-null `imp.alloc`,
-    minus 1 when such a buffer is freed, by IMP or by the host.
+    `#[doc(hidden)]` `live_buffers()`, for our own tests: plus 1 for every non-null `imp.alloc`
+    except that of a descriptor, which `live()` covers (Q20), minus 1 when such a buffer is freed, by IMP or by the host.
 13. **Who releases what in codegen.** Statements handle all variables. Codegen itself releases only
     what has no variable: a scalar boxed for a borrowed array parameter (after the call), an
-    array unboxed to a scalar at a consuming use, a call's result that is unboxed to a scalar (in the
+    array unboxed to a scalar at a consuming use (for a call argument before the call, Q22), a call's result that is unboxed to a scalar (in the
     caller, a wrapper or a thunk), a comprehension's or dry run's cell after its use, the operand of
     `@setVxAxS` after a copy, a borrowed argument in a thunk, and a wrapper's owned argument that the
-    chosen UDF borrows or takes as a scalar. The unboxed call result is the path of every `arr[iv]`:
+    chosen UDF borrows (after the call) or takes as a scalar (before the call, Q22). The unboxed call result is the path of every `arr[iv]`:
     `sel` returns `i32[i:ishp]`, and the caller's variable is an `i32`.
+    A scalar boxed for an argument that the call consumes is given up by the callee or wrapper, not by
+    the caller. Caller and wrapper both decide this with `call_consumes` (Q23).
     Codegen also frees the buffers that belong to no array: the frame shape when the cells are not
     all scalars, the shape from `closed_cell_shape`, and the run-time length `iv` of a loop or a dry
     run.
@@ -585,7 +625,7 @@ extern block), `optimise::dead_code_removal` (runs before `refcount`), `build.rs
   - S6 (3): `codegen/names.rs:12` and `:41`: an array field of a tuple struct is an `ImpArray<T>`.
   - S6 (4): remove `Type::rs_str` from `common/ty.rs`; `ffi.rs` uses `param.ty.base.rs_str()`.
   - S6 (5): the `dup` entry in `TODO.md`: the two results are two descriptors with one data buffer.
-- [ ] S7a (W): Bodies use `%ImpArray` with `desc`. `imp.desc(dim)` allocates a descriptor, and the
+- [x] S7a (W): Bodies use `%ImpArray` with `desc`. `imp.desc(dim)` allocates a descriptor, and the
   shape buffers of results move into it. The heap `iv` of a static `iv < []` gets a real descriptor,
   since it can be the result; any other `iv` has a null `desc` for now, which nothing reads. `clone()`
   now shares. `scripts/allocs.sh` also counts calls of `imp.desc` that were not inlined. Files:
@@ -594,11 +634,30 @@ extern block), `optimise::dead_code_removal` (runs before `refcount`), `build.rs
   unchanged, and `clone()` shares the data pointer.
   Tests replace `lend a` by `arr a.clone()`, and `lend` is removed from `call!`: it takes no reference,
   so it would be a use after free once IMP releases its arguments. Files also: codegen/llvm/test_jit.rs.
-- [ ] S7b (W): Every other `iv` gets its stack descriptor, and a lazily allocated comprehension result
+- [x] S7b (W): Every other `iv` gets its stack descriptor, and a lazily allocated comprehension result
   tests `desc` instead of `data`. Files:
   imp_lang/src/codegen/llvm/{rt,tensor,clone}.rs, imp_lang/tests/codegen/llvm/. Done when: all tests
   pass, and the timings and allocation counts are compared with S1's in the implementation log.
-- [ ] S8 (W): `imp::stats`, `imp_rt_count`, `Ctx::stats` (CLI `--stats`), and counting of `allocated`,
+- [x] F3: The findings of the checks of S7a and S7b, fixed together after S7b.
+  Files: those named per finding. Done when: every finding below is fixed and `scripts/test.sh` passes.
+  - S7a (1): deviation (1) in the S7a log entry: a boxed scalar took one allocation before S7a (only the
+    data) and takes two now. Say which step adds the views of decision 14.
+  - S7a (3): the comment of `add_of_an_array_panics` in `fundef.rs` says `%ImpArray`, not `%ImpArrayRaw`.
+  - S7a (4): the `dup` entry in `TODO.md`: one descriptor is returned twice for one reference, and with
+    `dup(a.clone())` the host's own `a` can dangle too.
+  - S7a (5): a JIT test with `fn f(i32[n] a) -> (i32[n], i32) { (a, 1) }` that compares
+    `shape().as_ptr()` of the argument and the result, since `store_tuple` has its own code path.
+  - S7a (6): rename the helpers `raw`, `raw_of`, `raw_shape` and `load_raw`, which now build or read an
+    `%ImpArray`.
+  - S7a (7): rewrap the doc of `alloc_cells` in `tensor.rs`.
+  - S7b (1): add the check's interleaved timings of S1, S6 and S7b to the S7b log entry.
+  - S7b (2): `empty_iv_returned_from_a_function` in `tensor.rs` checks for `%iv_desc`, not `%iv_shp`,
+    which no longer exists.
+  - S7b (3): a golden case in `imp_lang/tests/codegen/llvm/` that matches the `%iv_desc` alloca, its
+    count of 1, and its use as field 4 of the `%ImpArray`. It must fail if `set_iv` stores a null `desc`.
+  - S7b (5): the doc of `array_type` in `rt.rs`: every array value has a `desc`; only the unallocated
+    result slot in `tensor_of_cells` is null.
+- [x] S8 (W): `imp::stats`, `imp_rt_count`, `Ctx::stats` (CLI `--stats`), and counting of `allocated`,
   `freed`, `live()` and `live_buffers()` by both sides. Files: imp/src/{stats,lib,desc,rt}.rs, imp_lang/src/{driver,main,build}.rs,
   imp_lang/src/codegen/{ffi,llvm/rt,llvm/test_jit}.rs, examples/matmul/src/test_matmul.rs. Done
   when: a JIT test sees the expected `allocated`, `reset()` leaves `live()` alone, and a host test
@@ -608,38 +667,110 @@ extern block), `optimise::dead_code_removal` (runs before `refcount`), `build.rs
   `debug_assertions` differ.
   The three unit tests of `imp::desc` also check that `live()` and `live_buffers()` return to their
   old values.
-- [ ] S9: The invariant `Counted`, with `Inv::Ownership` and the pass `refcount` as a plain rebuild that
+- [x] S9: The invariant `Counted`, with `Inv::Ownership` and the pass `refcount` as a plain rebuild that
   marks every parameter borrowed; codegen moves to `Counted`. Files: imp_lang/src/ast/{inv,rebuild,show,validate}.rs,
   ast/node/fundef.rs, refcount.rs, phase.rs, lib.rs, test_util.rs, codegen/ (type names only). Done when:
   `-b refcount` prints the program and all tests pass.
-- [ ] S10: The node `RefCount` with `Place`, `Inv::RefCount`, `Stmt::RefCount`, and the hooks
+- [x] S10: The node `RefCount` with `Place`, `Inv::RefCount`, `Stmt::RefCount`, and the hooks
   `visit_ref_count` (in all three traversals) and `visit_consume`; `imp.release` and the emission of both
   statements. Files: imp_lang/src/ast/node/{ref_count,stmt,tuple,block,while_,fold,prf}.rs,
   ast/node.rs, ast/{inv,visit,visit_mut,rebuild,show,clone}.rs, codegen/llvm/{rt,fundef,test_jit}.rs,
   codegen/ffi.rs, tests/codegen/ffi/. `imp.release` calls `imp_rt_free_vec`, which therefore gets the
   attributes of decision 8 and joins `IMP_RT` and the JIT's symbol map. Done when: the traversal tests cover the new hooks and `retain t.0;` prints.
-- [ ] S11: Ownership inference, shown as `own` in signatures. Files: imp_lang/src/refcount/ownership.rs,
+- [x] S11: Ownership inference, shown as `own` in signatures. Files: imp_lang/src/refcount/ownership.rs,
   refcount.rs, ast/node/program.rs (`callee_ownership`: a wrapper owns what any UDF of its family owns),
   tests/refcount/. Done when: the golden signatures match, including mutual recursion and the swap.
-- [ ] S12: The balance check for `Program<Counted>`: it runs each block forwards, with the
+- [x] S12: The balance check for `Program<Counted>`: it runs each block forwards, with the
   number of references per place, which must cover every use, agree between branches, and be 0 at the end.
   The validator does not call it yet, because nothing inserts counting before S13.
   Files: imp_lang/src/ast/{balance,validate}.rs. Done when: hand-made balanced programs pass and the
   unbalanced ones panic.
-- [ ] S13 (W): Insertion of `retain` and `release`, and the validator runs S12's check after `refcount`.
-  Files: imp_lang/src/refcount/insert.rs, refcount.rs, ast/validate.rs, tests/refcount/. Done when: the
+- [x] F4: The findings of the checks of S8 to S12, collected here and fixed together after S12.
+  Files: those named per finding. Done when: every finding below is fixed and `scripts/test.sh` passes.
+  - S8 (1): `README.md:118-119` also names the golden flag `stats` and the option `--stats`.
+  - S8 (2): once Q20 is answered, decision 12 says that `live_buffers()` counts every buffer from
+    `imp.alloc` except a descriptor.
+  - S8 (3): rewrap the `//!` lines over 100 columns: `build.rs:5`, `codegen/llvm/rt.rs:3`,
+    `codegen/ffi.rs:67`.
+  - S9 (1): two `should_panic` tests in `ast/validate.rs` for the `ownership` rule, on a hand-made
+    `Program<Counted>`: a wrong number of entries, and an owned scalar.
+  - S9 (4): rewrap the doc comments that S9 made longer than 100 columns: `ast.rs:8`,
+    `ast/rebuild.rs:7`, `ast/validate.rs:28`, `ast/node/fundef.rs:159` and `:224`.
+  - S10 (1): `consuming_uses_go_through_visit_consume` in `ast/visit.rs` also visits a `While`, and its
+    doc names `init`.
+  - S10 (2): for `imp.release` in `codegen/llvm/rt.rs`: a golden case that matches both `free` calls,
+    `imp_rt_free_vec` and the null test, and a JIT test that releases an empty host array
+    (`fn f(i32[0] a) -> i32 { 1i32 }` with `release a;`).
+  - S10 (3): `a_tuple_component_prints_and_validates` in `ast/node/ref_count.rs` also checks
+    `retain t.0;`.
+  - S10 (4): in the same file, a test that substitutes the variable through `walk_mut`, and one that
+    clones `release t.0;`.
+  - S10 (6): the header of `codegen/llvm.rs` lists every declared runtime function (`free`,
+    `imp_rt_free_vec`, `imp_rt_count`) and the helper `imp.release`.
+  - S11 (2): `tests/refcount/tail_calls.imp` gets a non-tail recursive call that passes a new array,
+    which leaves the parameter borrowed.
+  - S11 (3): the same file gets a tail call in the `then` of a nested `Cond`.
+  - S11 (4): `tests/refcount/` gets a mutual cycle with one direction through a wrapper, and one with
+    a direction that is a call in a comprehension body.
+  - S12 (1): in `ast/balance.rs`, a `should_panic` test each for: (a) a leak inside a closure or
+    comprehension body, and one inside a branch; (b) `init`, and `neutral`, captured by its own
+    closure without `retain`; (c) `@setVxAxS(u, u, x)` without `retain u`; (d) `release a; retain a;`;
+    (e) a dead place read as `lb`, `ub`, a fold's `arr` or by `debug_print`; (f) a call through a
+    wrapper where only a later UDF owns the parameter. And (g) balanced programs that must pass:
+    an operand that is another name for a component (`x = t.0`), and a tuple with a scalar component.
+  - S12 (2): one of its tests expects the full message, with the rule's name and the fundef.
+  - S12 (3): remove the loop over `places(n.cond)`, which never does anything, and its doc sentence.
+- [x] S13 (W): Insertion of `retain` and `release`, and the validator runs S12's check after `refcount`.
+  S12's check first follows Q22: an array passed for a surely-scalar parameter is consumed, not read
+  (decision 4). Files: imp_lang/src/refcount/insert.rs, refcount.rs, ast/{validate,balance}.rs,
+  tests/refcount/. Done when: the golden cases include Q22's `go` with no `release` after its tail call, the
   golden cases match, stdlib and examples pass the balance check, and `dup` returns two valid handles.
   Codegen does not release temporaries yet, so this can leak but not free too early.
+- [x] F5: The findings of S13's check, and the test gaps of F4's check (see both reports).
+  (1) Q23: `call_consumes` consumes an argument if any UDF of the family owns it or surely takes a
+  scalar there (`.all(scalar)` becomes `.any(scalar)`). `ownership.rs` keeps its behaviour. State the
+  rule in its doc comment, the headers of `refcount.rs` and `balance.rs`, and the `visit_call` docs of
+  `balance.rs` and `insert.rs`. The header of `ownership.rs` says that an array passed for a scalar
+  does not make the caller's parameter owned.
+  (2) A golden case with Q23's `go` family: no `release` after `go@wrapper`, and a caller that still
+  needs the array gets a `retain`. A balance test that a mixed wrapper consumes the argument, and
+  one that a `release` after that call is rejected.
+  (3) `consuming_uses.imp`: correct the comment, and pin `retain a;` directly before `scalar@wrapper(a)`.
+  (4) The headers of `codegen/llvm.rs` and `while_.rs` no longer say that memory is never freed, but
+  that temporaries still leak. S14 removes that remark.
+  (5) Rewrap the overlong header line of `balance.rs`.
+  (6) F4 (1): a `should_panic` test for `release t.0; d = g(x);` with `x = t.0`, and a balanced one that
+  consumes `x` (`b = set(i, x, s)`, then only `release t.1`).
+  (7) F4 (2): one fundef each for a call inside a closure in the call graph, and for a tail call that
+  is not the block's last statement (`let x = go(..); debug_print(c); x`).
+  (8) F4 (3): a second case of `init_captured_without_retain`, where `cond` captures `init`.
+  Files: imp_lang/src/ast/node/program.rs, imp_lang/src/ast/balance.rs, imp_lang/src/refcount.rs,
+  imp_lang/src/refcount/{insert,ownership}.rs, imp_lang/src/codegen/llvm.rs,
+  imp_lang/src/codegen/llvm/while_.rs, imp_lang/tests/refcount/. Done when: `scripts/test.sh` passes, and
+  each new test fails with its rule broken.
+- [x] F6: Findings 2 and 4 of F5's check.
+  (1) A golden case in `wrapper.imp`: a family `sum(i32[1] x)` / `sum(i32[n] x)` that only reads,
+  called with an `i32[_]` parameter. Pin that no `retain` comes before `sum@wrapper(a)`. A balance
+  test that a wrapper whose UDFs all borrow the argument does not consume it.
+  (2) Reword two comments: in `consuming_uses.imp`, "passing a parameter that way does not make it
+  owned", and in `wrapper.imp`, "A call through a wrapper also consumes".
+  Files: imp_lang/src/ast/balance.rs (tests), imp_lang/tests/refcount/{consuming_uses,wrapper}.{imp,out}.
+  Done when: `scripts/test.sh` passes, and both new tests fail when `call_consumes` returns true for
+  every `Callee::Wrapper`.
 - [ ] S14 (W): Codegen releases its temporaries (decisions 13-15), and `Jit` asserts `live()` and
   `live_buffers()` on drop.
   If the diff grows too large, split it: first calls, thunks, wrappers and conversions, then
-  comprehensions and folds. Files: imp_lang/src/codegen/llvm/{fundef,dispatch,tensor,fold,clone,test_jit}.rs.
-  Done when: every JIT test ends with the `live()` and `live_buffers()` it started with, and the timings
+  comprehensions and folds. Files: imp_lang/src/codegen/llvm/{fundef,dispatch,tensor,fold,clone,test_jit}.rs,
+  and the headers of llvm.rs and llvm/while_.rs (F5 (4)).
+  Done when: every JIT test ends with the `live()` and `live_buffers()` it started with, Q22's `go` has a bounded number of live
+  arrays at any depth, also through a wrapper. The same holds for these two families (Q23): `go` with the extra overload
+  `go(bool c, i32[n] x, i32[d:s] y)`, and `b(bool c, i32 x, i32[1] y)`, `b(bool c, i32 x, i32[n] y)` and
+  `b(bool c, i32[n] x, i32[n] y)`, where the second tail-calls `b(c, x, y)` with a boxed `x`. The timings
   and allocation counts are compared with S1's in the implementation log.
 - [ ] S15 (W): `@setVxAxS` updates in place at count 1, and counts `updates_in_place` and
   `updates_copied`. Files: imp_lang/src/codegen/llvm/fundef.rs, imp/src/stats.rs. Done when: the
   Design's counter table passes.
-- [ ] S16 (W): Speed and docs. Files: doc/{tutorial,architecture,glossary}.md, TODO.md, the potts and
+- [ ] S16 (W): Speed and docs. Files: CLAUDE.md (Q21), doc/{tutorial,architecture,glossary}.md, TODO.md, the potts and
   pathfinding comments, the headers listed above. Done when: the timings are at most 10%
   worse than S1's and S14's, the allocation counts are compared with S1's, and the Design's list of outdated docs is done.
 
@@ -947,6 +1078,165 @@ The two renamed golden cases are `array_result_by_value` and `aud_result_by_valu
 its arguments before its `unsafe` blocks.
 Deviations: none.
 
+### S7a
+Files: imp/src/array.rs, imp_lang/src/codegen/llvm.rs,
+imp_lang/src/codegen/llvm/{rt,fundef,tensor,fold,dispatch,test_jit}.rs,
+imp_lang/tests/codegen/llvm/, scripts/allocs.sh, TODO.md. Tests: `scripts/test.sh` 486 passed, 0
+failed; `cargo test --workspace` passes in debug and release. `scripts/allocs.sh`: matmul 63,
+stencil 48.
+`rt::raw_type` is now `rt::array_type` (`%ImpArray`), and `rt::view_type` is the four-field view that
+`debug_print` passes. `FunGen` gets `new_desc`, `store_desc` and `finish_array`.
+Deviations:
+(1) A boxed scalar always gets a real descriptor, also where decision 14 wants a view; that takes
+two allocations, where it took one before S7a (only the data). S14 adds the views.
+(2) `clone.rs` needs no change. `llvm.rs` (header) and `TODO.md` (the `dup` entry, now one descriptor
+returned twice) are beyond the step's list.
+
+### S7b
+Files: imp_lang/src/codegen/llvm.rs, imp_lang/src/codegen/llvm/{rt,tensor}.rs. Tests:
+`scripts/test.sh` 487 passed, 0 failed; `cargo test --workspace` passes in debug (638) and release
+(634). `clone.rs` and the golden output need no change.
+`rt::init_desc` writes a descriptor's header, for `imp.desc` and for the stack descriptor of `iv`.
+Deviations: `llvm.rs` (header) is beyond the step's list.
+
+Timings, as in S1 (10 runs, median and range). **All three are more than 10% over S1's (Q17).**
+The S7a column is this tree with only `set_iv` put back, timed just before, so S7b itself costs
+nothing measurable.
+
+| Test | S1 | S7a | S7b | S7b range | S7b / S1 |
+|---|---|---|---|---|---|
+| `naive_matmul` | 111 ms | 137 ms | 135 ms | 133-141 ms | +22% |
+| `transpose_matmul` | 161 ms | 192 ms | 191 ms | 186-203 ms | +18% |
+| `stencil` | 167 ms | 209 ms | 203 ms | 200-219 ms | +22% |
+
+Remaining allocations: matmul 63 (S1: 62), stencil 48 (S1: 47), both as after S7a. The two
+functions with one call more are `transpose_matmul` (6 to 7) and `normalize` (1 to 2): each boxes
+the scalar result of `sum` into a descriptor and a data buffer, where S1 allocated only the data.
+All other functions are as in S1.
+
+The S7b check timed S1, S6 and S7b interleaved (10 rounds, median of the best of 5):
+
+| Test | S1 | S6 | S7b | S7b / S1 |
+|---|---|---|---|---|
+| `naive_matmul` | 110 ms | 110 ms | 131 ms | +19% |
+| `transpose_matmul` | 158 ms | 157 ms | 189 ms | +20% |
+| `stencil` | 166 ms | 165 ms | 199 ms | +20% |
+
+### F3
+Files: imp_lang/src/codegen/llvm/{fundef,tensor,fold,clone,rt}.rs,
+imp_lang/tests/codegen/llvm/stack_descriptor_of_an_index_vector.{imp,out}, TODO.md. Tests:
+`scripts/test.sh` 488 passed, 0 failed; `cargo test --workspace` passes in debug and release.
+`raw`, `raw_of`, `raw_shape` and `load_raw` are now `array_value`, `array_of`, `array_shape` and
+`load_array`.
+Deviations: the source of the S7a (5) test writes `1i32`, since `1` is a `usize`.
+After the check, two stale comments were fixed at the user's request: `one_udf_family.imp` still
+mentioned `out`, and the doc of `empty_iv_returned_from_a_function` was wrong about its `.dry` case.
+
+### S8
+Files: imp/src/{stats,lib,desc,rt}.rs, imp_lang/src/{driver,main,build}.rs, imp_lang/src/codegen/ffi.rs,
+imp_lang/src/codegen/llvm.rs, imp_lang/src/codegen/llvm/{rt,fundef,test_jit}.rs,
+examples/matmul/src/test_matmul.rs, imp_lang/tests/golden.rs, scripts/run.sh,
+imp_lang/tests/codegen/{ffi/counters_stay_in_the_link,llvm/arrays_and_buffers_are_counted_with_stats}.{imp,out},
+doc/architecture.md. Tests: `cargo test --workspace` passes in debug and release, and
+`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p matmul` passes.
+Written in the main session, not by the `implementer` subagent.
+Deviations:
+(1) The data buffers are counted in `FunGen::alloc`, not inside `imp.alloc`, since `imp.desc` calls
+`imp.alloc` too and a descriptor is not a buffer in `live_buffers()`.
+(2) The golden cases get a flag `stats`, also in `scripts/run.sh`. The files `llvm.rs`, `fundef.rs`,
+`golden.rs`, `run.sh` and `architecture.md` are beyond the step's list.
+(3) IMP counts no freed array yet: `imp.release` comes in S10.
+
+### S9
+Files: imp_lang/src/ast.rs, imp_lang/src/ast/{inv,rebuild,show,validate}.rs,
+imp_lang/src/ast/node/{fundef,closure,while_}.rs, imp_lang/src/{refcount,phase,lib,lower,test_util}.rs,
+imp_lang/src/typecheck/resolve_dispatch.rs, imp_lang/src/optimise/dead_code_removal.rs,
+imp_lang/src/codegen.rs and codegen/ (type names, headers). Tests: `scripts/test.sh` 490 passed, 0
+failed; `cargo test --workspace` passes in debug (642) and release (635).
+Written in the main session, not by the `implementer` subagent. The validator also checks that
+`ownership` has one entry per parameter and that a surely-scalar parameter is borrowed.
+Deviations: the files with a `Fundef` literal or a `Rebuild` impl are beyond the step's list, since the
+new slot is required there.
+
+### S10
+Files: imp_lang/src/ast/node/{ref_count,stmt,tuple,block,while_,fold,prf}.rs, ast/node.rs,
+ast/{inv,visit,visit_mut,rebuild,show,clone,validate}.rs, imp_lang/src/codegen/llvm.rs,
+codegen/llvm/{rt,fundef,test_jit}.rs, codegen/ffi.rs, imp_lang/src/{refcount,typecheck/resolve_dispatch,optimise/dead_code_removal}.rs,
+imp_lang/tests/codegen/ffi/{runtime,counters}_stay_in_the_link.out. Tests: `scripts/test.sh` 502
+passed, 0 failed; `cargo test --workspace` passes in debug (654) and release (644).
+The `memory` attribute of `imp_rt_free_vec` is the value 15, checked in the printed IR.
+`jit_program` in `test_jit.rs` runs a hand-changed `Program<Counted>`.
+Deviations: (1) `show.rs` needs no change, since each node prints itself. (2) `validate.rs`,
+`llvm.rs` (header), `refcount.rs`, `resolve_dispatch.rs` and `dead_code_removal.rs` are beyond the
+step's list: the new rule `counted place` and the new slot and variant are required there. (3)
+`RefCountOp` and `Stmt::RefCount` have `#[allow(dead_code)]` until S13 constructs them.
+
+### S11
+Files: imp_lang/src/refcount.rs, refcount/ownership.rs, ast/node/program.rs (`callee_udfs`,
+`callee_ownership`), imp_lang/tests/refcount/{design_examples,consuming_uses,tail_calls,wrapper}.{imp,out}.
+Tests: `scripts/test.sh` 502 passed, 0 failed; `cargo test --workspace` passes in debug (654) and
+release (644). The golden cases are four more, run by the one golden test.
+Only a parameter's own `VarId` is followed, without places: parameters are no tuples, and every
+other second name for a parameter's array comes after a use that consumes it.
+Deviations: none.
+
+### S12
+Files: imp_lang/src/ast/balance.rs, imp_lang/src/ast.rs. Tests: `scripts/test.sh` 523 passed, 0
+failed; `cargo test --workspace` passes in debug (675) and release (665).
+`check_balance` takes all of a statement's consuming uses before it checks the statement's reads, so
+a place that one statement both reads and consumes needs a second reference.
+Deviations: the module is declared in `ast.rs`, with `allow(dead_code)` until S13 calls it, and
+`validate.rs` is unchanged.
+
+### F4
+Files: README.md, imp_lang/src/{ast,build}.rs, imp_lang/src/ast/{balance,rebuild,validate,visit}.rs,
+imp_lang/src/ast/node/{fundef,ref_count}.rs, imp_lang/src/codegen/{ffi,llvm}.rs,
+imp_lang/src/codegen/llvm/{rt,fundef}.rs, imp_lang/tests/{codegen/llvm,refcount}/.
+Tests: scripts/test.sh 542 passed; `cargo test --workspace` 694 (debug) and 683 (release) passed.
+S8 (2) is not done: it waits for Q20, so decision 12 is unchanged.
+No new test showed a bug. The loop over `places(n.cond)` in `balance.rs` is removed.
+Each of these new tests or cases failed with its rule broken in place: both `ownership` tests; the
+`While::init` mark; `release_frees_the_data_and_the_descriptor` (without either `free`,
+`imp_rt_free_vec` or the null test); `release_frees_an_empty_host_array`; `retain t.0;`, `walk_mut`
+and the fresh copy in `ref_count.rs`; `non_tail`, `nested` and `mutual_cycles` in `tests/refcount/`;
+and in `balance.rs` the new tests for S12 (1) (a) to (g), where the one for (g) caught only some
+ways of breaking its rule. Not mutated: the full message of `a_missing_release` (S12 (2)).
+Follow-up on the F4 check (tests, goldens and this entry only; no compiler code changed): in
+`balance.rs`, a component consumed and a dead one read under its other name, and `init` captured by
+`cond`; in `tests/refcount/`, a cycle through a call in a closure (`mutual_cycles`), a tail call
+that a `debug_print` follows (`tail_calls`), and the `tail_calls` header. Each new test or case
+failed with its rule broken in place: an alias with no places; `visit_consume` skipping an alias;
+`init` consumed after `cond`; the call graph skipping closures; the tail call taken from the last
+statement only.
+Deviations: none.
+
+### S13
+Files: imp_lang/src/refcount.rs, refcount/insert.rs, imp_lang/src/ast.rs,
+ast/{balance,validate}.rs, ast/node/{program,ref_count,stmt}.rs, imp_lang/src/codegen/llvm/fundef.rs
+(tests), imp_lang/tests/refcount/. Tests: `scripts/test.sh` 547 passed, 0 failed; `cargo test
+--workspace` passes in debug (699) and release (687), also with `MALLOC_PERTURB_=165`.
+The validator runs the balance check through `ValidateInv::check_program`. `Program::call_consumes`
+is the Q22 rule, shared by the insertion and the check (see Q23).
+Deviations: (1) `ast/node/program.rs` (`call_consumes`), `ref_count.rs` (`Place::of`, shared by the
+insertion and the check), `stmt.rs`, `ast.rs` (dropped `allow(dead_code)`) and `codegen/llvm/fundef.rs`
+are beyond the step's list. (2) Two tests had to change, since `refcount` now counts in their
+programs: the printing test in `ref_count.rs`, and the tuple-component JIT test, which released
+`t.0` a second time. The latter now runs the inserted `release`. A JIT test of `dup` is added.
+
+### F5
+Files: imp_lang/src/ast/{balance,node/program}.rs, imp_lang/src/refcount.rs,
+refcount/{insert,ownership}.rs, imp_lang/src/codegen/llvm.rs, codegen/llvm/while_.rs,
+imp_lang/tests/refcount/{consuming_uses,wrapper}.{imp,out}. Tests: `scripts/test.sh` 549 passed, 0
+failed. With `call_consumes` back to `.all(scalar)` in a copy, both new balance tests and the
+`wrapper` golden case fail.
+Deviations: (6) to (8) needed no change, since the follow-up in F4 had already added those tests.
+
+### F6
+Files: imp_lang/src/ast/balance.rs (tests), imp_lang/tests/refcount/{consuming_uses,wrapper}.{imp,out}.
+Tests: `scripts/test.sh` 550 passed, 0 failed. With `call_consumes` true for every `Callee::Wrapper`,
+`a_borrowing_wrapper_does_not_consume` and the `wrapper` golden case fail.
+Deviations: none.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1146,3 +1436,250 @@ The log lists no deviations, and I found none. The working tree mixes S1 to F2, 
 
 Findings (most severe first):
 1. [severity: nit] `/home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs`, doc comment of `empty_iv_returned_from_a_function` (about line 895): it says of both `ivs` and the `.dry` clone in `none` that "dropping the result frees it, which aborts on a stack pointer". That holds only for `ivs`. The array that `none` returns is its own buffer, and the host never drops the clone's `iv`. For the clone, only the IR check (no `%iv_shp`, no `[1 x i64]`) shows that the data is on the heap. Suggested fix: attribute the drop to `ivs` and the IR check to both. This need not block the step.
+
+### S7a 2026-12-26
+
+Verdict: pass (one question to put to the user, plus small text fixes; no code bug found)
+
+Tests: `scripts/test.sh` 486 passed, 0 failed. `cargo test --workspace` passes in debug and release. `scripts/allocs.sh`: matmul 63, stencil 48 (S1: 62 and 47). No pre-existing failures seen.
+
+"Done when" is met:
+- All tests pass.
+- `result_of_a_cloned_argument` checks that the thunk returns the same descriptor: the shape pointer is equal, and the shape lies inside the descriptor.
+- `clone_shares_the_data` checks the shared data pointer.
+
+Extra run: I linked the generated IR to a small C host at -O0 and -O2. The C host was built with ASan and checked frees at the boundary; the IMP code itself was not instrumented. All results were correct, each with count 1. Cases:
+- `iv < []` returning `iv` through a call, and nested in itself
+- an outer `iv` (null `desc`) as the value of an inner `jv < []`
+- a run-time length `iv`, also with an empty frame
+- a tuple of the argument and `@shapeA`, a scalar cell boxed through `id`, and a dry run
+
+By reading, I found no path where a null `desc` reaches a thunk result, a tuple field or `store_desc`: cells are copied out, and an uncovered space goes through the dry run first.
+
+Findings (most severe first):
+1. [severity: docs] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, log entry S7a, deviation (1): it says a boxed scalar "needs two allocations, as before". That is wrong. Before this step, `represent` made only the data buffer (`shp` was null), so it was one allocation; now it is a descriptor plus the data. This also affects scalars boxed only to be read by array primitives, bounds and folds, until decision 14's views exist. S7b compares timings and counts with S1, so a wrong baseline claim could hide the cause of a difference. Fix: correct the sentence, and say which step adds the views (S14 names decisions 13-15; S7b does not mention them).
+2. [severity: docs] Same entry: neither S7a deviation has a matching answered question. Q16 covers only S3 and S6. Deviation (1) is a real choice (views now or in S14); (2) only concerns the file list. Fix: ask the user and record the answer.
+3. [severity: docs] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/fundef.rs:1972: the comment still says "would be loaded as an `%ImpArrayRaw`". That type is no longer in the IR. Fix: `%ImpArray`.
+4. [severity: docs] /home/jordy/Documents/imp-lang/TODO.md, the `dup` entry: "one descriptor with count 1 twice" covers only `dup(a)`. Since `clone()` now shares, `dup(a.clone())` gives three handles on a count of 2, so the caller's own `a` can dangle too. This is a known limitation until S13, but it now reaches an array the host kept. Fix: say "twice for one reference", and mention the kept `a`.
+5. [severity: test] The unchanged descriptor is tested only for a single array result. `store_tuple` has its own code path (fundef.rs, about line 944), and no new test checks identity there. Fix: a JIT test with `fn f(i32[n] a) -> (i32[n], i32) { (a, 1) }` that compares `shape().as_ptr()`.
+6. [severity: nit] The helpers `raw`, `raw_of`, `raw_shape` and `load_raw` now build or read an `%ImpArray`, while "raw" in `imp` means the four-field `ImpArrayRaw`. Rename them in S7b, or leave them on purpose.
+7. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs, doc of `alloc_cells`: rewrap it; a short line is left in mid-sentence.
+
+Unplanned changes: only `llvm.rs` (header) and `TODO.md`, both logged and reasonable. `clone.rs` was listed but needs no change, since it goes through `set_iv`.
+
+My mistake: `$TMPDIR` was unset, so one command wrote `t.imp`, `t.ll` and `err` into the repository root. I checked that they were untracked and mine, and moved them to /tmp/claude-1000/s/527943465333/scratchpad/r. `git status` shows no untracked files now, and no repository file was changed. The reviewer prompt relies on `$TMPDIR`, so set it or name a fallback.
+
+### S7b 2026-12-26
+
+Verdict: pass for the code. No code bug found; add findings 2-5 to F3. Finding 1 answers most of Q17 and needs the user's decision, because the 10% limit is exceeded.
+
+Tests: `scripts/test.sh` 487 passed, 0 failed; no pre-existing failures seen. I did not rerun `cargo test --workspace`. `scripts/allocs.sh`: matmul 63, stencil 48, as logged.
+"Done when" is met: tests pass, and timings and counts are compared with S1's in the log. All `iv`s except the heap one go through `set_iv`, including the dry run's. The lazy result tests `desc`. An IR dump of static, run-time length, nested and `iv < []` cases looked right, and O2 accepts the one with checks on.
+
+Findings (most severe first):
+1. [severity: design] Q17, /home/jordy/Documents/imp-lang/doc/design/reference-counting.md: the slowdown is real and comes from S7, not the machine or S2-S6. I extracted b51c3ec (plus the timing tests) and HEAD (S1-S6) with read-only `git archive` into the scratchpad. I ran all three builds interleaved, 10 rounds, median best-of-5:
+
+| Test | S1 | S6 | now | now / S1 |
+|---|---|---|---|---|
+| naive_matmul | 110 ms | 110 ms | 131 ms | +19% |
+| transpose_matmul | 158 ms | 157 ms | 189 ms | +20% |
+| stencil | 166 ms | 165 ms | 199 ms | +20% |
+
+   The log's own S7a column puts it in S7a; I did not time S7a separately. No checkout from the user is needed.
+   Most of it is page faults on leaked memory. From S6 to now, peak RSS and minor faults both grow by about 25% (naive 465 to 580 MB, stencil 682 to 850 MB). Of the extra process time, roughly three quarters or more is system time; user time grows about 10%. The likely reason is that a vector's leaked shape was 8 bytes and its descriptor is 56.
+   So freeing in S14 should recover much of it, but that is a prediction. Suggested: record these numbers in the log, and ask the user to accept the excess until S14, with S14's timing as the real gate. If S14 is still over 10%, look at the user-time part.
+2. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs:955: `empty_iv_returned_from_a_function` asserts that the IR has no `%iv_shp`. This step renamed that alloca to `iv_desc`, so that half of the assertion can never fail. `[1 x i64]` still catches stack data, but not a stack descriptor with heap data. For `ivs` the drop aborts anyway (I tried it), but the `.dry` clone has only this IR check. Fix: check for `%iv_desc`.
+3. [severity: test] No test covers what this step adds. In a scratchpad copy I made `set_iv` store a null `desc` again: all `imp_lang` tests still pass, including the new `index_vector_through_a_call`. Nothing reads `iv`'s descriptor until counting starts, so a mistake would first show in S13/S14. Fix: a golden case in `imp_lang/tests/codegen/llvm/` that matches the `%iv_desc` alloca, its count of 1, and its use as field 4 of the `%ImpArray`.
+4. [severity: docs] F3 leaves out S7a's finding 2: S7a's deviations have no answered question, since Q16 covers only S3 and S6. S7b's deviation (`llvm.rs` header beyond the file list) has none either. It is harmless, but ask for all of them in one question.
+5. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/rt.rs:23: the doc of `array_type` says "`desc`, if it has one". After this step every array value has one; only the unallocated result slot in `tensor_of_cells` is null. Fix: say that.
+
+Unplanned changes: only the `llvm.rs` header, which is logged and matches the code. Already listed in F3 and still open, so not repeated: the `%ImpArrayRaw` comment at fundef.rs:1972, the `raw*` helper names, and the `alloc_cells` doc.
+
+No repository file was changed. The mutations ran in /tmp/claude-1000/s/527943465333/scratchpad/now, whose tensor.rs still holds one, so do not reuse that copy. The timing binaries are in /tmp/claude-1000/s/527943465333/scratchpad/bin (`s1-*`, `s6-*`, `now-*`; run with `--ignored --nocapture --test-threads=1`). `$TMPDIR` is still unset for the reviewer, so I used the scratchpad.
+
+### F3 2026-12-26
+
+Verdict: pass (two optional nits)
+Tests: `scripts/test.sh` 488 passed, 0 failed. `cargo test --workspace` passes in debug and release, and `cargo fmt --check` is clean. No pre-existing failures.
+
+All ten F3 findings are fixed:
+- S7a (1): the log entry now says one allocation before S7a and two after, and that S14 adds the views.
+- S7a (3), S7a (4), S7a (7), S7b (1), S7b (2) and S7b (5): the text matches the code. `%iv_desc` is a real name in the IR. The only null `desc` I found is the unallocated result slot in `tensor_of_cells`.
+- S7a (5): I tested `tuple_field_of_a_cloned_argument` by making `store_tuple` build a new descriptor in a scratch copy. The test fails, as it should.
+- S7a (6): no use of `raw`, `raw_of`, `raw_shape` or `load_raw` is left in codegen.
+- S7b (3): in the scratch copy, the new golden case fails when `set_iv` builds its value with a null `desc`, and also when the count is 2.
+
+Findings (most severe first):
+1. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/tests/codegen/llvm/stack_descriptor_of_an_index_vector.out:6: the case matches the `insertvalue ... ptr %iv_desc, 4`, but not that this value is stored in `iv`'s slot. If `set_iv` still calls `finish_array(desc, ...)` but stores another `%ImpArray` with a null `desc`, the case passes (I tried it). That mutation is contrived, and the plain null `desc` is caught, so "Done when" is met. Optional fix: capture the value, `%{{$v:[0-9]+}} = insertvalue ... ptr %iv_desc, 4`, and add a fragment that matches the `store %ImpArray %{{$v}}, ptr ...` into `iv`'s slot.
+2. [severity: nit] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, F3 log entry: its one deviation (`1i32` instead of the plan's `1`) has no matching answered question. It only corrects the plan's snippet, where `1` would be a `usize`, and the test's purpose is unchanged. A quick confirmation from the user is enough.
+
+Outside F3 (a leftover of S6, not in this diff): /home/jordy/Documents/imp-lang/imp_lang/tests/codegen/ffi/one_udf_family.imp:2 still says "binds the array raw and calls through `out`". An array result has no out-pointer since S6. F2's S6 (2) fixed the same wording in two other cases but missed this one.
+
+I found no design-level problems in this step. The repository is unmodified; the mutations were made in a copy under /tmp/claude-1000/s/527943465333/scratchpad/m.
+
+### S8 2026-12-26
+
+Verdict: pass (no bugs; one docs fix, one confirmation and one nit)
+Tests: `scripts/test.sh` 490 passed, 0 failed. `cargo test --workspace`: 642 passed in debug, 635 in release. `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p matmul`: 7 passed, including `imp_counts_its_arrays`. `cargo fmt --check` is clean.
+
+"Done when" is met. Beyond the suites: in IR with `--stats` for `iv < []`, a run-time length `iv`, a dry run and a boxed scalar, every `imp.alloc` call is followed by a buffer count, except the one inside `imp.desc`, which counts an array. Without the flag, `imp_rt_count` does not appear. Four mutations of `imp` in a scratch copy each fail its tests. Mutations of the codegen side were not run, for lack of space in `/tmp`.
+
+Findings (most severe first):
+1. [severity: docs] README.md:118-119: `flags` is described as a list of `checks` and `debug_print`, without `stats`. Fix: add `stats` and `--stats`.
+2. [severity: docs] Decision 12 and the S8 log entry: the deviations have no answered question. Decision 12 counts every non-null `imp.alloc`, but the code leaves out descriptors. The code looks right, since `live()` covers them, and S10 and S14 build on it: `imp.release` must count `ArrayFreed` for the descriptor and `BufferFreed` only for the data. Fix: the user confirms, and decision 12 is reworded.
+3. [severity: nit] `//!` lines over 100 columns: build.rs:5, codegen/llvm/rt.rs:3, codegen/ffi.rs:67.
+
+Unplanned changes: codegen/llvm.rs, codegen/llvm/fundef.rs, tests/golden.rs, scripts/run.sh, doc/architecture.md and two golden cases. All are needed, and the log names them.
+
+### S9 2026-12-26
+
+Verdict: pass. No code bug found. Finding 1 is worth adding to F4; the others are small.
+
+Tests: `scripts/test.sh` 490 passed, 0 failed. `cargo test --workspace` passes in debug (642) and release (635), as logged. `cargo fmt --check` is clean. No pre-existing failures.
+"Done when" is met. On a seven-function program, `-b refcount` prints the same text as `-b optimise`, which is right while everything is borrowed. Decision 1 and the S9 half of decision 2 hold. `RefCounting::params` is set again for every fundef.
+
+No mutation testing: `/tmp` was at its quota, so findings 1 to 4 come from reading and grep.
+
+Findings (most severe first):
+1. [severity: test] imp_lang/src/ast/validate.rs:124: nothing tests the new `ownership` rule. `Ownership::Owned` is constructed nowhere, so the scalar half never fires and `own ` (ast/node/fundef.rs:173) is never printed. Fix: two `should_panic` tests on a hand-made `Program<Counted>`.
+2. [severity: docs] CLAUDE.md: the layout says the flat form is generic over `Untyped` → `Typed`, and its phases have no `refcount`. No step lists this file. The matching gaps in doc/architecture.md and doc/glossary.md:63-67 are planned for S16. Fix: add CLAUDE.md to S16's files, and consider updating architecture.md in F4.
+3. [severity: docs] S9 log entry: the deviation (files beyond the step's list) has no matching answered question.
+4. [severity: nit] Doc comments over 100 columns: ast.rs:8, ast/rebuild.rs:7, ast/validate.rs:28, ast/node/fundef.rs:159 and :224. Fix: rewrap.
+
+Design: no new problem. For S11: `rebuild_ownership` does not say which fundef it is for; the pass can take the id from `n.vars.owner()` in `rebuild_fundef`.
+
+Unplanned changes: `ast.rs`, `ast/node/{closure,while_}.rs`, `lower.rs`, `resolve_dispatch.rs` and `dead_code_removal.rs`, all needed for the new slot or header updates, and all logged.
+
+### S10 2026-12-26
+
+Verdict: pass. No code bug found. Findings 1 to 3 are missing tests worth adding to F4.
+
+Tests: `scripts/test.sh` 502 passed, 0 failed. `cargo test --workspace` passes in debug (654) and release (644). `cargo fmt --check` is clean. Of 12 mutations run against `cargo test -p imp_lang` in a copy, 5 were caught and 7 survived (findings 1 to 4).
+
+`imp.release` does what `Desc::release` does; two extra JIT tests (an empty host array, a shared `Vec` with spare capacity) balance. The `memory` attribute is true. `visit_consume` is called for exactly the five uses of decision 4, and walk order is unchanged. `counted place` rejects a scalar variable, a whole tuple, a scalar component and a missing component.
+
+Findings (most severe first):
+1. [severity: test] ast/visit.rs, `consuming_uses_go_through_visit_consume`: `While::init` is not covered, and changing it back to `visit_use` (ast/node/while_.rs:52) passes every test. S11 and S13 rely on this mark.
+2. [severity: test] codegen/llvm/rt.rs, `define_release`: (a) removing either call of `free` passes every test, because the counters see the count and not the call; S14's leak assertion has the same blind spot. (b) Nothing releases an empty host array through the IR, so removing the null test survives too.
+3. [severity: test] ast/node/ref_count.rs, `a_tuple_component_prints_and_validates`: only `release t.0;` is checked, not `retain t.0;`.
+4. [severity: test] ast/node/ref_count.rs: `walk_mut` and `clone_fresh` are untested.
+5. [severity: docs] S10 log entry: its deviations have no answered question. Fix: add S10 to Q20.
+6. [severity: docs] codegen/llvm.rs:6-9: the header omits `free`, `imp_rt_free_vec`, `imp_rt_count` and `imp.release`.
+
+Design: for S12, `counted place` accepts `release x;` where `x = t.0`, although `x` is only another name for `t.0`. The balance check must map `x` to `t.0` or reject the statement, or one reference could be released under both names.
+
+Unplanned changes: `validate.rs`, `llvm.rs`, `refcount.rs`, `resolve_dispatch.rs` and `dead_code_removal.rs`. All are logged and needed, except `llvm.rs`, which is a header update.
+
+### S11 2026-12-26
+
+Verdict: pass. No code bug found. Finding 1 is a gap in the Design/Plan that must be settled before S13/S14 (Q22). Findings 2 to 4 are missing tests for F4.
+
+Tests: `scripts/test.sh` 502 passed, 0 failed. `cargo test --workspace` passes in debug (654) and release (644). `cargo fmt --check` is clean. Of 23 mutations run against the golden test in a copy, 16 were caught and 7 survived (findings 2 to 4). The unit tests were not run on the mutants.
+
+The claim that inference may follow only a parameter's own `VarId` holds. The fixpoint starts from borrowed, only grows, and revisits tail calls. 34 extra fundefs came out right, and that program also passes `codegen::llvm`.
+
+Findings (most severe first):
+1. [severity: design] Decisions 4, 6 and 13, and the insertion rules: a tail call that passes an array for a surely-scalar parameter still holds one array per step, in the caller and in a wrapper. S11 does what the plan says. Suggested fix: release the array before the call, once the scalar is loaded.
+2. [severity: test] tests/refcount/tail_calls.imp: no non-tail recursive call with a new array; applying the tail rule to every call passes all golden cases.
+3. [severity: test] tests/refcount/tail_calls.imp: every tail call is in the `else` of a single `Cond`. Skipping `then`, not following a nested `Cond`, and looking only at the last statement all survive.
+4. [severity: test] tests/refcount/: ignoring wrapper calls in the call graph survives, and so does ignoring calls inside comprehensions and closures.
+
+F4: S10 (1) is partly covered now: changing `While::init` back to `visit_use` fails `consuming_uses`. The unit test and its doc still lack it.
+
+Deviations: none logged, none found. The changed files are those of the step.
+
+### S12 2026-12-26
+
+Verdict: pass. No unbalanced program found that the check accepts, and no program from the insertion rules that it rejects. Finding 1 (missing tests) should go into F4 before S13 relies on the check.
+
+Tests: `scripts/test.sh` 523 passed, 0 failed. `cargo test --workspace` passes in debug (675) and release (665). `cargo fmt --check` is clean.
+
+Completeness and soundness, with a throwaway `insert` that follows the insertion rules, in a scratch copy: the check accepted all 230 compilations of `cargo test --workspace` and 27 extra fundefs, and rejected all 7647 variants with one `retain` or `release` deleted, doubled or flipped. Two `debug_print` tests failed in the copy, because the harness's panic messages land in the stderr they compare.
+
+Hidden reads (decision 5) are right, and the check agrees with decision 13. Of 32 mutations of `balance.rs`, 16 were caught and 16 survived; three survivors do not weaken the check.
+
+Findings (most severe first):
+1. [severity: test] ast/balance.rs:318: many rules can be dropped without a failing test. (a) `check_given_up` in `nested` and `branch`. (b) Consuming `init` or `neutral` after the closures. (c) Checking reads at the operand instead of after the statement's consuming uses. (d) `need` in `Retain`. (e) The reads of `lb`, `ub`, `Fold::arr` and `debug_print`. (f) A call through a wrapper where only a later UDF owns the parameter. (g) An operand that is another name for a component, and a tuple with a scalar component.
+2. [severity: test] ast/balance.rs:550 and the other `should_panic` tests: they check the place and the kind of error, but not the rule's name or the fundef.
+3. [severity: nit] ast/balance.rs:249: the loop over `places(n.cond)` never does anything, since a condition is surely a `bool` scalar.
+4. [severity: docs] S12 log entry: its deviations have no answered question. Fix: add S12 to Q20.
+
+Design: no new problem. The check does not test that a `release` comes directly after the last use, so a late one (for example after a tail call) passes. S13's golden cases must cover that.
+
+Unplanned changes: only `ast.rs`, as logged.
+
+### F4 2026-12-26
+
+Verdict: pass. No code bug found, no mutation left behind, and every listed finding is fixed except S8 (2), which stays open for Q20. Finding 1 is a missing test worth adding before S13; the others are optional.
+
+Tests: `scripts/test.sh` 542 passed, 0 failed. `cargo test --workspace` passes in debug (694) and release (683). `cargo fmt --check` is clean.
+
+Rewrapped comments: a word-by-word comparison with the state before F4 shows no lost or changed words.
+
+Of 38 mutations run against `cargo test -p imp_lang` in a copy, 33 were caught and 5 survived (findings 1 to 3). Those that survived the checks of S9 to S12 are now caught, except as in findings 1 and 2. The earlier reports do not give the exact mutations, so they were rebuilt from their text.
+
+Findings (most severe first):
+1. [severity: test] ast/balance.rs, `an_operand_that_is_a_component`: S12 (1) (g) is only half covered. The test is a balanced program, so it cannot notice a use that is ignored. Two mutations pass every test: `places` returning nothing for an alias, and `visit_consume` skipping an alias. The check would then accept `release t.0; d = g(x);` with `x = t.0`, a use after free. Fix: a `should_panic` test for that program, and a balanced one that consumes `x` (`b = set(i, x, s)`, then only `release t.1`).
+2. [severity: test] tests/refcount/: two survivors of S11. (a) Ignoring calls inside closures in the call graph; `each_back` covers only a comprehension body. (b) Finding the tail call only when it is the block's last statement, which differs for `let x = go(..); debug_print(c); x`. Fix: one fundef each.
+3. [severity: test] ast/balance.rs, `init_captured_without_retain`: only `update` captures `init`, so consuming `init` between `cond` and `update` survives. Fix: a second case where `cond` captures it.
+4. [severity: docs] F4 log entry: it says the new tests for S12 (1) (a) to (g) each failed with their rule broken. For (g) that holds only for some ways of breaking it (finding 1).
+5. [severity: nit] tests/refcount/tail_calls.imp, header: "`nested` does so in the `then` of a nested `if`" follows "but not in tail position", so it can be read the wrong way. Fix: "`nested` has its tail call in the `then` of a nested `if`".
+
+Deviations: none logged, none found.
+
+Design: no new problem. Q20, Q21 and Q22 are still open, and Q22 should be settled before S13.
+
+### S13 2026-12-26
+
+Verdict: changes needed (one test comment, one missing test, docs). I found no bug in the inserted counting. Q23 should be answered before S14.
+
+Tests: `scripts/test.sh`: 547 passed, 0 failed. `cargo test --workspace` passes in debug and release, with no pre-existing failures.
+Extra checks, all under $TMPDIR:
+- I wrote a host crate with 12 more functions: a tuple `while` state, an `iv` updated and returned, fold cells that escape, mixed scalar/array overloads, nested cells of a captured array, a dry run and a triple `dup`. Results are correct and identical with `MALLOC_PERTURB_` unset, 165 and 90. Temporaries still leak, as planned until S14.
+- Every example passes the balance check. Stdlib is only compiled through its build script, because `stdlib.imp` does not parse on its own.
+
+"Done when" is met: the golden for Q22's `go` has no `release` after its tail call, the goldens match, and `dup` returns two valid handles (JIT test).
+
+Findings (most severe first):
+1. [severity: design] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/program.rs:68: Q23 is real, and I reproduced it.
+   - Program: `go(bool c, i32 x, i32[d:s] y)` tail-calls `go(c, wide(y), y)`, next to an overload `go(bool c, i32[n] x, i32[d:s] y)` that is not in the cycle.
+   - Output: `_6 = go@wrapper(c, _5, y); release _5;`. That holds one array per step, against Q11. S14's "Done when" (bounded live arrays, "also through a wrapper") fails for this program.
+   - Suggested answer: consume if any UDF takes a scalar there, so `.all(scalar)` becomes `.any(scalar)`. In a copy of the repo this removed the `release`, and the balance check still passed.
+   - Decision 13 already makes the wrapper release an argument that the chosen UDF takes as a scalar (before the call) or borrows (after it). A UDF that borrows an array there cannot be in the cycle, because the tail-call rule would make it own the parameter. So the number of live arrays stays bounded.
+   - Cost: one extra retain/release pair when the argument is borrowed or used again.
+2. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/tests/refcount/wrapper.imp: no test covers `call_consumes` for a family with a scalar and an array overload. With `.all` changed to `.any` in the copy, all 455 unit tests passed and 0 of 254 golden cases failed. (The copy also reported one golden discovery error, which I did not investigate.) Add the program from finding 1 with the outcome chosen for Q23.
+3. [severity: docs] /home/jordy/Documents/imp-lang/imp_lang/tests/refcount/consuming_uses.imp:3: "an array for a scalar parameter is read" is wrong since Q22: it is consumed, but does not make the caller's parameter owned. The `.out` checks only the signature of `array_for_a_scalar`. Fix the comment and pin `retain a;` directly before `scalar@wrapper(a)`. That is the only golden program where a borrowed parameter is passed for a scalar.
+4. [severity: docs] /home/jordy/Documents/imp-lang/imp_lang/src/refcount.rs:29-34: the header says an array passed for a surely-scalar parameter is consumed, and that through a wrapper an argument is owned if any UDF owns it. It omits that through a wrapper the scalar rule needs every UDF to take a scalar there. State it, or the new rule after Q23. `refcount/ownership.rs` should also say that such an argument does not make the caller's parameter owned, since inference and insertion differ there on purpose.
+5. [severity: docs] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/while_.rs:18-19 ("Each iteration's old state is not freed") and the limitation "Memory is never freed" in /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm.rs are false since this step: `update` owns its state, and `imp.release` frees. The plan schedules header changes for S16, but `while_.rs` is not in S14's file list, so make sure it is not missed.
+6. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/balance.rs:24-25: the Q22 edit left an overlong line in the `//!` header. Rewrap it.
+
+Log check: S13's deviations are edits outside the file list (`program.rs`, `ref_count.rs`, `stmt.rs`, `ast.rs`, tests in `fundef.rs`) and two adapted tests. All are reasonable, but no answered question covers them: Q20 stops at S12. Ask the user to accept them together with Q23.
+
+Traversal design is sound: the overrides are minimal, `alias`, `given` and `current` are reset per fundef, each `Let` is rebuilt once so SSA holds, and new comments contain no `Qn`/`Dn` or `doc/` references. The insertion and the check share `Place::of` and `call_consumes`, so the balance check cannot catch an error in either one. That is one more reason for the test in finding 2.
+
+### F5 2026-12-26
+
+Verdict: pass. F5's code does what Q23 asks, all eight points are met, and I found no bug in it. Finding 1 is a cost of the Q23 rule itself, and should be raised with the user before S14.
+
+Tests: `scripts/test.sh` 549 passed, 0 failed. `cargo test --workspace` (debug) 701 passed, 0 failed. No pre-existing failures. `cargo fmt --check` is clean.
+Mutations, run in a scratch copy: 9 of 10 were caught.
+- Caught: `.all` for `.any`; only the first or only the last UDF checked; inference using `call_consumes`; call graph skipping closures; tail call taken from the last statement; `init` consumed after `cond`; aliases ignored (two ways).
+- Survived: see finding 2.
+
+Findings (most severe first):
+1. [severity: design] /home/jordy/Documents/imp-lang/imp_lang/src/ast/node/program.rs:61 (`call_consumes`): `.any(scalar)` also applies to the usual `sel` pair, `sel(usize idx, ..)` next to `sel(usize[n] idx, ..)`.
+   - Effect: every `arr[iv]` that stays on the dispatch wrapper now gets a `retain iv;` per element. I compared `-b refcount` output with `.all` and `.any`. The new `retain iv;` appears in the generic `/` of `examples/stencil/src/stencil.imp` (used by `normalize`), and in two comprehensions of `examples/mandelbrot/src/mandelbrot.imp`.
+   - After S14 the wrapper also has to release `iv` per element.
+   - Why it matters: the Design says that "counting must not make `sel` slow inside a comprehension" and that a borrowed argument needs no counting. These calls are not in a recursive cycle, so Q11 and Q23 gain nothing from it.
+   - Scope: stencil's kernel loops did not change, since they call `sel` directly. I did not measure the slowdown, because the release half does not exist yet.
+   - Suggested fix: let a mixed wrapper consume only if a UDF that takes a scalar there can reach a tail call through that wrapper within a cycle. Otherwise keep `.all`. This needs a per-family fact that insertion, the balance check and codegen share. The alternative is to accept the cost and have S14 time a rank-generic `arr[iv]` loop, since the matmul and stencil timings may not show it.
+2. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/tests/refcount/wrapper.imp: nothing checks that a wrapper only reads when no UDF owns the parameter or takes a scalar there. Making `call_consumes` return true for every `Callee::Wrapper` passes all tests. Insertion and the balance check share the function, so the check cannot notice either.
+   Fix: add a family `sum(i32[1] x)` / `sum(i32[n] x)` that only reads, called with an `i32[_]` parameter. Pin that no `retain` comes before `sum@wrapper(a)`. A balance test with an all-borrowed family would also do.
+3. [severity: docs] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm.rs:133: "Temporaries still leak" is incomplete. Until S14, an array consumed by a call also leaks if the chosen UDF takes it as a scalar, or if a wrapper consumed it and the chosen UDF borrows it. Such an array can be a named variable or a parameter. F5 makes this more common. S14 removes the remark, so this is optional.
+4. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/tests/refcount/consuming_uses.imp:4 and wrapper.imp:3: "passing it does not own it" and "It also consumes" have unclear subjects. Suggested: "passing a parameter that way does not make it owned", and "A call through a wrapper also consumes".
+
+Done when: met. The new Q23 tests fail with `.all`, and the tests for points (6) to (8) fail with their rules broken.
+
+Log check: the one deviation is that (6) to (8) needed no change, because the follow-up under F4 had already added those tests. I confirmed that the tests exist and work. No answered question covers this deviation (Q24 is about S13), but it changes nothing in the outcome.
+
+Comments and headers match the code and contain no `Qn`, `Dn` or `doc/` references. The traversal overrides are unchanged in shape and still minimal. I found no unplanned changes.

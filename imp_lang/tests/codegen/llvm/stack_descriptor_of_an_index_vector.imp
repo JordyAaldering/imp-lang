@@ -1,0 +1,2 @@
+//! `iv` has a descriptor on the stack with count 1, which its `%ImpArray` carries.
+fn f(usize n) -> usize[_:_] { [iv : iv < [n]] }

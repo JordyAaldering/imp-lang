@@ -1,0 +1,4 @@
+//! With `stats`, `imp.desc` counts a new array (0), and each data buffer is counted where it is
+//! allocated (2).
+//@ flags: stats
+fn v() -> i32[2] { [1i32, 2i32] }

@@ -67,6 +67,18 @@ fn test_transpose_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
     assert_eq!(expected.as_slice().unwrap(), actual.data());
 }
 
+/// IMP counts under the condition under which `imp::stats` exists, also when that is not the
+/// default of the profile.
+#[test]
+#[cfg(debug_assertions)]
+fn imp_counts_its_arrays() {
+    let a = matrix(2, 3).unwrap();
+    let b = matrix(3, 2).unwrap();
+    imp::stats::reset();
+    let _res = naive_matmul(a, b).unwrap();
+    assert!(imp::stats::get().allocated > 0);
+}
+
 /// Prints the fastest of 5 calls of `f` on two 50x50 matrices, not counting making the inputs.
 fn time_matmul(name: &str, f: fn(ImpArray<f64>, ImpArray<f64>) -> Result<ImpArray<f64>, ImpError>) {
     let best: Duration = (0..5)

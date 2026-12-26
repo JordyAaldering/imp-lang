@@ -3,13 +3,14 @@
 //! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF, an
 //! internal dispatch wrapper per family that some call reaches through `Callee::Wrapper`, and
 //! the internal `.dry` clones that dry runs need. The module carries the target's
-//! triple and data layout and declares the runtime it calls: `imp_rt_fail` and
-//! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc`, which it reaches
-//! through one internal helper, `imp.alloc`. A second one, `imp.desc`, allocates the
-//! descriptors that the thunks return.
+//! triple and data layout and declares the runtime it calls: `imp_rt_fail`,
+//! `imp_rt_debug_print`, `imp_rt_free_vec` and, with `ctx.stats`, `imp_rt_count` (all in
+//! `imp::rt`) and libc `malloc`/`calloc`/`free`. It reaches `malloc` and `calloc` through one
+//! internal helper, `imp.alloc`. A second one, `imp.desc`, allocates the descriptor of an array,
+//! and a third, `imp.release`, gives up a reference to one.
 //!
-//! **Runs:** after `optimise::dead_code_removal`, before `codegen::object`. **Input:**
-//! `Program<Typed>`; names from `link_names`.
+//! **Runs:** after `refcount`, before `codegen::object`. **Input:**
+//! `Program<Counted>`; names from `link_names`.
 //! **Output:** the verified module as IR text.
 //!
 //! ## Examples
@@ -20,7 +21,7 @@
 //! define internal fastcc i32 @IMP_id__i32_0.body(i32 %0) { ... }
 //! ; fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }
 //! define ptr @IMP_s__i32_d0_t(ptr %a) { ... }
-//! define internal fastcc %ImpArrayRaw @IMP_s__i32_d0_t.body(%ImpArrayRaw %a) { ... }
+//! define internal fastcc %ImpArray @IMP_s__i32_d0_t.body(%ImpArray %a) { ... }
 //! ```
 //!
 //! ## Edge cases
@@ -35,11 +36,14 @@
 //!   first parameter, to the family's `#[repr(C)]` tuple struct (`link_names`): a field is a
 //!   descriptor pointer unless every UDF of the family returns a scalar there, and a `bool`
 //!   field is one byte.
-//! - A value that is surely a scalar is an LLVM scalar, any other an `%ImpArrayRaw` by value,
-//!   and a tuple an LLVM struct of its elements. Where the two meet (call arguments and
+//! - A value that is surely a scalar is an LLVM scalar, any other an `%ImpArray` by value
+//!   (length, rank, shape, data and descriptor; the shape lies inside the descriptor), and a
+//!   tuple an LLVM struct of its elements. Where the two meet (call arguments and
 //!   results, `Cond` branches, the fundef's result, array primitive operands, tuple elements
 //!   and projections, the fields of a tuple struct), the scalar is boxed into a fresh rank-0
-//!   array (`shp` null) or the array unboxed; typing proves its rank is 0.
+//!   array or the array unboxed; typing proves its rank is 0.
+//! - An index vector `iv` has its descriptor on the stack, except where it may be the
+//!   comprehension's result (`tensor.rs`).
 //! - `bool` array elements are one byte, like Rust's `bool`.
 //! - An array literal of `k` elements that are not all surely scalars has the shape `[k] ++`
 //!   the first element's shape, and each element's data is copied (a scalar is boxed first);
@@ -53,6 +57,12 @@
 //! - Allocation (`imp.alloc`) is always checked: a byte count that overflows fails with
 //!   `AllocOverflow`, a null from `malloc`/`calloc` with `AllocFailed`. It never asks for 0
 //!   bytes, so `[]` gets a valid buffer.
+//! - `retain p;` adds 1 to the count of the descriptor of the place `p`, and `release p;` calls
+//!   `imp.release`, which frees the data buffer and the descriptor at count 0: a `Vec`'s buffer
+//!   with `imp_rt_free_vec`, any other with `free`.
+//! - With `ctx.stats`, every new descriptor and every other buffer from `imp.alloc` is counted by
+//!   `imp_rt_count` (`imp::rt`), which is declared only then, and so is every one that
+//!   `imp.release` frees. A stack descriptor is not counted.
 //! - `@reshapeVxA` and `@setVxAxS` copy their array's data, so the result never shares a buffer
 //!   with it; `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
@@ -71,7 +81,8 @@
 //!   message and the IR.
 //! - `debug_print` (only with `ctx.debug_print`, which `lower` applies) calls
 //!   `imp_rt_debug_print` with `<file>:<line>` and one value per tuple element; a scalar is
-//!   passed as a rank-0 array whose data is a stack slot. The runtime formats the entry.
+//!   passed as a rank-0 array whose data is a stack slot. An array is passed without its
+//!   descriptor. The runtime formats the entry.
 //! - Comprehensions (`tensor.rs`): partitions in reverse source order, zero-fill unless one
 //!   partition without `lb`, extents clamped to 0, `iv < []` running once. The bound checks
 //!   (`BoundRank`, `BoundLength`, `PartitionLength`) are always on, unless the types show
@@ -110,8 +121,8 @@
 //! Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond, Call, Const, array literals,
 //! the scalar and array primitives), `tensor.rs` (comprehensions), `fold.rs` (folds),
 //! `while_.rs` (whiles), `dispatch.rs` (dispatch wrappers), `clone.rs` (dry runs and clones),
-//! `rt.rs` (the runtime declarations, `%ImpArrayRaw`, the descriptor's layout, `imp.alloc` and
-//! `imp.desc`).
+//! `rt.rs` (the runtime declarations, `%ImpArray`, the descriptor's layout, `imp.alloc`,
+//! `imp.desc` and `imp.release`).
 //!
 //! `target_machine` is shared with `codegen::object`, so both agree on the target. It initialises
 //! every LLVM target once, so cross targets work. The machine uses the generic CPU with the
@@ -119,7 +130,7 @@
 //!
 //! ## Limitations
 //!
-//! - Memory is never freed.
+//! - Temporaries still leak.
 //! - A fold over a comprehension builds the comprehension first.
 
 use std::sync::Once;
@@ -144,7 +155,7 @@ mod tensor;
 pub mod test_jit;
 mod while_;
 
-pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
+pub fn codegen(p: &Program<Counted>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> {
     let machine = target_machine(ctx).map_err(|d| vec![d])?;
     let context = Context::create();
     let module = context.create_module(&ctx.module_name);
@@ -158,14 +169,14 @@ pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>>
     }
     module.set_data_layout(&machine.get_target_data().get_data_layout());
     let usize_t = context.ptr_sized_int_type(&machine.get_target_data(), None);
-    rt::declare_runtime(&context, &module, usize_t);
+    rt::declare_runtime(&context, &module, usize_t, ctx.stats);
     let cx = fundef::Cx {
         context: &context,
         module: &module,
         ctx,
         fundefs: &p.fundefs,
         usize_t,
-        raw_t: rt::raw_type(&context, usize_t),
+        array_t: rt::array_type(&context, usize_t),
     };
     let names = link_names(p);
     let udfs = (p.fundefs.iter_enumerated())
@@ -323,7 +334,7 @@ pub fn llvm_target(rust: &str) -> LlvmTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::typed;
+    use crate::test_util::counted;
 
     fn ctx_for(target: Option<&str>) -> Ctx {
         let mut ctx = Ctx::new("IMPtest");
@@ -333,7 +344,7 @@ mod tests {
 
     #[test]
     fn empty_program_has_target_and_runtime_declarations() {
-        let ir = codegen(&typed(""), &ctx_for(Some("x86_64-unknown-linux-gnu"))).unwrap();
+        let ir = codegen(&counted(""), &ctx_for(Some("x86_64-unknown-linux-gnu"))).unwrap();
         assert!(
             ir.contains("target triple = \"x86_64-unknown-linux-gnu\""),
             "{ir}"
@@ -354,7 +365,7 @@ mod tests {
     /// `usize` follows the target: 32 bits on a 32-bit target.
     #[test]
     fn usize_is_pointer_sized() {
-        let ir = codegen(&typed(""), &ctx_for(Some("i686-unknown-linux-gnu"))).unwrap();
+        let ir = codegen(&counted(""), &ctx_for(Some("i686-unknown-linux-gnu"))).unwrap();
         assert!(ir.contains("declare ptr @malloc(i32)"), "{ir}");
     }
 
@@ -515,7 +526,7 @@ mod tests {
         if Target::from_triple(&triple).is_err() {
             return; // LLVM was built without RISC-V
         }
-        let ir = codegen(&typed(""), &ctx).unwrap();
+        let ir = codegen(&counted(""), &ctx).unwrap();
         assert!(
             ir.contains("target triple = \"riscv64-unknown-linux-gnu\""),
             "{ir}"

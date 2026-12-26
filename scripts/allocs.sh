@@ -2,7 +2,7 @@
 # Usage: scripts/allocs.sh [<file.imp>...]
 # Counts the allocations that remain after optimisation: the `malloc` and `calloc` calls per
 # function in the `opt -O2` IR of each program (default: the matmul and stencil examples). Calls
-# of `imp.alloc` that were not inlined count too. Functions without one are not listed.
+# of `imp.alloc` and `imp.desc` that were not inlined count too. Functions without one are not listed.
 source "$(dirname "$0")/lib.sh"
 
 files=()
@@ -18,7 +18,7 @@ for f in "${files[@]}"; do
     opt -O2 -S "$tmp/in.ll" -o "$tmp/out.ll"
     echo "== $f"
     awk '/^define/ { match($0, /@[^(]+\(/); fn = substr($0, RSTART + 1, RLENGTH - 2) }
-         !/^declare/ && /call .*@(malloc|calloc|imp\.alloc)\(/ {
+         !/^declare/ && /call .*@(malloc|calloc|imp\.alloc|imp\.desc)\(/ {
              if (!(fn in n)) order[++k] = fn
              n[fn]++; total++
          }

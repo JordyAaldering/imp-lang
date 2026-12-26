@@ -1,2 +1,2 @@
-define internal fastcc %ImpArrayRaw @IMP_t__i32_2__i32_2.body(
+define internal fastcc %ImpArray @IMP_t__i32_2__i32_2.body(
 {{!}} call void @imp_rt_fail(i32 8,

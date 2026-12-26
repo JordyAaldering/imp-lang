@@ -1,0 +1,40 @@
+//! Where `retain` and `release` go, one edge case per function.
+//@ flags: debug_print
+fn set(usize i, i32[n] arr, i32 s) -> i32[n] { @setVxAxS([i], arr, s) }
+fn head(i32[n] a) -> i32 { @selVxA([0], a) }
+fn keep(i32[n] a) -> i32[n] { a }
+fn set_row(bool c, i32[n,2] m, i32[2] row) -> i32[_,_:_] {
+    [if c { row } else { @selVxA(j, m) } : j < @takeSxV(1usize, @shapeA(m))]
+}
+fn capture_consumed(i32[n] a) -> i32[3] { [head(set(0, a, 9i32)) : [j] < [3]] }
+fn init_captured(i32[n] a, bool c) -> i32[n] { while(a, |s| c, |s| set(0, s, head(a))) }
+fn fold_own_neutral(i32[1] a) -> i32[1] { fold(a, |acc, x| acc, a) }
+fn pair(i32[n] a, i32[n] b) -> (i32[n], i32[n]) { (a, b) }
+fn one_of_two(i32[n] a, i32[n] b) -> i32[n] {
+    let t = pair(a, b);
+    let c = set(0, t.0, 1i32);
+    set(0, c, head(t.1))
+}
+fn one_branch(bool c, i32[n] a) -> i32[_] { if c { set(0, a, 1i32) } else { [1i32] } }
+fn after_branch(bool c, i32[n] a) -> i32 {
+    let x = if c { head(keep(a)) } else { 1i32 };
+    let i32[2] y = [x, head(a)];
+    head(y)
+}
+fn unused(i32[n] a) -> i32 {
+    let b = keep(a);
+    0i32
+}
+fn owned_unused(bool c, i32[n] a) -> i32 { if c { 0i32 } else { owned_unused(true, [1i32]) } }
+fn shape_in_cell(i32[d:shp] a) -> i32[_,_:_] { [a : [j] < [2]] }
+fn dead_for_a_while(i32[n] a) -> i32 {
+    let b = keep(a);
+    let x = head(b);
+    let y = head([x]);
+    let z = head([y]);
+    z
+}
+fn printed(i32[n] a) -> i32[n] { let b = set(0, a, 1i32); debug_print(a); b }
+fn wide(i32[d:s] a) -> i32[d:s] { a }
+fn go(bool c, i32 x, i32[d:s] y) -> i32 { if c { x } else { go(c, wide(y), y) } }
+fn last_go(bool c, i32 x, i32[d:s] y) -> i32 { if c { x } else { last_go(c, wide(y), x) } }

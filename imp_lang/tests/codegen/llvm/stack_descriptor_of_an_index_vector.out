@@ -1,0 +1,6 @@
+%iv_desc = alloca [7 x i64]
+
+%{{$count:[0-9]+}} = getelementptr inbounds nuw { i64, i64, i64, ptr, i64, i64 }, ptr %iv_desc, i32 0, i32 0
+store i64 1, ptr %{{$count}}, align 8
+
+= insertvalue %ImpArray %{{[0-9]+}}, ptr %iv_desc, 4

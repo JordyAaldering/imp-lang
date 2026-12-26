@@ -873,11 +873,12 @@ mod runner {
     pub struct Flags {
         pub checks: bool,
         pub debug_print: bool,
+        pub stats: bool,
     }
 
     /// Reads the directives of a `.imp`. They are `//@ <key>: <value>` lines in the header
     /// block, the run of lines from line 1 that start with `//`. The only key is `flags`, a
-    /// comma-separated list of `checks` and `debug_print`. Errors are `line N: message`.
+    /// comma-separated list of `checks`, `debug_print` and `stats`. Errors are `line N: message`.
     pub fn directives(src: &str) -> Result<Flags, String> {
         let mut flags = Flags::default();
         let mut seen_flags = false;
@@ -915,6 +916,7 @@ mod runner {
                 let flag = match item {
                     "checks" => &mut flags.checks,
                     "debug_print" => &mut flags.debug_print,
+                    "stats" => &mut flags.stats,
                     _ => return Err(at(&format!("unknown flag `{item}`"))),
                 };
                 if listed.contains(&item) {
@@ -942,6 +944,7 @@ mod runner {
         ctx.validate = true;
         ctx.checks = flags.checks;
         ctx.debug_print = flags.debug_print;
+        ctx.stats = flags.stats;
         ctx.file = format!("{rel}/{}.imp", case.stem);
         let mut driver = Driver::new(ctx, Some(pass));
         let result =
@@ -1126,6 +1129,7 @@ mod runner {
         fn flags_are_read() {
             assert_eq!(flags("//! x\n//@ flags: checks\n"), (true, false));
             assert_eq!(flags("//@ flags: debug_print , checks\n"), (true, true));
+            assert!(directives("//@ flags: stats\n").unwrap().stats);
         }
 
         #[test]

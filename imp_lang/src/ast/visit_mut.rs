@@ -35,6 +35,10 @@ pub trait VisitMut<I: Inv> {
         Node::<I>::walk_mut(n, self)
     }
 
+    fn visit_ref_count_mut(&mut self, n: &mut I::RefCount) {
+        Node::<I>::walk_mut(n, self)
+    }
+
     fn visit_expr_mut(&mut self, n: &mut Expr<I>) {
         Node::<I>::walk_mut(n, self)
     }
@@ -103,7 +107,7 @@ mod tests {
     use super::*;
     use crate::ast::{
         show::tests::sample,
-        visit::tests::{intrinsic_stmt, record},
+        visit::tests::{intrinsic_stmt, record, ref_count_stmt},
     };
 
     /// Deletes every `DebugPrint` and inserts `debug_print(lhs)` after every `Let` of a `Prf`.
@@ -122,7 +126,7 @@ mod tests {
                     out.push(s);
                     out.push(Stmt::DebugPrint(DebugPrint { var: lhs, span }));
                 }
-                Stmt::Let(_) => out.push(s),
+                Stmt::Let(_) | Stmt::RefCount(_) => out.push(s),
             }
         }
     }
@@ -132,6 +136,7 @@ mod tests {
         let item = |s: &Stmt<I>| match s {
             Stmt::Let(Let { lhs, .. }) => format!("l{}", lhs.index()),
             Stmt::DebugPrint(DebugPrint { var, .. }) => format!("p{}", var.index()),
+            Stmt::RefCount(_) => "rc".to_owned(),
         };
         stmts.iter().map(item).collect::<Vec<_>>().join(" ")
     }
@@ -204,6 +209,7 @@ mod tests {
         visit_intrinsic_mut: Intrinsic<VarId>, visit_tensor_mut: Tensor<I>,
         visit_partition_mut: Partition<I>, visit_fold_mut: Fold<I>, visit_array_mut: Array,
         visit_const_mut: Const, visit_tuple_mut: Tuple, visit_proj_mut: Proj,
+        visit_ref_count_mut: I::RefCount,
     }
 
     /// Every node is reached through its own hook, from `visit_block_mut` on.
@@ -213,6 +219,7 @@ mod tests {
         let mut h = Hooks::default();
         each_fundef_mut(&mut p, |f| h.visit_block_mut(f.body));
         VisitMut::<Untyped>::visit_stmt_mut(&mut h, &mut intrinsic_stmt());
+        h.visit_stmt_mut(&mut ref_count_stmt());
         for hook in ALL_HOOKS {
             assert!(h.0.contains(hook), "{hook} is never called");
         }

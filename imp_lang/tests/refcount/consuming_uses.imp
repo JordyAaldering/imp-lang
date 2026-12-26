@@ -1,0 +1,13 @@
+//! A `while` consumes its `init` and a `fold` its neutral. What a comprehension or closure
+//! captures is only borrowed, and consuming a parameter in one branch or as part of a tuple
+//! owns it. A scalar parameter is never owned. An array for a scalar parameter is consumed, so
+//! a borrowed one is retained first, and passing a parameter that way does not make it owned.
+fn set(usize i, i32[n] arr, i32 s) -> i32[n] { @setVxAxS([i], arr, s) }
+fn init_of_while(i32[n] a, bool c) -> i32[n] { while(a, |s| c, |s| s) }
+fn neutral_of_fold(i32[1] z, i32[3,1] xs) -> i32[1] { fold(z, |acc, x| acc, xs) }
+fn captured_by_comprehension(i32[n] a) -> i32[3] { [@selVxA([0], set(0, a, 9i32)) : [j] < [3]] }
+fn captured_by_closure(i32[1] z, i32[3,1] xs, i32[1] a) -> i32[1] { fold(z, |acc, x| a, xs) }
+fn one_branch(bool c, i32[n] a) -> i32[_] { if c { set(0, a, 1i32) } else { [1i32] } }
+fn in_a_tuple(i32[n] a) -> (i32[n], i32) { (a, 0i32) }
+fn scalar(i32 x) -> i32 { x }
+fn array_for_a_scalar(i32[d:s] a) -> i32 { scalar(a) }

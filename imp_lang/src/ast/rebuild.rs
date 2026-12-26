@@ -1,10 +1,12 @@
 //! `Rebuild`: a by-value traversal of a whole program that converts it from invariant `F` to
-//! invariant `T`. `typecheck::resolve_dispatch` is a `Rebuild<Untyped, Typed>`.
+//! invariant `T`. `typecheck::resolve_dispatch` is a `Rebuild<Untyped, Typed>`, and `refcount` a
+//! `Rebuild<Typed, Counted>`.
 //!
 //! The required methods are exactly the slots whose type changes between invariants
-//! (`rebuild_var_type`, `rebuild_callee`, `rebuild_annotations`), so the compiler forces every
-//! invariant change to be handled. They cannot fail: anything that can fail for a user reason
-//! happens in an earlier phase, so a failure inside a rebuild is a compiler bug.
+//! (`rebuild_var_type`, `rebuild_callee`, `rebuild_annotations`, `rebuild_ownership`,
+//! `rebuild_ref_count`), so the compiler forces every invariant change to be handled. They cannot
+//! fail: anything that can fail for a user reason happens in an earlier phase, so a failure inside
+//! a rebuild is a compiler bug.
 //!
 //! Every node has a hook (`rebuild_proj`, ...) whose default calls the node's
 //! `RebuildNode::rebuild` or `RebuildExprNode::rebuild` (`node/*.rs`), so an override can work
@@ -18,7 +20,7 @@
 
 use crate::prelude::*;
 
-/// The three slot methods, then one hook per node. Each default calls the node's rebuild,
+/// The slot methods, then one hook per node. Each default calls the node's rebuild,
 /// fully qualified, because a non-generic node such as `Proj` implements
 /// `RebuildExprNode<F, T>` for every `F` and `T`.
 pub trait Rebuild<F: Inv, T: Inv> {
@@ -31,6 +33,13 @@ pub trait Rebuild<F: Inv, T: Inv> {
     /// `typecheck::resolve_dispatch` drops the proven annotations. `Typed` to `Typed` rebuilds pass
     /// `()` through.
     fn rebuild_annotations(&mut self, a: F::Annotations) -> T::Annotations;
+
+    /// `Fundef::ownership`, after the annotations and before the body. It does not say which
+    /// fundef it belongs to; `rebuild_fundef` knows. `refcount` fills it in.
+    fn rebuild_ownership(&mut self, o: F::Ownership) -> T::Ownership;
+
+    /// The payload of a `Stmt::RefCount`, which exists only in `Counted`.
+    fn rebuild_ref_count(&mut self, n: F::RefCount) -> T::RefCount;
 
     fn rebuild_program(&mut self, n: Program<F>) -> Program<T> {
         RebuildNode::<F, T>::rebuild(n, self)
@@ -108,9 +117,12 @@ pub trait Rebuild<F: Inv, T: Inv> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::{
-        show::{show, tests::sample},
-        visit::tests::intrinsic_stmt,
+    use crate::{
+        ast::{
+            show::{show, tests::sample},
+            visit::tests::{intrinsic_stmt, ref_count_stmt},
+        },
+        common::ty::Never,
     };
 
     /// A stand-in `typecheck::resolve_dispatch`: unknown types become `i32`, unresolved callees
@@ -138,6 +150,12 @@ mod tests {
         }
 
         fn rebuild_annotations(&mut self, _: Vec<Annotation>) {}
+
+        fn rebuild_ownership(&mut self, (): ()) {}
+
+        fn rebuild_ref_count(&mut self, n: Never) -> Never {
+            match n {}
+        }
     }
 
     struct Identity;
@@ -152,6 +170,12 @@ mod tests {
         }
 
         fn rebuild_annotations(&mut self, (): ()) {}
+
+        fn rebuild_ownership(&mut self, (): ()) {}
+
+        fn rebuild_ref_count(&mut self, n: Never) -> Never {
+            match n {}
+        }
     }
 
     struct UntypedIdentity;
@@ -168,6 +192,46 @@ mod tests {
         fn rebuild_annotations(&mut self, a: Vec<Annotation>) -> Vec<Annotation> {
             a
         }
+
+        fn rebuild_ownership(&mut self, (): ()) {}
+
+        fn rebuild_ref_count(&mut self, n: Never) -> Never {
+            match n {}
+        }
+    }
+
+    /// Turns every `RefCount` into a `retain`.
+    struct Retains;
+
+    impl Rebuild<Counted, Counted> for Retains {
+        fn rebuild_var_type(&mut self, _: VarId, ty: ValueType) -> ValueType {
+            ty
+        }
+
+        fn rebuild_callee(&mut self, _: VarId, callee: Callee) -> Callee {
+            callee
+        }
+
+        fn rebuild_annotations(&mut self, (): ()) {}
+
+        fn rebuild_ownership(&mut self, o: Vec<Ownership>) -> Vec<Ownership> {
+            o
+        }
+
+        fn rebuild_ref_count(&mut self, n: RefCount) -> RefCount {
+            RefCount {
+                op: RefCountOp::Retain,
+                ..n
+            }
+        }
+    }
+
+    #[test]
+    fn a_ref_count_goes_through_its_slot() {
+        let Stmt::RefCount(rebuilt) = Retains.rebuild_stmt(ref_count_stmt()) else {
+            panic!("the rebuilt statement still counts");
+        };
+        assert_eq!(rebuilt.op, RefCountOp::Retain);
     }
 
     /// `UntypedIdentity` that records every hook it is called through, as `name` or, for an
@@ -188,6 +252,12 @@ mod tests {
 
                 fn rebuild_annotations(&mut self, a: Vec<Annotation>) -> Vec<Annotation> {
                     a
+                }
+
+                fn rebuild_ownership(&mut self, (): ()) {}
+
+                fn rebuild_ref_count(&mut self, n: Never) -> Never {
+                    match n {}
                 }
 
                 $(fn $hook(&mut self, n: $node) -> $node {

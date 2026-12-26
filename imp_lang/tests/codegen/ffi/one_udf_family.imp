@@ -1,3 +1,3 @@
 //! A family with one UDF still dispatches:
-//! it tests the rank, binds the array raw and calls through `out`.
+//! it tests the rank, and passes the `ImpArray` to the thunk by value.
 fn inc(i32[n] a) -> i32[n] { a }

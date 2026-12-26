@@ -1,0 +1,20 @@
+fn set@{{\d+}}(usize i: usize, own i32[n] arr: i32[n], i32 s: i32)
+
+fn init_of_while@{{\d+}}(own i32[n] a: i32[n], bool c: bool)
+
+fn neutral_of_fold@{{\d+}}(own i32[1] z: i32[1], i32[3,1] xs: i32[3,1])
+
+fn captured_by_comprehension@{{\d+}}(i32[n] a: i32[n])
+
+fn captured_by_closure@{{\d+}}(own i32[1] z: i32[1], i32[3,1] xs: i32[3,1], i32[1] a: i32[1])
+
+fn one_branch@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
+
+fn in_a_tuple@{{\d+}}(own i32[n] a: i32[n])
+
+fn scalar@{{\d+}}(i32 x: i32)
+
+fn array_for_a_scalar@{{\d+}}(i32[d:s] a: i32[d:s])
+
+retain a;
+_3: i32 = scalar@wrapper(a);
