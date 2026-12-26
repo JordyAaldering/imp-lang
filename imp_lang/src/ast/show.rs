@@ -21,7 +21,8 @@
 //! `ParsePrinter` shares, so a layout that is the same in both forms is written once.
 //!
 //! `show_parse` prints an AST as IMP-like source, for `-b` on the phases that produce one.
-//! Calls are printed by name (`add(a, b)`, not `a + b`), constants with their type suffix
+//! Calls are printed by name, also those of operators (`+(a, b)`, not `a + b`, so the nesting is
+//! explicit; this is the one part of the text that does not parse back), constants with their type suffix
 //! except `usize` and `bool` (`0i32`, `0`), annotations in the `let` syntax (`let i32 a = x;`),
 //! a tuple as `(x, y)` and a projection as `t.0`, and a non-empty shape prelude as a
 //! `// prelude` block before a `// body` block. A tuple pattern prints as written

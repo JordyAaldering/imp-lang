@@ -1,0 +1,2 @@
+//! `-` is unary or binary, also when it is an intrinsic.
+intrinsic fn - (i32, i32, i32) -> i32 = "sub";

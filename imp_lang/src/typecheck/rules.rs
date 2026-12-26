@@ -2471,14 +2471,14 @@ fn g(usize[d] iv, usize[r:s] a, usize[2] two, usize[4,5] b, usize[4,5,6] c) -> u
     fn segment_variables_of_the_caller_are_not_carried() {
         let p = program(
             "\
-fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn add(usize a, usize[d>0:shp] b) -> usize[d>0:shp] { b }
-fn add(usize[d>0:shp] a, usize b) -> usize[d>0:shp] { a }
-fn add(usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { a }
+fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+fn + (usize a, usize[d>0:shp] b) -> usize[d>0:shp] { b }
+fn + (usize[d>0:shp] a, usize b) -> usize[d>0:shp] { a }
+fn + (usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] { a }
 fn g(usize[d:shp] a, usize[d:shp] b) -> usize { 0 }",
         );
         let sigs = signatures(&p);
-        let (add, g) = (family(&p, "add"), fundef(&p, "g"));
+        let (add, g) = (family(&p, "+"), fundef(&p, "g"));
         let a = args(g, &[0, 1]);
         let callee = resolve(add, &sigs, &a).unwrap();
         assert_eq!(callee, Callee::Wrapper(add));

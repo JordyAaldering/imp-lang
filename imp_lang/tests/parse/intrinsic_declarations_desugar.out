@@ -6,7 +6,7 @@ fn f(i32 arg0, i32 arg1) -> i32 {
     intrinsic "add"(arg0, arg1) -> i32
 }
 
-fn lt(u32 arg0, u32 arg1) -> bool {
+fn <(u32 arg0, u32 arg1) -> bool {
     intrinsic "icmp ult"(arg0, arg1) -> bool
 }
 

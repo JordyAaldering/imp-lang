@@ -1,3 +1,3 @@
 //! An unbound name is reported, also in a dropped `debug_print`, and an inner block's names are
 //! gone after it.
-fn f(bool c) -> i32 { debug_print(p); let y = if c { let z = 1i32; z } else { 2i32 }; add(y, z) }
+fn f(bool c) -> i32 { debug_print(p); let y = if c { let z = 1i32; z } else { 2i32 }; y + z }

@@ -173,12 +173,12 @@ mod tests {
     type Out2 = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
 
     const FOLDS: &str = "
-        fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
-        fn add(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
+        fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
+        fn + (i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
         fn total(i32[d:shp] arr) -> i32 { fold(0i32, +, arr) }
         fn colsum(i32[m,n] arr) -> i32[n] { fold([0i32 : _ < [n]], +, arr) }
         fn sumlast(i32[d:shp,n] arr) -> i32[n] { fold([0i32 : _ < [n]], +, arr) }
-        fn h(i32 z, i32[d:t] a) -> i32 { fold(z, add, a) }
+        fn h(i32 z, i32[d:t] a) -> i32 { fold(z, +, a) }
         fn first(i32[5] a, i32[_] b) -> i32[5] { a }
         fn bad(i32[5] z, i32[m,n] arr) -> i32[5] { fold(z, first, arr) }
     ";
@@ -286,8 +286,8 @@ mod tests {
     #[test]
     fn fold_over_bools() {
         let j = jit("
-            fn or(bool a, bool b) -> bool { @orSxS(a, b) }
-            fn any(bool[d:s] a) -> bool { fold(false, or, a) }
+            fn || (bool a, bool b) -> bool { @orSxS(a, b) }
+            fn any(bool[d:s] a) -> bool { fold(false, ||, a) }
         ");
         let any = unsafe {
             j.get::<unsafe extern "C" fn(*const ImpArrayRaw) -> bool>("IMP_any__bool_d0_s")
@@ -393,7 +393,7 @@ mod tests {
             || {
                 let j = jit(
                     "fn c(i32[a,b,n] arr) -> i32[n] { fold([0i32 : _ < [n]], +, arr) } \
-                     fn add(i32[n] a, i32[n] b) -> i32[n] { a }",
+                     fn + (i32[n] a, i32[n] b) -> i32[n] { a }",
                 );
                 let c = unsafe { j.get::<Out1>("IMP_c__i32_a_b_n") };
                 let shape = [usize::MAX, 2, 0];

@@ -62,31 +62,31 @@ fn sel(usize idx, {{ typ }}[n,i:ishp] arr) -> {{ typ }}[i:ishp] {
 // ==================================================
 
 {% macro arithmetic(typ, name, prf) %}
-fn {{ name }}({{ typ }} a, {{ typ }} b) -> {{ typ }} {
+fn {{ name }} ({{ typ }} a, {{ typ }} b) -> {{ typ }} {
     @{{ prf }}(a, b)
 }
 
-fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }} b) -> {{ typ }}[d>0:shp] {
+fn {{ name }} ({{ typ }}[d>0:shp] a, {{ typ }} b) -> {{ typ }}[d>0:shp] {
     [@{{ prf }}(@selVxA(iv, a), b) : iv < shp]
 }
 
-fn {{ name }}({{ typ }} a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
+fn {{ name }} ({{ typ }} a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
     [@{{ prf }}(a, @selVxA(iv, b)) : iv < shp]
 }
 
-fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
+fn {{ name }} ({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] {
     [@{{ prf }}(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 {% endmacro %}
 
 {% for typ in num %}
-    {{ arithmetic(typ, "add", "addSxS") }}
-    {{ arithmetic(typ, "sub", "subSxS") }}
-    {{ arithmetic(typ, "mul", "mulSxS") }}
-    {{ arithmetic(typ, "div", "divSxS") }}
+    {{ arithmetic(typ, "+", "addSxS") }}
+    {{ arithmetic(typ, "-", "subSxS") }}
+    {{ arithmetic(typ, "*", "mulSxS") }}
+    {{ arithmetic(typ, "/", "divSxS") }}
 {% endfor %}
 {% for typ in int %}
-    {{ arithmetic(typ, "mod", "modSxS") }}
+    {{ arithmetic(typ, "%", "modSxS") }}
 {% endfor %}
 
 // ==================================================
@@ -96,30 +96,30 @@ fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> {{ typ }}[d>0:shp] 
 // ==================================================
 
 {% macro equality(typ, name, prf) %}
-fn {{ name }}({{ typ }} a, {{ typ }} b) -> bool {
+fn {{ name }} ({{ typ }} a, {{ typ }} b) -> bool {
     @{{ prf }}(a, b)
 }
 
-fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }} b) -> bool[d>0:shp] {
+fn {{ name }} ({{ typ }}[d>0:shp] a, {{ typ }} b) -> bool[d>0:shp] {
     [@{{ prf }}(@selVxA(iv, a), b) : iv < shp]
 }
 
-fn {{ name }}({{ typ }} a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
+fn {{ name }} ({{ typ }} a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
     [@{{ prf }}(a, @selVxA(iv, b)) : iv < shp]
 }
 
-fn {{ name }}({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
+fn {{ name }} ({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
     [@{{ prf }}(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 {% endmacro %}
 
 {% for typ in basetype %}
-    {{ equality(typ, "eq", "eqSxS") }}
-    {{ equality(typ, "ne", "neSxS") }}
-    {{ equality(typ, "lt", "ltSxS") }}
-    {{ equality(typ, "le", "leSxS") }}
-    {{ equality(typ, "gt", "gtSxS") }}
-    {{ equality(typ, "ge", "geSxS") }}
+    {{ equality(typ, "==", "eqSxS") }}
+    {{ equality(typ, "!=", "neSxS") }}
+    {{ equality(typ, "<", "ltSxS") }}
+    {{ equality(typ, "<=", "leSxS") }}
+    {{ equality(typ, ">", "gtSxS") }}
+    {{ equality(typ, ">=", "geSxS") }}
 {% endfor %}
 
 // ==================================================

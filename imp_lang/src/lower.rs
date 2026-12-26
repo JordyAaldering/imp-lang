@@ -17,8 +17,8 @@
 //!
 //! ```imp
 //! let y = a + b * c;  // before
-//! _3 = mul(b, c);      // after: one Let per nested expression
-//! y = add(a, _3);
+//! _3 = *(b, c);        // after: one Let per nested expression
+//! y = +(a, _3);
 //! let x = y;           // binds `x` to y's VarId: no statement
 //! let (a, b) = f(v);   // t = f(v); a = Proj(t, 0); b = Proj(t, 1) (`bind_pattern`)
 //! ```

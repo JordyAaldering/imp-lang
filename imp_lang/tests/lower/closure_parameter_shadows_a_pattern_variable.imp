@@ -1,2 +1,2 @@
 //! A closure parameter that shadows a pattern variable binds the closure's own variable.
-fn g(i32[n] a) -> i32 { fold(0i32, |n, b| add(n, b), a) }
+fn g(i32[n] a) -> i32 { fold(0i32, |n, b| n + b, a) }

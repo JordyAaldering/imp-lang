@@ -1,5 +1,5 @@
 //! An uncalled bad declaration is reported, and the good ones around it pass.
-intrinsic fn lt(u32, u32) -> bool = "icmp ult";
+intrinsic fn < (u32, u32) -> bool = "icmp ult";
 intrinsic fn ok(f64) -> f64 = "llvm.sqrt";
 intrinsic fn bad(i32) -> i32 = "llvm.sqrt";
 intrinsic fn pick(bool, f32, f32) -> f32 = "select";

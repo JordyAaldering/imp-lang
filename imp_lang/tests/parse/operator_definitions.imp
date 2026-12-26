@@ -1,0 +1,10 @@
+//! A function that overloads an operator is named by its symbol, with or without a space before
+//! the `(`. `-` takes one or two parameters. `add` is an ordinary name.
+fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn &&(bool a, bool b) -> bool { @andSxS(a, b) }
+fn || (bool a, bool b) -> bool { @orSxS(a, b) }
+fn - (i32 a, i32 b) -> i32 { @subSxS(a, b) }
+fn -(i32 a) -> i32 { @negS(a) }
+fn !(bool a) -> bool { @notS(a) }
+intrinsic fn <= (u32, u32) -> bool = "icmp ule";
+fn add(i32 a, i32 b) -> i32 { a + -b }

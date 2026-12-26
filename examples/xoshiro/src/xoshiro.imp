@@ -2,20 +2,20 @@
 // Mini-stdlib
 //
 
-fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn mul(usize a, usize b) -> usize { @mulSxS(a, b) }
-fn div(usize a, usize b) -> usize { @divSxS(a, b) }
-fn mod(usize a, usize b) -> usize { @modSxS(a, b) }
-fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
+fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+fn * (usize a, usize b) -> usize { @mulSxS(a, b) }
+fn / (usize a, usize b) -> usize { @divSxS(a, b) }
+fn % (usize a, usize b) -> usize { @modSxS(a, b) }
+fn < (usize a, usize b) -> bool { @ltSxS(a, b) }
 
-fn add(u64 a, u64 b) -> u64 { @addSxS(a, b) }
-fn sub(u64 a, u64 b) -> u64 { @subSxS(a, b) }
-fn mul(u64 a, u64 b) -> u64 { @mulSxS(a, b) }
-fn eq(u64 a, u64 b) -> bool { @eqSxS(a, b) }
+fn + (u64 a, u64 b) -> u64 { @addSxS(a, b) }
+fn - (u64 a, u64 b) -> u64 { @subSxS(a, b) }
+fn * (u64 a, u64 b) -> u64 { @mulSxS(a, b) }
+fn == (u64 a, u64 b) -> bool { @eqSxS(a, b) }
 
-fn add(f64 a, f64 b) -> f64 { @addSxS(a, b) }
-fn sub(f64 a, f64 b) -> f64 { @subSxS(a, b) }
-fn mul(f64 a, f64 b) -> f64 { @mulSxS(a, b) }
+fn + (f64 a, f64 b) -> f64 { @addSxS(a, b) }
+fn - (f64 a, f64 b) -> f64 { @subSxS(a, b) }
+fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 
 fn sel(usize idx, usize[n] arr) -> usize { @selVxA([idx], arr) }
 fn sel(usize idx, u64[n] arr) -> u64 { @selVxA([idx], arr) }

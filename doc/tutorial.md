@@ -14,11 +14,11 @@ effects and IMP doesn't have to be.
 An IMP module is one `.imp` file. Here is one that adds two vectors:
 
 ```imp
-fn add(i32 a, i32 b) -> i32 {
+fn + (i32 a, i32 b) -> i32 {
     @addSxS(a, b)
 }
 
-fn add(i32[n] a, i32[n] b) -> i32[n] {
+fn + (i32[n] a, i32[n] b) -> i32[n] {
     [a[iv] + b[iv] : iv < [n]]
 }
 
@@ -219,31 +219,26 @@ subtraction and a read of the shape, both at compile time and at run time.
 
 ## 4. Operators are functions
 
-IMP has no built-in arithmetic on arrays. An operator is a call to a function with a fixed
-name, which you define yourself:
+IMP has no built-in arithmetic on arrays. An operator is a call to a function named by its
+symbol, which you define yourself with `fn + (...)`:
 
-| Operator | Function | | Operator | Function |
-|---|---|---|---|---|
-| `a + b` | `add` | | `a < b` | `lt` |
-| `a - b` | `sub` | | `a <= b` | `le` |
-| `a * b` | `mul` | | `a > b` | `gt` |
-| `a / b` | `div` | | `a >= b` | `ge` |
-| `a % b` | `mod` | | `a == b` | `eq` |
-| `a && b` | `and` | | `a != b` | `ne` |
-| `a \|\| b` | `or` | | `-a` | `neg` |
-| `a[i]` | `sel(i, a)` | | `!a` | `not` |
+- two parameters: `+`, `-`, `*`, `/`, `%`, `&&`, `||`, `<`, `<=`, `>`, `>=`, `==`, `!=`;
+- one parameter: `-` (negation) and `!`.
 
-So `a + b` on two `usize`s only compiles when the module defines an `add` for them. The
-functions are ordinary IMP functions, built from **primitive functions** (prfs). A prf is
-written with `@`, and its name ends in the kinds of its arguments: `S` is a scalar, `V` a
-vector, `A` any array.
+A selection `a[i]` is a call too, to the function `sel(i, a)`.
+
+So `a + b` on two `usize`s only compiles when the module defines a `+` for them. `&&` and `||`
+are calls like the others, so both operands are arguments. The space after the symbol is
+optional. The functions are ordinary IMP functions, built from **primitive functions** (prfs).
+A prf is written with `@`, and its name ends in the kinds of its arguments: `S` is a scalar, `V`
+a vector, `A` any array.
 
 ```imp
-fn add(usize a, usize b) -> usize {
+fn + (usize a, usize b) -> usize {
     @addSxS(a, b)
 }
 
-fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {
+fn + (i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {
     [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 ```
@@ -258,7 +253,7 @@ The prfs are:
 
 Because operators are functions, you decide what `+` means on which shapes. The definitions
 above make `+` work on scalars and element-wise on two arrays of equal shape, and adding
-`add(i32[d>0:shp] a, i32 b)` would also add a scalar to every element.
+`fn + (i32[d>0:shp] a, i32 b)` would also add a scalar to every element.
 
 There are no imports yet, so every module defines the operators it uses. The examples start
 with a "mini-stdlib" section for this. [stdlib/src/stdlib.imp](stdlib/src/stdlib.imp) generates
@@ -269,7 +264,7 @@ the full set from templates.
 The prfs are small on purpose. The compiler understands each of them completely: it can fold
 `@addSxS(2, 3)` to `5`, and it knows that `@shapeA` of an `f64[m,n]` is `[m, n]`. This is what
 lets shape knowledge flow through a program. Everything above the prfs is written in IMP, so
-the compiler sees through it as well. A small function such as `add(usize a, usize b)` costs
+the compiler sees through it as well. A small function such as `+` on two `usize`s costs
 nothing after optimisation, because LLVM inlines it.
 
 It also means that the language does not fix one meaning per operator. A more precise overload
@@ -489,7 +484,7 @@ fn sum(i32[d:shp] arr) -> i32 {
 }
 ```
 
-`f` is a function name, an operator (here `+`, meaning `add`), or a closure (section 9).
+`f` is a function name, an operator (here `+`), or a closure (section 9).
 `arr` may be any array expression, including a comprehension:
 
 ```imp
@@ -726,11 +721,13 @@ possible (planned), which a call to an opaque array function would prevent.
 The host includes `<name>.rs`, which has one Rust function per family:
 
 - The function is named after the IMP function. When the name has several families, the base
-  types of the arguments are appended: `add_i32_i32` next to `add_f64_f64`. Both `add`
-  functions in section 1 take two `i32`s, so they are one family and the Rust function is
-  just `add`. A Rust keyword is a raw identifier (`r#mod`), or gets a `_` suffix where Rust
-  forbids that (`self_`). Two functions with the same Rust name (`foo_i32` for `foo(i32)` next
-  to `foo(u32)`, and a function named `foo_i32`) are a compile error.
+  types of the arguments are appended: `foo_i32` next to `foo_f64`. An operator is named by a
+  word: `add`, `sub`, `mul`, `div`, `mod`, `and`, `or`, `lt`, `le`, `gt`, `ge`, `eq`, `ne`, and
+  `neg` and `not` for the unary ones. Both `+` functions in section 1 take two `i32`s, so they
+  are one family and the Rust function is just `add`. A Rust keyword is a raw identifier
+  (`r#mod`), or gets a `_` suffix where Rust forbids that (`self_`). Two functions with the same
+  Rust name (`foo_i32` for `foo(i32)` next to `foo(u32)`, and a function named `foo_i32`) are a
+  compile error.
 - An argument that is a scalar in every instance of the family is a plain Rust value (`usize`,
   `f64`, ...). Any other argument is an `ImpArray<T>`, built with `ImpArray::new(shape, data)`,
   `ImpArray::vec(data)` or `ImpArray::scalar(value)`. The data is in row-major order.

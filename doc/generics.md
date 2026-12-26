@@ -7,9 +7,9 @@ However, I have absolutely no idea how we can do this right.
 Sure, type-classes are cool, but they add a bunch of boilerplate and complexity:
 
 ```imp
-fn add<T>(T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n]
+fn +<T> (T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n]
 where
-    T: add(T[n], T[n]) -> T[n]
+    T: +(T[n], T[n]) -> T[n]
 {
     [a[iv] + b[iv] : iv < shp]
 }
@@ -20,7 +20,7 @@ Perhaps we can just naively assume that the programmer made no mistakes, and the
 Then, the syntax could be simpler:
 
 ```imp
-fn add<T>(T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n] {
+fn +<T> (T[d:shp,n] a, T[d:shp,n] b) -> T[d:shp,n] {
     [a[iv] + b[iv] : iv < shp]
 }
 ```

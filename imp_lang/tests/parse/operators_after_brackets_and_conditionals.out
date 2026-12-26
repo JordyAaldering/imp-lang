@@ -1,10 +1,10 @@
 let a1 = sel(0, [x]);
-let a2 = add(sel(k, [x, y]), 1);
-let a3 = add([n], 1);
-let a4 = sub(shp, mul([1, 1], [2, 2]));
-let a5 = neg(sel(0, [x]));
+let a2 = +(sel(k, [x, y]), 1);
+let a3 = +([n], 1);
+let a4 = -(shp, *([1, 1], [2, 2]));
+let a5 = -(sel(0, [x]));
 let a6 = sel(0, [(x, y)]).1;
 let c1 = sel(k, [x : i < [n]]);
-let c2 = add([x : i < [n]], [y : i < [n]]);
-let i1 = add(if c { x } else { y }, 1);
-let i2 = mul(mul(x, if c { x } else { y }), 2);
+let c2 = +([x : i < [n]], [y : i < [n]]);
+let i1 = +(if c { x } else { y }, 1);
+let i2 = *(*(x, if c { x } else { y }), 2);

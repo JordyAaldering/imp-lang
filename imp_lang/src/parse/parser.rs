@@ -3,7 +3,11 @@ use std::iter::Peekable;
 use super::{error::ParseError, lexer::*, operator::*};
 
 use crate::prelude::*;
-use crate::{ast::*, common::llvm_op::LlvmOp, phase::PassId};
+use crate::{
+    ast::*,
+    common::{llvm_op::LlvmOp, operator::is_operator},
+    phase::PassId,
+};
 
 pub struct Parser<'src> {
     src: &'src str,
@@ -107,6 +111,20 @@ fn base_type_keyword(token: Token) -> Option<BaseType> {
         _ => return None,
     };
     Some(base)
+}
+
+/// Checks that a function that overloads an operator has as many parameters as the operator has
+/// operands. `span` is that of the name.
+fn check_operator_arity(name: Ustr, found: usize, span: Span) -> ParseResult<()> {
+    let overloads = is_operator(&name, 1) || is_operator(&name, 2);
+    if overloads && !is_operator(&name, found) {
+        return Err(ParseError::OperatorArity {
+            symbol: name,
+            found,
+        }
+        .at(span));
+    }
+    Ok(())
 }
 
 /// A pattern variable, or `None` for the wildcard `_`.
@@ -219,11 +237,11 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <fundef> = "fn" <id> "(" <params>? ")" "->" <ret> "{" <body> "}"
+    /// <fundef> = "fn" <funname> "(" <params>? ")" "->" <ret> "{" <body> "}"
     /// ```
     fn parse_fundef(&mut self) -> ParseResult<ParseFundef> {
         let span_from = self.expect(Token::Fn)?;
-        let (name, _) = self.parse_id()?;
+        let (name, name_span) = self.parse_fun_name()?;
 
         let (params, _) = self.parse_items_enclosed(
             Token::LParen,
@@ -231,6 +249,7 @@ impl<'src> Parser<'src> {
             Token::Comma,
             Self::parse_param,
         )?;
+        check_operator_arity(name, params.len(), name_span)?;
 
         self.expect(Token::Arrow)?;
 
@@ -253,7 +272,25 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <intrinsic> = "intrinsic" "fn" <id> "(" (<scalar> ("," <scalar>)*)? ")" "->" <scalar>
+    /// <funname> = <id> | <binop> | <unop>
+    /// ```
+    ///
+    /// The name of a function definition. An operator is named by its symbol, so `fn + (..)`
+    /// overloads `a + b`.
+    fn parse_fun_name(&mut self) -> ParseResult<(Ustr, Span)> {
+        let (token, span) = self.next()?;
+        if let Token::Identifier(id) = token {
+            return Ok((id, span));
+        }
+        let symbol = TryInto::<Bop>::try_into(token)
+            .map(Bop::symbol)
+            .or_else(|()| TryInto::<Uop>::try_into(token).map(Uop::symbol))
+            .map_err(|()| unexpected("a function name or an operator", token, span))?;
+        Ok((Ustr::from(symbol), span))
+    }
+
+    /// ```bnf
+    /// <intrinsic> = "intrinsic" "fn" <funname> "(" (<scalar> ("," <scalar>)*)? ")" "->" <scalar>
     ///               "=" <string> ";"
     /// ```
     ///
@@ -263,7 +300,7 @@ impl<'src> Parser<'src> {
     fn parse_intrinsic(&mut self) -> ParseResult<ParseFundef> {
         let span_from = self.expect(Token::Intrinsic)?;
         self.expect(Token::Fn)?;
-        let (name, _) = self.parse_id()?;
+        let (name, name_span) = self.parse_fun_name()?;
 
         let (tys, _) = self.parse_items_enclosed(
             Token::LParen,
@@ -271,6 +308,7 @@ impl<'src> Parser<'src> {
             Token::Comma,
             Self::parse_scalar,
         )?;
+        check_operator_arity(name, tys.len(), name_span)?;
         let params: Vec<ParseParam> = tys
             .into_iter()
             .enumerate()
@@ -848,8 +886,8 @@ impl<'src> Parser<'src> {
     /// exactly `arity` parameters. A bare function `g` becomes the closure
     /// `|parse'1, .., parse'N| g(parse'1, .., parse'N)` with `arity` fresh parameters, a
     /// primitive `@p` the same with `@p(..)`. A bare operator is read with `arity` operands: a
-    /// binary operator when `arity` is 2 (`-` is `sub`), a unary one when it is 1 (`-` is
-    /// `neg`). Every part has the span of the name. A `(` after it is an error: the
+    /// binary operator when `arity` is 2 (`-` subtracts), a unary one when it is 1 (`-`
+    /// negates). Every part has the span of the name. A `(` after it is an error: the
     /// function is not a call.
     fn parse_fun_arg(&mut self, arity: usize, what: &'static str) -> ParseResult<ParseClosure> {
         debug_assert!(

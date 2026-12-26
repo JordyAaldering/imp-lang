@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 use super::lexer::{LexError, Token};
-use crate::common::llvm_op::LlvmOpParseError;
+use crate::common::{llvm_op::LlvmOpParseError, operator::is_operator};
 use crate::prelude::*;
 
 /// Why the source does not parse. `scanparse` turns it into a diagnostic at its span.
@@ -27,6 +27,9 @@ pub enum ParseError {
     NotAnIndex,
     #[error("an intrinsic's parameters and result are scalars of a base type")]
     IntrinsicNotScalar,
+    /// A definition of the operator `symbol` with `found` parameters.
+    #[error("operator `{symbol}` takes {}, found {found}", operator_parameters(.symbol))]
+    OperatorArity { symbol: Ustr, found: usize },
     #[error("a tuple type has at least two elements")]
     TupleTypeArity,
     #[error("a tuple pattern needs at least two elements")]
@@ -81,6 +84,14 @@ fn parameters(arity: usize) -> &'static str {
         "one parameter"
     } else {
         "two parameters"
+    }
+}
+
+fn operator_parameters(symbol: &str) -> &'static str {
+    match (is_operator(symbol, 1), is_operator(symbol, 2)) {
+        (true, true) => "one or two parameters",
+        (true, false) => parameters(1),
+        _ => parameters(2),
     }
 }
 

@@ -7,7 +7,9 @@
 //! **Runs:** after `read`, before `typepattern::validate`. **Input:** the source text.
 //! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
-//! every tuple pattern has at least two elements: `let (a, b) = e;` is one `ParseLet` with a
+//! every tuple pattern has at least two elements. A function that overloads an operator is named
+//! by its symbol (`+`) and has as many parameters as the operator has operands; `a + b` is a
+//! `Call` to `+`. `let (a, b) = e;` is one `ParseLet` with a
 //! tuple pattern, which `lower` expands. Every partition has one
 //! index variable: an index vector `[i, j] < ub` is expanded. An intrinsic declaration becomes
 //! a fundef with parameters `arg0`, `arg1`, ... whose body is a single `Intrinsic`, with a

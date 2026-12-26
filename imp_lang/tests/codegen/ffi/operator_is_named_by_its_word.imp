@@ -1,0 +1,5 @@
+//! An operator is a word in Rust. Unary and binary `-` are different words, so neither gets a
+//! base-signature suffix. The error names the operator.
+fn - (i32 a, i32 b) -> i32 { @subSxS(a, b) }
+fn - (i32 a) -> i32 { @negS(a) }
+fn % (i32 a, i32 b) -> i32 { @modSxS(a, b) }

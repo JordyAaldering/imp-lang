@@ -5,7 +5,8 @@
 //! `IMP_foo__u32_0__u32_5`, `foo()` is `IMP_foo__void`. An axis mangles as its constant or
 //! variable name, `X` for a wildcard; a segment as `<rank><min>_<shape>` (`d>0:shp` is
 //! `d1_shp`, `_:_` is `X0_X`) or `<k>_<shape>` for a constant rank. A family's dispatch
-//! wrapper is `IMP_<name>__<base sig>` (`IMP_add__i32_i32`).
+//! wrapper is `IMP_<name>__<base sig>` (`IMP_foo__i32_i32`). An operator is named by its word,
+//! which depends on its operand count: `+` is `IMP_add__..`, unary `-` is `IMP_neg__..`.
 //!
 //! A family returning a tuple returns a `#[repr(C)]` struct named after its layout: one field
 //! per element, a scalar where every UDF returns a scalar there, otherwise an `ImpArrayRaw`
@@ -20,6 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::common::operator::identifier;
 use crate::prelude::*;
 
 #[derive(Clone, Debug)]
@@ -54,7 +56,11 @@ pub fn link_names(p: &Program<Typed>) -> LinkNames {
             .collect();
         udfs.push(unique(
             &mut used,
-            format!("IMP_{}__{}", f.name, join_or_void(args, "__")),
+            format!(
+                "IMP_{}__{}",
+                identifier(&f.name, f.params.len()),
+                join_or_void(args, "__")
+            ),
         ));
     }
     let mut wrappers = IndexVec::new();
@@ -62,7 +68,11 @@ pub fn link_names(p: &Program<Typed>) -> LinkNames {
         let bases: Vec<&str> = sig.iter().map(BaseType::rs_str).collect();
         wrappers.push(unique(
             &mut used,
-            format!("IMP_{name}__{}", join_or_void(bases, "_")),
+            format!(
+                "IMP_{}__{}",
+                identifier(name, sig.len()),
+                join_or_void(bases, "_")
+            ),
         ));
     }
     // Families with one layout share a struct, so each layout is renamed once.

@@ -2,27 +2,27 @@
 // Mini-stdlib
 //
 
-fn add(usize a, usize b) -> usize {
+fn + (usize a, usize b) -> usize {
     @addSxS(a, b)
 }
 
-fn add(f64 a, f64 b) -> f64 {
+fn + (f64 a, f64 b) -> f64 {
     @addSxS(a, b)
 }
 
-fn sub(usize a, usize b) -> usize {
+fn - (usize a, usize b) -> usize {
     @subSxS(a, b)
 }
 
-fn sub(f64 a, f64 b) -> f64 {
+fn - (f64 a, f64 b) -> f64 {
     @subSxS(a, b)
 }
 
-fn mul(f64 a, f64 b) -> f64 {
+fn * (f64 a, f64 b) -> f64 {
     @mulSxS(a, b)
 }
 
-fn mul(f64[n] a, f64[n] b) -> f64[n] {
+fn * (f64[n] a, f64[n] b) -> f64[n] {
     [@mulSxS(a[iv], b[iv]) : iv < [n]]
 }
 

@@ -29,6 +29,9 @@
 //!
 //! ## Edge cases
 //!
+//! - An operator is named by its word (`common::operator`): `+` is `add`, unary `-` is `neg`.
+//!   `NoMatchingUdf` reports the symbol. A UDF `add` next to `+` counts as another family of
+//!   the same name, and clashes with it only when their base signatures are equal.
 //! - The function is named `<name>`, or `<name>_<base sig>` (`void` for no parameters) when
 //!   the name has several families. A Rust keyword (`RUST_KEYWORDS`, such as `mod`) is a raw
 //!   identifier (`r#mod`), except those Rust does not allow raw (`NOT_RAW`: `self`, `Self`,
@@ -92,7 +95,10 @@ use crate::{
         LinkNames, ScalarPositions, TupleStruct, dispatch_plan, join_or_void, link_names,
         scalar_positions,
     },
-    common::derivation::{AxisRef, Len, Measure, Test},
+    common::{
+        derivation::{AxisRef, Len, Measure, Test},
+        operator::identifier,
+    },
 };
 
 /// The strict and reserved Rust keywords (edition 2024), which cannot name a family function
@@ -197,9 +203,11 @@ fn ident(s: &str) -> Ident {
 /// takes is an error rather than renamed, so that the name the host calls never depends on
 /// other functions.
 fn rust_names(p: &Program<Typed>, names: &LinkNames) -> Result<Vec<Ident>, Vec<Diagnostic>> {
-    let mut families_named: HashMap<Ustr, usize> = HashMap::new();
-    for (name, _) in p.families.keys() {
-        *families_named.entry(*name).or_default() += 1;
+    let mut families_named: HashMap<&str, usize> = HashMap::new();
+    for (name, sig) in p.families.keys() {
+        *families_named
+            .entry(identifier(name, sig.len()))
+            .or_default() += 1;
     }
     // Every taken name, with the family whose function took it (`None`: not a family's).
     let mut taken: HashMap<String, Option<usize>> = (RESERVED.iter().map(|s| s.to_string()))
@@ -217,6 +225,7 @@ fn rust_names(p: &Program<Typed>, names: &LinkNames) -> Result<Vec<Ident>, Vec<D
     let mut diags = Vec::new();
     let mut idents = Vec::new();
     for (fam, (name, sig)) in p.families.keys().enumerate() {
+        let name = identifier(name, sig.len());
         let name = if families_named[name] > 1 {
             let bases: Vec<&str> = sig.iter().map(BaseType::rs_str).collect();
             format!("{name}_{}", join_or_void(bases, "_"))

@@ -845,8 +845,8 @@ mod tests {
     fn cells() -> String {
         format!(
             "{SEL}
-            fn add(i32 a, i32 b) -> i32 {{ @addSxS(a, b) }}
-            fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {{
+            fn + (i32 a, i32 b) -> i32 {{ @addSxS(a, b) }}
+            fn + (i32[d>0:shp] a, i32[d>0:shp] b) -> i32[d>0:shp] {{
                 [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
             }}
             fn rows(i32[m,n] a) -> i32[m,n] {{ [sel(iv, a) : iv < [m]] }}

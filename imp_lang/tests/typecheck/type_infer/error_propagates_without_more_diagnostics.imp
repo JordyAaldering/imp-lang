@@ -1,5 +1,5 @@
 //! A variable whose typing failed is `Error`: its uses report nothing more.
-fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
 fn g(i32 x) -> i32 {
     let a = h(x);
     let b = a + 1i32;

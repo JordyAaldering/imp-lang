@@ -1,14 +1,14 @@
-let e1 = sub(add(a, mul(b, c)), d);
-let e2 = mul(add(a, b), c);
-let e3 = add(neg(sel(i, arr)), not(p));
+let e1 = -(+(a, *(b, c)), d);
+let e2 = *(+(a, b), c);
+let e3 = +(-(sel(i, arr)), !(p));
 let e4 = sel(j, sel(i, arr));
-let e5 = eq(a, add(b, c));
-let e6 = or(and(p, q), p);
+let e5 = ==(a, +(b, c));
+let e6 = ||(&&(p, q), p);
 
-let e7 = mul(mod(a, b), c);
-let e8 = mod(mul(a, b), c);
-let e9 = add(a, mod(b, c));
+let e7 = *(%(a, b), c);
+let e8 = %(*(a, b), c);
+let e9 = +(a, %(b, c));
 
-let e10 = neg(t.0);
+let e10 = -(t.0);
 let e11 = sel(i, arr).0;
 let e12 = sel(0, (a, b));

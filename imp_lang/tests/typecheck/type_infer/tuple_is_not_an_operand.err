@@ -8,4 +8,4 @@ a tuple cannot be an operand; take it apart first (`t.0`)
   at 7:33 `[(x, y)]`
 
 a tuple cannot be an operand; take it apart first (`t.0`)
-  at 8:56 `[x : iv < t]`
+  at 8:54 `[x : iv < t]`

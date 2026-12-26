@@ -169,6 +169,10 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Overload set**: all functions with the same name. They may differ in argument
   count, base types, and type patterns, as long as no two instances are ambiguous (see
   below).
+- **Operator overload**: a function named by an operator's symbol, `fn + (f64 a, f64 b) -> f64`.
+  `a + b` is a call to `+`, dispatched like any other call. It has as many parameters as the
+  operator has operands: two, one for `!`, and either for `-`. In link names and in the host
+  interface it has a word instead (`+` is `add`, unary `-` is `neg`; `common/operator.rs`).
 - **Family** *(code: `Program::families`, keyed by name and `BaseSignature`, indexed by
   `FamilyId`)*: the functions of one overload set with the same **base signature**, which is
   the argument count plus the base type of each argument. Families are decided statically.
@@ -225,7 +229,7 @@ See [architecture.md](architecture.md) for how these fit together.
 - **While**: `while(init, cond, update)`, a built-in construct that replaces the
   state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
   it is `false`. `cond` and `update` are one-parameter closures or bare function names,
-  primitives or unary operators (`-` is `neg`). Formerly
+  primitives or unary operators (`-` negates). Formerly
   called foldfix or fixpoint. See [design/while.md](design/while.md).
 - **State**: the value that a `while` carries from one iteration to the next: one
   array or a flat tuple of arrays, with exactly `init`'s static type.

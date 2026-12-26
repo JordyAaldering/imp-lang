@@ -3,6 +3,6 @@
 fn f(i32[n] v, i32 x, bool c) -> i32 {
     let y = if c { let x = 1i32; x } else { x };
     let w = [let x = sel(iv, v); x : iv < [n]];
-    let s = fold(0i32, |a, b| add(x, b), [sel(iv, w) : [0] <= iv < [n]]);
-    add(y, x)
+    let s = fold(0i32, |a, b| x + b, [sel(iv, w) : [0] <= iv < [n]]);
+    y + x
 }

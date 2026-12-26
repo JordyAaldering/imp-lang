@@ -4,31 +4,31 @@
 
 intrinsic fn tousize(bool) -> usize = "zext";
 
-fn add(bool a, bool b) -> usize {
+fn + (bool a, bool b) -> usize {
     @addSxS(tousize(a), tousize(b))
 }
 
-fn add(usize a, bool b) -> usize {
+fn + (usize a, bool b) -> usize {
     @addSxS(a, tousize(b))
 }
 
-fn add(usize a, usize b) -> usize {
+fn + (usize a, usize b) -> usize {
     @addSxS(a, b)
 }
 
-fn sub(usize a, usize b) -> usize {
+fn - (usize a, usize b) -> usize {
     @subSxS(a, b)
 }
 
-fn sub(usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
+fn - (usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
     [@subSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
-fn eq(usize a, usize b) -> bool {
+fn == (usize a, usize b) -> bool {
     @eqSxS(a, b)
 }
 
-fn or(bool a, bool b) -> bool {
+fn || (bool a, bool b) -> bool {
     @orSxS(a, b)
 }
 

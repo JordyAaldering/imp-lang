@@ -1,2 +1,2 @@
 the folded value is a tuple
-  at 4:22 `fold(x, |a, b| add(a, b), pair(x))`
+  at 4:22 `fold(x, |a, b| a + b, pair(x))`

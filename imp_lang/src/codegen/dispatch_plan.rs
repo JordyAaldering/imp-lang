@@ -117,10 +117,7 @@ mod tests {
 
     #[test]
     fn repeated_segment_fixes_the_rank_and_compares_shapes() {
-        let plans = plan(
-            "fn add(i32[d>0:shp] a, i32[d>0:shp] b) -> usize { 1 }",
-            "add",
-        );
+        let plans = plan("fn + (i32[d>0:shp] a, i32[d>0:shp] b) -> usize { 1 }", "+");
         let whole_a = Segment {
             arg: 0,
             start: at(0),

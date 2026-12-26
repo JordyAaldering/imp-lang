@@ -86,30 +86,32 @@ impl Bop {
         matches!(self, Lt | Le | Gt | Ge | Eq | Ne)
     }
 
+    /// The operator as written, which is also the name of the functions that overload it.
     pub(super) fn symbol(self) -> &'static str {
         match self {
-            Bop::Add => "add",
-            Bop::Sub => "sub",
-            Bop::Mul => "mul",
-            Bop::Div => "div",
-            Bop::Mod => "mod",
-            Bop::And => "and",
-            Bop::Or => "or",
-            Bop::Lt => "lt",
-            Bop::Le => "le",
-            Bop::Gt => "gt",
-            Bop::Ge => "ge",
-            Bop::Eq => "eq",
-            Bop::Ne => "ne",
+            Bop::Add => "+",
+            Bop::Sub => "-",
+            Bop::Mul => "*",
+            Bop::Div => "/",
+            Bop::Mod => "%",
+            Bop::And => "&&",
+            Bop::Or => "||",
+            Bop::Lt => "<",
+            Bop::Le => "<=",
+            Bop::Gt => ">",
+            Bop::Ge => ">=",
+            Bop::Eq => "==",
+            Bop::Ne => "!=",
         }
     }
 }
 
 impl Uop {
+    /// The operator as written, which is also the name of the functions that overload it.
     pub(super) fn symbol(self) -> &'static str {
         match self {
-            Uop::Neg => "neg",
-            Uop::Not => "not",
+            Uop::Neg => "-",
+            Uop::Not => "!",
         }
     }
 }

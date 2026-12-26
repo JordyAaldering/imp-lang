@@ -1,2 +1,2 @@
-no function `lt` for (i32, usize)
-  at 5:31 `lt(t, depth)`
+no function `<` for (i32, usize)
+  at 5:31 `t < depth`

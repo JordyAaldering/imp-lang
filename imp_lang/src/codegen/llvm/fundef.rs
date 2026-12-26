@@ -1760,9 +1760,9 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     fn integer_arithmetic_wraps() {
         let j = jit("
             fn wrap(u32 a) -> u32 { @subSxS(a, 1u32) }
-            fn add(i32 a, i32 b) -> i32 { @addSxS(a, b) }
-            fn mul(u64 a, u64 b) -> u64 { @mulSxS(a, b) }
-            fn neg(i32 a) -> i32 { @negS(a) }
+            fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
+            fn * (u64 a, u64 b) -> u64 { @mulSxS(a, b) }
+            fn - (i32 a) -> i32 { @negS(a) }
             fn negl(i64 a) -> i64 { @negS(a) }
         ");
         unsafe {
@@ -1784,7 +1784,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[test]
     fn division_truncates_and_follows_signedness() {
         let j = jit("
-            fn div(i32 a, i32 b) -> i32 { @divSxS(a, b) }
+            fn / (i32 a, i32 b) -> i32 { @divSxS(a, b) }
             fn rem(i32 a, i32 b) -> i32 { @modSxS(a, b) }
             fn udiv(u32 a, u32 b) -> u32 { @divSxS(a, b) }
             fn urem(u32 a, u32 b) -> u32 { @modSxS(a, b) }
@@ -1806,8 +1806,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[test]
     fn float_arithmetic() {
         let j = jit("
-            fn div(f64 a, f64 b) -> f64 { @divSxS(@subSxS(a, b), @mulSxS(a, b)) }
-            fn neg(f32 a) -> f32 { @negS(a) }
+            fn / (f64 a, f64 b) -> f64 { @divSxS(@subSxS(a, b), @mulSxS(a, b)) }
+            fn - (f32 a) -> f32 { @negS(a) }
         ");
         unsafe {
             let div = j.get::<unsafe extern "C" fn(f64, f64) -> f64>("IMP_div__f64_0__f64_0");
@@ -2000,12 +2000,12 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[test]
     fn float_comparisons_with_nan() {
         let j = jit("
-            fn lt(f64 a, f64 b) -> bool { @ltSxS(a, b) }
-            fn le(f64 a, f64 b) -> bool { @leSxS(a, b) }
-            fn gt(f64 a, f64 b) -> bool { @gtSxS(a, b) }
-            fn ge(f64 a, f64 b) -> bool { @geSxS(a, b) }
-            fn eq(f64 a, f64 b) -> bool { @eqSxS(a, b) }
-            fn ne(f64 a, f64 b) -> bool { @neSxS(a, b) }
+            fn < (f64 a, f64 b) -> bool { @ltSxS(a, b) }
+            fn <= (f64 a, f64 b) -> bool { @leSxS(a, b) }
+            fn > (f64 a, f64 b) -> bool { @gtSxS(a, b) }
+            fn >= (f64 a, f64 b) -> bool { @geSxS(a, b) }
+            fn == (f64 a, f64 b) -> bool { @eqSxS(a, b) }
+            fn != (f64 a, f64 b) -> bool { @neSxS(a, b) }
         ");
         let names = ["lt", "le", "gt", "ge", "eq", "ne"];
         let expect: [fn(f64, f64) -> bool; 6] = [
@@ -2480,15 +2480,15 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         intrinsic fn pow(f64, f64) -> f64 = "llvm.pow";
         intrinsic fn max(u32, u32) -> u32 = "llvm.umax";
         intrinsic fn choose(bool, f64, f64) -> f64 = "select";
-        intrinsic fn lt(i32, i32) -> bool = "icmp slt";
+        intrinsic fn < (i32, i32) -> bool = "icmp slt";
         intrinsic fn ult(i32, i32) -> bool = "icmp ult";
         intrinsic fn olt(f64, f64) -> bool = "fcmp olt";
         intrinsic fn une(f64, f64) -> bool = "fcmp une";
         intrinsic fn tof64(i32) -> f64 = "sitofp";
         intrinsic fn utof64(u32) -> f64 = "uitofp";
         intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
-        intrinsic fn neg(f64) -> f64 = "fneg";
-        intrinsic fn sub(i32, i32) -> i32 = "sub";
+        intrinsic fn - (f64) -> f64 = "fneg";
+        intrinsic fn - (i32, i32) -> i32 = "sub";
         intrinsic fn shl(u32, u32) -> u32 = "shl";
         intrinsic fn widen(u32) -> u64 = "zext";
         intrinsic fn bits(f32) -> u32 = "bitcast";
@@ -2497,7 +2497,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         fn pow_lit() -> f64 { pow(2f64, 10f64) }
         fn max_lit() -> u32 { max(3u32, 7u32) }
         fn choose_lit() -> f64 { choose(true, 1f64, 2f64) }
-        fn lt_lit() -> bool { lt(-1i32, 0i32) }
+        fn lt_lit() -> bool { -1i32 < 0i32 }
         fn tof64_lit() -> f64 { tof64(-3i32) }
         fn utof64_lit() -> f64 { utof64(4000000000u32) }
         fn tou32_lit() -> u32 { tou32(-1.5f64) }

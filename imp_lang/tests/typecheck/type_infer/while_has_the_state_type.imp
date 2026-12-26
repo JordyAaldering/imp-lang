@@ -1,18 +1,18 @@
 //! The `while` has the type of `init`, here a tuple.
-fn add(usize a, usize b) -> usize { @addSxS(a, b) }
-fn lt(usize a, usize b) -> bool { @ltSxS(a, b) }
-fn and(bool a, bool b) -> bool { @andSxS(a, b) }
-fn le(f64 a, f64 b) -> bool { @leSxS(a, b) }
+fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+fn < (usize a, usize b) -> bool { @ltSxS(a, b) }
+fn && (bool a, bool b) -> bool { @andSxS(a, b) }
+fn <= (f64 a, f64 b) -> bool { @leSxS(a, b) }
 fn norm_sq(f64[2] v) -> f64 { @addSxS(@mulSxS(@selVxA([0], v), @selVxA([0], v)), @mulSxS(@selVxA([1], v), @selVxA([1], v))) }
-fn mul(f64[2] a, f64[2] b) -> f64[2] { [@mulSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [2]] }
+fn * (f64[2] a, f64[2] b) -> f64[2] { [@mulSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [2]] }
 fn plus(f64[2] a, f64[2] b) -> f64[2] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [2]] }
 fn f(f64[2] c, usize depth) -> (usize, f64[2]) {
     while(
         (0usize, c),
-        |(t, v)| and(lt(t, depth), le(norm_sq(v), 4f64)),
+        |(t, v)| t < depth && norm_sq(v) <= 4f64,
         |(t, v)| {
-            let t = add(t, 1);
-            let v = plus(mul(v, v), c);
+            let t = t + 1;
+            let v = plus(v * v, c);
             (t, v)
         }
     )
