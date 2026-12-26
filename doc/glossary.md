@@ -270,6 +270,16 @@ See [architecture.md](architecture.md) for how these fit together.
   intrinsic (`"llvm.sqrt"`, type suffix derived from the signature) or an LLVM instruction
   whose operands and result are all IMP scalars (`"sitofp"`, `"icmp ult"`).
 
+## Memory
+
+- **Owned parameter** / **borrowed parameter**: whether a call gives its reference to an array
+  argument away. A parameter is owned if the body consumes it (returns it, updates it with
+  `@setVxAxS`, passes it to an owned parameter, or starts a `while` or `fold` with it) outside
+  comprehension bodies and closures, or if a recursive tail call passes an array for it that the
+  caller would have to release after the call, and otherwise borrowed: the caller keeps its reference, and
+  releases it after the call if that was the last use. The call itself does no counting. Inferred per UDF, never written in the source, and without effect on
+  results or dispatch. See [design/reference-counting.md](design/reference-counting.md).
+
 ## Planned features
 
 - **Execution-time specialisation** (also **dynamic adaptation** *(confirm if these differ)*):
