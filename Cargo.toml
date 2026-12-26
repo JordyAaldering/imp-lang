@@ -15,3 +15,11 @@ members = [
     "examples/voronoi",
     "examples/xoshiro",
 ]
+
+# Keep builds small: `imp_lang` is linked into every build script, so its size counts many times.
+# Line tables are enough for backtraces. For a debugger, run with `CARGO_PROFILE_DEV_DEBUG=full`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
