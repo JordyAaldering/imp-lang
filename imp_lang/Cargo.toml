@@ -18,7 +18,7 @@ codespan-reporting = "0.13"
 env_logger = "0.11"
 imp = { path = "../imp" }
 indexmap = "2.15"
-inkwell = { version = "0.11", features = ["llvm23-1"] }
+inkwell = { version = "0.11", features = ["llvm23-1-prefer-dynamic"] }
 log = "0.4"
 prettyplease = "0.3"
 proc-macro2 = "1.0"
