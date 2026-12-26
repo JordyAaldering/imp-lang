@@ -6,7 +6,8 @@
 //! slots, and only the shape of its result is kept. In dry mode:
 //!
 //! - `@selVxA` yields a zero of the element type, without a load, when the index has the wrong
-//!   length or lies outside the shape; its `OutOfBounds` check is off.
+//!   length or lies outside the shape; its `OutOfBounds` check is off. `@setVxAxS` with such
+//!   an index yields a plain copy of its array, also unchecked.
 //! - `debug_print` emits nothing.
 //! - A call goes to a clone of its callee instead: `<name>.shape` when the call's result is
 //!   used only for its shape (`FunGen::shape_var`), `<name>.dry` otherwise. `<name>` is the
@@ -204,6 +205,28 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.position_at_end(cont_bb);
         self.builder.build_load(scalar_t, elem, "").unwrap()
     }
+
+    /// Stores `value` as element `flat` of `data` if `inside` holds: the guarded update of dry
+    /// mode.
+    pub(super) fn store_elem_if(
+        &mut self,
+        inside: IntValue<'ctx>,
+        data: PointerValue<'ctx>,
+        flat: IntValue<'ctx>,
+        base: &BaseType,
+        value: BasicValueEnum<'ctx>,
+    ) {
+        let context = self.cx.context;
+        let store_bb = context.append_basic_block(self.function, "inside");
+        let cont_bb = context.append_basic_block(self.function, "cont");
+        (self.builder)
+            .build_conditional_branch(inside, store_bb, cont_bb)
+            .unwrap();
+        self.builder.position_at_end(store_bb);
+        self.store_elem(data, flat, base, value);
+        self.builder.build_unconditional_branch(cont_bb).unwrap();
+        self.builder.position_at_end(cont_bb);
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +279,21 @@ mod tests {
             let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__i32_n") };
             let a = raw(vec![0], vec![]);
             assert_eq!(shape_of(|o| unsafe { f.call(o, &a) }), [0, 2]);
+        }
+    }
+
+    /// The dry run's `@setVxAxS` at `iv` in an empty array stores nothing and keeps the shape,
+    /// also with `ctx.checks`.
+    #[test]
+    fn dry_set_in_an_empty_array() {
+        let src = "
+            fn up(usize[1] i, i32[n] a) -> i32[_:_] { @setVxAxS(i, a, 1i32) }
+            fn f(i32[n] a) -> i32[_:_] { [up(iv, a) : iv < [n]] }";
+        for ctx in [Ctx::new("IMPtest"), checked()] {
+            let j = jit_with(src, ctx);
+            let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__i32_n") };
+            let a = raw(vec![0], vec![]);
+            assert_eq!(shape_of(|o| unsafe { f.call(o, &a) }), [0, 0]);
         }
     }
 

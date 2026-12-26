@@ -1,0 +1,5 @@
+//! The binder of an indexed `let` takes no type.
+fn f(i32[2] a) -> i32[2] {
+    let i32[2] a[[0]] = 1i32;
+    a
+}

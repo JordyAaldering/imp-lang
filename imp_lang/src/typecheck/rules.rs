@@ -300,6 +300,22 @@ fn prf_type<'a>(
             Type::new(BaseType::Usize, vec![AxisPattern::Extent(extent)])
         }
         SelVxA(_, _) => Type::scalar(ops[1].base.clone()),
+        SetVxAxS(_, _, _) => {
+            let (arr, value) = (ops[1], ops[2]);
+            if a.base != BaseType::Usize
+                || a.rank().is_some_and(|r| r != 1)
+                || a.shape.min_rank() > 1
+            {
+                return Err(invalid("`@setVxAxS` expects a `usize` vector as its index"));
+            }
+            if !(value.base == arr.base && value.is_definitely_scalar()) {
+                return Err(invalid(format!(
+                    "`@setVxAxS` expects a `{}` scalar as its value",
+                    arr.base
+                )));
+            }
+            arr.clone()
+        }
         ReshapeVxA(_, _) => {
             if a.rank().is_some_and(|r| r != 1) {
                 return Err(invalid("`@reshapeVxA` expects a vector as its shape"));
@@ -1507,6 +1523,21 @@ mod tests {
         assert_eq!(prf(Prf::ShapeA(1)).unwrap(), "usize[2]");
         assert_eq!(prf(Prf::ShapeA(2)).unwrap(), "usize[_]");
         assert_eq!(prf(Prf::SelVxA(3, 4)).unwrap(), "f64");
+        // The array's type, also when its rank is unknown.
+        assert_eq!(prf(Prf::SetVxAxS(3, 1, 0)).unwrap(), "i32[3,_]");
+        assert_eq!(prf(Prf::SetVxAxS(3, 2, 0)).unwrap(), "i32[_:_]");
+        for idx in [0, 1, 2] {
+            assert_eq!(
+                message(prf(Prf::SetVxAxS(idx, 1, 0))),
+                "`@setVxAxS` expects a `usize` vector as its index"
+            );
+        }
+        for (arr, value) in [(4, 0), (4, 4)] {
+            assert_eq!(
+                message(prf(Prf::SetVxAxS(3, arr, value))),
+                "`@setVxAxS` expects a `f64` scalar as its value"
+            );
+        }
         assert_eq!(prf(Prf::ReshapeVxA(3, 4)).unwrap(), "f64[_,_]");
         assert_eq!(prf(Prf::ReshapeVxA(2, 1)).unwrap(), "i32[_:_]");
         assert_eq!(

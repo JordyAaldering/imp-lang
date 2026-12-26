@@ -1,0 +1,5 @@
+//! An indexed `let` takes one index: `a[i][j]` is not a target.
+fn f(i32[2] a) -> i32[2] {
+    let a[0][1] = 1i32;
+    a
+}

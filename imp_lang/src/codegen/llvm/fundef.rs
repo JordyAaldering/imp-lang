@@ -450,7 +450,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             Expr::Call(c) => self.call(lhs, c, span),
             Expr::Cond(c) => self.cond(lhs, c),
             Expr::Prf(
-                p @ (DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..)),
+                p @ (DimA(_) | ShapeA(_) | SelVxA(..) | SetVxAxS(..) | ReshapeVxA(..) | TakeSxV(..)
+                | DropSxV(..)),
             ) => self.array_prf(lhs, p, span),
             Expr::Prf(p) => self.store(lhs, self.prf(p)),
             Expr::Intrinsic(i) => self.store(lhs, self.intrinsic(i)),
@@ -662,7 +663,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         self.check_operands(prf);
         let b = &self.builder;
         match *prf {
-            DimA(_) | ShapeA(_) | SelVxA(..) | ReshapeVxA(..) | TakeSxV(..) | DropSxV(..) => {
+            DimA(_) | ShapeA(_) | SelVxA(..) | SetVxAxS(..) | ReshapeVxA(..) | TakeSxV(..)
+            | DropSxV(..) => {
                 unreachable!("`let_` emits the array primitives through `array_prf`")
             }
             NegS(a) if self.kind(a) == Kind::Float => b
@@ -1152,8 +1154,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.builder.position_at_end(ok_bb);
     }
 
-    /// `@dimA`, `@shapeA`, `@selVxA`, `@reshapeVxA`, `@takeSxV` or `@dropSxV`, stored in `lhs`'s
-    /// slot. An operand that is surely a scalar is boxed first. `span` locates the checks.
+    /// `@dimA`, `@shapeA`, `@selVxA`, `@setVxAxS`, `@reshapeVxA`, `@takeSxV` or `@dropSxV`,
+    /// stored in `lhs`'s slot. An operand that is surely a scalar is boxed first. `span`
+    /// locates the checks.
     fn array_prf(&mut self, lhs: VarId, prf: &Prf<VarId>, span: Span) {
         match *prf {
             Prf::DimA(a) => {
@@ -1167,6 +1170,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
             Prf::SelVxA(idx, arr) => {
                 let elem = self.sel(idx, arr, span);
                 self.assign(lhs, elem, true);
+            }
+            Prf::SetVxAxS(idx, arr, value) => {
+                let updated = self.set(idx, arr, value, span);
+                self.assign(lhs, updated.into(), false);
             }
             Prf::ReshapeVxA(shp, arr) => {
                 let reshaped = self.reshape(shp, arr, span);
@@ -1190,18 +1197,56 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.vector(dim, data)
     }
 
-    /// `@selVxA(idx, arr)`: the element of `arr` at the row-major flat index of `idx`. With
-    /// `ctx.checks`, `idx`'s length must be `arr`'s rank and every index below its extent,
-    /// else `OutOfBounds`; without, such an index is undefined behaviour. In dry mode,
-    /// such an index instead yields a zero without a load, and nothing is checked.
+    /// `@selVxA(idx, arr)`: the element of `arr` at `idx`'s `flat_index`. In dry mode, an
+    /// index outside the shape yields a zero without a load.
     fn sel(&mut self, idx: VarId, arr: VarId, span: Span) -> BasicValueEnum<'ctx> {
         let base = self.base(arr).clone();
         let (idx, arr) = (self.raw_of(idx), self.raw_of(arr));
+        let data = self.field(arr, DATA).into_pointer_value();
+        let (flat, inside) = self.flat_index(idx, arr, span);
+        match inside {
+            Some(inside) => self.load_elem_if(inside, data, flat, &base),
+            None => self.load_elem(data, flat, &base),
+        }
+    }
+
+    /// `@setVxAxS(idx, arr, value)`: a copy of `arr`, shape and data, with `value` stored at
+    /// `idx`'s `flat_index`. The copy means that freeing both the operand and the result is no
+    /// double free. In dry mode, an index outside the shape stores nothing.
+    fn set(&mut self, idx: VarId, arr: VarId, value: VarId, span: Span) -> StructValue<'ctx> {
+        let base = self.base(arr).clone();
+        let value = self.load(value);
+        let (idx, arr) = (self.raw_of(idx), self.raw_of(arr));
+        let (flat, inside) = self.flat_index(idx, arr, span);
+        let len = self.field(arr, LEN).into_int_value();
+        let (shp, dim) = self.raw_shape(arr);
+        let new_shp = self.alloc(dim, &BaseType::Usize, false);
+        self.copy_usizes(new_shp, shp, dim);
+        let data = self.alloc(len, &base, false);
+        let from = self.field(arr, DATA).into_pointer_value();
+        self.copy_elems(data, from, len, &base);
+        match inside {
+            Some(inside) => self.store_elem_if(inside, data, flat, &base, value),
+            None => self.store_elem(data, flat, &base, value),
+        }
+        self.raw(len, dim, new_shp, data)
+    }
+
+    /// The row-major flat index of the index vector `idx` in `arr`. With `ctx.checks`, `idx`'s
+    /// length must be `arr`'s rank and every index below its extent, else `OutOfBounds` at
+    /// `span`; without, such an index is undefined behaviour. In dry mode nothing is checked,
+    /// and the second value is whether `idx` is inside the shape; only then may the flat index
+    /// be used. Outside dry mode it is `None`.
+    fn flat_index(
+        &mut self,
+        idx: StructValue<'ctx>,
+        arr: StructValue<'ctx>,
+        span: Span,
+    ) -> (IntValue<'ctx>, Option<IntValue<'ctx>>) {
         let k = self.field(idx, LEN).into_int_value();
         let ivs = self.field(idx, DATA).into_pointer_value();
         let dim = self.field(arr, DIM).into_int_value();
         let shp = self.field(arr, SHP).into_pointer_value();
-        let data = self.field(arr, DATA).into_pointer_value();
         let checks = self.cx.ctx.checks && !self.dry;
         let bool_t = self.cx.context.bool_type();
         let (a, b) = ((ivs, k), (shp, dim));
@@ -1249,14 +1294,12 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .build_load(self.cx.usize_t, flat, "")
             .unwrap()
             .into_int_value();
-        if let Some(inside) = inside {
-            let inside = (self.builder)
-                .build_load(bool_t, inside, "")
+        let inside = inside.map(|inside| {
+            (self.builder.build_load(bool_t, inside, ""))
                 .unwrap()
-                .into_int_value();
-            return self.load_elem_if(inside, data, flat, &base);
-        }
-        self.load_elem(data, flat, &base)
+                .into_int_value()
+        });
+        (flat, inside)
     }
 
     /// `@reshapeVxA(shp, arr)`: a copy of `arr`'s data under a copy of `shp`. The data is
@@ -2197,6 +2240,117 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             let a = ImpArray::vec(vec![false, false, true, false]).into_raw();
             assert!(first.call(&a));
         }
+    }
+
+    /// `@setVxAxS` on any rank, including 0, and on `bool`s (one byte each). The operand
+    /// keeps its value and its own buffers.
+    #[test]
+    fn set() {
+        let src = "
+            fn set(usize[d] i, i32[d:t] a, i32 s) -> i32[d:t] { @setVxAxS(i, a, s) }
+            fn flag(bool[n] a) -> bool[n] { @setVxAxS([1], a, true) }
+            fn scalar(i32 x) -> i32 { @setVxAxS([], x, 9i32) }
+        ";
+        for ctx in [Ctx::new("IMPtest"), checked()] {
+            let j = jit_with(src, ctx);
+            unsafe {
+                let set = j.get::<unsafe extern "C" fn(
+                    *mut ImpArrayRaw,
+                    *const ImpArrayRaw,
+                    *const ImpArrayRaw,
+                    i32,
+                )>("IMP_set__usize_d__i32_d0_t__i32_0");
+                for (shape, i, flat) in [
+                    (vec![], vec![], 0),
+                    (vec![6], vec![5usize], 5),
+                    (vec![2, 3], vec![1, 0], 3),
+                    (vec![1, 2, 3], vec![0, 1, 2], 5),
+                ] {
+                    let len = shape.iter().product::<usize>();
+                    let data: Vec<i32> = (0..len as i32).collect();
+                    let a = ImpArray::new(shape.clone(), data.clone()).into_raw();
+                    let i = ImpArray::vec(i).into_raw();
+                    let r = out::<i32>(|o| set.call(o, &i, &a, -1));
+                    let mut expect = data.clone();
+                    expect[flat] = -1;
+                    assert_eq!((r.shape(), r.data()), (&shape[..], &expect[..]));
+                    let a = ImpArray::<i32>::from_raw(a);
+                    assert_eq!((a.shape(), a.data()), (&shape[..], &data[..]));
+                }
+
+                type One = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw);
+                let flag = j.get::<One>("IMP_flag__bool_n");
+                let a = ImpArray::vec(vec![false; 3]).into_raw();
+                let r = out::<bool>(|o| flag.call(o, &a));
+                assert_eq!(r.data(), &[false, true, false]);
+
+                let scalar = j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_scalar__i32_0");
+                assert_eq!(scalar.call(1), 9);
+            }
+        }
+    }
+
+    /// `let a[i] = s;` calls the module's `set`, chosen by the shapes, and shadows `a`: a name
+    /// bound to the old value keeps it.
+    #[test]
+    fn indexed_let_calls_set() {
+        let j = jit("
+            fn set(usize[1] i, i32[n] a, i32 s) -> i32[n] { @setVxAxS(i, a, s) }
+            fn set(usize i, i32[n] a, i32 s) -> i32[n] { @setVxAxS([i], a, s) }
+            fn f(i32[n] a) -> i32[2,n] {
+                let b = a;
+                let a[[0]] = 7i32;
+                let a[2] = 8i32;
+                [a, b]
+            }
+        ");
+        unsafe {
+            let f =
+                j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>("IMP_f__i32_n");
+            let a = ImpArray::vec(vec![1i32, 2, 3]).into_raw();
+            let r = out::<i32>(|o| f.call(o, &a));
+            assert_eq!(
+                (r.shape(), r.data()),
+                (&[2, 3][..], &[7, 2, 8, 1, 2, 3][..])
+            );
+        }
+    }
+
+    /// Calls `@setVxAxS` with `ctx.checks` on a `[2, 3]` array with the index `i`.
+    fn set_at(i: Vec<usize>) {
+        let j = jit_with(
+            "fn set(usize[d] i, i32[e:t] a) -> i32[e:t] { @setVxAxS(i, a, 1i32) }",
+            checked(),
+        );
+        unsafe {
+            let set = j.get::<unsafe extern "C" fn(
+                *mut ImpArrayRaw,
+                *const ImpArrayRaw,
+                *const ImpArrayRaw,
+            )>("IMP_set__usize_d__i32_e0_t");
+            let a = ImpArray::new(vec![2, 3], vec![0; 6]).into_raw();
+            out::<i32>(|o| set.call(o, &ImpArray::vec(i).into_raw(), &a));
+        }
+    }
+
+    /// With `ctx.checks`, an index outside the shape aborts.
+    #[test]
+    fn set_out_of_bounds_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::set_out_of_bounds_aborts"),
+            "<input>:1: index [0, 3] out of bounds for shape [2, 3]",
+            || set_at(vec![0, 3]),
+        );
+    }
+
+    /// With `ctx.checks`, an index of the wrong length aborts.
+    #[test]
+    fn set_with_a_short_index_aborts() {
+        assert_aborts(
+            concat!(module_path!(), "::set_with_a_short_index_aborts"),
+            "<input>:1: index [1] out of bounds for shape [2, 3]",
+            || set_at(vec![1]),
+        );
     }
 
     /// The data and the shape are new.

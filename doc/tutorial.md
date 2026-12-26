@@ -250,7 +250,8 @@ The prfs are:
 - logic and comparison: `@andSxS`, `@orSxS`, `@notS`, `@ltSxS`, `@leSxS`, `@gtSxS`,
   `@geSxS`, `@eqSxS`, `@neSxS`;
 - arrays: `@dimA(a)` (rank), `@shapeA(a)` (shape), `@selVxA(idx, a)` (the element at index
-  vector `idx`), `@reshapeVxA(shp, a)`, `@takeSxV(n, v)`, `@dropSxV(n, v)`.
+  vector `idx`), `@setVxAxS(idx, a, s)` (`a` with the element at index vector `idx` replaced by
+  the scalar `s`), `@reshapeVxA(shp, a)`, `@takeSxV(n, v)`, `@dropSxV(n, v)`.
 
 There are no prfs for the bitwise operators and shifts. Define those as intrinsics, such as
 `intrinsic fn >> (u64, u64) -> u64 = "lshr";`.
@@ -296,6 +297,34 @@ fn sel(usize idx, i32[n,i:ishp] arr) -> i32[i:ishp] {
 
 Selecting a single element is cheap. Selecting a row builds a new array, which is a copy of
 that row.
+
+### Replacing an element or a row
+
+`let a[i] = s;` is `let a = set(i, a, s);`, so replacing an element is yours to define as well:
+
+```imp
+fn set(usize[d] idx, i32[d:shp] arr, i32 s) -> i32[d:shp] {
+    @setVxAxS(idx, arr, s)
+}
+
+fn set(usize idx, i32[n] arr, i32 s) -> i32[n] {
+    @setVxAxS([idx], arr, s)
+}
+```
+
+A third overload replaces a whole row, `let m[1] = row;`:
+
+```imp
+fn set(usize idx, i32[n,i>0:ishp] arr, i32[i>0:ishp] row) -> i32[n,i>0:ishp] {
+    [if j == idx { row } else { arr[j] } : [j] < [n]]
+}
+```
+
+Here nothing checks `idx`: if it is outside the array, no row is replaced.
+
+An indexed `let` is a `let` like any other: it binds a new `a` that shadows the old one, and
+does not change the old array. Each `set` currently copies the whole array, so to compute many
+elements, use a comprehension.
 
 ## 5. Function bodies
 

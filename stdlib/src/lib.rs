@@ -72,4 +72,56 @@ mod tests {
         let v = sum_usize(arr).unwrap();
         assert_eq!(v, (1..=n).sum());
     }
+
+    /// By an index vector, on a matrix.
+    #[test]
+    fn test_set_index_vector() {
+        let arr = ImpArray::new(vec![2, 3], vec![0, 1, 2, 3, 4, 5]);
+        let idx = ImpArray::vec(vec![1usize, 0]);
+        let arr = set_usize_i32_i32(idx, arr, ImpArray::scalar(-1)).unwrap();
+        assert_eq!(arr.shape(), [2, 3]);
+        assert_eq!(arr.data(), [0, 1, 2, -1, 4, 5]);
+    }
+
+    /// By a scalar index, on a vector.
+    #[test]
+    fn test_set_scalar_index() {
+        let arr = ImpArray::vec(vec![false; 3]);
+        let idx = ImpArray::scalar(2usize);
+        let arr = set_usize_bool_bool(idx, arr, ImpArray::scalar(true)).unwrap();
+        assert_eq!(arr.data(), [false, false, true]);
+    }
+
+    /// No `set` replaces a row of a matrix by a scalar.
+    #[test]
+    fn test_set_scalar_index_on_a_matrix() {
+        let arr = ImpArray::new(vec![2, 2], vec![0; 4]);
+        let idx = ImpArray::scalar(0usize);
+        assert!(set_usize_i32_i32(idx, arr, ImpArray::scalar(1)).is_err());
+    }
+
+    /// By a scalar index, a row of a matrix or a matrix of a rank-3 array. An index outside
+    /// the array replaces nothing.
+    #[rstest]
+    #[case(vec![3, 2], 0, vec![-1, -2, 2, 3, 4, 5])]
+    #[case(vec![3, 2], 2, vec![0, 1, 2, 3, -1, -2])]
+    #[case(vec![3, 2], 3, vec![0, 1, 2, 3, 4, 5])]
+    #[case(vec![2, 2, 2], 1, vec![0, 1, 2, 3, -1, -2, -3, -4])]
+    #[case(vec![0, 2], 0, vec![])]
+    fn test_set_row(#[case] shp: Vec<usize>, #[case] idx: usize, #[case] expect: Vec<i32>) {
+        let arr = ImpArray::new(shp.clone(), (0..expect.len() as i32).collect());
+        let row_len = shp[1..].iter().product::<usize>() as i32;
+        let row = ImpArray::new(shp[1..].to_vec(), (1..=row_len).map(|x| -x).collect());
+        let arr = set_usize_i32_i32(ImpArray::scalar(idx), arr, row).unwrap();
+        assert_eq!(arr.shape(), shp);
+        assert_eq!(arr.data(), expect);
+    }
+
+    /// The row must have the shape of the array's rows.
+    #[test]
+    fn test_set_row_of_another_length() {
+        let arr = ImpArray::new(vec![2, 2], vec![0; 4]);
+        let row = ImpArray::vec(vec![1, 2, 3]);
+        assert!(set_usize_i32_i32(ImpArray::scalar(0), arr, row).is_err());
+    }
 }

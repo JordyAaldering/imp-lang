@@ -57,6 +57,31 @@ fn sel(usize idx, {{ typ }}[n,i:ishp] arr) -> {{ typ }}[i:ishp] {
 
 // ==================================================
 //
+// Replacing an element or a row
+//
+// ==================================================
+
+{% macro set(typ) %}
+fn set(usize[d] idx, {{ typ }}[d:shp] arr, {{ typ }} s) -> {{ typ }}[d:shp] {
+    @setVxAxS(idx, arr, s)
+}
+
+fn set(usize idx, {{ typ }}[n] arr, {{ typ }} s) -> {{ typ }}[n] {
+    @setVxAxS([idx], arr, s)
+}
+
+/// Replace a whole row, which has the shape of `arr[idx]`. An `idx` outside `arr` replaces nothing
+fn set(usize idx, {{ typ }}[n,i>0:ishp] arr, {{ typ }}[i>0:ishp] row) -> {{ typ }}[n,i>0:ishp] {
+    [if j == idx { row } else { arr[j] } : [j] < [n]]
+}
+{% endmacro %}
+
+{% for typ in basetype %}
+    {{ set(typ) }}
+{% endfor %}
+
+// ==================================================
+//
 // Arithmetic
 //
 // ==================================================

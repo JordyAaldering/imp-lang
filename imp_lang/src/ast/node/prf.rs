@@ -31,6 +31,16 @@ pub enum Prf<Op> {
     ///
     /// `A[V]`
     SelVxA(Op, Op),
+    /// @setVxAxS
+    ///
+    /// `@setVxAxS(iv, arr, s)`: a copy of `arr` in which the element at index vector `iv` is
+    /// the scalar `s`. The length of `iv` must match the array's rank, and `s` must have the
+    /// array's base type. `arr` itself does not change.
+    /// An index of another length or outside the shape aborts in debug builds
+    /// (`--checks`) and is undefined behaviour otherwise.
+    ///
+    /// `A[V] = S`
+    SetVxAxS(Op, Op, Op),
     /// @reshapeVxA
     ///
     /// Changes the shape of an array to a new shape, given as a vector.
@@ -141,14 +151,15 @@ pub enum Prf<Op> {
     NeSxS(Op, Op),
 }
 
-/// `split!(prf)`: the first operand of a `&Prf` or `&mut Prf`, and the second one for binary
-/// primitives, as `(a, Option<b>)` with the reference kind of `prf`. The one place that lists
-/// which primitives are unary and which binary, for `operands` and `operands_mut`.
+/// `split!(prf)`: the first operand of a `&Prf` or `&mut Prf`, and the second and third ones
+/// for primitives that have them, as `(a, Option<b>, Option<c>)` with the reference kind of
+/// `prf`. The one place that lists the arity of each primitive, for `operands` and
+/// `operands_mut`.
 macro_rules! split {
     ($prf:expr) => {{
         use Prf::*;
         match $prf {
-            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None),
+            DimA(a) | ShapeA(a) | NegS(a) | NotS(a) => (a, None, None),
             SelVxA(a, b)
             | ReshapeVxA(a, b)
             | TakeSxV(a, b)
@@ -165,7 +176,8 @@ macro_rules! split {
             | GtSxS(a, b)
             | GeSxS(a, b)
             | EqSxS(a, b)
-            | NeSxS(a, b) => (a, Some(b)),
+            | NeSxS(a, b) => (a, Some(b), None),
+            SetVxAxS(a, b, c) => (a, Some(b), Some(c)),
         }
     }};
 }
@@ -180,6 +192,7 @@ impl<Op> Prf<Op> {
             DimA(_) => "@dimA",
             ShapeA(_) => "@shapeA",
             SelVxA(_, _) => "@selVxA",
+            SetVxAxS(_, _, _) => "@setVxAxS",
             ReshapeVxA(_, _) => "@reshapeVxA",
             TakeSxV(_, _) => "@takeSxV",
             DropSxV(_, _) => "@dropSxV",
@@ -229,6 +242,7 @@ impl<Op> Prf<Op> {
             DimA(a) => DimA(f(a)?),
             ShapeA(a) => ShapeA(f(a)?),
             SelVxA(a, b) => SelVxA(f(a)?, f(b)?),
+            SetVxAxS(a, b, c) => SetVxAxS(f(a)?, f(b)?, f(c)?),
             ReshapeVxA(a, b) => ReshapeVxA(f(a)?, f(b)?),
             TakeSxV(a, b) => TakeSxV(f(a)?, f(b)?),
             DropSxV(a, b) => DropSxV(f(a)?, f(b)?),
@@ -261,14 +275,14 @@ impl<Op> Prf<Op> {
 
     /// The operands, in order.
     pub fn operands(&self) -> impl Iterator<Item = &Op> {
-        let (a, b) = split!(self);
-        std::iter::once(a).chain(b)
+        let (a, b, c) = split!(self);
+        std::iter::once(a).chain(b).chain(c)
     }
 
     /// The operands, in order, mutably.
     pub fn operands_mut(&mut self) -> impl Iterator<Item = &mut Op> {
-        let (a, b) = split!(self);
-        std::iter::once(a).chain(b)
+        let (a, b, c) = split!(self);
+        std::iter::once(a).chain(b).chain(c)
     }
 }
 
@@ -374,6 +388,10 @@ mod tests {
     #[test]
     fn operands_in_order() {
         assert_eq!(Prf::SelVxA(1, 2).operands().collect::<Vec<_>>(), [&1, &2]);
+        assert_eq!(
+            Prf::SetVxAxS(1, 2, 3).operands().collect::<Vec<_>>(),
+            [&1, &2, &3]
+        );
         assert_eq!(Prf::NotS(7).operands().collect::<Vec<_>>(), [&7]);
 
         let mut prf = Prf::LtSxS(1, 2);

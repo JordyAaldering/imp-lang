@@ -43,17 +43,17 @@
 //! - An array literal of `k` elements that are not all surely scalars has the shape `[k] ++`
 //!   the first element's shape, and each element's data is copied (a scalar is boxed first);
 //!   an element count that overflows fails with `ShapeOverflow`.
-//! - With `ctx.checks`: a selection whose index length is not the rank or that lies outside
-//!   the shape fails with `OutOfBounds`, and so does a `@takeSxV`/`@dropSxV` count above the
-//!   vector's length; `@reshapeVxA` to another element count fails with `ReshapeCount`; an
+//! - With `ctx.checks`: a selection or `@setVxAxS` whose index length is not the rank or lies
+//!   outside the shape fails with `OutOfBounds`, and so does a `@takeSxV`/`@dropSxV` count
+//!   above the vector's length; `@reshapeVxA` to another element count fails with `ReshapeCount`; an
 //!   array literal element whose shape is not the first element's fails with `CellShape`
 //!   (skipped when both are AKS). All at the `Let`'s `<file>:<line>`. Without, all four are
 //!   undefined.
 //! - Allocation (`imp.alloc`) is always checked: a byte count that overflows fails with
 //!   `AllocOverflow`, a null from `malloc`/`calloc` with `AllocFailed`. It never asks for 0
 //!   bytes, so `[]` gets a valid buffer.
-//! - `@reshapeVxA` copies its operand's data, so the result never shares a buffer with it;
-//!   `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
+//! - `@reshapeVxA` and `@setVxAxS` copy their array's data, so the result never shares a buffer
+//!   with it; `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
 //!   float comparisons with NaN are `false` except `!=`, so `x != 0.0` is `true` for NaN.
 //!   Conversions are intrinsics (`sitofp`, `llvm.fptosi.sat`, ...), not primitives.

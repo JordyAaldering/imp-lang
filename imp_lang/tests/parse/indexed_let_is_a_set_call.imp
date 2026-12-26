@@ -1,0 +1,8 @@
+//! `let a[i] = s;` is `let a = set(i, a, s);`, also in a comprehension body. The index and the
+//! value are any expressions.
+fn f(i32[n] a, usize i) -> i32[_] {
+    let a[[0]] = 1i32;
+    let a[i + 1] = a[i] + 2i32;
+    let b = [let a[iv] = 3i32; a : iv < [2]];
+    a
+}

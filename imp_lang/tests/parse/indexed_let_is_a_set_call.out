@@ -1,0 +1,6 @@
+let a = set([0], a, 1i32);
+let a = set(+(i, 1), a, +(sel(i, a), 2i32));
+let b = [
+    let a = set(iv, a, 3i32);
+    a : iv < [2]
+];

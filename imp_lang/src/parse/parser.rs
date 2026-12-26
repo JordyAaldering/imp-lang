@@ -463,11 +463,15 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <stmt> = "let" <pattern> "=" <expr> ";" | "debug_print" "(" <id> ")" ";"
+    /// <stmt> = "let" <pattern> "=" <expr> ";"
+    ///        | "let" <id> "[" <expr> "]" "=" <expr> ";"
+    ///        | "debug_print" "(" <id> ")" ";"
     /// ```
     ///
     /// Returns `None`, without consuming anything, if the input does not start with a statement.
-    /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern.
+    /// `let (a, b) = e;` is one `ParseLet` with a tuple pattern. `let arr[iv] = s;` is sugar for
+    /// `let arr = set(iv, arr, s);`, where the call has the span of `arr[iv] = s` and both uses
+    /// of `arr` that of the name.
     fn parse_stmt(&mut self) -> ParseResult<Option<ParseStmt>> {
         if let Some(span_from) = self.matches(Token::DebugPrint) {
             self.expect(Token::LParen)?;
@@ -483,8 +487,28 @@ impl<'src> Parser<'src> {
         };
 
         let pat = self.parse_pattern()?;
+        let set = match &pat {
+            ParsePattern::Binder(ParseBinder {
+                name,
+                ty: None,
+                span,
+            }) if self.matches(Token::LSquare).is_some() => {
+                let idx = self.parse_expr(Floor::NONE)?;
+                self.expect(Token::RSquare)?;
+                Some((idx, expr(ParseExprKind::Var(*name), *span)))
+            }
+            _ => None,
+        };
         self.expect(Token::Assign)?;
-        let rhs = self.parse_expr(Floor::NONE)?;
+        let mut rhs = self.parse_expr(Floor::NONE)?;
+        if let Some((idx, arr)) = set {
+            let span = arr.span.to(rhs.span);
+            let kind = ParseExprKind::Call(ParseCall {
+                name: Ustr::from("set"),
+                args: vec![idx, arr, rhs],
+            });
+            rhs = expr(kind, span);
+        }
         let span_to = self.expect(Token::Semicolon)?;
         let span = span_from.to(span_to);
         Ok(Some(ParseStmt::Let(ParseLet { pat, rhs, span })))
@@ -847,6 +871,7 @@ impl<'src> Parser<'src> {
             ("dimA", 1) => DimA(arg()),
             ("shapeA", 1) => ShapeA(arg()),
             ("selVxA", 2) => SelVxA(arg(), arg()),
+            ("setVxAxS", 3) => SetVxAxS(arg(), arg(), arg()),
             ("reshapeVxA", 2) => ReshapeVxA(arg(), arg()),
             ("takeSxV", 2) => TakeSxV(arg(), arg()),
             ("dropSxV", 2) => DropSxV(arg(), arg()),
@@ -1287,6 +1312,22 @@ mod tests {
         assert_eq!(&src[span.range()], "(a, i32 bb)");
         assert_eq!(&src[elems[0].span.range()], "a");
         assert_eq!(&src[elems[1].span.range()], "i32 bb");
+    }
+
+    /// The `set` call of `let a[i] = s;` spans the statement without `let` and `;`, and its
+    /// array argument the name.
+    #[test]
+    fn indexed_let_spans() {
+        let src = "fn f(i32[n] arr) -> i32[n] { let arr[[0]] = 1i32; arr }";
+        let program = parse(src);
+        let ParseStmt::Let(l) = &program.fundefs[0].body.stmts[0] else {
+            panic!("expected an assignment")
+        };
+        assert_eq!(&src[l.span.range()], "let arr[[0]] = 1i32;");
+        assert_eq!(&src[l.rhs.span.range()], "arr[[0]] = 1i32");
+        let args = call_args(&l.rhs, "set");
+        let args: Vec<&str> = args.iter().map(|a| &src[a.span.range()]).collect();
+        assert_eq!(args, ["[0]", "arr", "1i32"]);
     }
 
     /// Every statement of an index-vector expansion, and its parts, has the span of its name.
