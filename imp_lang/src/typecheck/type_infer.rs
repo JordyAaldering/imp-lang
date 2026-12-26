@@ -575,7 +575,7 @@ mod tests {
     fn unproven_shared_variable_is_checked_by_the_wrapper() {
         use imp::ImpArray;
 
-        use crate::codegen::llvm::test_jit::{assert_aborts, jit};
+        use crate::codegen::llvm::test_jit::{assert_aborts, call, jit};
 
         let src = "
             fn same(i32[n] a, i32[n] b) -> usize { n }
@@ -589,13 +589,10 @@ mod tests {
             ),
             "<input>:3: no UDF of `same` accepts these arguments",
             || {
-                type Usize2 =
-                    unsafe extern "C" fn(*const imp::ImpArrayRaw, *const imp::ImpArrayRaw) -> usize;
                 let j = jit(src);
-                let g = unsafe { j.get::<Usize2>("IMP_g__i32_m__i32_k") };
-                let a = ImpArray::vec(vec![1i32, 2, 3]).into_raw();
-                let b = ImpArray::vec(vec![1i32, 2, 3, 4]).into_raw();
-                unsafe { g.call(&a, &b) };
+                let a = ImpArray::vec(vec![1i32, 2, 3]);
+                let b = ImpArray::vec(vec![1i32, 2, 3, 4]);
+                call!(j, "IMP_g__i32_m__i32_k"(arr a, arr b) -> usize);
             },
         );
     }

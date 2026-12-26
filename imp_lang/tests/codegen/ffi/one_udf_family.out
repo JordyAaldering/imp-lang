@@ -1,13 +1,10 @@
-    fn IMP_inc__i32_n(out: *mut ImpArrayRaw, arg0: *const ImpArrayRaw);
+    fn IMP_inc__i32_n(arg0: ImpArray<i32>) -> ImpArray<i32>;
 
 pub fn inc(arg0: ImpArray<i32>) -> Result<ImpArray<i32>, ImpError> {
     let shp0: &[usize] = arg0.shape();
     if shp0.len() == 1 {
-        let a0 = arg0.into_raw();
-        let mut out = std::mem::MaybeUninit::uninit();
-        unsafe { IMP_inc__i32_n(out.as_mut_ptr(), &a0) };
-        let r = unsafe { out.assume_init() };
-        return Ok(unsafe { ImpArray::<i32>::from_raw(r) });
+        let r = unsafe { IMP_inc__i32_n(arg0) };
+        return Ok(r);
     }
     Err(ImpError::NoMatchingUdf {
         function: "inc",

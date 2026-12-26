@@ -72,11 +72,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
+    use imp::ImpArray;
 
-    use imp::{ImpArray, ImpArrayRaw};
-
-    use crate::codegen::llvm::test_jit::jit;
+    use crate::codegen::llvm::test_jit::{call, jit};
 
     /// The local helpers: tests have no stdlib.
     const HELPERS: &str = "
@@ -92,8 +90,8 @@ mod tests {
         }
     ";
 
-    fn vec2(a: f64, b: f64) -> ImpArrayRaw {
-        ImpArray::new(vec![2], vec![a, b]).into_raw()
+    fn vec2(a: f64, b: f64) -> ImpArray<f64> {
+        ImpArray::new(vec![2], vec![a, b])
     }
 
     /// An array state, a captured limit, and a `while` in a comprehension.
@@ -107,23 +105,11 @@ mod tests {
             fn each(i32[m] v) -> i32[m] {
                 [while(@selVxA(iv, v), |x| @ltSxS(x, 100i32), |x| @addSxS(x, x)) : iv < [m]]
             }");
-        let a = ImpArray::new(vec![3], vec![1i32, 2, 3]).into_raw();
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, i32)>(
-                "IMP_double_until__i32_n__i32_0",
-            )
-        };
-        let mut out = MaybeUninit::uninit();
-        unsafe { f.call(out.as_mut_ptr(), &a, 100) };
-        let r = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
+        let a = ImpArray::new(vec![3], vec![1i32, 2, 3]);
+        let r = call!(j, "IMP_double_until__i32_n__i32_0"(arr a, 100i32) -> arr i32);
         assert_eq!(r.data(), &[32, 64, 96]);
-        let a = ImpArray::new(vec![3], vec![1i32, 60, 200]).into_raw();
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>("IMP_each__i32_m")
-        };
-        let mut out = MaybeUninit::uninit();
-        unsafe { f.call(out.as_mut_ptr(), &a) };
-        let r = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
+        let a = ImpArray::new(vec![3], vec![1i32, 60, 200]);
+        let r = call!(j, "IMP_each__i32_m"(arr a) -> arr i32);
         assert_eq!(r.data(), &[128, 120, 200]);
     }
 
@@ -139,8 +125,8 @@ mod tests {
                 );
                 x
             }");
-        let f = unsafe { j.get::<unsafe extern "C" fn(f64) -> f64>("IMP_shrink__f64_0") };
-        assert!((unsafe { f.call(100.) } - 0.001).abs() < 1e-9);
+        let x = call!(j, "IMP_shrink__f64_0"(100f64) -> f64);
+        assert!((x - 0.001).abs() < 1e-9);
     }
 
     /// An annotated pattern, and bare function names on an array state.
@@ -157,18 +143,10 @@ mod tests {
             fn halve(f64[2] v) -> f64[2] {{ [@divSxS(@selVxA(iv, v), 2f64) : iv < [2usize]] }}
             fn halve_while_big(f64[2] v) -> f64[2] {{ while(v, too_big, halve) }}"
         ));
-        let f = unsafe { j.get::<unsafe extern "C" fn(usize) -> usize>("IMP_count_up__usize_0") };
-        assert_eq!(unsafe { f.call(5) }, 5);
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>(
-                "IMP_halve_while_big__f64_2",
-            )
-        };
+        assert_eq!(call!(j, "IMP_count_up__usize_0"(5usize) -> usize), 5);
         for (a, want) in [((4., 0.), [1., 0.]), ((0.5, 0.5), [0.5, 0.5])] {
             let v = vec2(a.0, a.1);
-            let mut out = MaybeUninit::uninit();
-            unsafe { f.call(out.as_mut_ptr(), &v) };
-            let r = unsafe { ImpArray::<f64>::from_raw(out.assume_init()) };
+            let r = call!(j, "IMP_halve_while_big__f64_2"(arr v) -> arr f64);
             assert_eq!(r.data(), &want);
         }
     }
@@ -187,17 +165,10 @@ mod tests {
             fn f(i32[m] v, i32[d:s] a) -> i32[m,d:s] {
                 [step(@selVxA(iv, v), id(a)) : iv < [m]]
             }");
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw)>(
-                "IMP_f__i32_m__i32_d0_s",
-            )
-        };
-        let a = ImpArray::new(vec![2], vec![1i32, 2]).into_raw();
+        let a = ImpArray::new(vec![2], vec![1i32, 2]);
         for (v, want) in [(vec![], vec![]), (vec![5], vec![1, 2])] {
-            let v = ImpArray::new(vec![v.len()], v).into_raw();
-            let mut out = MaybeUninit::uninit();
-            unsafe { f.call(out.as_mut_ptr(), &v, &a) };
-            let r = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
+            let v = ImpArray::new(vec![v.len()], v);
+            let r = call!(j, "IMP_f__i32_m__i32_d0_s"(arr v, arr a.clone()) -> arr i32);
             assert_eq!(r.data(), &want[..]);
         }
     }

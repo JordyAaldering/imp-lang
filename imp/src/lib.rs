@@ -1,4 +1,5 @@
 mod array;
+pub mod desc;
 mod error;
 pub mod rt;
 

@@ -1,0 +1,2 @@
+//! An array argument is passed as an `ImpArray`, and an array result is returned as one.
+fn inc(i32[n] a, i32 b) -> i32[n] { a }

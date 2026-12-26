@@ -2,6 +2,9 @@
 name = "imp_lang"
 version = "0.1.0"
 edition = "2024"
+# `build_module` reads `CARGO_CFG_DEBUG_ASSERTIONS`; a cargo that does not set it would silently
+# turn the debug checks off. Older versions are untested.
+rust-version = "1.100"
 
 [lib]
 name = "imp_lang"

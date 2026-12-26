@@ -1,0 +1,6 @@
+    fn IMP_inc__i32_n__i32_0(arg0: ImpArray<i32>, arg1: i32) -> ImpArray<i32>;
+
+    if shp0.len() == 1 {
+        let r = unsafe { IMP_inc__i32_n__i32_0(arg0, arg1) };
+        return Ok(r);
+    }

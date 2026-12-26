@@ -3,7 +3,8 @@
 //! The functions that the IR emitted by `codegen::llvm` declares and calls: `imp_rt_fail` reports a
 //! runtime error and aborts, `imp_rt_debug_print` writes one `debug_print` entry (formatted by
 //! `rt::print`). Both write to stderr. `imp_lang` uses `FailKind` and `BaseCode` to emit the
-//! matching codes, so the numbering is shared by construction.
+//! matching codes, so the numbering is shared by construction. `imp_rt_free_vec` frees a data
+//! buffer that came from a Rust `Vec`, on behalf of an array descriptor.
 //!
 //! ## Edge cases
 //!
@@ -19,7 +20,12 @@
 
 pub(crate) mod print;
 
-use std::{io::Write, slice};
+use std::{
+    alloc::{Layout, dealloc},
+    ffi::c_void,
+    io::Write,
+    slice,
+};
 
 use crate::ImpArrayRaw;
 use print::{Elems, Value};
@@ -244,6 +250,16 @@ pub unsafe extern "C" fn imp_rt_debug_print(
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
+/// Frees the buffer of a `Vec` whose allocation is `bytes` bytes, aligned to `align`.
+///
+/// # Safety
+/// `data` is the buffer of a `Vec` of that layout, `bytes` is not 0, and the buffer is not used
+/// afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn imp_rt_free_vec(data: *mut c_void, bytes: usize, align: usize) {
+    unsafe { dealloc(data.cast(), Layout::from_size_align_unchecked(bytes, align)) };
+}
+
 /// The safe view of `v`, or `None` when its base code is unknown or its `len` is not the
 /// product of its extents.
 ///
@@ -276,6 +292,7 @@ unsafe fn value(v: &ImpRtVal) -> Option<Value<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ImpArray;
 
     fn msg(kind: FailKind, loc: &str, a: &[usize], b: &[usize]) -> String {
         fail_message(kind as u32, loc, "", a, b)
@@ -370,18 +387,28 @@ mod tests {
         );
     }
 
+    /// The view of `a`, which must outlive it.
+    fn view<T: Copy>(a: &ImpArray<T>) -> ImpArrayRaw {
+        ImpArrayRaw {
+            len: a.len(),
+            dim: a.dim(),
+            shp_ptr: a.shape().as_ptr().cast_mut(),
+            data_ptr: a.data().as_ptr().cast_mut().cast(),
+        }
+    }
+
     #[test]
     fn debug_print_reads_raw_values() {
-        let m = crate::ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]).into_raw();
-        let b = crate::ImpArray::scalar(true).into_raw();
+        let m = ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
+        let b = ImpArray::scalar(true);
         let vals = [
             ImpRtVal {
                 base: BaseCode::I32 as u32,
-                raw: m,
+                raw: view(&m),
             },
             ImpRtVal {
                 base: BaseCode::Bool as u32,
-                raw: b,
+                raw: view(&b),
             },
         ];
         let vals: Vec<_> = vals.iter().map(|v| unsafe { value(v) }.unwrap()).collect();
@@ -393,16 +420,18 @@ mod tests {
 
     #[test]
     fn debug_print_unknown_base() {
+        let a = ImpArray::scalar(1i32);
         let v = ImpRtVal {
             base: 99,
-            raw: crate::ImpArray::scalar(1i32).into_raw(),
+            raw: view(&a),
         };
         assert!(unsafe { value(&v) }.is_none());
     }
 
     #[test]
     fn debug_print_len_mismatch() {
-        let mut raw = crate::ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]).into_raw();
+        let a = ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
+        let mut raw = view(&a);
         raw.len = 3;
         let v = ImpRtVal {
             base: BaseCode::I32 as u32,

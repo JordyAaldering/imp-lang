@@ -156,21 +156,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
-
-    use imp::{ImpArray, ImpArrayRaw};
+    use imp::ImpArray;
 
     use imp::rt::FailKind;
 
     use crate::prelude::*;
     use crate::{
-        codegen::llvm::test_jit::{Jit, assert_aborts, jit},
+        codegen::llvm::test_jit::{Jit, assert_aborts, call, jit, malformed_desc, parts},
         test_util::run_to_with,
     };
-
-    type Scalar1 = unsafe extern "C" fn(*const ImpArrayRaw) -> i32;
-    type Out1 = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw);
-    type Out2 = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
 
     const FOLDS: &str = "
         fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
@@ -183,46 +177,29 @@ mod tests {
         fn bad(i32[5] z, i32[m,n] arr) -> i32[5] { fold(z, first, arr) }
     ";
 
-    fn raw(shape: Vec<usize>, data: Vec<i32>) -> ImpArrayRaw {
-        ImpArray::new(shape, data).into_raw()
-    }
-
-    fn ones(shape: Vec<usize>) -> ImpArrayRaw {
+    fn ones(shape: Vec<usize>) -> ImpArray<i32> {
         let n = shape.iter().product();
-        raw(shape, vec![1; n])
+        ImpArray::new(shape, vec![1; n])
     }
 
-    /// The array that `call` writes through the out-pointer it is given, as its shape
-    /// and data.
-    fn out(call: impl FnOnce(*mut ImpArrayRaw)) -> (Vec<usize>, Vec<i32>) {
-        let mut out = MaybeUninit::uninit();
-        call(out.as_mut_ptr());
-        let a = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
-        (a.shape().to_vec(), a.data().to_vec())
+    fn total(j: &Jit, a: ImpArray<i32>) -> i32 {
+        call!(j, "IMP_total__i32_d0_shp"(arr a) -> i32)
     }
 
-    fn total(j: &Jit, a: ImpArrayRaw) -> i32 {
-        let total = unsafe { j.get::<Scalar1>("IMP_total__i32_d0_shp") };
-        unsafe { total.call(&a) }
-    }
-
-    fn vector_fold(j: &Jit, name: &str, a: ImpArrayRaw) -> (Vec<usize>, Vec<i32>) {
-        let f = unsafe { j.get::<Out1>(name) };
-        out(|o| unsafe { f.call(o, &a) })
+    fn vector_fold(j: &Jit, name: &str, a: ImpArray<i32>) -> (Vec<usize>, Vec<i32>) {
+        parts(call!(j, name(arr a) -> arr i32))
     }
 
     /// A scalar neutral folds every element, whatever the rank; a rank-0 array is one cell.
     #[test]
     fn sum_over_ranks() {
         let j = jit(FOLDS);
-        assert_eq!(total(&j, raw(vec![], vec![7])), 7);
-        assert_eq!(total(&j, raw(vec![4], vec![1, 2, 3, 4])), 10);
-        assert_eq!(total(&j, raw(vec![2, 2], vec![1, 2, 3, 4])), 10);
+        assert_eq!(total(&j, ImpArray::new(vec![], vec![7])), 7);
+        assert_eq!(total(&j, ImpArray::new(vec![4], vec![1, 2, 3, 4])), 10);
+        assert_eq!(total(&j, ImpArray::new(vec![2, 2], vec![1, 2, 3, 4])), 10);
         assert_eq!(total(&j, ones(vec![2, 3, 4])), 24);
-        let h = unsafe {
-            j.get::<unsafe extern "C" fn(i32, *const ImpArrayRaw) -> i32>("IMP_h__i32_0__i32_d0_t")
-        };
-        assert_eq!(unsafe { h.call(5, &ones(vec![2, 2, 3])) }, 17);
+        let a = ones(vec![2, 2, 3]);
+        assert_eq!(call!(j, "IMP_h__i32_0__i32_d0_t"(5i32, arr a) -> i32), 17);
     }
 
     /// A vector neutral folds the rows: the cells are copies of the rows.
@@ -233,7 +210,7 @@ mod tests {
             vector_fold(
                 &j,
                 "IMP_colsum__i32_m_n",
-                raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6])
+                ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6])
             ),
             (vec![3], vec![5, 7, 9])
         );
@@ -241,7 +218,7 @@ mod tests {
             vector_fold(
                 &j,
                 "IMP_sumlast__i32_d0_shp_n",
-                raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6])
+                ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6])
             ),
             (vec![3], vec![5, 7, 9])
         );
@@ -256,13 +233,13 @@ mod tests {
     #[test]
     fn empty_frame() {
         let j = jit(FOLDS);
-        assert_eq!(total(&j, raw(vec![0, 3], vec![])), 0);
+        assert_eq!(total(&j, ImpArray::new(vec![0, 3], vec![])), 0);
         assert_eq!(
-            vector_fold(&j, "IMP_colsum__i32_m_n", raw(vec![0, 3], vec![])),
+            vector_fold(&j, "IMP_colsum__i32_m_n", ImpArray::new(vec![0, 3], vec![])),
             (vec![3], vec![0, 0, 0])
         );
         assert_eq!(
-            vector_fold(&j, "IMP_colsum__i32_m_n", raw(vec![2, 0], vec![])),
+            vector_fold(&j, "IMP_colsum__i32_m_n", ImpArray::new(vec![2, 0], vec![])),
             (vec![0], vec![])
         );
     }
@@ -274,12 +251,9 @@ mod tests {
             fn mad(i32 k, i32 acc, i32 x, i32 m) -> i32 { @addSxS(acc, @subSxS(@mulSxS(k, x), m)) }
             fn f(i32 k, i32 m, i32[n] a) -> i32 { fold(0i32, |acc, v| mad(k, acc, v, m), a) }
         ");
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(i32, i32, *const ImpArrayRaw) -> i32>(
-                "IMP_f__i32_0__i32_0__i32_n",
-            )
-        };
-        assert_eq!(unsafe { f.call(10, 1, &raw(vec![3], vec![1, 2, 3])) }, 57);
+        let a = ImpArray::new(vec![3], vec![1, 2, 3]);
+        let r = call!(j, "IMP_f__i32_0__i32_0__i32_n"(10i32, 1i32, arr a) -> i32);
+        assert_eq!(r, 57);
     }
 
     /// `bool` elements are stored as `i8` and loaded as `i1`.
@@ -289,13 +263,10 @@ mod tests {
             fn || (bool a, bool b) -> bool { @orSxS(a, b) }
             fn any(bool[d:s] a) -> bool { fold(false, ||, a) }
         ");
-        let any = unsafe {
-            j.get::<unsafe extern "C" fn(*const ImpArrayRaw) -> bool>("IMP_any__bool_d0_s")
-        };
-        let bools = |data: Vec<bool>| ImpArray::new(vec![data.len()], data).into_raw();
-        assert!(unsafe { any.call(&bools(vec![false, true, false])) });
-        assert!(!unsafe { any.call(&bools(vec![false, false])) });
-        assert!(!unsafe { any.call(&bools(vec![])) });
+        let any = |data| call!(j, "IMP_any__bool_d0_s"(arr ImpArray::<bool>::vec(data)) -> bool);
+        assert!(any(vec![false, true, false]));
+        assert!(!any(vec![false, false]));
+        assert!(!any(vec![]));
     }
 
     /// A fold function that returns its cell makes the cell the result, which the host owns
@@ -306,15 +277,12 @@ mod tests {
             fn second(i32[n] a, i32[n] b) -> i32[n] { b }
             fn last(i32[n] z, i32[m,n] arr) -> i32[n] { fold(z, second, arr) }
         ");
-        let last = unsafe { j.get::<Out2>("IMP_last__i32_n__i32_m_n") };
-        let (z, arr) = (
-            raw(vec![2], vec![0, 0]),
-            raw(vec![3, 2], vec![1, 2, 3, 4, 5, 6]),
+        let (z, a) = (
+            ImpArray::new(vec![2], vec![0, 0]),
+            ImpArray::new(vec![3, 2], vec![1, 2, 3, 4, 5, 6]),
         );
-        assert_eq!(
-            out(|o| unsafe { last.call(o, &z, &arr) }),
-            (vec![2], vec![5, 6])
-        );
+        let r = call!(j, "IMP_last__i32_n__i32_m_n"(arr z, arr a) -> arr i32);
+        assert_eq!(parts(r), (vec![2], vec![5, 6]));
     }
 
     /// The cell parameter is the meet of the cell and the neutral: `foo` takes two
@@ -326,12 +294,12 @@ mod tests {
             fn foo(i32[5] a, i32[5] b) -> i32[5] { b }
             fn f(i32[5] x, i32[m] y) -> i32[5] { fold(x, foo, [y : iv < [3]]) }
         ");
-        let f = unsafe { j.get::<Out2>("IMP_f__i32_5__i32_m") };
-        let (x, y) = (raw(vec![5], vec![0; 5]), raw(vec![5], vec![1, 2, 3, 4, 5]));
-        assert_eq!(
-            out(|o| unsafe { f.call(o, &x, &y) }),
-            (vec![5], vec![1, 2, 3, 4, 5])
+        let (x, y) = (
+            ImpArray::new(vec![5], vec![0; 5]),
+            ImpArray::new(vec![5], vec![1, 2, 3, 4, 5]),
         );
+        let r = call!(j, "IMP_f__i32_5__i32_m"(arr x, arr y) -> arr i32);
+        assert_eq!(parts(r), (vec![5], vec![1, 2, 3, 4, 5]));
     }
 
     /// A closure body runs per cell, with outer variables as plain uses.
@@ -340,13 +308,9 @@ mod tests {
         let j = jit("
             fn sum_mod(i32[n] a, i32 m) -> i32 { fold(0i32, |x, y| @modSxS(@addSxS(x, y), m), a) }
         ");
-        let f = unsafe {
-            j.get::<unsafe extern "C" fn(*const ImpArrayRaw, i32) -> i32>(
-                "IMP_sum_mod__i32_n__i32_0",
-            )
-        };
-        assert_eq!(unsafe { f.call(&raw(vec![3], vec![5, 7, 9]), 10) }, 1);
-        assert_eq!(unsafe { f.call(&raw(vec![0], vec![]), 10) }, 0);
+        let f = |a: ImpArray<i32>| call!(j, "IMP_sum_mod__i32_n__i32_0"(arr a, 10i32) -> i32);
+        assert_eq!(f(ImpArray::new(vec![3], vec![5, 7, 9])), 1);
+        assert_eq!(f(ImpArray::new(vec![0], vec![])), 0);
     }
 
     /// A closure may use an outer array, and a nested closure the outer closure's parameter.
@@ -360,25 +324,11 @@ mod tests {
                 fold(0i32, |x, y| fold(x, |u, v| @addSxS(@addSxS(u, v), @mulSxS(0i32, y)), [y]), a)
             }
         ");
-        let cap = unsafe {
-            j.get::<unsafe extern "C" fn(*const ImpArrayRaw, *const ImpArrayRaw) -> i32>(
-                "IMP_cap__i32_k__i32_n",
-            )
-        };
-        let a = raw(vec![3], vec![1, 2, 3]);
-        assert_eq!(unsafe { cap.call(&raw(vec![2], vec![2, 9]), &a) }, 12);
-        let nested = unsafe { j.get::<Scalar1>("IMP_nested__i32_n") };
-        assert_eq!(unsafe { nested.call(&a) }, 6);
-    }
-
-    /// `ImpArrayRaw`'s layout, to build an array by hand whose shape `ImpArray::new` rejects,
-    /// such as `[usize::MAX, 2, 0]`: its product overflows before it reaches the 0.
-    #[repr(C)]
-    struct Raw {
-        len: usize,
-        dim: usize,
-        shp: *const usize,
-        data: *const i32,
+        let a = ImpArray::new(vec![3], vec![1, 2, 3]);
+        let w = ImpArray::new(vec![2], vec![2, 9]);
+        let r = call!(j, "IMP_cap__i32_k__i32_n"(arr w, arr a.clone()) -> i32);
+        assert_eq!(r, 12);
+        assert_eq!(call!(j, "IMP_nested__i32_n"(arr a) -> i32), 6);
     }
 
     /// The frame `[usize::MAX, 2]` of an empty array overflows.
@@ -395,26 +345,16 @@ mod tests {
                     "fn c(i32[a,b,n] arr) -> i32[n] { fold([0i32 : _ < [n]], +, arr) } \
                      fn + (i32[n] a, i32[n] b) -> i32[n] { a }",
                 );
-                let c = unsafe { j.get::<Out1>("IMP_c__i32_a_b_n") };
-                let shape = [usize::MAX, 2, 0];
-                let arr = Raw {
-                    len: 0,
-                    dim: 3,
-                    shp: shape.as_ptr(),
-                    data: std::ptr::null(),
-                };
-                let arr = &arr as *const Raw as *const ImpArrayRaw;
-                let mut o = MaybeUninit::uninit();
-                unsafe { c.call(o.as_mut_ptr(), arr) };
+                let arr = malformed_desc([usize::MAX, 2, 0]);
+                call!(j, "IMP_c__i32_a_b_n"(arr) -> arr i32);
             },
         );
     }
 
     fn bad(shape: Vec<usize>) {
         let j = jit(FOLDS);
-        let bad = unsafe { j.get::<Out2>("IMP_bad__i32_5__i32_m_n") };
-        let z = raw(vec![5], vec![0; 5]);
-        out(|o| unsafe { bad.call(o, &z, &ones(shape)) });
+        let z = ImpArray::new(vec![5], vec![0; 5]);
+        call!(j, "IMP_bad__i32_5__i32_m_n"(arr z, arr ones(shape)) -> arr i32);
     }
 
     #[test]
@@ -466,9 +406,9 @@ mod tests {
                     fn keep(i32[2,2] a, i32[_,_] b) -> i32[2,2] { a }
                     fn k(i32[2,2] z, i32[d:s] arr) -> i32[2,2] { fold(z, keep, arr) }
                 ");
-                let k = unsafe { j.get::<Out2>("IMP_k__i32_2_2__i32_d0_s") };
-                let z = raw(vec![2, 2], vec![0; 4]);
-                out(|o| unsafe { k.call(o, &z, &raw(vec![3], vec![1, 2, 3])) });
+                let z = ImpArray::new(vec![2, 2], vec![0; 4]);
+                let a = ImpArray::new(vec![3], vec![1, 2, 3]);
+                call!(j, "IMP_k__i32_2_2__i32_d0_s"(arr z, arr a) -> arr i32);
             },
         );
     }

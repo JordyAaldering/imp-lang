@@ -1,8 +1,8 @@
 //! # Building a module from `build.rs`
 //!
 //! `build_module` compiles one `.imp` file of a host crate into `OUT_DIR` and tells Cargo to
-//! link it, so a host's `build.rs` is a single call. Debug builds of the host keep
-//! `debug_print` and the debug checks, like `debug_assertions`.
+//! link it, so a host's `build.rs` is a single call. A host with `debug_assertions` keeps
+//! `debug_print` and the debug checks, also when its profile is not the dev profile.
 //!
 //! It writes `<module>.ll`, `<module>.o`, `<module>.rs` and `lib<module>.a` (one member,
 //! `<module>.o`), and links `lib<module>.a` statically. Errors panic with the rendered
@@ -19,7 +19,8 @@ use crate::prelude::*;
 /// Compiles `infile` (relative to the crate root) as `module_name`.
 pub fn build_module(infile: &str, module_name: &str) {
     let outdir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let debug = env::var("PROFILE").unwrap() == "debug";
+    // Set exactly when the host has `debug_assertions`, to an empty string.
+    let debug = env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
     let src = fs::read_to_string(infile).unwrap_or_else(|e| panic!("cannot read {infile}: {e}"));
 
     let mut ctx = Ctx::new(module_name);

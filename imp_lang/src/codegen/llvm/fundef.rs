@@ -16,6 +16,11 @@
 //! `FunGen::represent_as` does so per element of a tuple. A scalar primitive's operands are
 //! surely scalars (`check_operands`).
 //!
+//! A thunk takes and returns arrays as pointers to `imp`'s descriptors. It loads the four
+//! fields of an argument into an `%ImpArrayRaw` (the shape stays inside the descriptor), and
+//! wraps each array of the result in a new descriptor, which copies the shape and takes the
+//! data buffer as it is.
+//!
 //! Limitation: a tuple result whose array elements share a buffer (`(a, a)`) is freed twice by
 //! the host, once per element.
 
@@ -34,7 +39,7 @@ use inkwell::{
 };
 
 use super::{
-    clone::{CloneKind, Clones, Original},
+    clone::{Clones, Original},
     dispatch::Wrapper,
     rt::{self, Slice},
     tensor::Checked,
@@ -93,13 +98,13 @@ impl<'ctx> Cx<'_, 'ctx> {
         }
     }
 
-    /// The LLVM type of a family's `#[repr(C)]` tuple struct `t`: per field an
-    /// `%ImpArrayRaw` or the scalar as in memory (`bool` as `i8`), so it has `repr(C)`'s
+    /// The LLVM type of a family's `#[repr(C)]` tuple struct `t`: per field a descriptor
+    /// pointer or the scalar as in memory (`bool` as `i8`), so it has `repr(C)`'s
     /// layout under the target's data layout.
     fn tuple_struct_type(&self, t: &TupleStruct) -> StructType<'ctx> {
         let fields: Vec<BasicTypeEnum> = (t.fields.iter())
             .map(|field| match field.array {
-                true => self.raw_t.into(),
+                true => self.ptr_t().into(),
                 false => self.elem_type(&field.base),
             })
             .collect();
@@ -163,11 +168,6 @@ impl<'ctx> Cx<'_, 'ctx> {
         self.ptr_t().const_null()
     }
 
-    /// What a `.shape` clone returns: `{ iN dim, ptr shp }`.
-    pub(super) fn shape_t(&self) -> StructType<'ctx> {
-        (self.context).struct_type(&[self.usize_t.into(), self.ptr_t().into()], false)
-    }
-
     fn zeroext(&self) -> Attribute {
         let kind = Attribute::get_named_enum_kind_id("zeroext");
         self.context.create_enum_attribute(kind, 0)
@@ -176,8 +176,8 @@ impl<'ctx> Cx<'_, 'ctx> {
 
 /// Adds the `.body` and the thunk of `f`, named after its link name `name`, without bodies.
 /// The thunk follows the host ABI: a scalar parameter or result by value (`bool` as
-/// `i1 zeroext`, like Rust's `bool` in C), an array parameter as a pointer to an
-/// `%ImpArrayRaw`, and an array or tuple result through an out-pointer, the first parameter.
+/// `i1 zeroext`, like Rust's `bool` in C), an array parameter or result as a pointer to its
+/// descriptor, and a tuple result through an out-pointer, the first parameter.
 pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str) -> Udf<'ctx> {
     let params: Vec<BasicMetadataTypeEnum> = f
         .params
@@ -193,9 +193,9 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str
     body.set_call_conventions(FASTCC);
 
     let ptr_t = cx.ptr_t();
-    let array_ret = !cx.is_scalar(&f.ret);
+    let tuple_ret = matches!(f.ret, ValueType::Tuple(_));
     let mut thunk_params: Vec<BasicMetadataTypeEnum> = Vec::new();
-    if array_ret {
+    if tuple_ret {
         thunk_params.push(ptr_t.into());
     }
     for p in &f.params {
@@ -205,28 +205,30 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Typed>, name: &str
             thunk_params.push(ptr_t.into());
         }
     }
-    let thunk_t = if array_ret {
+    let thunk_t = if tuple_ret {
         cx.context.void_type().fn_type(&thunk_params, false)
-    } else {
+    } else if cx.is_scalar(&f.ret) {
         ret.fn_type(&thunk_params, false)
+    } else {
+        ptr_t.fn_type(&thunk_params, false)
     };
     let thunk = cx.module.add_function(name, thunk_t, None);
     for (i, p) in f.params.iter().enumerate() {
         if p.ty.is_definitely_scalar() && p.ty.base == BaseType::Bool {
-            let i = i as u32 + array_ret as u32;
+            let i = i as u32 + tuple_ret as u32;
             thunk.add_attribute(AttributeLoc::Param(i), cx.zeroext());
         }
     }
-    if !array_ret && matches!(&f.ret, ValueType::Array(ty) if ty.base == BaseType::Bool) {
+    if cx.is_scalar(&f.ret) && matches!(&f.ret, ValueType::Array(ty) if ty.base == BaseType::Bool) {
         thunk.add_attribute(AttributeLoc::Return, cx.zeroext());
     }
     Udf { body, thunk }
 }
 
-/// Emits the `.body` of `f` and its thunk, which loads its array arguments, passes its
-/// arguments on, and returns the result or stores it through the out-pointer. A tuple result
-/// is stored into `tuple`, the struct of `f`'s family, each element boxed where the
-/// family's field is an array but `f`'s element is surely a scalar.
+/// Emits the `.body` of `f` and its thunk, which loads its array arguments from their
+/// descriptors, passes its arguments on, and returns the result, an array in a new descriptor.
+/// A tuple result is stored into `tuple`, the struct of `f`'s family, each element boxed where
+/// the family's field is an array but `f`'s element is surely a scalar.
 pub(super) fn emit_udf<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
@@ -234,23 +236,20 @@ pub(super) fn emit_udf<'ctx>(
     udf: Udf<'ctx>,
     tuple: Option<&TupleStruct>,
 ) {
-    emit_body(cx, callees, f, udf.body, None);
+    emit_body(cx, callees, f, udf.body, false);
     // The thunk has no variables.
     let vars = Vars::new(f.vars.owner());
     let g = FunGen::new(cx, callees, &vars, udf.thunk);
     let builder = &g.builder;
     let params = udf.thunk.get_params();
-    let (out, params) = match cx.is_scalar(&f.ret) {
-        true => (None, &params[..]),
-        false => (Some(params[0].into_pointer_value()), &params[1..]),
+    let (out, params) = match f.ret {
+        ValueType::Array(_) => (None, &params[..]),
+        ValueType::Tuple(_) => (Some(params[0].into_pointer_value()), &params[1..]),
     };
     let args: Vec<BasicMetadataValueEnum> = (f.params.iter().zip(params))
         .map(|(p, &arg)| match p.ty.is_definitely_scalar() {
             true => arg.into(),
-            false => builder
-                .build_load(cx.raw_t, arg.into_pointer_value(), "")
-                .unwrap()
-                .into(),
+            false => g.load_desc(arg.into_pointer_value()).into(),
         })
         .collect();
     let call = builder.build_call(udf.body, &args, "result").unwrap();
@@ -262,39 +261,33 @@ pub(super) fn emit_udf<'ctx>(
             g.store_tuple(out, result.into_struct_value(), elems, t);
             builder.build_return(None).unwrap();
         }
-        (Some(out), ValueType::Array(_)) => {
-            builder.build_store(out, result).unwrap();
-            builder.build_return(None).unwrap();
+        (None, ValueType::Array(ty)) if !ty.is_definitely_scalar() => {
+            let desc = g.new_desc(result.into_struct_value());
+            builder.build_return(Some(&desc)).unwrap();
         }
         (None, _) => {
             builder.build_return(Some(&result)).unwrap();
         }
+        (Some(_), ValueType::Array(_)) => unreachable!("only a tuple result has an out-pointer"),
     }
 }
 
-/// Emits `f` into `function`: its `.body`, or with `clone` that clone of it, in dry mode.
-/// A `.shape` clone returns only its result's shape.
+/// Emits `f` into `function`: its `.body`, or with `dry` its `.dry` clone, in dry mode.
 pub(super) fn emit_body<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
     f: &Fundef<Typed>,
     function: FunctionValue<'ctx>,
-    clone: Option<CloneKind>,
+    dry: bool,
 ) {
     let mut g = FunGen::new(cx, callees, &f.vars, function);
-    g.dry = clone.is_some();
+    g.dry = dry;
     for (param, value) in f.params.iter().zip(function.get_params()) {
         g.store(param.var, value);
     }
-    if clone == Some(CloneKind::Shape) {
-        g.shape_var = g.shape_position(&f.body);
-    }
     g.block(&f.body);
     let ret = f.body.ret;
-    let result = match clone {
-        Some(CloneKind::Shape) => g.shape_of(ret).into(),
-        _ => g.represent_as(g.load(ret), &f.vars[ret].ty, &f.ret),
-    };
+    let result = g.represent_as(g.load(ret), &f.vars[ret].ty, &f.ret);
     g.builder.build_return(Some(&result)).unwrap();
 }
 
@@ -318,9 +311,6 @@ pub(super) struct FunGen<'a, 'ctx> {
     slots: Vec<(BasicTypeEnum<'ctx>, PointerValue<'ctx>)>,
     /// Dry mode: guarded selections, no `debug_print`, calls to clones.
     pub(super) dry: bool,
-    /// In dry mode, the variable whose value is used only for its shape, if any: a call that
-    /// defines it goes to a `.shape` clone.
-    pub(super) shape_var: Option<VarId>,
     /// The bound checks (`tensor.rs`) already emitted in the enclosing blocks, and in the
     /// current one up to here. Each dominates the current point, and an SSA variable never
     /// changes, so it need not run again. `block` drops those emitted inside it.
@@ -353,7 +343,6 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             builder,
             slots,
             dry: false,
-            shape_var: None,
             checked: Vec::new(),
         }
     }
@@ -479,48 +468,36 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         }
     }
 
-    /// A call of the callee's `.body` or its family's dispatch wrapper, or in dry mode of a
-    /// clone, the `.shape` clone if `lhs` is `shape_var`; `span` is the call site that a
-    /// failed dispatch reports.
+    /// A call of the callee's `.body` or its family's dispatch wrapper, or in dry mode of its
+    /// `.dry` clone; `span` is the call site that a failed dispatch reports.
     fn call(&mut self, lhs: VarId, c: &Call<Typed>, span: Span) {
         let args: Vec<_> = (c.args.iter())
             .map(|&a| (self.load(a), self.is_scalar(a)))
             .collect();
-        let shape = self.shape_var == Some(lhs);
-        self.call_callee(lhs, c.callee, &args, span, shape);
+        self.call_callee(lhs, c.callee, &args, span);
     }
 
     /// Calls `callee` with `args`, each a value and whether it is a scalar, and stores the
     /// result in `lhs`'s slot: a UDF's `.body` directly, a wrapper with `span` as the call site.
-    /// In dry mode, the callee's `.shape` clone if `shape`, else its `.dry` clone.
+    /// In dry mode, the callee's `.dry` clone.
     pub(super) fn call_callee(
         &mut self,
         lhs: VarId,
         callee: Callee,
         args: &[(BasicValueEnum<'ctx>, bool)],
         span: Span,
-        shape: bool,
     ) {
         match callee {
-            Callee::Udf { udf, .. } => self.call_udf(lhs, udf, args, shape),
-            Callee::Wrapper(fam) => self.call_wrapper(lhs, fam, args, span, shape),
+            Callee::Udf { udf, .. } => self.call_udf(lhs, udf, args),
+            Callee::Wrapper(fam) => self.call_wrapper(lhs, fam, args, span),
         }
     }
 
     /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args`, each a value and
     /// whether it is a scalar, and stores the result in `lhs`'s slot. Each argument and the
     /// result are converted to the callee's or `lhs`'s representation.
-    fn call_udf(
-        &mut self,
-        lhs: VarId,
-        udf: FundefId,
-        args: &[(BasicValueEnum<'ctx>, bool)],
-        shape: bool,
-    ) {
-        let result = self.call_body(udf, args.iter().copied(), shape);
-        if self.dry && shape {
-            return self.store_shape(lhs, result.into_struct_value());
-        }
+    fn call_udf(&mut self, lhs: VarId, udf: FundefId, args: &[(BasicValueEnum<'ctx>, bool)]) {
+        let result = self.call_body(udf, args.iter().copied());
         let ret = &self.cx.fundefs[udf].ret;
         self.store(lhs, self.represent_as(result, ret, &self.vars[lhs].ty));
     }
@@ -532,7 +509,6 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         &self,
         udf: FundefId,
         args: impl IntoIterator<Item = (BasicValueEnum<'ctx>, bool)>,
-        shape: bool,
     ) -> BasicValueEnum<'ctx> {
         let args: Vec<BasicMetadataValueEnum> =
             (args.into_iter().zip(&self.cx.fundefs[udf].params))
@@ -541,17 +517,15 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
                     (self.represent(value, &p.ty.base, from_scalar, to_scalar)).into()
                 })
                 .collect();
-        let function = self.callee_fn(Original::Udf(udf), shape);
+        let function = self.callee_fn(Original::Udf(udf));
         let call = self.builder.build_call(function, &args, "").unwrap();
         call.set_call_convention(FASTCC);
         call.try_as_basic_value().unwrap_basic()
     }
 
     /// Branches on `c.cond`; each branch stores its result in `lhs`'s slot (boxed or unboxed
-    /// as `lhs` needs) and jumps to the join block, where emission continues. If `lhs` is
-    /// `shape_var`, so is each branch's result where possible.
+    /// as `lhs` needs) and jumps to the join block, where emission continues.
     fn cond(&mut self, lhs: VarId, c: &Cond<Typed>) {
-        let shape = self.shape_var == Some(lhs);
         let context = self.cx.context;
         let then_bb = context.append_basic_block(self.function, "then");
         let else_bb = context.append_basic_block(self.function, "else");
@@ -562,12 +536,7 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             .unwrap();
         for (bb, block) in [(then_bb, &c.then), (else_bb, &c.els)] {
             self.builder.position_at_end(bb);
-            let saved = self.shape_var;
-            if shape {
-                self.shape_var = self.shape_position(block);
-            }
             self.block(block);
-            self.shape_var = saved;
             let value = self.load(block.ret);
             self.store(
                 lhs,
@@ -885,8 +854,64 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
     }
 
+    /// The `%ImpArrayRaw` of the array with descriptor `desc`; its shape is the one inside the
+    /// descriptor.
+    fn load_desc(&self, desc: PointerValue<'ctx>) -> StructValue<'ctx> {
+        let desc_t = rt::desc_type(self.cx.context, self.cx.usize_t);
+        let load = |field, ty: BasicTypeEnum<'ctx>| {
+            let ptr = (self.builder)
+                .build_struct_gep(desc_t, desc, field, "")
+                .unwrap();
+            self.builder.build_load(ty, ptr, "").unwrap()
+        };
+        let len = load(rt::DESC_LEN, self.cx.usize_t.into()).into_int_value();
+        let dim = load(rt::DESC_DIM, self.cx.usize_t.into()).into_int_value();
+        let data = load(rt::DESC_DATA, self.cx.ptr_t().into()).into_pointer_value();
+        self.raw(len, dim, self.desc_shape(desc), data)
+    }
+
+    /// A new descriptor of the array `raw`: it copies the shape and takes the data buffer as
+    /// it is.
+    fn new_desc(&self, raw: StructValue<'ctx>) -> PointerValue<'ctx> {
+        let [len, dim] = [LEN, DIM].map(|i| self.field(raw, i).into_int_value());
+        let [shp, data] = [SHP, DATA].map(|i| self.field(raw, i).into_pointer_value());
+        let alloc = self.cx.module.get_function(rt::DESC).unwrap();
+        let desc = (self.builder)
+            .build_call(alloc, &[dim.into()], "desc")
+            .unwrap()
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_pointer_value();
+        let desc_t = rt::desc_type(self.cx.context, self.cx.usize_t);
+        let store = |field, value: BasicValueEnum<'ctx>| {
+            let ptr = (self.builder)
+                .build_struct_gep(desc_t, desc, field, "")
+                .unwrap();
+            self.builder.build_store(ptr, value).unwrap();
+        };
+        store(rt::DESC_LEN, len.into());
+        store(rt::DESC_DATA, data.into());
+        let align = self.cx.usize_t.get_bit_width() / 8;
+        let bytes = (self.builder)
+            .build_int_mul(dim, self.cx.usize(u64::from(align)), "")
+            .unwrap();
+        self.builder
+            .build_memcpy(self.desc_shape(desc), align, shp, align, bytes)
+            .unwrap();
+        desc
+    }
+
+    /// The first extent of the shape that follows the header of `desc`.
+    fn desc_shape(&self, desc: PointerValue<'ctx>) -> PointerValue<'ctx> {
+        let desc_t = rt::desc_type(self.cx.context, self.cx.usize_t);
+        let one = self.cx.usize(1);
+        let shp = unsafe { self.builder.build_in_bounds_gep(desc_t, desc, &[one], "") };
+        shp.unwrap()
+    }
+
     /// Stores `tuple`, of element types `elems`, through `out`, a pointer to the family's
-    /// tuple struct `t`: each element boxed or unboxed to its field, a `bool` as `i8`.
+    /// tuple struct `t`: each element boxed or unboxed to its field, an array in a new
+    /// descriptor, a `bool` as `i8`.
     fn store_tuple(
         &self,
         out: PointerValue<'ctx>,
@@ -903,7 +928,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 .unwrap();
             match field.array {
                 true => {
-                    self.builder.build_store(ptr, elem).unwrap();
+                    let desc = self.new_desc(elem.into_struct_value());
+                    self.builder.build_store(ptr, desc).unwrap();
                 }
                 false => self.store_elem(ptr, self.cx.usize(0), &field.base, elem),
             }
@@ -1511,13 +1537,15 @@ impl Kind {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
+    use std::ptr::NonNull;
 
-    use imp::{ImpArray, ImpArrayRaw};
+    use imp::{ImpArray, desc::Desc};
 
     use crate::prelude::*;
     use crate::{
-        codegen::llvm::test_jit::{assert_aborts, child_stderr, jit, jit_with},
+        codegen::llvm::test_jit::{
+            Jit, assert_aborts, call, child_stderr, jit, jit_with, malformed_desc,
+        },
         test_util::run_to_with,
     };
 
@@ -1536,23 +1564,6 @@ mod tests {
         ctx
     }
 
-    /// The array that `call` writes through the out-pointer it is given.
-    unsafe fn out<T: Copy>(call: impl FnOnce(*mut ImpArrayRaw)) -> ImpArray<T> {
-        let mut out = MaybeUninit::uninit();
-        call(out.as_mut_ptr());
-        unsafe { ImpArray::from_raw(out.assume_init()) }
-    }
-
-    /// An `ImpArrayRaw` with any fields, laid out like `imp`'s, for arrays that no
-    /// `ImpArray` can make.
-    #[repr(C)]
-    struct FakeRaw {
-        len: usize,
-        dim: usize,
-        shp: *const usize,
-        data: *const u8,
-    }
-
     /// A `Ctx` that keeps `debug_print`.
     fn printing() -> Ctx {
         let mut ctx = Ctx::new("IMPtest");
@@ -1569,22 +1580,12 @@ fn f(i32 x) -> i32 { debug_print(x); x }
 fn b(bool x) -> bool { debug_print(x); x }
 fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         let test = concat!(module_path!(), "::debug_print_writes_entries_to_stderr");
-        let stderr = child_stderr(test, || unsafe {
+        let stderr = child_stderr(test, || {
             let j = jit_with(src, printing());
-            assert_eq!(
-                j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_f__i32_0")
-                    .call(-7),
-                -7
-            );
-            assert!(
-                j.get::<unsafe extern "C" fn(bool) -> bool>("IMP_b__bool_0")
-                    .call(true)
-            );
-            let show = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>(
-                "IMP_show__i32_d0_shp",
-            );
-            let a = ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]).into_raw();
-            let shown = out::<i32>(|o| show.call(o, &a));
+            assert_eq!(call!(j, "IMP_f__i32_0"(-7i32) -> i32), -7);
+            assert!(call!(j, "IMP_b__bool_0"(true) -> bool));
+            let a = ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
+            let shown = call!(j, "IMP_show__i32_d0_shp"(arr a) -> arr i32);
             assert_eq!(shown.data(), &[1, 2, 3, 4]);
         });
         if let Some(stderr) = stderr {
@@ -1603,24 +1604,14 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     fn debug_print_of_a_tuple_is_one_entry() {
         let src = "fn p(i32 x, i32[d:s] y) -> i32 { let t = (x, y); debug_print(t); x }";
         let test = concat!(module_path!(), "::debug_print_of_a_tuple_is_one_entry");
-        let stderr = child_stderr(test, || unsafe {
+        let stderr = child_stderr(test, || {
             let j = jit_with(src, printing());
-            let p = j.get::<unsafe extern "C" fn(i32, *const ImpArrayRaw) -> i32>(
-                "IMP_p__i32_0__i32_d0_s",
-            );
-            let y = ImpArray::vec(vec![4i32, 5]).into_raw();
-            assert_eq!(p.call(3, &y), 3);
+            let y = ImpArray::vec(vec![4i32, 5]);
+            assert_eq!(call!(j, "IMP_p__i32_0__i32_d0_s"(3i32, arr y) -> i32), 3);
         });
         if let Some(stderr) = stderr {
             assert_eq!(stderr, "<input>:1 (i32, i32[2]) = (3, [4, 5])\n");
         }
-    }
-
-    /// The tuple struct of a `(i32[_], i32)` family.
-    #[repr(C)]
-    struct ArrI32 {
-        f0: ImpArrayRaw,
-        f1: i32,
     }
 
     /// Each branch builds a tuple; in the `else` branch the scalar `x` is boxed where the
@@ -1631,20 +1622,11 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn pick(bool c, i32 x, i32[d:s] a) -> (i32[d:s], i32) {
                 if c { (a, x) } else { (x, @negS(x)) }
             }");
-        let pick = unsafe {
-            j.get::<unsafe extern "C" fn(*mut ArrI32, bool, i32, *const ImpArrayRaw)>(
-                "IMP_pick__bool_0__i32_0__i32_d0_s",
-            )
-        };
-        for (c, data, second) in [(true, vec![1, 2], 7), (false, vec![7], -7)] {
-            let a = ImpArray::vec(vec![1i32, 2]).into_raw();
-            let mut out = MaybeUninit::uninit();
-            let r = unsafe {
-                pick.call(out.as_mut_ptr(), c, 7, &a);
-                out.assume_init()
-            };
-            let first = unsafe { ImpArray::<i32>::from_raw(r.f0) };
-            assert_eq!((first.data(), r.f1), (&data[..], second));
+        for (c, data, second) in [(true, vec![1, 2], 7i32), (false, vec![7], -7)] {
+            let a = ImpArray::vec(vec![1i32, 2]);
+            let (first, r) = call!(j,
+                "IMP_pick__bool_0__i32_0__i32_d0_s"(c, 7i32, arr a) -> (arr i32, i32));
+            assert_eq!((first.data(), r), (&data[..], second));
         }
     }
 
@@ -1659,54 +1641,27 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// fills a struct of scalars.
     #[test]
     fn tuple_result_and_projections() {
-        #[repr(C)]
-        struct U32U32 {
-            f0: u32,
-            f1: u32,
-        }
         let j = jit(DIVMOD);
-        unsafe {
-            let digits = j.get::<unsafe extern "C" fn(u32) -> u32>("IMP_digits__u32_0");
-            assert_eq!(digits.call(37), 73);
-            let divmod =
-                j.get::<unsafe extern "C" fn(*mut U32U32, u32, u32)>("IMP_divmod__u32_0__u32_0");
-            let mut out = MaybeUninit::uninit();
-            divmod.call(out.as_mut_ptr(), 7, 2);
-            let r = out.assume_init();
-            assert_eq!((r.f0, r.f1), (3, 1));
-        }
+        assert_eq!(call!(j, "IMP_digits__u32_0"(37u32) -> u32), 73);
+        let r = call!(j, "IMP_divmod__u32_0__u32_0"(7u32, 2u32) -> (u32, u32));
+        assert_eq!(r, (3, 1));
     }
 
     /// A `bool` field is one byte, and a field is an array when some UDF of the family
     /// returns an array there, so the scalar UDF's thunk boxes its element.
     #[test]
     fn tuple_struct_fields_follow_the_family() {
-        #[repr(C)]
-        struct ArrBool {
-            f0: ImpArrayRaw,
-            f1: bool,
-        }
         let j = jit("
             fn f(i32 x) -> (i32, bool) { (x, true) }
             fn f(i32[n] x) -> (i32[n], bool) { (x, false) }");
-        unsafe {
-            let f = j.get::<unsafe extern "C" fn(*mut ArrBool, i32)>("IMP_f__i32_0");
-            let mut out = MaybeUninit::uninit();
-            f.call(out.as_mut_ptr(), 5);
-            let r = out.assume_init();
-            let first = ImpArray::<i32>::from_raw(r.f0);
-            assert_eq!(
-                (first.shape(), first.data(), r.f1),
-                (&[][..], &[5][..], true)
-            );
-            let f = j.get::<unsafe extern "C" fn(*mut ArrBool, *const ImpArrayRaw)>("IMP_f__i32_n");
-            let x = ImpArray::vec(vec![1i32, 2]).into_raw();
-            let mut out = MaybeUninit::uninit();
-            f.call(out.as_mut_ptr(), &x);
-            let r = out.assume_init();
-            let first = ImpArray::<i32>::from_raw(r.f0);
-            assert_eq!((first.data(), r.f1), (&[1, 2][..], false));
-        }
+        let (first, second) = call!(j, "IMP_f__i32_0"(5i32) -> (arr i32, bool));
+        assert_eq!(
+            (first.shape(), first.data(), second),
+            (&[][..], &[5][..], true)
+        );
+        let x = ImpArray::vec(vec![1i32, 2]);
+        let (first, second) = call!(j, "IMP_f__i32_n"(arr x) -> (arr i32, bool));
+        assert_eq!((first.data(), second), (&[1, 2][..], false));
     }
 
     #[test]
@@ -2099,17 +2054,12 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn e() -> usize[0] { [] }
             fn b() -> bool[3] { [true, false, true] }
         ");
-        unsafe {
-            let v = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw)>("IMP_v__void");
-            let v = out::<i32>(|o| v.call(o));
-            assert_eq!((v.shape(), v.data()), (&[3][..], &[1, -2, 3][..]));
-            let e = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw)>("IMP_e__void");
-            let e = out::<usize>(|o| e.call(o));
-            assert_eq!((e.shape(), e.data()), (&[0][..], &[][..]));
-            let b = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw)>("IMP_b__void");
-            let b = out::<bool>(|o| b.call(o));
-            assert_eq!(b.data(), &[true, false, true]);
-        }
+        let v = call!(j, "IMP_v__void"() -> arr i32);
+        assert_eq!((v.shape(), v.data()), (&[3][..], &[1, -2, 3][..]));
+        let e = call!(j, "IMP_e__void"() -> arr usize);
+        assert_eq!((e.shape(), e.data()), (&[0][..], &[][..]));
+        let b = call!(j, "IMP_b__void"() -> arr bool);
+        assert_eq!(b.data(), &[true, false, true]);
     }
 
     /// Literals of non-scalar elements: `pairs`, a nested literal, cells whose shape is
@@ -2122,41 +2072,28 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }
             fn nest() -> i32[2,2] { [[1i32, 2i32], [3i32, 4i32]] }
         ");
-        type Two = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
-        unsafe {
-            let pairs = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32)>("IMP_pairs__i32_0");
-            let p = out::<i32>(|o| pairs.call(o, 5));
-            assert_eq!((p.shape(), p.data()), (&[2, 2][..], &[5, 5, 5, 5][..]));
-            let st = j.get::<Two>("IMP_st__i32_n__i32_n");
-            let a = ImpArray::vec(vec![1i32, 2]).into_raw();
-            let b = ImpArray::vec(vec![3i32, 4]).into_raw();
-            let r = out::<i32>(|o| st.call(o, &a, &b));
-            assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
-            let e = || ImpArray::vec(Vec::<i32>::new()).into_raw();
-            let r = out::<i32>(|o| st.call(o, &e(), &e()));
-            assert_eq!((r.shape(), r.data()), (&[2, 0][..], &[][..]));
-            let m = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
-                "IMP_m__i32_0__i32_d0_s",
-            );
-            let r = out::<i32>(|o| m.call(o, 1, &ImpArray::scalar(7i32).into_raw()));
-            assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 7][..]));
-            let nest = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw)>("IMP_nest__void");
-            let r = out::<i32>(|o| nest.call(o));
-            assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
-        }
+        let r = call!(j, "IMP_pairs__i32_0"(5i32) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[5, 5, 5, 5][..]));
+        let a = ImpArray::vec(vec![1i32, 2]);
+        let b = ImpArray::vec(vec![3i32, 4]);
+        let r = call!(j, "IMP_st__i32_n__i32_n"(arr a, arr b) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
+        let e = || ImpArray::vec(Vec::<i32>::new());
+        let r = call!(j, "IMP_st__i32_n__i32_n"(arr e(), arr e()) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[2, 0][..], &[][..]));
+        let a = ImpArray::scalar(7i32);
+        let r = call!(j, "IMP_m__i32_0__i32_d0_s"(1i32, arr a) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 7][..]));
+        let r = call!(j, "IMP_nest__void"() -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
     }
 
     /// `[a, b]` of two vectors whose lengths `typecheck::type_infer` does not relate, compiled with
     /// `ctx`.
     fn stack(ctx: Ctx, a: Vec<i32>, b: Vec<i32>) -> ImpArray<i32> {
         let j = jit_with("fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }", ctx);
-        type Two = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
-        let a = ImpArray::vec(a).into_raw();
-        let b = ImpArray::vec(b).into_raw();
-        unsafe {
-            let st = j.get::<Two>("IMP_st__i32_n__i32_m");
-            out::<i32>(|o| st.call(o, &a, &b))
-        }
+        let (a, b) = (ImpArray::vec(a), ImpArray::vec(b));
+        call!(j, "IMP_st__i32_n__i32_m"(arr a, arr b) -> arr i32)
     }
 
     /// With `ctx.checks`, literal elements of different shapes abort with `CellShape`.
@@ -2185,12 +2122,10 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         assert_aborts(
             concat!(module_path!(), "::literal_cell_rank_aborts"),
             "<input>:1: cell of shape [1] where shape [] was expected",
-            || unsafe {
+            || {
                 let j = jit_with("fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }", checked());
-                let m = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
-                    "IMP_m__i32_0__i32_d0_s",
-                );
-                out::<i32>(|o| m.call(o, 1, &ImpArray::vec(vec![7i32]).into_raw()));
+                let a = ImpArray::vec(vec![7i32]);
+                call!(j, "IMP_m__i32_0__i32_d0_s"(1i32, arr a) -> arr i32);
             },
         );
     }
@@ -2201,17 +2136,11 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn d(i32[d:s] a) -> usize { @dimA(a) }
             fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }
         ");
-        unsafe {
-            let d = j.get::<unsafe extern "C" fn(*const ImpArrayRaw) -> usize>("IMP_d__i32_d0_s");
-            let a = ImpArray::new(vec![2, 3], vec![0i32; 6]).into_raw();
-            assert_eq!(d.call(&a), 2);
-            let s = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>(
-                "IMP_s__i32_d0_t",
-            );
-            let a = ImpArray::new(vec![2, 0, 4], Vec::<i32>::new()).into_raw();
-            let shape = out::<usize>(|o| s.call(o, &a));
-            assert_eq!((shape.shape(), shape.data()), (&[3][..], &[2, 0, 4][..]));
-        }
+        let a = ImpArray::new(vec![2, 3], vec![0i32; 6]);
+        assert_eq!(call!(j, "IMP_d__i32_d0_s"(arr a) -> usize), 2);
+        let a = ImpArray::new(vec![2, 0, 4], Vec::<i32>::new());
+        let shape = call!(j, "IMP_s__i32_d0_t"(arr a) -> arr usize);
+        assert_eq!((shape.shape(), shape.data()), (&[3][..], &[2, 0, 4][..]));
     }
 
     /// Row-major selection, of `f64`s and of `bool`s (one byte each).
@@ -2221,25 +2150,19 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn sel(usize[d] i, f64[d:t] a) -> f64 { @selVxA(i, a) }
             fn first(bool[_] a) -> bool { @selVxA([2], a) }
         ");
-        unsafe {
-            let sel = j.get::<unsafe extern "C" fn(*const ImpArrayRaw, *const ImpArrayRaw) -> f64>(
-                "IMP_sel__usize_d__f64_d0_t",
-            );
-            for (i, expect) in [
-                ([0usize, 0], 0.0),
-                ([0, 2], 2.0),
-                ([1, 0], 3.0),
-                ([1, 2], 5.0),
-            ] {
-                let a = ImpArray::new(vec![2, 3], vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]).into_raw();
-                let i = ImpArray::vec(i.to_vec()).into_raw();
-                assert_eq!(sel.call(&i, &a), expect);
-            }
-            let first =
-                j.get::<unsafe extern "C" fn(*const ImpArrayRaw) -> bool>("IMP_first__bool_X");
-            let a = ImpArray::vec(vec![false, false, true, false]).into_raw();
-            assert!(first.call(&a));
+        for (i, expect) in [
+            ([0usize, 0], 0.0),
+            ([0, 2], 2.0),
+            ([1, 0], 3.0),
+            ([1, 2], 5.0),
+        ] {
+            let a = ImpArray::new(vec![2, 3], vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+            let i = ImpArray::vec(i.to_vec());
+            let r = call!(j, "IMP_sel__usize_d__f64_d0_t"(arr i, arr a) -> f64);
+            assert_eq!(r, expect);
         }
+        let a = ImpArray::vec(vec![false, false, true, false]);
+        assert!(call!(j, "IMP_first__bool_X"(arr a) -> bool));
     }
 
     /// `@setVxAxS` on any rank, including 0, and on `bool`s (one byte each). The operand
@@ -2253,40 +2176,29 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         ";
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(src, ctx);
-            unsafe {
-                let set = j.get::<unsafe extern "C" fn(
-                    *mut ImpArrayRaw,
-                    *const ImpArrayRaw,
-                    *const ImpArrayRaw,
-                    i32,
-                )>("IMP_set__usize_d__i32_d0_t__i32_0");
-                for (shape, i, flat) in [
-                    (vec![], vec![], 0),
-                    (vec![6], vec![5usize], 5),
-                    (vec![2, 3], vec![1, 0], 3),
-                    (vec![1, 2, 3], vec![0, 1, 2], 5),
-                ] {
-                    let len = shape.iter().product::<usize>();
-                    let data: Vec<i32> = (0..len as i32).collect();
-                    let a = ImpArray::new(shape.clone(), data.clone()).into_raw();
-                    let i = ImpArray::vec(i).into_raw();
-                    let r = out::<i32>(|o| set.call(o, &i, &a, -1));
-                    let mut expect = data.clone();
-                    expect[flat] = -1;
-                    assert_eq!((r.shape(), r.data()), (&shape[..], &expect[..]));
-                    let a = ImpArray::<i32>::from_raw(a);
-                    assert_eq!((a.shape(), a.data()), (&shape[..], &data[..]));
-                }
-
-                type One = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw);
-                let flag = j.get::<One>("IMP_flag__bool_n");
-                let a = ImpArray::vec(vec![false; 3]).into_raw();
-                let r = out::<bool>(|o| flag.call(o, &a));
-                assert_eq!(r.data(), &[false, true, false]);
-
-                let scalar = j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_scalar__i32_0");
-                assert_eq!(scalar.call(1), 9);
+            for (shape, i, flat) in [
+                (vec![], vec![], 0),
+                (vec![6], vec![5usize], 5),
+                (vec![2, 3], vec![1, 0], 3),
+                (vec![1, 2, 3], vec![0, 1, 2], 5),
+            ] {
+                let len = shape.iter().product::<usize>();
+                let data: Vec<i32> = (0..len as i32).collect();
+                let a = ImpArray::new(shape.clone(), data.clone());
+                let i = ImpArray::vec(i);
+                let r = call!(j,
+                    "IMP_set__usize_d__i32_d0_t__i32_0"(arr i, lend a, -1i32) -> arr i32);
+                let mut expect = data.clone();
+                expect[flat] = -1;
+                assert_eq!((r.shape(), r.data()), (&shape[..], &expect[..]));
+                assert_eq!((a.shape(), a.data()), (&shape[..], &data[..]));
             }
+
+            let a = ImpArray::vec(vec![false; 3]);
+            let r = call!(j, "IMP_flag__bool_n"(arr a) -> arr bool);
+            assert_eq!(r.data(), &[false, true, false]);
+
+            assert_eq!(call!(j, "IMP_scalar__i32_0"(1i32) -> i32), 9);
         }
     }
 
@@ -2304,16 +2216,12 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 [a, b]
             }
         ");
-        unsafe {
-            let f =
-                j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>("IMP_f__i32_n");
-            let a = ImpArray::vec(vec![1i32, 2, 3]).into_raw();
-            let r = out::<i32>(|o| f.call(o, &a));
-            assert_eq!(
-                (r.shape(), r.data()),
-                (&[2, 3][..], &[7, 2, 8, 1, 2, 3][..])
-            );
-        }
+        let a = ImpArray::vec(vec![1i32, 2, 3]);
+        let r = call!(j, "IMP_f__i32_n"(arr a) -> arr i32);
+        assert_eq!(
+            (r.shape(), r.data()),
+            (&[2, 3][..], &[7, 2, 8, 1, 2, 3][..])
+        );
     }
 
     /// Calls `@setVxAxS` with `ctx.checks` on a `[2, 3]` array with the index `i`.
@@ -2322,15 +2230,9 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             "fn set(usize[d] i, i32[e:t] a) -> i32[e:t] { @setVxAxS(i, a, 1i32) }",
             checked(),
         );
-        unsafe {
-            let set = j.get::<unsafe extern "C" fn(
-                *mut ImpArrayRaw,
-                *const ImpArrayRaw,
-                *const ImpArrayRaw,
-            )>("IMP_set__usize_d__i32_e0_t");
-            let a = ImpArray::new(vec![2, 3], vec![0; 6]).into_raw();
-            out::<i32>(|o| set.call(o, &ImpArray::vec(i).into_raw(), &a));
-        }
+        let i = ImpArray::vec(i);
+        let a = ImpArray::new(vec![2, 3], vec![0; 6]);
+        call!(j, "IMP_set__usize_d__i32_e0_t"(arr i, arr a) -> arr i32);
     }
 
     /// With `ctx.checks`, an index outside the shape aborts.
@@ -2357,21 +2259,15 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[test]
     fn reshape() {
         let j = jit("fn r(usize[2] s, i32[d:t] a) -> i32[_,_] { @reshapeVxA(s, a) }");
-        unsafe {
-            let r = j.get::<
-                unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw),
-            >("IMP_r__usize_2__i32_d0_t");
-            let s = ImpArray::vec(vec![3usize, 2]).into_raw();
-            let a = ImpArray::vec(vec![1, 2, 3, 4, 5, 6]).into_raw();
-            let r = out::<i32>(|o| r.call(o, &s, &a));
-            assert_eq!(
-                (r.shape(), r.data()),
-                (&[3, 2][..], &[1, 2, 3, 4, 5, 6][..])
-            );
-            // The argument's buffers are its own, so freeing it too is no double free.
-            let a = ImpArray::<i32>::from_raw(a);
-            assert_eq!(a.data(), &[1, 2, 3, 4, 5, 6][..]);
-        }
+        let s = ImpArray::vec(vec![3usize, 2]);
+        let a = ImpArray::vec(vec![1, 2, 3, 4, 5, 6]);
+        let r = call!(j, "IMP_r__usize_2__i32_d0_t"(arr s, lend a) -> arr i32);
+        assert_eq!(
+            (r.shape(), r.data()),
+            (&[3, 2][..], &[1, 2, 3, 4, 5, 6][..])
+        );
+        // The argument's buffers are its own, so freeing it too is no double free.
+        assert_eq!(a.data(), &[1, 2, 3, 4, 5, 6][..]);
     }
 
     const TAKE_DROP: &str = "
@@ -2387,12 +2283,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         } else {
             "IMP_t__usize_0__i32_X"
         };
-        unsafe {
-            let f =
-                j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, usize, *const ImpArrayRaw)>(name);
-            let v = ImpArray::vec(v).into_raw();
-            out::<T>(|o| f.call(o, n, &v))
-        }
+        let v = ImpArray::vec(v);
+        call!(j, name(n, arr v) -> arr T)
     }
 
     /// The result is a new vector, also when it is empty.
@@ -2447,61 +2339,66 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn f(i32 x) -> i32 { id(x) }
             fn c(bool b, i32 x, i32[d:s] a) -> i32[d:s] { if b { x } else { a } }
         ");
-        unsafe {
-            let f = j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_f__i32_0");
-            assert_eq!(f.call(-5), -5);
-            let c = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, bool, i32, *const ImpArrayRaw)>(
-                "IMP_c__bool_0__i32_0__i32_d0_s",
-            );
-            let a = ImpArray::vec(vec![1, 2]).into_raw();
-            let r = out::<i32>(|o| c.call(o, true, 7, &a));
-            assert_eq!((r.shape(), r.data()), (&[][..], &[7][..]));
-            let a = ImpArray::vec(vec![1, 2]).into_raw();
-            let r = out::<i32>(|o| c.call(o, false, 7, &a));
-            assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 2][..]));
-        }
+        assert_eq!(call!(j, "IMP_f__i32_0"(-5i32) -> i32), -5);
+        let a = ImpArray::vec(vec![1, 2]);
+        let r = call!(j, "IMP_c__bool_0__i32_0__i32_d0_s"(true, 7i32, arr a) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[][..], &[7][..]));
+        let a = ImpArray::vec(vec![1, 2]);
+        let r = call!(j, "IMP_c__bool_0__i32_0__i32_d0_s"(false, 7i32, arr a) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[2][..], &[1, 2][..]));
+    }
+
+    /// A thunk may return its argument's buffer, so a clone passed to it must have its own:
+    /// dropping the result leaves the original readable.
+    #[test]
+    fn result_of_a_cloned_argument() {
+        let j = jit("fn id(i32[d:s] a) -> i32[d:s] { a }");
+        let a = ImpArray::vec(vec![1i32, 2, 3]);
+        let r = call!(j, "IMP_id__i32_d0_s"(arr a.clone()) -> arr i32);
+        assert_eq!((r.shape(), r.data()), (&[3][..], &[1, 2, 3][..]));
+        drop(r);
+        assert_eq!((a.shape(), a.data()), (&[3][..], &[1, 2, 3][..]));
     }
 
     unsafe extern "C" {
         fn free(p: *mut std::ffi::c_void);
     }
 
-    /// Runs `call`, which writes an array through the out-pointer it is given, hands the
-    /// result to `from_raw` and then frees its data buffer again. glibc aborts on that double
-    /// free, so the test aborts exactly when `from_raw` freed the buffer.
-    fn assert_data_freed(test: &str, call: impl FnOnce(*mut ImpArrayRaw)) {
+    /// Compiles `src` and runs `call`, which returns the descriptor of an array, then releases
+    /// it and frees its data buffer again. glibc aborts on that double free, so the test aborts
+    /// exactly when `release` freed the buffer. The `Jit` stays alive, so that dropping it does
+    /// not disturb the allocator in between.
+    fn assert_data_freed(test: &str, src: &str, call: impl FnOnce(&Jit) -> NonNull<Desc>) {
         assert_aborts(test, "double free", || unsafe {
-            let mut raw = MaybeUninit::<ImpArrayRaw>::uninit();
-            call(raw.as_mut_ptr());
-            let data = (*raw.as_ptr().cast::<FakeRaw>()).data;
-            ImpArray::<i32>::from_raw(raw.assume_init());
-            free(data as *mut std::ffi::c_void);
+            let j = jit(src);
+            let desc = call(&j);
+            let data = (*desc.as_ptr()).data;
+            Desc::release(desc);
+            free(data);
         });
     }
 
-    /// A scalar boxed by IMP (`shp` null) has its data freed by `from_raw`.
+    /// The last release of a scalar boxed by IMP frees its data.
     #[test]
     fn boxed_scalar_is_freed() {
         let test = concat!(module_path!(), "::boxed_scalar_is_freed");
-        assert_data_freed(test, |o| unsafe {
-            let j = jit("fn c(i32 x, i32[d:s] a) -> i32[d:s] { if true { x } else { a } }");
-            let c = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, i32, *const ImpArrayRaw)>(
-                "IMP_c__i32_0__i32_d0_s",
-            );
-            c.call(o, 7, &ImpArray::vec(vec![1i32]).into_raw());
+        let src = "fn c(i32 x, i32[d:s] a) -> i32[d:s] { if true { x } else { a } }";
+        assert_data_freed(test, src, |j| {
+            let a = ImpArray::vec(vec![1i32]);
+            call!(j, "IMP_c__i32_0__i32_d0_s"(7i32, arr a) -> NonNull<Desc>)
         });
     }
 
     /// `[]` from IMP has a non-null data buffer of length 0 (`imp.alloc` never asks for 0
-    /// bytes), which `from_raw` frees too.
+    /// bytes), which the last release frees too.
     #[test]
     fn empty_array_is_freed() {
         let test = concat!(module_path!(), "::empty_array_is_freed");
-        assert_data_freed(test, |o| unsafe {
-            let j = jit("fn e() -> usize[0] { [] }");
-            j.get::<unsafe extern "C" fn(*mut ImpArrayRaw)>("IMP_e__void")
-                .call(o);
-        });
+        assert_data_freed(
+            test,
+            "fn e() -> usize[0] { [] }",
+            |j| call!(j, "IMP_e__void"() -> NonNull<Desc>),
+        );
     }
 
     const SEL: &str = "
@@ -2511,13 +2408,9 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// Calls `SEL` on a `[2, 3]` array with the index `i`.
     fn sel_at(ctx: Ctx, i: Vec<usize>) -> i32 {
         let j = jit_with(SEL, ctx);
-        unsafe {
-            let sel = j.get::<unsafe extern "C" fn(*const ImpArrayRaw, *const ImpArrayRaw) -> i32>(
-                "IMP_sel__usize_d__i32_d0_t",
-            );
-            let a = ImpArray::new(vec![2, 3], vec![0; 6]).into_raw();
-            sel.call(&ImpArray::vec(i).into_raw(), &a)
-        }
+        let a = ImpArray::new(vec![2, 3], vec![0; 6]);
+        let i = ImpArray::vec(i);
+        call!(j, "IMP_sel__usize_d__i32_d0_t"(arr i, arr a) -> i32)
     }
 
     /// With `ctx.checks`, an index outside the shape aborts with the `Let`'s line.
@@ -2554,16 +2447,9 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             "<input>:1: cannot reshape shape [4] to shape [3, 2]: element counts differ",
             || {
                 let j = jit_with(RESHAPE, checked());
-                unsafe {
-                    let r = j.get::<unsafe extern "C" fn(
-                        *mut ImpArrayRaw,
-                        *const ImpArrayRaw,
-                        *const ImpArrayRaw,
-                    )>("IMP_r__usize_2__i32_d0_t");
-                    let s = ImpArray::vec(vec![3usize, 2]).into_raw();
-                    let a = ImpArray::vec(vec![1, 2, 3, 4]).into_raw();
-                    out::<i32>(|o| r.call(o, &s, &a));
-                }
+                let s = ImpArray::vec(vec![3usize, 2]);
+                let a = ImpArray::vec(vec![1, 2, 3, 4]);
+                call!(j, "IMP_r__usize_2__i32_d0_t"(arr s, arr a) -> arr i32);
             },
         );
     }
@@ -2576,17 +2462,10 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             "element counts differ",
             || {
                 let j = jit_with(RESHAPE, checked());
-                unsafe {
-                    let r = j.get::<unsafe extern "C" fn(
-                        *mut ImpArrayRaw,
-                        *const ImpArrayRaw,
-                        *const ImpArrayRaw,
-                    )>("IMP_r__usize_2__i32_d0_t");
-                    // 2^32 * 2^32 wraps to 0, the count of the empty array.
-                    let s = ImpArray::vec(vec![1usize << 32, 1 << 32]).into_raw();
-                    let a = ImpArray::vec(Vec::<i32>::new()).into_raw();
-                    out::<i32>(|o| r.call(o, &s, &a));
-                }
+                // 2^32 * 2^32 wraps to 0, the count of the empty array.
+                let s = ImpArray::vec(vec![1usize << 32, 1 << 32]);
+                let a = ImpArray::vec(Vec::<i32>::new());
+                call!(j, "IMP_r__usize_2__i32_d0_t"(arr s, arr a) -> arr i32);
             },
         );
     }
@@ -2595,18 +2474,10 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// cannot satisfy fails with `AllocFailed`, one that overflows with `AllocOverflow`.
     fn shape_of_rank(dim: usize) {
         let j = jit("fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }");
-        let fake = FakeRaw {
-            len: 0,
-            dim,
-            shp: std::ptr::null(),
-            data: std::ptr::null(),
-        };
-        unsafe {
-            let s =
-                j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const FakeRaw)>("IMP_s__i32_d0_t");
-            let mut out = MaybeUninit::uninit();
-            s.call(out.as_mut_ptr(), &fake);
-        }
+        let fake = malformed_desc([0]);
+        // Claims extents that are not there; the allocation fails before they are read.
+        unsafe { (*fake.as_ptr()).dim = dim };
+        call!(j, "IMP_s__i32_d0_t"(fake) -> arr usize);
     }
 
     #[test]
@@ -2662,27 +2533,19 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[test]
     fn intrinsic_call_table() {
         let j = jit(INTRINSICS);
-        unsafe {
-            macro_rules! call {
-                ($name:literal, $ty:ty) => {
-                    j.get::<unsafe extern "C" fn() -> $ty>($name).call()
-                };
-            }
-            assert_eq!(call!("IMP_sqrt16__void", f64), 4.0);
-            assert_eq!(call!("IMP_pow_lit__void", f64), 1024.0);
-            assert_eq!(call!("IMP_max_lit__void", u32), 7);
-            assert_eq!(call!("IMP_choose_lit__void", f64), 1.0);
-            assert!(call!("IMP_lt_lit__void", bool));
-            assert_eq!(call!("IMP_tof64_lit__void", f64), -3.0);
-            assert_eq!(call!("IMP_utof64_lit__void", f64), 4000000000.0);
-            assert_eq!(call!("IMP_tou32_lit__void", u32), 0);
-            assert!(call!("IMP_sqrt_neg__void", f64).is_nan());
-            let tobool = j.get::<unsafe extern "C" fn(f64) -> bool>("IMP_tobool__f64_0");
-            assert!(!tobool.call(0.0));
-            assert!(tobool.call(5.0));
-            // `x != 0.0` is `fcmp une`, so NaN is true.
-            assert!(tobool.call(f64::NAN));
-        }
+        assert_eq!(call!(j, "IMP_sqrt16__void"() -> f64), 4.0);
+        assert_eq!(call!(j, "IMP_pow_lit__void"() -> f64), 1024.0);
+        assert_eq!(call!(j, "IMP_max_lit__void"() -> u32), 7);
+        assert_eq!(call!(j, "IMP_choose_lit__void"() -> f64), 1.0);
+        assert!(call!(j, "IMP_lt_lit__void"() -> bool));
+        assert_eq!(call!(j, "IMP_tof64_lit__void"() -> f64), -3.0);
+        assert_eq!(call!(j, "IMP_utof64_lit__void"() -> f64), 4000000000.0);
+        assert_eq!(call!(j, "IMP_tou32_lit__void"() -> u32), 0);
+        assert!(call!(j, "IMP_sqrt_neg__void"() -> f64).is_nan());
+        assert!(!call!(j, "IMP_tobool__f64_0"(0.0f64) -> bool));
+        assert!(call!(j, "IMP_tobool__f64_0"(5.0f64) -> bool));
+        // `x != 0.0` is `fcmp une`, so NaN is true.
+        assert!(call!(j, "IMP_tobool__f64_0"(f64::NAN) -> bool));
     }
 
     /// One test per instruction group, called with run-time arguments.
@@ -2727,14 +2590,11 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             fn sqrt(f64[d>0:shp] a) -> f64[d>0:shp] { [sqrt(@selVxA(iv, a)) : iv < shp] }
             fn g(f64[d:shp] a) -> f64[d:shp] { sqrt(a) }
         ");
-        unsafe {
-            let g = j.get::<unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw)>(
-                "IMP_g__f64_d0_shp",
-            );
-            let scalar = ImpArray::new(vec![], vec![4.0f64]).into_raw();
-            assert_eq!(out::<f64>(|o| g.call(o, &scalar)).data(), &[2.0]);
-            let vector = ImpArray::vec(vec![4.0f64, 9.0]).into_raw();
-            assert_eq!(out::<f64>(|o| g.call(o, &vector)).data(), &[2.0, 3.0]);
-        }
+        let scalar = ImpArray::new(vec![], vec![4.0f64]);
+        let r = call!(j, "IMP_g__f64_d0_shp"(arr scalar) -> arr f64);
+        assert_eq!(r.data(), &[2.0]);
+        let vector = ImpArray::vec(vec![4.0f64, 9.0]);
+        let r = call!(j, "IMP_g__f64_d0_shp"(arr vector) -> arr f64);
+        assert_eq!(r.data(), &[2.0, 3.0]);
     }
 }

@@ -31,6 +31,7 @@ is kept short because agents read it.
 | `test.sh` | Tests of `imp_lang` and `imp` (unit tests and golden cases), printing a summary and failures only. |
 | `run.sh <file.imp> [<pass>]` | Compile a program and print the AST or code after a pass, or after the last pass of a phase (default `codegen::llvm`, the LLVM IR). Applies the `//@ flags` directives. |
 | `snapshot.sh <dir>` | `-b` output, stderr and exit code of every program (stdlib, examples and the golden cases that have an `.out` file) for every pass, with and without `--debug-print`, one file each, into an empty `<dir>`. Compare with `diff -r`. |
+| `allocs.sh [<file.imp>...]` | `malloc` and `calloc` calls per function in the `opt -O2` IR (default: the matmul and stencil examples). |
 | `changes.sh` | Uncommitted changes relative to `HEAD` (read-only git). |
 
 `lib.sh` holds shared helpers and is sourced by the other scripts, not run directly.

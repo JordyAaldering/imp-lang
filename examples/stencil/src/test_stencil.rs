@@ -1,5 +1,7 @@
 use super::*;
 
+use std::time::{Duration, Instant};
+
 use rstest::*;
 
 mod expected {
@@ -188,4 +190,26 @@ fn test_wrapping_stencil(#[case] rows: usize, #[case] cols: usize, #[case] size:
 
     assert_eq!(expected.shape(), actual.shape());
     assert_eq!(expected.as_slice().unwrap(), actual.data());
+}
+
+/// Prints the fastest of 5 calls of `stencil`, not counting making the inputs.
+#[test]
+#[ignore = "timing"]
+fn time_stencil() {
+    let row = binomial_weights(5).unwrap();
+    let kernel = normalize(outer_product(row).unwrap()).unwrap();
+
+    let best: Duration = (0..5)
+        .map(|_| {
+            let arr = matrix(150, 150).unwrap();
+            let kernel = kernel.clone();
+            let start = Instant::now();
+            let res = stencil(arr, kernel);
+            let time = start.elapsed();
+            res.unwrap();
+            time
+        })
+        .min()
+        .unwrap();
+    println!("stencil: {best:?}");
 }

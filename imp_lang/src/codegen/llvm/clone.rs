@@ -9,18 +9,11 @@
 //!   length or lies outside the shape; its `OutOfBounds` check is off. `@setVxAxS` with such
 //!   an index yields a plain copy of its array, also unchecked.
 //! - `debug_print` emits nothing.
-//! - A call goes to a clone of its callee instead: `<name>.shape` when the call's result is
-//!   used only for its shape (`FunGen::shape_var`), `<name>.dry` otherwise. `<name>` is the
-//!   UDF's link name or the dispatch wrapper's name. A `.dry` clone has the original's
-//!   signature; a `.shape` clone has its parameters and returns `{ iN dim, ptr shp }`. Both are
-//!   the original emitted in dry mode, and a wrapper's clones call the same clone of its UDFs.
+//! - A call goes to its callee's clone `<name>.dry` instead, where `<name>` is the UDF's link
+//!   name or the dispatch wrapper's name. A clone has the original's signature and is the
+//!   original emitted in dry mode; a wrapper's clone calls the clones of its UDFs.
 //! - Everything else is as normal: nested comprehensions (a nested dry run stays in dry
 //!   mode), folds, every other check and every abort.
-//!
-//! A call's result is used only for its shape when the call defines the result variable of
-//! the dry-run body, of a `.shape` clone's body, or of a `Cond` branch in such a position, by
-//! the block's last statement, and that variable is not surely a scalar. Its slot then holds
-//! an `%ImpArrayRaw` with the shape and a null `data`, which nothing reads.
 //!
 //! Clones are declared on first use (`FunGen::callee_fn`) and queued; `emit_pending` emits
 //! them after the bodies and wrappers, including the clones they request in turn. They are
@@ -30,25 +23,15 @@ use std::{cell::RefCell, collections::HashMap};
 
 use inkwell::{
     module::Linkage,
-    values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue},
+    values::{BasicValueEnum, FunctionValue, IntValue, PointerValue},
 };
 
 use super::{
     dispatch,
-    fundef::{self, Callees, Cx, DIM, FASTCC, FunGen, SHP},
+    fundef::{self, Callees, Cx, FASTCC, FunGen},
     rt::Slice,
 };
 use crate::prelude::*;
-
-/// Which clone of a function a call in dry mode goes to.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) enum CloneKind {
-    /// `<name>.dry`: the original's signature.
-    Dry,
-    /// `<name>.shape`: the original's parameters, and only the result's shape as
-    /// `{ iN dim, ptr shp }`.
-    Shape,
-}
 
 /// The function a clone is made of: a UDF's `.body` or a family's dispatch wrapper.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -60,32 +43,28 @@ pub(super) enum Original {
 /// The clones declared so far, and those not yet emitted.
 #[derive(Default)]
 pub(super) struct Clones<'ctx> {
-    declared: RefCell<HashMap<(Original, CloneKind), FunctionValue<'ctx>>>,
-    pending: RefCell<Vec<(Original, CloneKind, FunctionValue<'ctx>)>>,
+    declared: RefCell<HashMap<Original, FunctionValue<'ctx>>>,
+    pending: RefCell<Vec<(Original, FunctionValue<'ctx>)>>,
 }
 
 /// Emits every queued clone, and the clones that those request, until none is left.
 pub(super) fn emit_pending<'ctx>(cx: &Cx<'_, 'ctx>, callees: &Callees<'ctx>, p: &Program<Typed>) {
     loop {
         let next = callees.clones.pending.borrow_mut().pop();
-        let Some((original, kind, function)) = next else {
+        let Some((original, function)) = next else {
             return;
         };
         match original {
-            Original::Udf(udf) => {
-                fundef::emit_body(cx, callees, &p.fundefs[udf], function, Some(kind))
-            }
-            Original::Wrapper(fam) => {
-                dispatch::emit_wrapper(cx, callees, p, fam, function, Some(kind))
-            }
+            Original::Udf(udf) => fundef::emit_body(cx, callees, &p.fundefs[udf], function, true),
+            Original::Wrapper(fam) => dispatch::emit_wrapper(cx, callees, p, fam, function, true),
         }
     }
 }
 
 impl<'ctx> FunGen<'_, 'ctx> {
     /// The function that a call of `original` goes to: the original outside dry mode, else its
-    /// `.shape` clone if only the result's shape is used (`shape`), else its `.dry` clone.
-    pub(super) fn callee_fn(&self, original: Original, shape: bool) -> FunctionValue<'ctx> {
+    /// `.dry` clone.
+    pub(super) fn callee_fn(&self, original: Original) -> FunctionValue<'ctx> {
         let function = match original {
             Original::Udf(udf) => self.callees.udfs[udf].body,
             Original::Wrapper(fam) => {
@@ -97,13 +76,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
         if !self.dry {
             return function;
         }
-        let kind = if shape {
-            CloneKind::Shape
-        } else {
-            CloneKind::Dry
-        };
         let clones = &self.callees.clones;
-        if let Some(&clone) = clones.declared.borrow().get(&(original, kind)) {
+        if let Some(&clone) = clones.declared.borrow().get(&original) {
             return clone;
         }
         let name = match original {
@@ -112,57 +86,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
             Original::Wrapper(_) => function.get_name(),
         };
         let name = name.to_str().expect("link names are ASCII");
-        let fn_t = function.get_type();
-        let (suffix, fn_t) = match kind {
-            CloneKind::Dry => ("dry", fn_t),
-            CloneKind::Shape => (
-                "shape",
-                self.cx.shape_t().fn_type(&fn_t.get_param_types(), false),
-            ),
-        };
         let clone = (self.cx.module).add_function(
-            &format!("{name}.{suffix}"),
-            fn_t,
+            &format!("{name}.dry"),
+            function.get_type(),
             Some(Linkage::Internal),
         );
         clone.set_call_conventions(FASTCC);
-        clones.declared.borrow_mut().insert((original, kind), clone);
-        clones.pending.borrow_mut().push((original, kind, clone));
+        clones.declared.borrow_mut().insert(original, clone);
+        clones.pending.borrow_mut().push((original, clone));
         clone
-    }
-
-    /// The variable whose value is used only for its shape when only the shape of `b`'s value
-    /// is: `b`'s result, if it is not surely a scalar and `b`'s last statement defines
-    /// it, so that no other statement reads it.
-    pub(super) fn shape_position(&self, b: &Block<Typed>) -> Option<VarId> {
-        match b.stmts.last() {
-            Some(Stmt::Let(l)) if l.lhs == b.ret && !self.is_scalar(b.ret) => Some(b.ret),
-            _ => None,
-        }
-    }
-
-    /// Stores in `lhs`'s slot an `%ImpArrayRaw` with the shape `shape` (a `.shape` clone's
-    /// result) and a null `data`; only its shape is read.
-    pub(super) fn store_shape(&self, lhs: VarId, shape: StructValue<'ctx>) {
-        let dim = self.field(shape, 0).into_int_value();
-        let shp = self.field(shape, 1).into_pointer_value();
-        self.store(
-            lhs,
-            self.raw(self.cx.usize(0), dim, shp, self.cx.null()).into(),
-        );
-    }
-
-    /// The shape of `v` as a `.shape` clone returns it: `{ 0, null }` for a surely scalar `v`.
-    pub(super) fn shape_of(&self, v: VarId) -> StructValue<'ctx> {
-        let (dim, shp) = match self.is_scalar(v) {
-            true => (self.cx.usize(0), self.cx.null()),
-            false => {
-                let raw = self.load(v).into_struct_value();
-                let dim = self.field(raw, DIM).into_int_value();
-                (dim, self.field(raw, SHP).into_pointer_value())
-            }
-        };
-        self.build_struct(self.cx.shape_t(), [dim.into(), shp.into()])
     }
 
     /// Dry-runs `p`'s body with `iv` all zeros of length `n`, and returns the shape and
@@ -170,11 +102,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
     pub(super) fn dry_run(&mut self, p: &Partition<Typed>, n: IntValue<'ctx>) -> Slice<'ctx> {
         let iv_data = self.alloc(n, &BaseType::Usize, true);
         self.set_iv(p.iv, n, iv_data);
-        let saved = (self.dry, self.shape_var);
+        let saved = self.dry;
         self.dry = true;
-        self.shape_var = self.shape_position(&p.body);
         self.block(&p.body);
-        (self.dry, self.shape_var) = saved;
+        self.dry = saved;
         self.raw_shape(self.raw_of(p.body.ret))
     }
 
@@ -231,27 +162,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
+    use imp::ImpArray;
 
-    use imp::{ImpArray, ImpArrayRaw};
-
-    use crate::codegen::llvm::test_jit::{Jit, assert_aborts, child_stderr, jit, jit_with};
+    use crate::codegen::llvm::test_jit::{Jit, assert_aborts, call, child_stderr, jit, jit_with};
     use crate::prelude::*;
 
-    type Out1<A> = unsafe extern "C" fn(*mut ImpArrayRaw, A);
-    type Out2<A, B> = unsafe extern "C" fn(*mut ImpArrayRaw, A, B);
-
-    /// The shape of the array that `call` writes through the out-pointer it is given.
-    fn shape_of(call: impl FnOnce(*mut ImpArrayRaw)) -> Vec<usize> {
-        let mut out = MaybeUninit::uninit();
-        call(out.as_mut_ptr());
-        let a = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
+    /// The shape of `a`, whose data must be all 0.
+    fn shape_of(a: ImpArray<i32>) -> Vec<usize> {
         assert!(a.data().iter().all(|&x| x == 0), "{:?}", a.data());
         a.shape().to_vec()
-    }
-
-    fn raw(shape: Vec<usize>, data: Vec<i32>) -> ImpArrayRaw {
-        ImpArray::new(shape, data).into_raw()
     }
 
     /// A `Ctx` with the debug checks on.
@@ -262,9 +181,9 @@ mod tests {
     }
 
     /// `f(a)` for a `fn f(i32[d:s] a) -> i32[_:_]` in `j`: the result's shape.
-    fn call1(j: &Jit, f: &str, a: ImpArrayRaw) -> Vec<usize> {
-        let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>(&format!("IMP_{f}__i32_d0_s")) };
-        shape_of(|o| unsafe { f.call(o, &a) })
+    fn call1(j: &Jit, f: &str, a: ImpArray<i32>) -> Vec<usize> {
+        let name = format!("IMP_{f}__i32_d0_s");
+        shape_of(call!(j, name(arr a) -> arr i32))
     }
 
     /// The dry run's selection `x[iv]` reads an empty array: it yields 0 without a load, also
@@ -276,9 +195,9 @@ mod tests {
             fn f(i32[n] a) -> i32[_:_] { [mk(@selVxA(iv, a)) : iv < [n]] }";
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(src, ctx);
-            let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__i32_n") };
-            let a = raw(vec![0], vec![]);
-            assert_eq!(shape_of(|o| unsafe { f.call(o, &a) }), [0, 2]);
+            let a = ImpArray::<i32>::new(vec![0], vec![]);
+            let r = call!(j, "IMP_f__i32_n"(arr a) -> arr i32);
+            assert_eq!(shape_of(r), [0, 2]);
         }
     }
 
@@ -291,14 +210,14 @@ mod tests {
             fn f(i32[n] a) -> i32[_:_] { [up(iv, a) : iv < [n]] }";
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(src, ctx);
-            let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__i32_n") };
-            let a = raw(vec![0], vec![]);
-            assert_eq!(shape_of(|o| unsafe { f.call(o, &a) }), [0, 0]);
+            let a = ImpArray::<i32>::new(vec![0], vec![]);
+            let r = call!(j, "IMP_f__i32_n"(arr a) -> arr i32);
+            assert_eq!(shape_of(r), [0, 0]);
         }
     }
 
     /// A dry run whose body calls `id(twice(a))` yields the result shape `[0, 2, 3]`.
-    /// IR: `codegen/llvm/shape_and_dry_clones_where_needed`,
+    /// IR: `codegen/llvm/dry_clones_where_needed`,
     /// `codegen/llvm/no_clones_without_a_dry_run`.
     #[test]
     fn clones_only_where_needed() {
@@ -307,7 +226,7 @@ mod tests {
             fn twice(i32[d:s] a) -> i32[_:_] { [a, a] }
             fn f(i32[d:s] a) -> i32[_:_] { [id(twice(a)) : iv < [0]] }";
         assert_eq!(
-            call1(&jit(src), "f", raw(vec![3], vec![1, 2, 3])),
+            call1(&jit(src), "f", ImpArray::new(vec![3], vec![1, 2, 3])),
             [0, 2, 3]
         );
     }
@@ -325,14 +244,14 @@ mod tests {
             fn g(i32[d:s] a) -> i32[_:_] { [id(mk(a)) : iv < [0]] }";
         let j = jit(src);
         for f in ["f", "g"] {
-            assert_eq!(call1(&j, f, raw(vec![], vec![7])), [0, 2]);
-            assert_eq!(call1(&j, f, raw(vec![2], vec![1, 2])), [0, 3, 2]);
+            assert_eq!(call1(&j, f, ImpArray::new(vec![], vec![7])), [0, 2]);
+            assert_eq!(call1(&j, f, ImpArray::new(vec![2], vec![1, 2])), [0, 3, 2]);
         }
     }
 
     /// A dry run inside a nested dry run, and over an `if` whose branches differ in shape,
     /// yield the expected result shapes.
-    /// IR: `codegen/llvm/nested_dry_run_and_conditional_use_shape_clones`.
+    /// IR: `codegen/llvm/nested_dry_run_and_conditional_use_dry_clones`.
     #[test]
     fn nested_dry_run_and_conditional() {
         let src = "
@@ -342,11 +261,16 @@ mod tests {
             fn pick(bool c, i32[d:s] a) -> i32[_:_] { if c { id(a) } else { [a, a] } }
             fn g(bool c, i32[d:s] a) -> i32[_:_] { [pick(c, a) : iv < [0]] }";
         let j = jit(src);
-        assert_eq!(call1(&j, "outer", raw(vec![2], vec![1, 2])), [0, 0, 2]);
-        let g = unsafe { j.get::<Out2<bool, *const ImpArrayRaw>>("IMP_g__bool_0__i32_d0_s") };
-        let a = || raw(vec![2], vec![1, 2]);
-        assert_eq!(shape_of(|o| unsafe { g.call(o, true, &a()) }), [0, 2]);
-        assert_eq!(shape_of(|o| unsafe { g.call(o, false, &a()) }), [0, 2, 2]);
+        assert_eq!(
+            call1(&j, "outer", ImpArray::new(vec![2], vec![1, 2])),
+            [0, 0, 2]
+        );
+        let g = |c: bool| {
+            let a = ImpArray::new(vec![2], vec![1, 2]);
+            shape_of(call!(j, "IMP_g__bool_0__i32_d0_s"(c, arr a) -> arr i32))
+        };
+        assert_eq!(g(true), [0, 2]);
+        assert_eq!(g(false), [0, 2, 2]);
     }
 
     /// An abort in a dry run aborts: `x[iv]` reads 0 from the empty `x`, so the inner
@@ -363,10 +287,8 @@ mod tests {
                 let j = jit("fn f(usize[n] x) -> usize[_:_] {
                     [[1 : j < [@subSxS(@selVxA(iv, x), 1)]] : iv < [n]]
                 }");
-                let f = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_f__usize_n") };
-                let x = ImpArray::<usize>::vec(vec![]).into_raw();
-                let mut out = MaybeUninit::uninit();
-                unsafe { f.call(out.as_mut_ptr(), &x) };
+                let x = ImpArray::<usize>::vec(vec![]);
+                call!(j, "IMP_f__usize_n"(arr x) -> arr usize);
             },
         );
     }
@@ -383,12 +305,10 @@ mod tests {
         ctx.debug_print = true;
         let stderr = child_stderr(concat!(module_path!(), "::dry_run_prints_nothing"), || {
             let j = jit_with(src, ctx);
-            assert_eq!(call1(&j, "f", raw(vec![2], vec![1, 2])), [0, 2]);
+            assert_eq!(call1(&j, "f", ImpArray::new(vec![2], vec![1, 2])), [0, 2]);
             eprintln!("between");
-            let g = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_g__i32_d0_s") };
-            let a = raw(vec![2], vec![1, 2]);
-            let mut out = MaybeUninit::uninit();
-            unsafe { g.call(out.as_mut_ptr(), &a) };
+            let a = ImpArray::new(vec![2], vec![1, 2]);
+            call!(j, "IMP_g__i32_d0_s"(arr a) -> arr i32);
         });
         if let Some(stderr) = stderr {
             let (dry, normal) = stderr.split_once("between").unwrap();

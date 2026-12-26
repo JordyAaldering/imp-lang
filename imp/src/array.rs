@@ -1,20 +1,25 @@
 use std::{
     ffi::c_void,
     fmt::{self, Debug, Write as _},
-    mem, ptr, slice,
+    marker::PhantomData,
+    ptr::NonNull,
+    slice,
 };
 
-use crate::rt::print;
+use crate::{desc::Desc, rt::print};
 
-#[derive(Clone)]
+/// An array shared with IMP: a handle that holds one reference to a descriptor. It is neither
+/// `Send` nor `Sync`, as counts are not atomic.
+#[repr(transparent)]
 pub struct ImpArray<T>
 where
     T: Copy,
 {
-    shp: Vec<usize>,
-    data: Vec<T>,
+    desc: NonNull<Desc>,
+    elem: PhantomData<T>,
 }
 
+/// The fields of an array as generated code holds them, the view inside `ImpRtVal`.
 #[repr(C)]
 #[derive(Clone, Debug)]
 pub struct ImpArrayRaw {
@@ -22,10 +27,6 @@ pub struct ImpArrayRaw {
     pub(crate) dim: usize,
     pub(crate) shp_ptr: *mut usize,
     pub(crate) data_ptr: *mut c_void,
-}
-
-unsafe extern "C" {
-    fn free(ptr: *mut c_void);
 }
 
 impl<T> ImpArray<T>
@@ -36,28 +37,20 @@ where
     ///
     /// The length of the data must match the product of the shape dimensions.
     pub fn new(shp: Vec<usize>, data: Vec<T>) -> Self {
-        debug_assert_eq!(
-            shp.iter().product::<usize>(),
-            data.len(),
-            "Shape and data length mismatch"
-        );
-        Self { shp, data }
+        Self {
+            desc: Desc::new(&shp, data),
+            elem: PhantomData,
+        }
     }
 
     /// Create a vector (1-dimensional array) of `data`.
     pub fn vec(data: Vec<T>) -> Self {
-        Self {
-            shp: vec![data.len()],
-            data,
-        }
+        Self::new(vec![data.len()], data)
     }
 
     /// Create a scalar (0-dimensional array) from the given value.
     pub fn scalar(value: T) -> Self {
-        Self {
-            shp: vec![],
-            data: vec![value],
-        }
+        Self::new(vec![], vec![value])
     }
 
     /// Extract the scalar value from a zero-dimensional array.
@@ -65,80 +58,63 @@ where
     /// Panics if the array has more than zero dimensions.
     pub fn unwrap_scalar(&self) -> T {
         debug_assert!(self.is_scalar(), "Expected a 0-dimensional (scalar) array");
-        self.data[0]
+        self.data()[0]
     }
 
     pub fn is_scalar(&self) -> bool {
-        self.shp.is_empty()
+        self.dim() == 0
     }
 
     pub fn len(&self) -> usize {
-        self.data.len()
+        self.header().len
     }
 
     pub fn dim(&self) -> usize {
-        self.shp.len()
+        self.header().dim
     }
 
     pub fn shape(&self) -> &[usize] {
-        &self.shp
+        // The extents follow the header in the descriptor's block.
+        unsafe {
+            let extents = (&raw const (*self.desc.as_ptr()).shp).cast::<usize>();
+            slice::from_raw_parts(extents, self.dim())
+        }
     }
 
     pub fn extent(&self, axis: usize) -> usize {
-        debug_assert!(axis < self.shp.len(), "Axis out of bounds");
-        self.shp[axis]
+        debug_assert!(axis < self.dim(), "Axis out of bounds");
+        self.shape()[axis]
     }
 
     pub fn data(&self) -> &[T] {
-        &self.data
-    }
-
-    /// Hands the shape and data buffers over to IMP. An empty one (a scalar's shape, an empty
-    /// array's data) is passed as null, never as a dangling pointer that `from_raw` could
-    /// `free`.
-    pub fn into_raw(self) -> ImpArrayRaw {
-        let len = self.data.len();
-        let dim = self.shp.len();
-        let shp_ptr = leak_or_null(self.shp);
-        let data_ptr = leak_or_null(self.data) as *mut c_void;
-        ImpArrayRaw {
-            len,
-            dim,
-            shp_ptr,
-            data_ptr,
+        // The data pointer of an empty array may be null.
+        match self.len() {
+            0 => &[],
+            len => unsafe { slice::from_raw_parts(self.header().data.cast(), len) },
         }
     }
 
-    /// Takes the buffers of `raw` back and `free`s every one that is not null, also one of
-    /// length 0 (`imp.alloc` gives `[]` a 1-byte buffer). A null buffer is neither read nor
-    /// freed.
-    pub unsafe fn from_raw(raw: ImpArrayRaw) -> Self {
-        Self {
-            shp: unsafe { take(raw.shp_ptr, raw.dim) },
-            data: unsafe { take(raw.data_ptr as *mut T, raw.len) },
-        }
+    fn header(&self) -> &Desc {
+        unsafe { self.desc.as_ref() }
     }
 }
 
-/// The `len` values at `ptr`, `free`ing it, or nothing when `ptr` is null.
-///
-/// # Safety
-/// A non-null `ptr` is a `malloc`ed buffer of `len` initialised values, not used afterwards.
-unsafe fn take<U: Copy>(ptr: *mut U, len: usize) -> Vec<U> {
-    if ptr.is_null() {
-        return Vec::new();
+/// Copies the data into a new array.
+impl<T> Clone for ImpArray<T>
+where
+    T: Copy,
+{
+    fn clone(&self) -> Self {
+        Self::new(self.shape().to_vec(), self.data().to_vec())
     }
-    let v = unsafe { slice::from_raw_parts(ptr, len) }.to_vec();
-    unsafe { free(ptr as *mut c_void) };
-    v
 }
 
-/// The buffer of `v`, which the caller now owns, or null when `v` is empty.
-fn leak_or_null<U>(v: Vec<U>) -> *mut U {
-    if v.is_empty() {
-        ptr::null_mut()
-    } else {
-        mem::ManuallyDrop::new(v).as_mut_ptr()
+impl<T> Drop for ImpArray<T>
+where
+    T: Copy,
+{
+    fn drop(&mut self) {
+        unsafe { Desc::release(self.desc) };
     }
 }
 
@@ -149,11 +125,11 @@ where
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = String::new();
         print::write_array(
-            &self.shp,
+            self.shape(),
             0,
             &|i, out| match f.precision() {
-                Some(p) => write!(out, "{:.*?}", p, self.data[i]).unwrap(),
-                None => write!(out, "{:?}", self.data[i]).unwrap(),
+                Some(p) => write!(out, "{:.*?}", p, self.data()[i]).unwrap(),
+                None => write!(out, "{:?}", self.data()[i]).unwrap(),
             },
             &mut out,
         );
@@ -175,16 +151,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_buffers_round_trip_as_null() {
-        let raw = ImpArray::<i32>::new(vec![2, 0], vec![]).into_raw();
-        assert!(raw.data_ptr.is_null());
-        let a = unsafe { ImpArray::<i32>::from_raw(raw) };
+    fn empty_and_scalar_arrays() {
+        let a = ImpArray::<i32>::new(vec![2, 0], vec![]);
         assert_eq!((a.shape(), a.data()), (&[2, 0][..], &[][..]));
-
-        let raw = ImpArray::scalar(7i32).into_raw();
-        assert!(raw.shp_ptr.is_null());
-        let a = unsafe { ImpArray::<i32>::from_raw(raw) };
+        let a = ImpArray::scalar(7i32);
         assert_eq!((a.shape(), a.data()), (&[][..], &[7][..]));
+    }
+
+    #[test]
+    fn clone_copies_the_data() {
+        let a = ImpArray::vec(vec![1, 2]);
+        let b = a.clone();
+        assert_ne!(a.data().as_ptr(), b.data().as_ptr());
+        drop(a);
+        assert_eq!((b.shape(), b.data()), (&[2][..], &[1, 2][..]));
     }
 
     #[test]

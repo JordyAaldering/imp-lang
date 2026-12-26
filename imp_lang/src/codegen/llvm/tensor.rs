@@ -562,48 +562,26 @@ fn same_length(a: &Type<VarId>, b: &Type<VarId>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
-
-    use imp::{ImpArray, ImpArrayRaw, rt::FailKind};
+    use imp::{ImpArray, rt::FailKind};
 
     use crate::prelude::*;
     use crate::{
-        codegen::llvm::test_jit::{Jit, assert_aborts, jit, jit_with},
+        codegen::llvm::test_jit::{Jit, assert_aborts, call, jit, jit_with, parts},
         test_util::run_to_with,
     };
-
-    type Out0 = unsafe extern "C" fn(*mut ImpArrayRaw);
-    type Out1<A> = unsafe extern "C" fn(*mut ImpArrayRaw, A);
-    type Out2<A, B> = unsafe extern "C" fn(*mut ImpArrayRaw, A, B);
-
-    /// The array that `call` writes through the out-pointer it is given, as its shape
-    /// and data.
-    fn out<T: Copy>(call: impl FnOnce(*mut ImpArrayRaw)) -> (Vec<usize>, Vec<T>) {
-        let mut out = MaybeUninit::uninit();
-        call(out.as_mut_ptr());
-        let a = unsafe { ImpArray::<T>::from_raw(out.assume_init()) };
-        (a.shape().to_vec(), a.data().to_vec())
-    }
-
-    fn raw<T: Copy>(shape: Vec<usize>, data: Vec<T>) -> ImpArrayRaw {
-        ImpArray::new(shape, data).into_raw()
-    }
 
     const COPY: &str = "
         fn copy(i32[d:s] a) -> i32[d:s] { [@selVxA(iv, a) : iv < @shapeA(a)] }
         fn from(usize[d] l, i32[d:s] a) -> i32[d:s] { [@selVxA(iv, a) : l <= iv < @shapeA(a)] }
     ";
 
-    fn copy(j: &Jit, a: ImpArrayRaw) -> (Vec<usize>, Vec<i32>) {
-        let copy = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_copy__i32_d0_s") };
-        out(|o| unsafe { copy.call(o, &a) })
+    fn copy(j: &Jit, a: ImpArray<i32>) -> (Vec<usize>, Vec<i32>) {
+        parts(call!(j, "IMP_copy__i32_d0_s"(arr a) -> arr i32))
     }
 
-    fn from(j: &Jit, l: Vec<usize>, a: ImpArrayRaw) -> (Vec<usize>, Vec<i32>) {
-        let from = unsafe {
-            j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_from__usize_d__i32_d0_s")
-        };
-        out(|o| unsafe { from.call(o, &ImpArray::vec(l).into_raw(), &a) })
+    fn from(j: &Jit, l: Vec<usize>, a: ImpArray<i32>) -> (Vec<usize>, Vec<i32>) {
+        let l = ImpArray::vec(l);
+        parts(call!(j, "IMP_from__usize_d__i32_d0_s"(arr l, arr a) -> arr i32))
     }
 
     /// A run-time `iv` length gets one flat loop, unravelled in row-major order; the run-time
@@ -613,14 +591,14 @@ mod tests {
         let j = jit(COPY);
         let data: Vec<i32> = (0..24).collect();
         assert_eq!(
-            copy(&j, raw(vec![2, 3, 4], data.clone())),
+            copy(&j, ImpArray::new(vec![2, 3, 4], data.clone())),
             (vec![2, 3, 4], data)
         );
         assert_eq!(
-            copy(&j, raw(vec![5], vec![1, 2, 3, 4, 5])).1,
+            copy(&j, ImpArray::new(vec![5], vec![1, 2, 3, 4, 5])).1,
             [1, 2, 3, 4, 5]
         );
-        assert_eq!(copy(&j, raw(vec![], vec![7])), (vec![], vec![7]));
+        assert_eq!(copy(&j, ImpArray::new(vec![], vec![7])), (vec![], vec![7]));
     }
 
     /// A flat loop with a lower bound starts there and leaves the rest zero; `lb > ub` on one
@@ -628,7 +606,7 @@ mod tests {
     #[test]
     fn flat_loop_with_a_lower_bound() {
         let j = jit(COPY);
-        let a = || raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
+        let a = || ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
         assert_eq!(
             from(&j, vec![1, 1], a()),
             (vec![2, 3], vec![0, 0, 0, 0, 5, 6])
@@ -640,18 +618,12 @@ mod tests {
     #[test]
     fn zero_extent() {
         let j = jit("fn z(usize n) -> usize[_,_] { [1 : iv < [n, 3]] }");
-        let z = unsafe { j.get::<Out1<usize>>("IMP_z__usize_0") };
-        assert_eq!(
-            out::<usize>(|o| unsafe { z.call(o, 0) }),
-            (vec![0, 3], vec![])
-        );
-        assert_eq!(
-            out::<usize>(|o| unsafe { z.call(o, 1) }),
-            (vec![1, 3], vec![1, 1, 1])
-        );
+        let z = |n: usize| parts(call!(j, "IMP_z__usize_0"(n) -> arr usize));
+        assert_eq!(z(0), (vec![0, 3], vec![]));
+        assert_eq!(z(1), (vec![1, 3], vec![1, 1, 1]));
         let j = jit(COPY);
         assert_eq!(
-            copy(&j, raw(vec![2, 0], Vec::<i32>::new())),
+            copy(&j, ImpArray::new(vec![2, 0], Vec::<i32>::new())),
             (vec![2, 0], vec![])
         );
     }
@@ -664,39 +636,26 @@ mod tests {
             fn p() -> usize[_] { [1 : iv < [2]; 2 : [1] <= iv < [4]; 3 : iv < [5]] }
             fn z() -> bool[_] { [true : [2] <= iv < [4]] }
         ");
-        let p = unsafe { j.get::<Out0>("IMP_p__void") };
-        assert_eq!(
-            out::<usize>(|o| unsafe { p.call(o) }),
-            (vec![5], vec![1, 1, 2, 2, 3])
-        );
-        let z = unsafe { j.get::<Out0>("IMP_z__void") };
-        assert_eq!(
-            out::<bool>(|o| unsafe { z.call(o) }),
-            (vec![4], vec![false, false, true, true])
-        );
+        let p = call!(j, "IMP_p__void"() -> arr usize);
+        assert_eq!(parts(p), (vec![5], vec![1, 1, 2, 2, 3]));
+        let z = call!(j, "IMP_z__void"() -> arr bool);
+        assert_eq!(parts(z), (vec![4], vec![false, false, true, true]));
     }
 
     /// `lb > ub` on an axis runs nothing (the extent does not wrap around).
     #[test]
     fn lower_bound_above_upper_bound() {
         let j = jit("fn r(usize l) -> usize[_] { [7 : [l] <= iv < [2]] }");
-        let r = unsafe { j.get::<Out1<usize>>("IMP_r__usize_0") };
-        assert_eq!(
-            out::<usize>(|o| unsafe { r.call(o, 3) }),
-            (vec![2], vec![0, 0])
-        );
-        assert_eq!(
-            out::<usize>(|o| unsafe { r.call(o, 1) }),
-            (vec![2], vec![0, 7])
-        );
+        let r = |l: usize| parts(call!(j, "IMP_r__usize_0"(l) -> arr usize));
+        assert_eq!(r(3), (vec![2], vec![0, 0]));
+        assert_eq!(r(1), (vec![2], vec![0, 7]));
     }
 
     /// A static `iv < []` runs the first body once; its value is the result.
     #[test]
     fn empty_index_vector() {
         let j = jit("fn e(i32 x) -> i32 { [x : iv < []] }");
-        let e = unsafe { j.get::<unsafe extern "C" fn(i32) -> i32>("IMP_e__i32_0") };
-        assert_eq!(unsafe { e.call(5) }, 5);
+        assert_eq!(call!(j, "IMP_e__i32_0"(5i32) -> i32), 5);
     }
 
     #[test]
@@ -706,8 +665,8 @@ mod tests {
             "<input>:1: bound of rank 2, expected rank 1",
             || {
                 let j = jit("fn b(usize[d:s] u) -> usize[d:s] { [1 : iv < u] }");
-                let b = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_b__usize_d0_s") };
-                out::<usize>(|o| unsafe { b.call(o, &raw(vec![1, 1], vec![1usize])) });
+                let u = ImpArray::new(vec![1, 1], vec![1usize]);
+                call!(j, "IMP_b__usize_d0_s"(arr u) -> arr usize);
             },
         );
     }
@@ -720,11 +679,8 @@ mod tests {
             || {
                 let j =
                     jit("fn l(usize[n] lo, usize[m] hi) -> usize[m:hi] { [1 : lo <= iv < hi] }");
-                let l = unsafe {
-                    j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_l__usize_n__usize_m")
-                };
                 let (lo, hi) = (ImpArray::vec(vec![0usize]), ImpArray::vec(vec![1usize, 2]));
-                out::<usize>(|o| unsafe { l.call(o, &lo.into_raw(), &hi.into_raw()) });
+                call!(j, "IMP_l__usize_n__usize_m"(arr lo, arr hi) -> arr usize);
             },
         );
     }
@@ -737,11 +693,8 @@ mod tests {
             || {
                 let j =
                     jit("fn q(usize[n] a, usize[m] b) -> usize[n:a] { [1 : iv < a; 2 : iv < b] }");
-                let q = unsafe {
-                    j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>("IMP_q__usize_n__usize_m")
-                };
                 let (a, b) = (ImpArray::vec(vec![1usize]), ImpArray::vec(vec![1usize, 2]));
-                out::<usize>(|o| unsafe { q.call(o, &a.into_raw(), &b.into_raw()) });
+                call!(j, "IMP_q__usize_n__usize_m"(arr a, arr b) -> arr usize);
             },
         );
     }
@@ -758,8 +711,7 @@ mod tests {
             ),
             || {
                 let j = jit("fn o(usize n) -> usize[_,_] { [0 : j < [@subSxS(n, 1), 2]] }");
-                let o_ = unsafe { j.get::<Out1<usize>>("IMP_o__usize_0") };
-                out::<usize>(|o| unsafe { o_.call(o, 0) });
+                call!(j, "IMP_o__usize_0"(0usize) -> arr usize);
             },
         );
     }
@@ -784,17 +736,13 @@ mod tests {
     #[test]
     fn partial_sel() {
         let j = jit(SEL);
-        let sel = unsafe {
-            j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>(
-                "IMP_sel__usize_o__i32_o0_oshp_i0_ishp",
-            )
-        };
         let call = |idx: Vec<usize>| {
             let (idx, a) = (
-                ImpArray::vec(idx).into_raw(),
-                raw(vec![2, 2], vec![1i32, 2, 3, 4]),
+                ImpArray::vec(idx),
+                ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]),
             );
-            out::<i32>(|o| unsafe { sel.call(o, &idx, &a) })
+            let r = call!(j, "IMP_sel__usize_o__i32_o0_oshp_i0_ishp"(arr idx, arr a) -> arr i32);
+            parts(r)
         };
         assert_eq!(call(vec![1]), (vec![2], vec![3, 4]));
         assert_eq!(call(vec![]), (vec![2, 2], vec![1, 2, 3, 4]));
@@ -805,32 +753,21 @@ mod tests {
     #[test]
     fn partial_sel_of_an_empty_cell() {
         let j = jit(SEL);
-        let sel = unsafe {
-            j.get::<Out2<*const ImpArrayRaw, *const ImpArrayRaw>>(
-                "IMP_sel__usize_o__i32_o0_oshp_i0_ishp",
-            )
-        };
         let (idx, a) = (
-            ImpArray::vec(vec![0usize]).into_raw(),
-            raw(vec![2, 0], Vec::<i32>::new()),
+            ImpArray::vec(vec![0usize]),
+            ImpArray::new(vec![2, 0], Vec::<i32>::new()),
         );
-        assert_eq!(
-            out::<i32>(|o| unsafe { sel.call(o, &idx, &a) }),
-            (vec![0], vec![])
-        );
+        let r = call!(j, "IMP_sel__usize_o__i32_o0_oshp_i0_ishp"(arr idx, arr a) -> arr i32);
+        assert_eq!(parts(r), (vec![0], vec![]));
     }
 
     /// Partial `sel` with a scalar index gives that row.
     #[test]
     fn partial_sel_with_a_scalar_index() {
         let j = jit(SEL);
-        let sel =
-            unsafe { j.get::<Out2<usize, *const ImpArrayRaw>>("IMP_sel__usize_0__i32_n_i0_ishp") };
-        let a = raw(vec![2, 2], vec![1i32, 2, 3, 4]);
-        assert_eq!(
-            out::<i32>(|o| unsafe { sel.call(o, 0, &a) }),
-            (vec![2], vec![1, 2])
-        );
+        let a = ImpArray::new(vec![2, 2], vec![1i32, 2, 3, 4]);
+        let r = call!(j, "IMP_sel__usize_0__i32_n_i0_ishp"(0usize, arr a) -> arr i32);
+        assert_eq!(parts(r), (vec![2], vec![1, 2]));
     }
 
     /// A `Ctx` with the debug checks on.
@@ -863,28 +800,21 @@ mod tests {
     fn closed_cells() {
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(&cells(), ctx);
-            let rows = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_rows__i32_m_n") };
-            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { rows.call(o, &a) });
+            let call = |a: ImpArray<i32>| parts(call!(j, "IMP_rows__i32_m_n"(arr a) -> arr i32));
             assert_eq!(
-                call(raw(vec![2, 2], vec![1, 2, 3, 4])),
+                call(ImpArray::new(vec![2, 2], vec![1, 2, 3, 4])),
                 (vec![2, 2], vec![1, 2, 3, 4])
             );
             assert_eq!(
-                call(raw(vec![0, 3], Vec::<i32>::new())),
+                call(ImpArray::new(vec![0, 3], Vec::<i32>::new())),
                 (vec![0, 3], vec![])
             );
-            let colsum = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_colsum__i32_m_n") };
-            let a = raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
-            assert_eq!(
-                out::<i32>(|o| unsafe { colsum.call(o, &a) }),
-                (vec![3], vec![5, 7, 9])
-            );
-            let whole = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_whole__i32_d0_shp") };
-            let a = raw(vec![3], vec![1, 2, 3]);
-            assert_eq!(
-                out::<i32>(|o| unsafe { whole.call(o, &a) }),
-                (vec![3], vec![1, 2, 3])
-            );
+            let a = ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
+            let r = call!(j, "IMP_colsum__i32_m_n"(arr a) -> arr i32);
+            assert_eq!(parts(r), (vec![3], vec![5, 7, 9]));
+            let a = ImpArray::new(vec![3], vec![1, 2, 3]);
+            let r = call!(j, "IMP_whole__i32_d0_shp"(arr a) -> arr i32);
+            assert_eq!(parts(r), (vec![3], vec![1, 2, 3]));
         }
     }
 
@@ -902,14 +832,14 @@ mod tests {
         );
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(&src, ctx);
-            let sums = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_sums__i32_m_d0_shp") };
-            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { sums.call(o, &a) });
+            let call =
+                |a: ImpArray<i32>| parts(call!(j, "IMP_sums__i32_m_d0_shp"(arr a) -> arr i32));
             assert_eq!(
-                call(raw(vec![0, 3], Vec::<i32>::new())),
+                call(ImpArray::new(vec![0, 3], Vec::<i32>::new())),
                 (vec![3], vec![0, 0, 0])
             );
             assert_eq!(
-                call(raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6])),
+                call(ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6])),
                 (vec![3], vec![5, 7, 9])
             );
         }
@@ -927,23 +857,14 @@ mod tests {
     #[test]
     fn lazily_allocated_cells() {
         let j = jit(LAZY);
-        let twice = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_twice__i32_d0_s") };
-        let a = raw(vec![2, 2], vec![1, 2, 3, 4]);
-        assert_eq!(
-            out::<i32>(|o| unsafe { twice.call(o, &a) }),
-            (vec![2, 2, 2], vec![1, 2, 3, 4, 1, 2, 3, 4])
-        );
-        let a = raw(vec![], vec![7]);
-        assert_eq!(
-            out::<i32>(|o| unsafe { twice.call(o, &a) }),
-            (vec![2], vec![7, 7])
-        );
-        let tail = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_tail__i32_d0_s") };
-        let a = raw(vec![2], vec![1, 2]);
-        assert_eq!(
-            out::<i32>(|o| unsafe { tail.call(o, &a) }),
-            (vec![3, 2], vec![0, 0, 1, 2, 1, 2])
-        );
+        let twice = |a: ImpArray<i32>| parts(call!(j, "IMP_twice__i32_d0_s"(arr a) -> arr i32));
+        let a = ImpArray::new(vec![2, 2], vec![1, 2, 3, 4]);
+        assert_eq!(twice(a), (vec![2, 2, 2], vec![1, 2, 3, 4, 1, 2, 3, 4]));
+        let a = ImpArray::new(vec![], vec![7]);
+        assert_eq!(twice(a), (vec![2], vec![7, 7]));
+        let a = ImpArray::new(vec![2], vec![1, 2]);
+        let r = call!(j, "IMP_tail__i32_d0_s"(arr a) -> arr i32);
+        assert_eq!(parts(r), (vec![3, 2], vec![0, 0, 1, 2, 1, 2]));
     }
 
     /// Whether the codegen::llvm IR of `src` has a dry run (its `dry` block).
@@ -959,39 +880,27 @@ mod tests {
         let j = jit("fn id(i32[d:s] a) -> i32[_:_] { a }
             fn none(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
             fn gap(i32[d:s] a) -> i32[_:_] { [id(a) : [2] <= iv < [1]; id(a) : [3] <= iv < [2]] }");
-        let none = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_none__i32_d0_s") };
-        let a = raw(vec![2], vec![1i32, 2]);
-        assert_eq!(
-            out::<i32>(|o| unsafe { none.call(o, &a) }),
-            (vec![0, 2], vec![])
-        );
-        let gap = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_gap__i32_d0_s") };
-        let a = raw(vec![2], vec![1i32, 2]);
-        assert_eq!(
-            out::<i32>(|o| unsafe { gap.call(o, &a) }),
-            (vec![2, 2], vec![0; 4])
-        );
+        let a = ImpArray::new(vec![2], vec![1i32, 2]);
+        let r = call!(j, "IMP_none__i32_d0_s"(arr a) -> arr i32);
+        assert_eq!(parts(r), (vec![0, 2], vec![]));
+        let a = ImpArray::new(vec![2], vec![1i32, 2]);
+        let r = call!(j, "IMP_gap__i32_d0_s"(arr a) -> arr i32);
+        assert_eq!(parts(r), (vec![2, 2], vec![0; 4]));
     }
 
-    /// `[iv : iv < []]` returned from a function, directly (`ivs`) and through the `.shape`
-    /// clone of a dry run (`none`), has its buffers on the heap: `out` frees them, which
-    /// aborts on a stack pointer, and no `iv` alloca is left in the IR.
+    /// `[iv : iv < []]` returned from a function, directly (`ivs`) and through the `.dry`
+    /// clone of a dry run (`none`), has its data on the heap: dropping the result frees it,
+    /// which aborts on a stack pointer, and no `iv` alloca is left in the IR.
     #[test]
     fn empty_iv_returned_from_a_function() {
         let src = "fn ivs() -> usize[_:_] { [iv : iv < []] }
             fn none(usize n) -> usize[_:_] { [ivs() : iv < [n]] }";
         let j = jit(src);
-        let ivs = unsafe { j.get::<Out0>("IMP_ivs__void") };
-        assert_eq!(out::<usize>(|o| unsafe { ivs.call(o) }), (vec![0], vec![]));
-        let none = unsafe { j.get::<Out1<usize>>("IMP_none__usize_0") };
-        assert_eq!(
-            out::<usize>(|o| unsafe { none.call(o, 0) }),
-            (vec![0, 0], vec![])
-        );
-        assert_eq!(
-            out::<usize>(|o| unsafe { none.call(o, 2) }),
-            (vec![2, 0], vec![])
-        );
+        let ivs = call!(j, "IMP_ivs__void"() -> arr usize);
+        assert_eq!(parts(ivs), (vec![0], vec![]));
+        let none = |n: usize| parts(call!(j, "IMP_none__usize_0"(n) -> arr usize));
+        assert_eq!(none(0), (vec![0, 0], vec![]));
+        assert_eq!(none(2), (vec![2, 0], vec![]));
         assert!(has_dry_run(src));
         let ir = run_to_with(src, Pass::Codegen(Codegen::Llvm), Ctx::new("IMPtest")).unwrap();
         let ivs_fns = ir.split("\ndefine ").filter(|f| {
@@ -999,7 +908,7 @@ mod tests {
                 .next()
                 .is_some_and(|l| l.contains("@IMP_ivs__void."))
         });
-        assert_eq!(ivs_fns.clone().count(), 2, "`.body` and `.shape`: {ir}");
+        assert_eq!(ivs_fns.clone().count(), 2, "`.body` and `.dry`: {ir}");
         for f in ivs_fns {
             assert!(!f.contains("%iv_shp") && !f.contains("[1 x i64]"), "{f}");
         }
@@ -1019,20 +928,18 @@ mod tests {
     fn closed_cell_with_a_segment() {
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(REP, ctx);
-            let rep = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_rep__i32_d0_shp") };
-            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { rep.call(o, &a) });
+            let call = |a: ImpArray<i32>| parts(call!(j, "IMP_rep__i32_d0_shp"(arr a) -> arr i32));
             assert_eq!(
-                call(raw(vec![2, 2], vec![1, 2, 3, 4])),
+                call(ImpArray::new(vec![2, 2], vec![1, 2, 3, 4])),
                 (vec![2, 2, 2], vec![1, 2, 3, 4, 1, 2, 3, 4])
             );
-            assert_eq!(call(raw(vec![], vec![7])), (vec![2], vec![7, 7]));
-            let rep0 = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_rep0__i32_d0_shp") };
-            let call = |a: ImpArrayRaw| out::<i32>(|o| unsafe { rep0.call(o, &a) });
+            assert_eq!(call(ImpArray::new(vec![], vec![7])), (vec![2], vec![7, 7]));
+            let call = |a: ImpArray<i32>| parts(call!(j, "IMP_rep0__i32_d0_shp"(arr a) -> arr i32));
             assert_eq!(
-                call(raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6])),
+                call(ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6])),
                 (vec![0, 2, 3], vec![])
             );
-            assert_eq!(call(raw(vec![], vec![7])), (vec![0], vec![]));
+            assert_eq!(call(ImpArray::new(vec![], vec![7])), (vec![0], vec![]));
         }
         assert!(!has_dry_run(REP));
     }
@@ -1057,8 +964,7 @@ mod tests {
                     fn o() -> i32[_:_] {{ [mk() : iv < [0]] }}",
                     m = usize::MAX
                 ));
-                let o_ = unsafe { j.get::<Out0>("IMP_o__void") };
-                out::<i32>(|o| unsafe { o_.call(o) });
+                call!(j, "IMP_o__void"() -> arr i32);
             },
         );
     }
@@ -1077,9 +983,8 @@ mod tests {
                     fn g(i32[n] a) -> i32[_,_] { [bad(a) : iv < [2]] }",
                     checked(),
                 );
-                let g = unsafe { j.get::<Out1<*const ImpArrayRaw>>("IMP_g__i32_n") };
-                let a = raw(vec![2], vec![1i32, 2]);
-                out::<i32>(|o| unsafe { g.call(o, &a) });
+                let a = ImpArray::new(vec![2], vec![1i32, 2]);
+                call!(j, "IMP_g__i32_n"(arr a) -> arr i32);
             },
         );
     }
@@ -1099,8 +1004,7 @@ mod tests {
                     }",
                     checked(),
                 );
-                let f = unsafe { j.get::<Out0>("IMP_f__void") };
-                out::<i32>(|o| unsafe { f.call(o) });
+                call!(j, "IMP_f__void"() -> arr i32);
             },
         );
     }

@@ -1,3 +1,2 @@
 define internal fastcc %ImpArrayRaw @IMP_one__i32_d0_s.body(
 {{!}} .dry
-{{!}} .shape

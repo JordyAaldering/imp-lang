@@ -1,5 +1,5 @@
-//! A dry run inside a `.shape` clone (`inner`'s), and a conditional whose result is used only
-//! for its shape, so a branch's call goes to a `.shape` clone too.
+//! A dry run inside a `.dry` clone (`inner`'s), and a conditional in a dry run, whose branch
+//! calls a `.dry` clone too.
 fn id(i32[d:s] a) -> i32[_:_] { a }
 fn inner(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
 fn outer(i32[d:s] a) -> i32[_:_] { [inner(a) : iv < [0]] }

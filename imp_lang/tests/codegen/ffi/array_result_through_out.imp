@@ -1,2 +1,0 @@
-//! An array argument is passed by pointer; an array result comes through `out`.
-fn inc(i32[n] a, i32 b) -> i32[n] { a }

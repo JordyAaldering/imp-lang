@@ -1,5 +1,7 @@
 use super::*;
 
+use std::time::{Duration, Instant};
+
 use rstest::*;
 
 mod expected {
@@ -63,4 +65,33 @@ fn test_transpose_matmul(#[case] u: usize, #[case] v: usize, #[case] w: usize) {
 
     assert_eq!(expected.shape(), actual.shape());
     assert_eq!(expected.as_slice().unwrap(), actual.data());
+}
+
+/// Prints the fastest of 5 calls of `f` on two 50x50 matrices, not counting making the inputs.
+fn time_matmul(name: &str, f: fn(ImpArray<f64>, ImpArray<f64>) -> Result<ImpArray<f64>, ImpError>) {
+    let best: Duration = (0..5)
+        .map(|_| {
+            let a = matrix(50, 50).unwrap();
+            let b = matrix(50, 50).unwrap();
+            let start = Instant::now();
+            let res = f(a, b);
+            let time = start.elapsed();
+            res.unwrap();
+            time
+        })
+        .min()
+        .unwrap();
+    println!("{name}: {best:?}");
+}
+
+#[test]
+#[ignore = "timing"]
+fn time_naive_matmul() {
+    time_matmul("naive_matmul", naive_matmul);
+}
+
+#[test]
+#[ignore = "timing"]
+fn time_transpose_matmul() {
+    time_matmul("transpose_matmul", transpose_matmul);
 }

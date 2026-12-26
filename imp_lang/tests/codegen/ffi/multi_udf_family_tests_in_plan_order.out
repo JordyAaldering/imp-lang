@@ -3,8 +3,7 @@ pub fn foo_i32(arg0: ImpArray<i32>) -> Result<usize, ImpError> {
 if shp0.len() == 1 && shp0[0] == 5 {
 
 if shp0.len() == 1 {
-    let a0 = arg0.into_raw();
-    let r = unsafe { IMP_foo__i32_n(&a0) };
+    let r = unsafe { IMP_foo__i32_n(arg0) };
 
 Err(ImpError::NoMatchingUdf {
     function: "foo",

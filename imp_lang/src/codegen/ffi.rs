@@ -16,8 +16,7 @@
 //! pub fn foo(arg0: ImpArray<i32>) -> Result<usize, ImpError> {
 //!     let shp0: &[usize] = arg0.shape();
 //!     if shp0.len() == 1 && shp0[0] == 5 {
-//!         let a0 = arg0.into_raw();
-//!         let r = unsafe { IMP_foo__i32_5(&a0) };
+//!         let r = unsafe { IMP_foo__i32_5(arg0) };
 //!         return Ok(r);
 //!     }
 //!     ...
@@ -59,15 +58,13 @@
 //!   A value can be any `usize`, so a sum is `checked_add(..)?`, and a condition with one runs
 //!   in a closure, `(|| Some(..))() == Some(true)`: an overflow is no match, not a panic.
 //! - A tuple result is a Rust tuple. The thunk fills the family's `#[repr(C)]` tuple struct
-//!   (fields `f0`, `f1`, ..., laid out as in `link_names`), and each `ImpArrayRaw` field is
-//!   converted with `ImpArray::from_raw`.
-//! - The thunk ABI: a scalar by value; an array argument as `*const ImpArrayRaw` to a
-//!   raw bound just before the call (`let a0 = arg0.into_raw()`; the callee owns its
-//!   buffers); an array result (also one that may be a scalar, `T[_:_]`) or a tuple result
-//!   through an out-pointer `out` as the first parameter, filled into a `MaybeUninit`. The
-//!   output also holds `#[used] static mut IMP_RT`, which references `imp_rt_fail` and
-//!   `imp_rt_debug_print` so that the linker keeps them (`mut`, because raw pointers are not
-//!   `Sync`).
+//!   (fields `f0`, `f1`, ..., laid out as in `link_names`).
+//! - The thunk ABI: a scalar by value; an array, as argument or as result (also one that may
+//!   be a scalar, `T[_:_]`), as `ImpArray<T>`, which is one descriptor pointer; the callee
+//!   takes over the argument's reference. A tuple result goes through an out-pointer `out` as
+//!   the first parameter, filled into a `MaybeUninit`. The output also holds
+//!   `#[used] static mut IMP_RT`, which references `imp_rt_fail` and `imp_rt_debug_print` so
+//!   that the linker keeps them (`mut`, because raw pointers are not `Sync`).
 //!
 //! ## Implementation
 //!
@@ -133,32 +130,31 @@ pub fn codegen(p: &Program<Typed>, _ctx: &Ctx) -> Result<String, Vec<Diagnostic>
         let mut params: Vec<TokenStream> = (f.params.iter().enumerate())
             .map(|(i, param)| {
                 let arg = format_ident!("arg{i}");
+                let ty = ident(param.ty.base.rs_str());
                 if param.ty.is_definitely_scalar() {
-                    let ty = ident(param.ty.rs_str());
                     quote! { #arg: #ty }
                 } else {
-                    quote! { #arg: *const ImpArrayRaw }
+                    quote! { #arg: ImpArray<#ty> }
                 }
             })
             .collect();
-        let ret = match &f.ret {
-            ValueType::Array(ty) => ident(ty.rs_str()),
+        let udf = ident(&names.udfs[id]);
+        match &f.ret {
+            ValueType::Array(ty) => {
+                let ret = rust_type(&ty.base, ty.is_definitely_scalar());
+                quote! { fn #udf(#(#params),*) -> #ret; }
+            }
+            // A tuple result is written through an out-pointer, the first parameter.
             ValueType::Tuple(_) => {
                 let fam = (p
                     .families
                     .values()
                     .position(|members| members.contains(&id)))
                 .expect("every UDF is in a family");
-                ident(&tuple_of(&names, FamilyId::new(fam)).name)
+                let ret = ident(&tuple_of(&names, FamilyId::new(fam)).name);
+                params.insert(0, quote! { out: *mut #ret });
+                quote! { fn #udf(#(#params),*); }
             }
-        };
-        let udf = ident(&names.udfs[id]);
-        // An array or tuple result is written through an out-pointer, the first parameter.
-        if !scalar_result(&f.ret) {
-            params.insert(0, quote! { out: *mut #ret });
-            quote! { fn #udf(#(#params),*); }
-        } else {
-            quote! { fn #udf(#(#params),*) -> #ret; }
         }
     });
 
@@ -287,11 +283,7 @@ fn tuple_struct(t: &TupleStruct) -> TokenStream {
     let name = ident(&t.name);
     let fields = t.fields.iter().enumerate().map(|(i, field)| {
         let f = format_ident!("f{i}");
-        let ty = if field.array {
-            ident("ImpArrayRaw")
-        } else {
-            ident(field.base.rs_str())
-        };
+        let ty = rust_type(&field.base, !field.array);
         quote! { #f: #ty }
     });
     quote! {
@@ -307,11 +299,6 @@ fn tuple_of(names: &LinkNames, fam: FamilyId) -> &TupleStruct {
     names.tuples[fam]
         .as_ref()
         .expect("a family whose UDFs return tuples has a tuple struct")
-}
-
-/// Whether a UDF result is a plain scalar, which `codegen::llvm`'s thunk returns by value.
-fn scalar_result(ret: &ValueType) -> bool {
-    matches!(ret, ValueType::Array(ty) if ty.is_definitely_scalar())
 }
 
 /// `T`, or `ImpArray<T>` unless `scalar`.
@@ -411,44 +398,29 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
             cond
         };
         let f = &p.fundefs[udf];
-        // An array argument is passed by pointer to a raw bound before the call.
-        let mut raws = Vec::new();
         let mut args: Vec<TokenStream> = (f.params.iter().enumerate())
             .map(|(i, param)| {
                 let arg = format_ident!("arg{i}");
                 match (scalar_args[i], param.ty.is_definitely_scalar()) {
                     (true, _) => quote! { #arg },
                     (false, true) => quote! { #arg.unwrap_scalar() },
-                    (false, false) => {
-                        let raw = format_ident!("a{i}");
-                        raws.push(quote! { let #raw = #arg.into_raw(); });
-                        quote! { &#raw }
-                    }
+                    (false, false) => quote! { #arg },
                 }
             })
             .collect();
-        let out_ptr = !scalar_result(&f.ret);
+        let out_ptr = matches!(f.ret, ValueType::Tuple(_));
         if out_ptr {
             args.insert(0, quote! { out.as_mut_ptr() });
         }
         let result = match &f.ret {
             ValueType::Array(ty) => match (ty.is_definitely_scalar(), scalar_ret) {
-                (true, true) => quote! { r },
                 (true, false) => quote! { ImpArray::scalar(r) },
-                (false, _) => {
-                    let base = ident(ty.base.rs_str());
-                    quote! { unsafe { ImpArray::<#base>::from_raw(r) } }
-                }
+                _ => quote! { r },
             },
             ValueType::Tuple(_) => {
-                let fields = (tuple_of(names, fam).fields.iter().enumerate()).map(|(i, field)| {
+                let fields = (0..tuple_of(names, fam).fields.len()).map(|i| {
                     let f = format_ident!("f{i}");
-                    if field.array {
-                        let base = ident(field.base.rs_str());
-                        quote! { unsafe { ImpArray::<#base>::from_raw(r.#f) } }
-                    } else {
-                        quote! { r.#f }
-                    }
+                    quote! { r.#f }
                 });
                 quote! { (#(#fields),*) }
             }
@@ -466,7 +438,6 @@ fn family_fn(p: &Program<Typed>, names: &LinkNames, fam: FamilyId, fn_name: &Ide
         };
         quote! {
             if #cond {
-                #(#raws)*
                 #call
                 return Ok(#result);
             }

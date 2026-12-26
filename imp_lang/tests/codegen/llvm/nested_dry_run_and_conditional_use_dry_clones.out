@@ -1,0 +1,11 @@
+call fastcc %ImpArrayRaw @IMP_inner__i32_d0_s.dry(
+
+call fastcc %ImpArrayRaw @IMP_pick__bool_0__i32_d0_s.dry(
+
+define internal fastcc %ImpArrayRaw @IMP_inner__i32_d0_s.dry(
+
+call fastcc %ImpArrayRaw @IMP_id__i32_d0_s.dry(
+
+define internal fastcc %ImpArrayRaw @IMP_pick__bool_0__i32_d0_s.dry(
+
+call fastcc %ImpArrayRaw @IMP_id__i32_d0_s.dry(

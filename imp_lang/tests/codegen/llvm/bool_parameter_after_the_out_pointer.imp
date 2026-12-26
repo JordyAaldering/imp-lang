@@ -1,2 +1,2 @@
 //! A `bool` scalar parameter after the out-pointer is still `zeroext`.
-fn f(bool b, i32[_] a) -> i32[_] { if b { a } else { a } }
+fn f(bool b, i32[_] a) -> (i32[_], bool) { (a, b) }

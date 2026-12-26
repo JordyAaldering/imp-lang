@@ -9,7 +9,7 @@
 //! which depends on its operand count: `+` is `IMP_add__..`, unary `-` is `IMP_neg__..`.
 //!
 //! A family returning a tuple returns a `#[repr(C)]` struct named after its layout: one field
-//! per element, a scalar where every UDF returns a scalar there, otherwise an `ImpArrayRaw`
+//! per element, a scalar where every UDF returns a scalar there, otherwise an `ImpArray<T>`
 //! (`IMP_tuple__i32_arr__i32`). Families with the same layout share the struct.
 //!
 //! Every name is unique across UDFs, wrappers and tuple structs. The mangling alone can
@@ -38,7 +38,7 @@ pub struct TupleStruct {
     pub fields: Vec<TupleField>,
 }
 
-/// A field of a tuple struct: `ImpArrayRaw` if `array`, otherwise the scalar `base`.
+/// A field of a tuple struct: `ImpArray<T>` if `array`, otherwise the scalar `base`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TupleField {
     pub base: BaseType,

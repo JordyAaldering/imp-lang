@@ -1,5 +1,0 @@
-call fastcc %ImpArrayRaw @IMP_twice__i32_d0_s.dry(
-
-call fastcc { i64, ptr } @IMP_id__i32_d0_s.shape(
-{{!}} @IMP_id__i32_d0_s.dry
-{{!}} @IMP_twice__i32_d0_s.shape

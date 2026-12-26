@@ -2,10 +2,11 @@
 //!
 //! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF, an
 //! internal dispatch wrapper per family that some call reaches through `Callee::Wrapper`, and
-//! the internal `.dry` and `.shape` clones that dry runs need. The module carries the target's
+//! the internal `.dry` clones that dry runs need. The module carries the target's
 //! triple and data layout and declares the runtime it calls: `imp_rt_fail` and
 //! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc`, which it reaches
-//! through one internal helper, `imp.alloc`.
+//! through one internal helper, `imp.alloc`. A second one, `imp.desc`, allocates the
+//! descriptors that the thunks return.
 //!
 //! **Runs:** after `optimise::dead_code_removal`, before `codegen::object`. **Input:**
 //! `Program<Typed>`; names from `link_names`.
@@ -18,7 +19,7 @@
 //! define i32 @IMP_id__i32_0(i32 %0) { ... call fastcc i32 @IMP_id__i32_0.body(i32 %0) ... }
 //! define internal fastcc i32 @IMP_id__i32_0.body(i32 %0) { ... }
 //! ; fn s(i32[d:t] a) -> usize[d] { @shapeA(a) }
-//! define void @IMP_s__i32_d0_t(ptr %out, ptr %a) { ... }
+//! define ptr @IMP_s__i32_d0_t(ptr %a) { ... }
 //! define internal fastcc %ImpArrayRaw @IMP_s__i32_d0_t.body(%ImpArrayRaw %a) { ... }
 //! ```
 //!
@@ -29,10 +30,10 @@
 //!   (`codegen::llvm_op::build_instr`), on its scalar parameters. `typecheck::validate_intrinsics`
 //!   has validated it, so `resolve` cannot fail here.
 //! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
-//!   body; arrays by pointer; an array result (also one that may be a scalar, `T[d:s]`)
-//!   through an out-pointer, the first parameter. A tuple result goes through an
-//!   out-pointer to the family's `#[repr(C)]` tuple struct (`link_names`): a field is an
-//!   `%ImpArrayRaw` unless every UDF of the family returns a scalar there, and a `bool`
+//!   body; arrays as pointers to `imp`'s descriptors, as parameter and as result (also a
+//!   result that may be a scalar, `T[d:s]`). A tuple result goes through an out-pointer, the
+//!   first parameter, to the family's `#[repr(C)]` tuple struct (`link_names`): a field is a
+//!   descriptor pointer unless every UDF of the family returns a scalar there, and a `bool`
 //!   field is one byte.
 //! - A value that is surely a scalar is an LLVM scalar, any other an `%ImpArrayRaw` by value,
 //!   and a tuple an LLVM struct of its elements. Where the two meet (call arguments and
@@ -81,9 +82,8 @@
 //!   (`CellShape`). An empty space whose cell is not closed gets the cell shape from a dry
 //!   run of the first partition's body, zero-filled.
 //! - Dry mode (`clone.rs`): a selection outside the array yields zero without a load and is
-//!   not checked, `debug_print` emits nothing, and a call goes to the callee's `.shape` clone
-//!   when only its result's shape is used, else to its `.dry` clone. All other checks and
-//!   aborts stay, so a dry run can abort.
+//!   not checked, `debug_print` emits nothing, and a call goes to the callee's `.dry` clone.
+//!   All other checks and aborts stay, so a dry run can abort.
 //! - A dispatch wrapper calls the first UDF of its `dispatch_plan` whose tests pass, else fails
 //!   with `NoMatchingUdf` at the call site. A family reached only through `Callee::Udf` gets
 //!   no wrapper. A wrapper's parameters and result are scalars where every UDF of the family
@@ -110,7 +110,8 @@
 //! Submodules: `fundef.rs` (thunks, bodies, Let, Block, Cond, Call, Const, array literals,
 //! the scalar and array primitives), `tensor.rs` (comprehensions), `fold.rs` (folds),
 //! `while_.rs` (whiles), `dispatch.rs` (dispatch wrappers), `clone.rs` (dry runs and clones),
-//! `rt.rs` (the runtime declarations, `%ImpArrayRaw` and `imp.alloc`).
+//! `rt.rs` (the runtime declarations, `%ImpArrayRaw`, the descriptor's layout, `imp.alloc` and
+//! `imp.desc`).
 //!
 //! `target_machine` is shared with `codegen::object`, so both agree on the target. It initialises
 //! every LLVM target once, so cross targets work. The machine uses the generic CPU with the
@@ -192,7 +193,7 @@ pub fn codegen(p: &Program<Typed>, ctx: &Ctx) -> Result<String, Vec<Diagnostic>>
     }
     for &fam in &reached {
         let function = callees.wrappers[fam].as_ref().unwrap().function;
-        dispatch::emit_wrapper(&cx, &callees, p, fam, function, None);
+        dispatch::emit_wrapper(&cx, &callees, p, fam, function, false);
     }
     clone::emit_pending(&cx, &callees, p);
     if let Err(msg) = module.verify() {

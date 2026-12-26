@@ -1,7 +1,8 @@
 //! The runtime that `codegen::llvm`'s code calls: the declarations of `imp_rt_fail`,
 //! `imp_rt_debug_print` (both in `imp::rt`) and libc `malloc`/`calloc`, the
-//! `%ImpArrayRaw` type, the module's one IR helper, `imp.alloc`, and the emission of
-//! a `usize` multiplication through the `llvm.umul.with.overflow` intrinsic.
+//! `%ImpArrayRaw` type, the layout of `imp`'s descriptor, the module's two IR helpers,
+//! `imp.alloc` and `imp.desc`, and the emission of a `usize` multiplication through the
+//! `llvm.umul.with.overflow` intrinsic.
 
 use imp::rt::FailKind;
 use inkwell::{
@@ -29,6 +30,26 @@ pub(super) fn raw_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> 
     );
     raw_t
 }
+
+/// The name of the helper that allocates a descriptor.
+pub(super) const DESC: &str = "imp.desc";
+
+/// The header of `imp`'s `#[repr(C)] Desc`: `{ count, len, dim, data, vec_bytes, vec_align }`.
+/// The `dim` extents of the shape follow it in the same block. An anonymous struct type, which
+/// LLVM uniques.
+pub(super) fn desc_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> StructType<'ctx> {
+    let ptr_t = context.ptr_type(AddressSpace::default());
+    let word = usize_t.into();
+    context.struct_type(&[word, word, word, ptr_t.into(), word, word], false)
+}
+
+/// The fields of a descriptor's header.
+pub(super) const DESC_COUNT: u32 = 0;
+pub(super) const DESC_LEN: u32 = 1;
+pub(super) const DESC_DIM: u32 = 2;
+pub(super) const DESC_DATA: u32 = 3;
+pub(super) const DESC_VEC_BYTES: u32 = 4;
+pub(super) const DESC_VEC_ALIGN: u32 = 5;
 
 /// Emits `x * y` on `usize` through `llvm.umul.with.overflow` and returns `(product,
 /// overflowed)`, the product wrapped and `overflowed` an `i1`.
@@ -67,7 +88,8 @@ pub(super) fn with_overflow<'ctx>(
     (value.into_int_value(), overflowed.into_int_value())
 }
 
-/// Declares the runtime functions that generated code calls and defines `imp.alloc`.
+/// Declares the runtime functions that generated code calls and defines `imp.alloc` and
+/// `imp.desc`.
 /// `usize` is the target's pointer-sized integer; Rust's `bool` parameter is `i1 zeroext`.
 pub(super) fn declare_runtime<'ctx>(
     context: &'ctx Context,
@@ -119,6 +141,7 @@ pub(super) fn declare_runtime<'ctx>(
     module.add_function("calloc", calloc_t, None);
 
     define_alloc(context, module, usize_t);
+    define_desc(context, module, usize_t);
 }
 
 /// `ptr imp.alloc(iN count, iN elem_size, i1 zeroed)`: `count * elem_size` bytes from
@@ -216,6 +239,43 @@ fn define_alloc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: In
 
     b.position_at_end(ok);
     b.build_return(Some(&p)).unwrap();
+}
+
+/// `ptr imp.desc(iN dim)`: a `malloc`ed descriptor of rank `dim` with count 1, whose data
+/// buffer is freed with `free`. The caller stores `len`, `data` and the `dim` extents.
+fn define_desc<'ctx>(context: &'ctx Context, module: &Module<'ctx>, usize_t: IntType<'ctx>) {
+    let ptr_t = context.ptr_type(AddressSpace::default());
+    let fn_t = ptr_t.fn_type(&[usize_t.into()], false);
+    let function = module.add_function(DESC, fn_t, Some(Linkage::Internal));
+    let dim = function.get_nth_param(0).unwrap().into_int_value();
+    let b = context.create_builder();
+    b.position_at_end(context.append_basic_block(function, "entry"));
+
+    let desc_t = desc_type(context, usize_t);
+    // The header is six words, and each extent one.
+    let word = usize_t.const_int(u64::from(usize_t.get_bit_width() / 8), false);
+    let header = usize_t.const_int(u64::from(desc_t.count_fields()), false);
+    let words = b.build_int_add(header, dim, "words").unwrap();
+    let alloc = module.get_function(ALLOC).unwrap();
+    let zeroed = context.bool_type().const_zero();
+    let desc = b
+        .build_call(alloc, &[words.into(), word.into(), zeroed.into()], "desc")
+        .unwrap()
+        .try_as_basic_value()
+        .unwrap_basic()
+        .into_pointer_value();
+
+    let fields = [
+        (DESC_COUNT, usize_t.const_int(1, false)),
+        (DESC_DIM, dim),
+        (DESC_VEC_BYTES, usize_t.const_zero()),
+        (DESC_VEC_ALIGN, usize_t.const_zero()),
+    ];
+    for (field, value) in fields {
+        let ptr = b.build_struct_gep(desc_t, desc, field, "").unwrap();
+        b.build_store(ptr, value).unwrap();
+    }
+    b.build_return(Some(&desc)).unwrap();
 }
 
 /// A pointer and a length: a string or a `usize` slice for `imp_rt_fail`.

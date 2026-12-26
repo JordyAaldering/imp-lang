@@ -183,14 +183,6 @@ impl<N> Type<N> {
         }
     }
 
-    pub fn rs_str(&self) -> &'static str {
-        if self.is_definitely_scalar() {
-            self.base.rs_str()
-        } else {
-            "ImpArrayRaw"
-        }
-    }
-
     /// Check whether the type is scalar. Returns None if the rank is possibly zero, but variable.
     pub fn is_scalar(&self) -> Option<bool> {
         self.shape.is_scalar()

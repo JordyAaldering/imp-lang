@@ -1,4 +1,4 @@
-//! A result that may be a scalar also uses `out`;
+//! A result that may be a scalar is returned as an `ImpArray` too;
 //! a scalar UDF parameter is unwrapped and passed by value.
 fn g(i32[d:s] a) -> i32[d:s] { a }
 fn g(i32 a) -> i32 { a }

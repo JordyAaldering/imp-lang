@@ -4,5 +4,5 @@ call { i64, i1 } @llvm.umul.with.overflow.i64(i64 2, i64 %{{[0-9]+}})
 
 call void @imp_rt_fail(i32 6,
 
-define void @IMP_m__i32_0__i32_d0_s(
+define ptr @IMP_m__i32_0__i32_d0_s(
 {{!}} {{^loop[0-9]*:}}

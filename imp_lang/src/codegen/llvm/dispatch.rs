@@ -16,8 +16,8 @@
 //! wrapper unboxes an array position for a UDF that takes a scalar there (its rank test has
 //! proven rank 0) and boxes such a UDF's scalar result, per element for a tuple result.
 //!
-//! A wrapper's `.dry` and `.shape` clones (`clone.rs`) run the same tests and call the
-//! same clone of the UDF they pick; a `.shape` clone returns that UDF's `{ dim, shp }` as is.
+//! A wrapper's `.dry` clone (`clone.rs`) runs the same tests and calls the `.dry` clone of
+//! the UDF it picks.
 //!
 //! A value occurrence (`r(usize n, i32[n] a)`) reads the argument's data, after its rank test:
 //! `Value` is the plain scalar at a scalar position and `data[0]` of the boxed scalar
@@ -44,7 +44,7 @@ use inkwell::{
 };
 
 use super::{
-    clone::{CloneKind, Original},
+    clone::Original,
     fundef::{Callees, Cx, DATA, DIM, FASTCC, FunGen, SHP},
     rt::{self, Slice},
 };
@@ -114,15 +114,14 @@ pub(super) fn declare_wrapper<'ctx>(
 
 /// Emits the body of `fam`'s wrapper into `function`: per UDF of the plan, its tests, each
 /// jumping to the next UDF when it fails, then the call; after the last UDF, `NoMatchingUdf`.
-/// With `clone`, `function` is that clone of the wrapper: it calls the same clone of
-/// each UDF, and a `.shape` clone returns the shape as it gets it.
+/// With `dry`, `function` is the wrapper's `.dry` clone: it calls the `.dry` clone of each UDF.
 pub(super) fn emit_wrapper<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
     p: &Program<Typed>,
     fam: FamilyId,
     function: FunctionValue<'ctx>,
-    clone: Option<CloneKind>,
+    dry: bool,
 ) {
     let ((name, _), udfs) =
         (p.families.get_index(fam.index())).expect("a FamilyId indexes Program::families");
@@ -130,8 +129,7 @@ pub(super) fn emit_wrapper<'ctx>(
     // A wrapper has no variables.
     let vars = Vars::new(udfs[0]);
     let mut g = FunGen::new(cx, callees, &vars, function);
-    g.dry = clone.is_some();
-    let shape = clone == Some(CloneKind::Shape);
+    g.dry = dry;
     let params = function.get_params();
     let n = w.bases.len();
     let (args, loc) = (&params[..n], &params[n..]);
@@ -155,10 +153,8 @@ pub(super) fn emit_wrapper<'ctx>(
             shapes.test(&mut g, t, next);
         }
         let args = args.iter().copied().zip(w.scalar.params.iter().copied());
-        let mut result = g.call_body(udf, args, shape);
-        if !shape {
-            result = g.represent_as(result, &p.fundefs[udf].ret, &w.ret);
-        }
+        let result = g.call_body(udf, args);
+        let result = g.represent_as(result, &p.fundefs[udf].ret, &w.ret);
         g.builder.build_return(Some(&result)).unwrap();
         g.builder.position_at_end(next);
     }
@@ -190,7 +186,6 @@ impl<'ctx> FunGen<'_, 'ctx> {
         fam: FamilyId,
         args: &[(BasicValueEnum<'ctx>, bool)],
         span: Span,
-        shape: bool,
     ) {
         let callees = self.callees;
         let w = (callees.wrappers[fam].as_ref())
@@ -216,13 +211,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .collect();
         values.push(loc.into());
         values.push(loc_len.into());
-        let function = self.callee_fn(Original::Wrapper(fam), shape);
+        let function = self.callee_fn(Original::Wrapper(fam));
         let call = (self.builder).build_call(function, &values, "").unwrap();
         call.set_call_convention(FASTCC);
         let result = call.try_as_basic_value().unwrap_basic();
-        if self.dry && shape {
-            return self.store_shape(lhs, result.into_struct_value());
-        }
         self.store(lhs, self.represent_as(result, &w.ret, &self.vars[lhs].ty));
     }
 
@@ -398,21 +390,13 @@ fn pass_or<'ctx>(g: &FunGen<'_, 'ctx>, ok: IntValue<'ctx>, next: BasicBlock<'ctx
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
-
-    use imp::{ImpArray, ImpArrayRaw};
+    use imp::ImpArray;
 
     use crate::prelude::*;
     use crate::{
-        codegen::llvm::test_jit::{assert_aborts, jit},
+        codegen::llvm::test_jit::{assert_aborts, call, jit, parts},
         test_util::run_to_with,
     };
-
-    type I32x1 = unsafe extern "C" fn(*const ImpArrayRaw) -> i32;
-    type Usize1 = unsafe extern "C" fn(*const ImpArrayRaw) -> usize;
-    type Usize2 = unsafe extern "C" fn(*const ImpArrayRaw, *const ImpArrayRaw) -> usize;
-    type Out1 = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw);
-    type Out2 = unsafe extern "C" fn(*mut ImpArrayRaw, *const ImpArrayRaw, *const ImpArrayRaw);
 
     const FOO: &str = "
         fn foo(i32[5] a) -> usize { 1 }
@@ -422,32 +406,19 @@ mod tests {
         fn h(i32 x) -> i32 { bar(x) }
     ";
 
-    fn raw(shape: Vec<usize>, data: Vec<i32>) -> ImpArrayRaw {
-        ImpArray::new(shape, data).into_raw()
-    }
-
-    fn zeros(shape: Vec<usize>) -> ImpArrayRaw {
+    fn zeros(shape: Vec<usize>) -> ImpArray<i32> {
         let n = shape.iter().product();
-        raw(shape, vec![0; n])
-    }
-
-    /// The array that `call` writes through the out-pointer it is given, as its shape
-    /// and data.
-    fn out(call: impl FnOnce(*mut ImpArrayRaw)) -> (Vec<usize>, Vec<i32>) {
-        let mut out = MaybeUninit::uninit();
-        call(out.as_mut_ptr());
-        let a = unsafe { ImpArray::<i32>::from_raw(out.assume_init()) };
-        (a.shape().to_vec(), a.data().to_vec())
+        ImpArray::new(shape, vec![0; n])
     }
 
     /// The plan is tested in order: `foo(i32[5])` before `foo(i32[n])`.
     #[test]
     fn dispatch_through_a_wrapper() {
         let j = jit(FOO);
-        let g = unsafe { j.get::<Usize1>("IMP_g__i32_m") };
-        assert_eq!(unsafe { g.call(&zeros(vec![5])) }, 1);
-        assert_eq!(unsafe { g.call(&zeros(vec![3])) }, 2);
-        assert_eq!(unsafe { g.call(&zeros(vec![0])) }, 2);
+        let g = |x| call!(j, "IMP_g__i32_m"(arr zeros(x)) -> usize);
+        assert_eq!(g(vec![5]), 1);
+        assert_eq!(g(vec![3]), 2);
+        assert_eq!(g(vec![0]), 2);
     }
 
     /// A position where the family mixes scalars and arrays is an array in the wrapper: the
@@ -459,15 +430,9 @@ mod tests {
             fn foo(i32[n] a) -> i32[n] { a }
             fn g(i32[d:s] x) -> i32[d:s] { foo(x) }
         ");
-        let g = unsafe { j.get::<Out1>("IMP_g__i32_d0_s") };
-        assert_eq!(
-            out(|o| unsafe { g.call(o, &raw(vec![], vec![7])) }),
-            (vec![], vec![8])
-        );
-        assert_eq!(
-            out(|o| unsafe { g.call(o, &raw(vec![2], vec![1, 2])) }),
-            (vec![2], vec![1, 2])
-        );
+        let g = |x: ImpArray<i32>| parts(call!(j, "IMP_g__i32_d0_s"(arr x) -> arr i32));
+        assert_eq!(g(ImpArray::new(vec![], vec![7])), (vec![], vec![8]));
+        assert_eq!(g(ImpArray::new(vec![2], vec![1, 2])), (vec![2], vec![1, 2]));
     }
 
     /// Two segments are equal when their lengths and every extent are.
@@ -478,8 +443,7 @@ mod tests {
             fn same(i32[d:s] a, i32[_] b) -> usize { 2 }
             fn h(i32[d:s] a, i32[n] b) -> usize { same(a, b) }
         ");
-        let h = unsafe { j.get::<Usize2>("IMP_h__i32_d0_s__i32_n") };
-        let call = |a, b| unsafe { h.call(&zeros(a), &zeros(b)) };
+        let call = |a, b| call!(j, "IMP_h__i32_d0_s__i32_n"(arr zeros(a), arr zeros(b)) -> usize);
         assert_eq!(call(vec![3], vec![3]), 1);
         assert_eq!(call(vec![2], vec![3]), 2);
         assert_eq!(call(vec![2, 3], vec![3]), 2);
@@ -494,17 +458,13 @@ mod tests {
             fn comb(i32[n] a, i32[n] b) -> i32[n] { a }
             fn f(i32[n] z, i32[m,n] arr) -> i32[n] { fold(z, comb, arr) }
         ");
-        let f = unsafe { j.get::<Out2>("IMP_f__i32_n__i32_m_n") };
-        let arr = raw(vec![2, 2], vec![1, 2, 3, 4]);
-        assert_eq!(
-            out(|o| unsafe { f.call(o, &zeros(vec![2]), &arr) }),
-            (vec![2], vec![3, 4])
-        );
-        let arr = raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
-        assert_eq!(
-            out(|o| unsafe { f.call(o, &zeros(vec![3]), &arr) }),
-            (vec![3], vec![0, 0, 0])
-        );
+        let f = |z: ImpArray<i32>, a: ImpArray<i32>| {
+            parts(call!(j, "IMP_f__i32_n__i32_m_n"(arr z, arr a) -> arr i32))
+        };
+        let a = ImpArray::new(vec![2, 2], vec![1, 2, 3, 4]);
+        assert_eq!(f(zeros(vec![2]), a), (vec![2], vec![3, 4]));
+        let a = ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(f(zeros(vec![3]), a), (vec![3], vec![0, 0, 0]));
     }
 
     /// The neutral's rank is known only at run time, so are the cells'.
@@ -516,28 +476,19 @@ mod tests {
             fn + (i32[d:s] a, i32[d:s] b) -> i32[d:s] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < s] }
             fn g(i32[d:s] z, i32[k,d:t] a) -> i32[d:s] { fold(z, +, a) }
         ");
-        let g = unsafe { j.get::<Out2>("IMP_g__i32_d0_s__i32_k_d0_t") };
-        let a = raw(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
-        assert_eq!(
-            out(|o| unsafe { g.call(o, &zeros(vec![3]), &a) }),
-            (vec![3], vec![5, 7, 9])
-        );
-        let a = raw(vec![4], vec![1, 2, 3, 4]);
-        assert_eq!(
-            out(|o| unsafe { g.call(o, &raw(vec![], vec![10]), &a) }),
-            (vec![], vec![20])
-        );
-        let a = raw(vec![2, 2, 2], vec![1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(
-            out(|o| unsafe { g.call(o, &zeros(vec![2, 2]), &a) }),
-            (vec![2, 2], vec![6, 8, 10, 12])
-        );
+        let g = |z: ImpArray<i32>, a: ImpArray<i32>| {
+            parts(call!(j, "IMP_g__i32_d0_s__i32_k_d0_t"(arr z, arr a) -> arr i32))
+        };
+        let a = ImpArray::new(vec![2, 3], vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(g(zeros(vec![3]), a), (vec![3], vec![5, 7, 9]));
+        let a = ImpArray::new(vec![4], vec![1, 2, 3, 4]);
+        assert_eq!(g(ImpArray::new(vec![], vec![10]), a), (vec![], vec![20]));
+        let a = ImpArray::new(vec![2, 2, 2], vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(g(zeros(vec![2, 2]), a), (vec![2, 2], vec![6, 8, 10, 12]));
     }
 
-    type UsizeArr = unsafe extern "C" fn(usize, *const ImpArrayRaw) -> usize;
-
-    fn usizes(shape: Vec<usize>, data: Vec<usize>) -> ImpArrayRaw {
-        ImpArray::new(shape, data).into_raw()
+    fn usizes(shape: Vec<usize>, data: Vec<usize>) -> ImpArray<usize> {
+        ImpArray::new(shape, data)
     }
 
     /// A value occurrence at a scalar position reads the scalar: `r(usize n, i32[n] a)`.
@@ -548,9 +499,9 @@ mod tests {
             fn r(usize n, i32[_:_] a) -> usize { 0 }
             fn g(usize m, i32[k] x) -> usize { r(m, x) }
         ");
-        let g = unsafe { j.get::<UsizeArr>("IMP_g__usize_0__i32_k") };
-        assert_eq!(unsafe { g.call(3, &zeros(vec![3])) }, 3);
-        assert_eq!(unsafe { g.call(2, &zeros(vec![3])) }, 0);
+        let g = |m: usize| call!(j, "IMP_g__usize_0__i32_k"(m, arr zeros(vec![3])) -> usize);
+        assert_eq!(g(3), 3);
+        assert_eq!(g(2), 0);
     }
 
     /// At an array position, a value is `data[0]` once the rank test has passed, and a vector's
@@ -563,8 +514,10 @@ mod tests {
             fn v(usize[_:_] s, i32[_:_] a) -> usize { 3 }
             fn g(usize[d:q] m, i32[e:t] x) -> usize { v(m, x) }
         ");
-        let g = unsafe { j.get::<Usize2>("IMP_g__usize_d0_q__i32_e0_t") };
-        let call = |m, x| unsafe { g.call(&m, &zeros(x)) };
+        let call = |m: ImpArray<usize>, x| {
+            let x = zeros(x);
+            call!(j, "IMP_g__usize_d0_q__i32_e0_t"(arr m, arr x) -> usize)
+        };
         assert_eq!(call(usizes(vec![], vec![2]), vec![2]), 1);
         assert_eq!(call(usizes(vec![], vec![3]), vec![2]), 3);
         assert_eq!(call(usizes(vec![2], vec![2, 3]), vec![2, 3, 7]), 2);
@@ -582,10 +535,8 @@ mod tests {
             fn w(usize n, i32[_:_] a) -> usize { 0 }
             fn g(usize j, i32[d:s] x) -> usize { w(j, x) }
         ");
-        let g = unsafe { j.get::<UsizeArr>("IMP_g__usize_0__i32_d0_s") };
-        let call = |n, x| unsafe { g.call(n, &zeros(x)) };
-        let a = raw(vec![2, 3, 4], vec![0; 24]);
-        assert_eq!(unsafe { g.call(1, &a) }, 4);
+        let call = |n: usize, x| call!(j, "IMP_g__usize_0__i32_d0_s"(n, arr zeros(x)) -> usize);
+        assert_eq!(call(1, vec![2, 3, 4]), 4);
         assert_eq!(call(usize::MAX, vec![]), 0);
         assert_eq!(call(usize::MAX, vec![5]), 0);
     }
@@ -595,18 +546,20 @@ mod tests {
     /// `i32[n:s, k:t]` against a fallback `i32[_:_]`, so no match aborts.
     #[test]
     fn wrapping_value_sum_does_not_match() {
-        type UsizeUsizeArr = unsafe extern "C" fn(usize, usize, *const ImpArrayRaw) -> usize;
         let j = jit("
             fn q(usize n, usize k, i32[n:s, k:t] a) -> usize { k }
             fn g(usize n, usize k, i32[d:s] x) -> usize { q(n, k, x) }
         ");
-        let g = unsafe { j.get::<UsizeUsizeArr>("IMP_g__usize_0__usize_0__i32_d0_s") };
-        assert_eq!(unsafe { g.call(1, 2, &zeros(vec![2, 3, 4])) }, 2);
+        let g = |n: usize, x| {
+            let x = zeros(x);
+            call!(j, "IMP_g__usize_0__usize_0__i32_d0_s"(n, 2usize, arr x) -> usize)
+        };
+        assert_eq!(g(1, vec![2, 3, 4]), 2);
         assert_aborts(
             concat!(module_path!(), "::wrapping_value_sum_does_not_match"),
             "<input>:3: no UDF of `q` accepts these arguments",
-            || unsafe {
-                g.call(usize::MAX, 2, &zeros(vec![5]));
+            || {
+                g(usize::MAX, vec![5]);
             },
         );
     }
@@ -623,8 +576,7 @@ mod tests {
                     fn foo(i32[2,2] a) -> usize { 2 }
                     fn g(i32[d:s] x) -> usize { foo(x) }
                 ");
-                let g = unsafe { j.get::<Usize1>("IMP_g__i32_d0_s") };
-                unsafe { g.call(&zeros(vec![3])) };
+                call!(j, "IMP_g__i32_d0_s"(arr zeros(vec![3])) -> usize);
             },
         );
     }
@@ -634,8 +586,8 @@ mod tests {
     #[test]
     fn scalar_position_accepts_rank_zero() {
         let j = jit(BAR_OF_ANY_RANK);
-        let g = unsafe { j.get::<I32x1>("IMP_g__i32_d0_s") };
-        assert_eq!(unsafe { g.call(&raw(vec![], vec![7])) }, 7);
+        let x = ImpArray::new(vec![], vec![7]);
+        assert_eq!(call!(j, "IMP_g__i32_d0_s"(arr x) -> i32), 7);
     }
 
     /// A scalar position of the wrapper given an argument of run-time rank 1: no UDF accepts
@@ -647,8 +599,8 @@ mod tests {
             "<input>:3: no UDF of `bar` accepts these arguments",
             || {
                 let j = jit(BAR_OF_ANY_RANK);
-                let g = unsafe { j.get::<I32x1>("IMP_g__i32_d0_s") };
-                unsafe { g.call(&raw(vec![3], vec![1, 2, 3])) };
+                let x = ImpArray::new(vec![3], vec![1, 2, 3]);
+                call!(j, "IMP_g__i32_d0_s"(arr x) -> i32);
             },
         );
     }
@@ -662,41 +614,22 @@ mod tests {
     /// wrapper's struct of two arrays, and `g` projects both elements.
     #[test]
     fn tuple_result_through_a_wrapper() {
-        #[repr(C)]
-        struct ArrArr {
-            f0: ImpArrayRaw,
-            f1: ImpArrayRaw,
-        }
         let src = "
             fn f(i32[5] a) -> (i32, i32[5]) { (1i32, a) }
             fn f(i32[n] a) -> (i32[n], i32) { (a, 2i32) }
             fn g(i32[n] a) -> (i32[d:s], i32[e:t]) { let (x, y) = f(a); (x, y) }";
         assert_g_calls_the_wrapper_of_f(src);
         let j = jit(src);
-        let g = unsafe {
-            j.get::<unsafe extern "C" fn(*mut ArrArr, *const ImpArrayRaw)>("IMP_g__i32_n")
-        };
-        let call = |a: ImpArrayRaw| {
-            let mut out = MaybeUninit::uninit();
-            let r: ArrArr = unsafe {
-                g.call(out.as_mut_ptr(), &a);
-                out.assume_init()
-            };
-            let (x, y) = unsafe {
-                (
-                    ImpArray::<i32>::from_raw(r.f0),
-                    ImpArray::<i32>::from_raw(r.f1),
-                )
-            };
-            let x = (x.shape().to_vec(), x.data().to_vec());
-            (x, (y.shape().to_vec(), y.data().to_vec()))
+        let call = |a: ImpArray<i32>| {
+            let (x, y) = call!(j, "IMP_g__i32_n"(arr a) -> (arr i32, arr i32));
+            (parts(x), parts(y))
         };
         assert_eq!(
-            call(raw(vec![5], vec![1, 2, 3, 4, 5])),
+            call(ImpArray::new(vec![5], vec![1, 2, 3, 4, 5])),
             ((vec![], vec![1]), (vec![5], vec![1, 2, 3, 4, 5]))
         );
         assert_eq!(
-            call(raw(vec![3], vec![7, 8, 9])),
+            call(ImpArray::new(vec![3], vec![7, 8, 9])),
             ((vec![3], vec![7, 8, 9]), (vec![], vec![2]))
         );
     }
@@ -706,30 +639,15 @@ mod tests {
     /// `u8` so that a byte other than 0 or 1 fails the test instead of being UB.
     #[test]
     fn scalar_tuple_result_through_a_wrapper() {
-        #[repr(C)]
-        struct IntBool {
-            f0: i32,
-            f1: u8,
-        }
         let src = "
             fn f(i32[5] a) -> (i32, bool) { (1i32, true) }
             fn f(i32[n] a) -> (i32, bool) { (2i32, false) }
             fn g(i32[n] a) -> (i32, bool) { let (x, y) = f(a); (x, y) }";
         assert_g_calls_the_wrapper_of_f(src);
         let j = jit(src);
-        let g = unsafe {
-            j.get::<unsafe extern "C" fn(*mut IntBool, *const ImpArrayRaw)>("IMP_g__i32_n")
-        };
-        let call = |a: ImpArrayRaw| {
-            let mut out = MaybeUninit::uninit();
-            let r: IntBool = unsafe {
-                g.call(out.as_mut_ptr(), &a);
-                out.assume_init()
-            };
-            (r.f0, r.f1)
-        };
-        assert_eq!(call(raw(vec![5], vec![1, 2, 3, 4, 5])), (1, 1));
-        assert_eq!(call(raw(vec![3], vec![7, 8, 9])), (2, 0));
+        let call = |a: ImpArray<i32>| call!(j, "IMP_g__i32_n"(arr a) -> (i32, u8));
+        assert_eq!(call(ImpArray::new(vec![5], vec![1, 2, 3, 4, 5])), (1, 1));
+        assert_eq!(call(ImpArray::new(vec![3], vec![7, 8, 9])), (2, 0));
     }
 
     /// `g` reaches `f` through its wrapper, so the tests above fail if dispatch ever

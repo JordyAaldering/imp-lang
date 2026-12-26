@@ -1,7 +1,7 @@
-    fn IMP_g__i32_d0_s(out: *mut ImpArrayRaw, arg0: *const ImpArrayRaw);
+    fn IMP_g__i32_d0_s(arg0: ImpArray<i32>) -> ImpArray<i32>;
     fn IMP_g__i32_0(arg0: i32) -> i32;
 
         let r = unsafe { IMP_g__i32_0(arg0.unwrap_scalar()) };
         return Ok(ImpArray::scalar(r));
 
-IMP_g__i32_d0_s(out.as_mut_ptr(), &a0)
+IMP_g__i32_d0_s(arg0)

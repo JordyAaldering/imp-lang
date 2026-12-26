@@ -1,9 +1,14 @@
 //! The JIT harness for `codegen::llvm` tests: `jit(src)` runs `src` through the pipeline to
 //! `codegen::llvm`, optimises the IR with O2 as `codegen::object` does, and loads it into an MCJIT
 //! `ExecutionEngine` with the `imp_rt_*` symbols mapped to `imp::rt`. Tests call the thunks through
-//! the host ABI. `assert_aborts` runs a test that should abort in a child process, `child_stderr`
-//! one whose stderr a test checks.
+//! the host ABI with `call!`, which is the one place that writes it down for thunks that take or
+//! return arrays or tuples; scalar-only thunks may also be called through `Jit::get`.
+//! `assert_aborts` runs a test that should abort in a child process, `child_stderr` one whose
+//! stderr a test checks.
 
+use std::ptr::NonNull;
+
+use imp::{ImpArray, desc::Desc};
 use inkwell::{
     OptimizationLevel,
     context::Context,
@@ -68,6 +73,86 @@ impl Jit {
         unsafe { self.engine.get_function(name) }
             .unwrap_or_else(|e| panic!("no function `{name}` in the JIT: {e:?}"))
     }
+}
+
+/// Calls a thunk of a `Jit`: `call!(j, "IMP_f__i32_n"(arr a, 3i32) -> arr i32)`.
+///
+/// An argument is a scalar, `arr a` (hands the `ImpArray` `a` over) or `lend a` (the thunk
+/// reads the array of the variable `a`, which still holds it after the call). The thunk's
+/// parameter types are taken from the arguments, so a number needs its suffix. The result is a
+/// scalar type, `arr T` for an `ImpArray<T>`, or a pair such as `(arr i32, bool)`.
+///
+/// Nothing checks the argument and result types against the thunk, and a mismatch is
+/// undefined behaviour.
+macro_rules! call {
+    ($j:expr, $name:tt($($args:tt)*) -> $($ret:tt)+) => {
+        call!(@args $j, $name, ($($ret)+), [] $($args)*)
+    };
+
+    // One argument at a time is bound, outside any `unsafe` block, and becomes `_ (arg);`: its
+    // parameter type and what is passed. Hygiene keeps the `arg` of each expansion distinct.
+    (@args $j:expr, $name:tt, $ret:tt, [$($done:tt)*] arr $a:expr $(, $($rest:tt)*)?) => {{
+        let arg = $a;
+        call!(@args $j, $name, $ret, [$($done)* _ (arg);] $($($rest)*)?)
+    }};
+    // A bit copy of the handle that is never dropped, so `a` keeps its reference.
+    (@args $j:expr, $name:tt, $ret:tt, [$($done:tt)*] lend $a:ident $(, $($rest:tt)*)?) => {{
+        let arg = std::mem::ManuallyDrop::new(unsafe { std::ptr::read(&$a) });
+        call!(@args $j, $name, $ret, [$($done)* _ (arg);] $($($rest)*)?)
+    }};
+    (@args $j:expr, $name:tt, $ret:tt, [$($done:tt)*] $a:expr $(, $($rest:tt)*)?) => {{
+        let arg = $a;
+        call!(@args $j, $name, $ret, [$($done)* _ (arg);] $($($rest)*)?)
+    }};
+
+    // A tuple comes back through an out-pointer, the first parameter.
+    (@args $j:expr, $name:tt, (arr $t:ident), [$($hole:tt $arg:expr;)*]) => {
+        call!(@args $j, $name, (imp::ImpArray<$t>), [$($hole $arg;)*])
+    };
+    (@args $j:expr, $name:tt, ((arr $a:ident, arr $b:ident)), [$($hole:tt $arg:expr;)*]) => {
+        call!(@out $j, $name, [$($hole $arg;)*], imp::ImpArray<$a>, imp::ImpArray<$b>)
+    };
+    (@args $j:expr, $name:tt, ((arr $a:ident, $b:ident)), [$($hole:tt $arg:expr;)*]) => {
+        call!(@out $j, $name, [$($hole $arg;)*], imp::ImpArray<$a>, $b)
+    };
+    (@args $j:expr, $name:tt, (($a:ident, $b:ident)), [$($hole:tt $arg:expr;)*]) => {
+        call!(@out $j, $name, [$($hole $arg;)*], $a, $b)
+    };
+    (@args $j:expr, $name:tt, ($t:ty), [$($hole:tt $arg:expr;)*]) => {{
+        let f = unsafe { $j.get::<unsafe extern "C" fn($($hole),*) -> $t>(&$name) };
+        let result = unsafe { f.call($($arg),*) };
+        result
+    }};
+    (@out $j:expr, $name:tt, [$($hole:tt $arg:expr;)*], $a:ty, $b:ty) => {{
+        let f = unsafe { $j.get::<unsafe extern "C" fn(_, $($hole),*)>(&$name) };
+        let mut out = std::mem::MaybeUninit::uninit();
+        unsafe { f.call(out.as_mut_ptr(), $($arg),*) };
+        let $crate::codegen::llvm::test_jit::Pair::<$a, $b>(a, b) = unsafe { out.assume_init() };
+        (a, b)
+    }};
+}
+pub(crate) use call;
+
+/// The shape and data of `a`.
+pub fn parts<T: Copy>(a: ImpArray<T>) -> (Vec<usize>, Vec<T>) {
+    (a.shape().to_vec(), a.data().to_vec())
+}
+
+/// The tuple struct of a pair.
+#[repr(C)]
+pub struct Pair<A, B>(pub A, pub B);
+
+/// The descriptor of an empty array of shape `shp`, which no `ImpArray` can make when the
+/// product of `shp` overflows. It is never released. A test may change its header further.
+pub fn malformed_desc<const N: usize>(shp: [usize; N]) -> NonNull<Desc> {
+    let desc = Desc::new(&[0; N], Vec::<i32>::new());
+    // The extents follow the header in the descriptor's block.
+    unsafe {
+        (&raw mut (*desc.as_ptr()).shp)
+            .cast::<[usize; N]>()
+            .write(shp)
+    };
+    desc
 }
 
 /// Asserts that `run` aborts with `expected` in its stderr. `test` is the calling test's full
