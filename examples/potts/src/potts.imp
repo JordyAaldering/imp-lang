@@ -78,7 +78,7 @@ fn to_uniform(u64 x) -> f64 {
 // The grid is a torus, on which every pixel has eight neighbours. Both extents must be even.
 //
 // Functions that run per pixel or per cell take `rows` and `cols` as arguments. Reading them from
-// the shape of `cells` allocates, and nothing is freed yet.
+// the shape of `cells` would allocate for every pixel.
 //
 
 /// Move from x by d - 1, for d ∈ {0, 1, 2}, on a circular axis of extent n

@@ -63,8 +63,9 @@ See [architecture.md](architecture.md) for how these fit together.
   `-d`, validation, and diagnostics around it (`driver.rs`).
 - **Invariant**: the type parameter `I: Inv` of the flat form, which fixes what is known at a
   point in the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `lower`
-  to `typecheck::type_infer`, and `Typed` (every variable typed, every call resolved to a UDF or a
-  dispatch wrapper) from `typecheck::resolve_dispatch` on. The parse form has no invariant.
+  to `typecheck::type_infer`, `Typed` (every variable typed, every call resolved to a UDF or a
+  dispatch wrapper) from `typecheck::resolve_dispatch` to the last optimisation, and `Counted`
+  (reference counting explicit) from `refcount` on. The parse form has no invariant.
 - **Flattening**: rewriting nested expressions so that every operand is a variable. Done by
   `lower`.
 - **SSA**: every variable is defined exactly once. `lower` establishes it, and the validator
@@ -272,12 +273,29 @@ See [architecture.md](architecture.md) for how these fit together.
 
 ## Memory
 
-- **Owned parameter** / **borrowed parameter**: whether a call gives its reference to an array
-  argument away. A parameter is owned if the body consumes it (returns it, updates it with
-  `@setVxAxS`, passes it to an owned parameter, or starts a `while` or `fold` with it) outside
-  comprehension bodies and closures, or if a recursive tail call passes an array for it that the
-  caller would have to release after the call, and otherwise borrowed: the caller keeps its reference, and
-  releases it after the call if that was the last use. The call itself does no counting. Inferred per UDF, never written in the source, and without effect on
+- **Reference** / **count**: a claim on an array that keeps it alive. The **count** is the number
+  of references. An array is freed when it reaches 0. Surely scalars are not counted.
+- **Descriptor**: the counted header of an array: count, rank, shape and a pointer to its
+  **data buffer**, which holds the elements.
+- **Handle**: what the host holds of an array, an `ImpArray<T>`, with one reference.
+- **Place** *(code: `Place`)*: what a reference belongs to: an array variable, or one array
+  component of a tuple variable. A projection is another name for the component's place.
+- **Consuming use**: a use that gives a reference away, such as returning an array or passing it
+  to an owned parameter. An array passed for a surely-scalar parameter is also consumed. A call
+  consumes an argument if any UDF it may run owns the parameter or surely takes a scalar there;
+  through a dispatch wrapper, one such UDF of the family is enough. Every other use only reads.
+- **retain** / **release**: the statements that `refcount` inserts, which take a reference to a
+  place and give one up.
+- **Owned parameter** / **borrowed parameter**: whether a UDF gets the caller's reference to an
+  array argument (owned) or only reads the array (borrowed). A parameter is owned if the body
+  consumes it (returns it, updates it with `@setVxAxS`, passes it to an owned parameter, or starts
+  a `while` or `fold` with it) outside comprehension bodies and closures, or if a recursive tail
+  call passes an array for it that the caller would have to release after the call, and otherwise
+  borrowed. A surely-scalar parameter is always borrowed, and passing an array for one does not
+  make the caller's parameter owned, although it consumes the array: the caller gives up the
+  reference once it has loaded the scalar. For an argument that a call does not consume, the
+  caller keeps its reference, and releases it after the call if that was the last use. The call
+  itself does no counting. Inferred per UDF, never written in the source, and without effect on
   results or dispatch. See [design/reference-counting.md](design/reference-counting.md).
 
 ## Planned features

@@ -50,8 +50,8 @@
 //!   an element count that overflows fails with `ShapeOverflow`.
 //! - With `ctx.checks`: a selection or `@setVxAxS` whose index length is not the rank or lies
 //!   outside the shape fails with `OutOfBounds`, and so does a `@takeSxV`/`@dropSxV` count
-//!   above the vector's length; `@reshapeVxA` to another element count fails with `ReshapeCount`; an
-//!   array literal element whose shape is not the first element's fails with `CellShape`
+//!   above the vector's length; `@reshapeVxA` to another element count fails with `ReshapeCount`;
+//!   an array literal element whose shape is not the first element's fails with `CellShape`
 //!   (skipped when both are AKS). All at the `Let`'s `<file>:<line>`. Without, all four are
 //!   undefined.
 //! - Allocation (`imp.alloc`) is always checked: a byte count that overflows fails with
@@ -60,11 +60,20 @@
 //! - `retain p;` adds 1 to the count of the descriptor of the place `p`, and `release p;` calls
 //!   `imp.release`, which frees the data buffer and the descriptor at count 0: a `Vec`'s buffer
 //!   with `imp_rt_free_vec`, any other with `free`.
+//! - The statements handle all variables. Codegen itself releases only what has none: an array
+//!   unboxed where its reference is consumed, a box that a callee does not take, a call's result
+//!   that is unboxed, a comprehension's or dry run's cell, the operand of `@setVxAxS` after a
+//!   copy, and in a thunk or wrapper an argument that the called UDF does not take. It also frees
+//!   the buffers that belong to no array: a frame shape, a closed cell's shape and a run-time
+//!   length `iv`.
+//! - A surely-scalar operand that is only read (by an array primitive, a bound, a fold or an
+//!   array literal) is not boxed: a view holds it in a stack slot, with a null `desc`.
 //! - With `ctx.stats`, every new descriptor and every other buffer from `imp.alloc` is counted by
 //!   `imp_rt_count` (`imp::rt`), which is declared only then, and so is every one that
 //!   `imp.release` frees. A stack descriptor is not counted.
-//! - `@reshapeVxA` and `@setVxAxS` copy their array's data, so the result never shares a buffer
-//!   with it; `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
+//! - `@setVxAxS` overwrites its array's data if the count is 1, and otherwise updates a copy.
+//! - `@reshapeVxA` copies its array's data, so the result never shares a buffer with it;
+//!   `@shapeA` copies the shape, and `@takeSxV`/`@dropSxV` copy their elements.
 //! - Integer arithmetic wraps; `/` and `%` truncate; division by zero is not guarded (UB);
 //!   float comparisons with NaN are `false` except `!=`, so `x != 0.0` is `true` for NaN.
 //!   Conversions are intrinsics (`sitofp`, `llvm.fptosi.sat`, ...), not primitives.
@@ -130,7 +139,6 @@
 //!
 //! ## Limitations
 //!
-//! - Temporaries still leak.
 //! - A fold over a comprehension builds the comprehension first.
 
 use std::sync::Once;
@@ -174,7 +182,7 @@ pub fn codegen(p: &Program<Counted>, ctx: &Ctx) -> Result<String, Vec<Diagnostic
         context: &context,
         module: &module,
         ctx,
-        fundefs: &p.fundefs,
+        program: p,
         usize_t,
         array_t: rt::array_type(&context, usize_t),
     };

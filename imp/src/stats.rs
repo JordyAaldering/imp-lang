@@ -1,12 +1,14 @@
 //! # Counters
 //!
-//! Counts the arrays that the host and IMP create and free, per thread. A test can check that no
-//! array is left with `live()`. This module exists only under `debug_assertions`, the condition
-//! under which IMP's own code counts, so a check cannot pass because nothing was counted.
+//! Counts the arrays that the host and IMP create and free, and the updates that IMP makes, per
+//! thread. A test can check that no array is left with `live()`. This module exists only under
+//! `debug_assertions`, the condition under which IMP's own code counts, so a check cannot pass
+//! because nothing was counted.
 //!
 //! ## Edge cases
 //!
 //! - `allocated` and `freed` include temporaries, so they depend on optimisations.
+//! - A dry run, which finds the cell shape of an empty comprehension, counts its updates too.
 //! - The index vector of a comprehension is not an array that was created, unless it can be the
 //!   comprehension's result.
 //! - An array does not leave its thread, so the counters of one thread are exact.
@@ -22,10 +24,21 @@ pub struct Stats {
     pub allocated: usize,
     /// Arrays whose count reached 0.
     pub freed: usize,
+    /// `@setVxAxS` that overwrote its array.
+    pub updates_in_place: usize,
+    /// `@setVxAxS` that copied its array first.
+    pub updates_copied: usize,
 }
 
 thread_local! {
-    static STATS: Cell<Stats> = const { Cell::new(Stats { allocated: 0, freed: 0 }) };
+    static STATS: Cell<Stats> = const {
+        Cell::new(Stats {
+            allocated: 0,
+            freed: 0,
+            updates_in_place: 0,
+            updates_copied: 0,
+        })
+    };
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static LIVE_BUFFERS: Cell<usize> = const { Cell::new(0) };
 }
@@ -66,6 +79,8 @@ pub(crate) fn count(counter: Counter) {
         }
         Counter::BufferAllocated => LIVE_BUFFERS.set(LIVE_BUFFERS.get() + 1),
         Counter::BufferFreed => LIVE_BUFFERS.set(one_less(LIVE_BUFFERS.get(), "buffer")),
+        Counter::UpdateInPlace => stats.updates_in_place += 1,
+        Counter::UpdateCopied => stats.updates_copied += 1,
     }
     STATS.set(stats);
 }

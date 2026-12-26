@@ -46,6 +46,8 @@
 //! ## Limitations
 //!
 //! - `@reshapeVxA`, comprehensions and row replacement always build a new array.
+//! - A call whose tuple result is taken apart and rebuilt (`let (x, y) = f(i - 1, b); (x, y)`)
+//!   is not a tail call, so arrays released after it stay alive at every level of the recursion.
 
 mod insert;
 mod ownership;

@@ -17,6 +17,7 @@ source ─read→ String ─parse→ ParseProgram
        ─typecheck (validate_intrinsics, validate_overloads, sort_overloads, type_infer,
                    resolve_dispatch)→ Program<Typed>
        ─optimise (constant_fold, dead_code_removal)→ Program<Typed>
+       ─refcount→ Program<Counted>
        ─codegen (llvm→ IR text, object→ object; ffi→ .rs)
 ```
 
@@ -27,16 +28,16 @@ The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rule
 | Form | Types | Used by | Rules |
 |---|---|---|---|
 | parse form | `ParseProgram`, `ParseExpr`, ... | `parse`, `typepattern::validate`, `typepattern::analyse` | names are `Ustr`s, nested expressions, types optional; not generic |
-| flat form | `Program<I>`, `Expr<I>`, ... | `typecheck::validate_overloads` … `codegen::ffi` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
+| flat form | `Program<I>`, `Expr<I>`, ... | `typecheck::validate_intrinsics` … `codegen::ffi` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
 `lower` (`lower.rs`) is the one translation between them. It resolves names, flattens and
 renames into SSA in a single walk, because IMP has no loops, only nested regions. It also
 builds the families and turns `typepattern::analyse`'s shape prelude into ordinary flat-form
 statements.
 
-The code generators read `Program<Typed>` directly. A third **codegen representation** (explicit
-memory operations, loop nests) is planned, and gets its nodes with the first feature that
-needs it.
+The code generators read `Program<Counted>` directly, in which `refcount` has made reference
+counting explicit. A third **codegen representation** (explicit memory operations, loop nests)
+is planned, and gets its nodes with the first feature that needs it.
 
 Names are `Ustr`s (the `ustr` crate's global interner). Shared leaves live in `common/`: `Span`,
 `Type<N>` and `ValueType<N>` (generic over how a pattern variable is named: `Ustr` in the parse form,
@@ -118,6 +119,7 @@ Fundef<I> { name, params: Vec<Param>, ret: ValueType, vars: Vars<I>,
 Vars<I>   = VarInfo<I> per VarId, owned by one fundef    VarInfo { name: Option<Ustr>, ty: I::VarType, kind, span }
 Block<I>  { stmts: Vec<Stmt<I>>, ret: VarId }
 Stmt<I>   = Let(Let { lhs: VarId, rhs: Expr<I>, span }) | DebugPrint(DebugPrint { var, span })
+          | RefCount(I::RefCount)    (`retain p;` or `release p;`, only in `Counted`)
 Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | While(While) | Array(Array) | Const(Const)
           | Tuple(Tuple) | Proj(Proj)    (operands are VarIds)
 ```
@@ -132,17 +134,20 @@ Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | W
 
 ### Invariants
 
-`Inv` (`ast/inv.rs`) fixes the slots that change between the two invariants:
+`Inv` (`ast/inv.rs`) fixes the slots that change between the three invariants:
 
-| Associated type | `Untyped` (`lower` to `typecheck::type_infer`) | `Typed` (from `typecheck::resolve_dispatch`) |
-|---|---|---|
-| `VarType` | `TypeState` (`Unknown`, `Known`, `Error`) | `ValueType` |
-| `Callee` | `CallTarget { name, resolved: Option<Callee> }` | `Callee` (`Udf` or `Wrapper`) |
-| `Annotations` | `Vec<Annotation>` (body annotations) | `()` (proven by `typecheck::type_infer`) |
+| Associated type | `Untyped` (`lower` to `typecheck::type_infer`) | `Typed` (from `typecheck::resolve_dispatch`) | `Counted` (from `refcount`) |
+|---|---|---|---|
+| `VarType` | `TypeState` (`Unknown`, `Known`, `Error`) | `ValueType` | as `Typed` |
+| `Callee` | `CallTarget { name, resolved: Option<Callee> }` | `Callee` (`Udf` or `Wrapper`) | as `Typed` |
+| `Annotations` | `Vec<Annotation>` (body annotations) | `()` (proven by `typecheck::type_infer`) | `()` |
+| `Ownership` (`Fundef::ownership`) | `()` | `()` | `Vec<Ownership>`, one per parameter |
+| `RefCount` (`Stmt::RefCount`) | `Never` | `Never` | `RefCount` (a `retain` or `release` of a place) |
 
 `typecheck::type_infer` fills the `Untyped` slots, and `typecheck::resolve_dispatch` unwraps them
-with a `Rebuild`. What the types cannot express (single assignment, scoping, argument counts) is
-checked by the validator (`ast/validate.rs`), whose failure is always a compiler bug.
+with a `Rebuild`. What the types cannot express (single assignment, scoping, argument counts,
+balanced reference counts) is checked by the validator (`ast/validate.rs`, and `ast/balance.rs`
+for the counts), whose failure is always a compiler bug.
 
 ### Traversals
 
@@ -151,7 +156,8 @@ checked by the validator (`ast/validate.rs`), whose failure is always a compiler
   substitute uses (`visit_use_mut`), and insert or delete statements (`rewrite_stmt`).
 - **`Rebuild<F, T>`** (`ast/rebuild.rs`): consumes a whole program and converts it to another
   invariant. Its required methods are exactly the slots that change, so every change must be
-  handled. `typecheck::resolve_dispatch` is a `Rebuild<Untyped, Typed>`.
+  handled. `typecheck::resolve_dispatch` is a `Rebuild<Untyped, Typed>`, and `refcount` a
+  `Rebuild<Typed, Counted>`.
 
 Every node has a hook in each traversal (`visit_proj`, `visit_proj_mut`, `rebuild_proj`, ...).
 Its default calls the node's own method (`Node::walk`, `Node::walk_mut`, `RebuildNode::rebuild`
@@ -161,14 +167,16 @@ because a non-generic node such as `Proj` implements `Node<I>` for every `I`. Wa
 destructure every node without `..`, so a new variant or field is a compile error in every walk
 that misses it. Every `VarId` field is visited exactly once, as a use or a def, in a fixed order
 (a `Let`'s rhs before its lhs), summarised in `visit.rs`; each node's `walk` documents its own
-order.
+order. A use that gives a reference away goes through `visit_consume`, which by default calls
+`visit_use`.
 
 Per-fundef phases use `each_fundef_mut` (`ast/node/fundef.rs`), which hands every fundef over as
 a `FundefMut` with its borrows split, so a phase can walk `body` while it reads or adds
 `vars`. Whole-program data is collected before the loop: `typecheck::signatures` copies every UDF's
 signature, so `typecheck::type_infer` can read a callee while it mutates the caller. Whole-program
 phases (`typecheck::validate_overloads`, `typecheck::sort_overloads`) take `&mut Program`, and code
-generators take `&Program`.
+generators take `&Program`. The optimisations take `Program<Typed>` and the code generators
+`Program<Counted>`, so neither can run on the wrong side of `refcount`.
 
 Helpers: `defs` (`ast/clone.rs`) maps variables to their defining expression for read-only
 phases, recursing through each node's `blocks()`, and `clone_block_fresh` copies a block with

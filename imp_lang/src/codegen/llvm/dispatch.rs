@@ -16,6 +16,11 @@
 //! wrapper unboxes an array position for a UDF that takes a scalar there (its rank test has
 //! proven rank 0) and boxes such a UDF's scalar result, per element for a tuple result.
 //!
+//! A wrapper holds a reference to each array argument that a call of it consumes
+//! (`Program::call_consumes`). It passes the reference on to a UDF that owns the parameter,
+//! releases it after the call of one that borrows it, and before the call of one that takes a
+//! scalar there.
+//!
 //! A wrapper's `.dry` clone (`clone.rs`) runs the same tests and calls the `.dry` clone of
 //! the UDF it picks.
 //!
@@ -40,12 +45,12 @@ use inkwell::{
     basic_block::BasicBlock,
     module::Linkage,
     types::{BasicMetadataTypeEnum, BasicType},
-    values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue},
+    values::{BasicValueEnum, FunctionValue, IntValue, PointerValue},
 };
 
 use super::{
     clone::Original,
-    fundef::{Callees, Cx, DATA, DIM, FASTCC, FunGen, SHP},
+    fundef::{Arg, Callees, Cx, DATA, DIM, FASTCC, FunGen, SHP},
     rt::{self, Slice},
 };
 use crate::prelude::*;
@@ -131,6 +136,10 @@ pub(super) fn emit_wrapper<'ctx>(
     let mut g = FunGen::new(cx, callees, &vars, function);
     g.dry = dry;
     let params = function.get_params();
+    // The wrapper holds a reference to each argument that a call of it consumes.
+    let consumed: Vec<bool> = (0..w.bases.len())
+        .map(|i| p.call_consumes(&Callee::Wrapper(fam), i, |udf| p.fundefs[udf].ownership[i]))
+        .collect();
     let n = w.bases.len();
     let (args, loc) = (&params[..n], &params[n..]);
     let raws: Vec<_> = (args.iter().zip(&w.scalar.params))
@@ -152,9 +161,15 @@ pub(super) fn emit_wrapper<'ctx>(
         for t in &tests {
             shapes.test(&mut g, t, next);
         }
-        let args = args.iter().copied().zip(w.scalar.params.iter().copied());
-        let result = g.call_body(udf, args);
-        let result = g.represent_as(result, &p.fundefs[udf].ret, &w.ret);
+        let args: Vec<Arg> = (args.iter().zip(&w.scalar.params).zip(&consumed))
+            .map(|((&value, &scalar), &held)| Arg {
+                value,
+                scalar,
+                held,
+            })
+            .collect();
+        let result = g.call_body(udf, &args);
+        let result = g.represent_as_owned(result, &p.fundefs[udf].ret, &w.ret);
         g.builder.build_return(Some(&result)).unwrap();
         g.builder.position_at_end(next);
     }
@@ -175,16 +190,16 @@ pub(super) fn emit_wrapper<'ctx>(
 }
 
 impl<'ctx> FunGen<'_, 'ctx> {
-    /// A call of `fam`'s dispatch wrapper with `args`, each a value and whether it is a scalar,
-    /// converted to the wrapper's representation; `span` is the call site. The result is
-    /// stored in `lhs`'s slot. An argument that the wrapper takes as a scalar but that is not
-    /// surely one must have rank 0; otherwise no UDF accepts it, and the call fails with
-    /// `NoMatchingUdf` before it is unboxed.
+    /// A call of `fam`'s dispatch wrapper with `args`, converted to the wrapper's
+    /// representation (`call_with`); the wrapper takes each held reference. `span` is the call
+    /// site. The result is stored in `lhs`'s slot. An argument that the wrapper takes as a scalar
+    /// but that is not surely one must have rank 0; otherwise no UDF accepts it, and the call
+    /// fails with `NoMatchingUdf` before it is unboxed.
     pub(super) fn call_wrapper(
         &mut self,
         lhs: VarId,
         fam: FamilyId,
-        args: &[(BasicValueEnum<'ctx>, bool)],
+        args: &[Arg<'ctx>],
         span: Span,
     ) {
         let callees = self.callees;
@@ -192,9 +207,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .expect("`Reached` finds every family called through its wrapper");
         let (loc, loc_len) = self.loc(span);
         let rank_zero = (args.iter().zip(&w.scalar.params))
-            .filter(|&(&(_, from_scalar), &to_scalar)| to_scalar && !from_scalar)
-            .map(|(&(value, _), _)| {
-                let dim = self.field(value.into_struct_value(), DIM);
+            .filter(|&(arg, &to_scalar)| to_scalar && !arg.scalar)
+            .map(|(arg, _)| {
+                let dim = self.field(arg.value.into_struct_value(), DIM);
                 (self.builder)
                     .build_int_compare(IntPredicate::EQ, dim.into_int_value(), self.cx.usize(0), "")
                     .unwrap()
@@ -203,19 +218,12 @@ impl<'ctx> FunGen<'_, 'ctx> {
         if let Some(ok) = rank_zero {
             self.fail_no_matching_udf_unless(ok, w, (loc, loc_len));
         }
-        let mut values: Vec<BasicMetadataValueEnum> = (args.iter().zip(&w.bases))
-            .zip(&w.scalar.params)
-            .map(|((&(value, from_scalar), base), &to_scalar)| {
-                (self.represent(value, base, from_scalar, to_scalar)).into()
-            })
-            .collect();
-        values.push(loc.into());
-        values.push(loc_len.into());
+        let params = (w.bases.iter().zip(&w.scalar.params).zip(args))
+            .map(|((base, &to_scalar), arg)| (base, to_scalar, arg.held));
         let function = self.callee_fn(Original::Wrapper(fam));
-        let call = (self.builder).build_call(function, &values, "").unwrap();
-        call.set_call_convention(FASTCC);
-        let result = call.try_as_basic_value().unwrap_basic();
-        self.store(lhs, self.represent_as(result, &w.ret, &self.vars[lhs].ty));
+        let result = self.call_with(function, args, params, &[loc.into(), loc_len.into()]);
+        let result = self.represent_as_owned(result, &w.ret, &self.vars[lhs].ty);
+        self.store(lhs, result);
     }
 
     /// Calls `imp_rt_fail` with `NoMatchingUdf`, `w`'s family and `loc` unless `ok` holds;
@@ -392,6 +400,8 @@ fn pass_or<'ctx>(g: &FunGen<'_, 'ctx>, ok: IntValue<'ctx>, next: BasicBlock<'ctx
 mod tests {
     use imp::ImpArray;
 
+    #[cfg(debug_assertions)]
+    use crate::codegen::llvm::test_jit::peak_live;
     use crate::prelude::*;
     use crate::{
         codegen::llvm::test_jit::{assert_aborts, call, jit, parts},
@@ -660,5 +670,50 @@ mod tests {
                 .any(|l| l.contains("call fastcc") && l.contains("@IMP_f__i32(")),
             "{ir}"
         );
+    }
+
+    /// Tail calls that pass an array where the parameter is a scalar, or a boxed scalar where it
+    /// is an array, hold the same number of arrays at any depth: a direct call, and two families
+    /// that are only reached through their wrapper.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn tail_calls_hold_a_bounded_number_of_arrays() {
+        const WIDE: &str = "fn wide(i32[d:s] y) -> i32[d:s] { [@selVxA(iv, y) : iv < @shapeA(y)] }";
+        const GO: &str = "
+            fn go(usize k, i32 x, i32[d:s] y) -> i32 {
+                if @eqSxS(k, 0usize) { x } else { go(@subSxS(k, 1usize), wide(y), y) }
+            }";
+        const OVERLOAD: &str = "fn go(usize k, i32[n] x, i32[d:s] y) -> i32 { 0i32 }";
+        const B: &str = "
+            fn b(usize k, i32 x, i32[1] y) -> i32 { x }
+            fn b(usize k, i32 x, i32[n] y) -> i32 {
+                if @eqSxS(k, 0usize) { x } else { b(@subSxS(k, 1usize), x, y) }
+            }
+            fn b(usize k, i32[n] x, i32[n] y) -> i32 { 0i32 }
+            fn start(usize k, i32 x, i32[n] y) -> i32 { b(k, x, y) }";
+        let go = |src: String| {
+            let j = jit(&src);
+            [3, 100].map(|k: usize| {
+                peak_live(|| {
+                    let y = ImpArray::new(vec![], vec![7i32]);
+                    let r = call!(j, "IMP_go__usize_0__i32_0__i32_d0_s"(k, 1i32, arr y) -> i32);
+                    assert_eq!(r, 7);
+                })
+            })
+        };
+        let [shallow, deep] = go(format!("{WIDE} {GO}"));
+        assert_eq!(shallow, deep);
+        let [shallow, deep] = go(format!("{WIDE} {GO} {OVERLOAD}"));
+        assert_eq!(shallow, deep);
+
+        let j = jit(B);
+        let [shallow, deep] = [3, 100].map(|k: usize| {
+            peak_live(|| {
+                let y = ImpArray::vec(vec![1i32, 2]);
+                let r = call!(j, "IMP_start__usize_0__i32_0__i32_n"(k, 5i32, arr y) -> i32);
+                assert_eq!(r, 5);
+            })
+        });
+        assert_eq!(shallow, deep);
     }
 }

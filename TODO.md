@@ -6,10 +6,13 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Memory
 
-- [ ] A result can hold the same buffer twice: `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }`
+- [x] A result can hold the same buffer twice: `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }`
       returns one descriptor twice for one reference, so dropping the host's second `ImpArray` is
       a use after free. With `dup(a.clone())` the host's own `a` can dangle too. Belongs with
-      reference counting.
+      reference counting. Fixed: `dup` now takes a second reference.
+- [ ] `refcount`: a call whose tuple result is taken apart and rebuilt
+      (`let (x, y) = f(i - 1, b); (x, y)`) is not a tail call, so arrays released after it stay
+      alive at every level of the recursion. Treat it as a tail call.
 
 ## Type patterns
 
@@ -70,6 +73,10 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Code generation
 
+- [ ] `sel` allocates its index and shape vectors on every call, and the rank-polymorphic `sel`
+      is not inlined, so `naive_matmul` pays this for every element it reads (`a[[i,k]]`,
+      `b[[k,j]]`). Four of matmul's `sel` functions make one `malloc` more than before reference
+      counting.
 - [ ] `codegen::llvm` zero-fills every comprehension except one with a single partition without
       `lb`, so the stencil idiom (an interior partition plus a fallback `iv < shp`) is always
       zero-filled, although the fallback covers everything. Skipping the fill needs a proof

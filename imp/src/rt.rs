@@ -125,15 +125,21 @@ pub enum Counter {
     BufferAllocated = 2,
     /// Such a buffer was freed, by IMP or by the host.
     BufferFreed = 3,
+    /// `@setVxAxS` overwrote its array.
+    UpdateInPlace = 4,
+    /// `@setVxAxS` copied its array first.
+    UpdateCopied = 5,
 }
 
 impl Counter {
     #[cfg(debug_assertions)]
-    const ALL: [Counter; 4] = [
+    const ALL: [Counter; 6] = [
         Self::ArrayAllocated,
         Self::ArrayFreed,
         Self::BufferAllocated,
         Self::BufferFreed,
+        Self::UpdateInPlace,
+        Self::UpdateCopied,
     ];
 
     /// The counter with code `code`, if any.

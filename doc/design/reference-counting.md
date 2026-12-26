@@ -1,6 +1,6 @@
 # reference-counting
 
-**Stage:** implement
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -92,6 +92,29 @@ summarised under Design).
   `allow(dead_code)`, and a JIT test of `dup`. (2) Two existing tests changed, since `refcount` now
   counts in their programs. → Yes, all of them.
   (asked in: implement)
+- Q25 [answered] Are the deviations logged under S14 acceptable? (1) An edit outside the step's file
+  list: the doc of `array_type` in `rt.rs`. (2) Changes to existing tests: the hand-counted programs
+  in `fundef.rs` own their parameters, and `stack` and `take_drop` return shape and data. (3) The
+  limitation about `(a, a)` in the header of `fundef.rs` is removed, since S13 fixed it.
+  → Yes, all of them.
+  (asked in: implement)
+- Q26 [answered] Are the deviations logged under S15 acceptable? (1) Edits outside the step's file
+  list: the two `Counter` variants in `rt.rs`, and the headers of `llvm.rs` and `clone.rs`. (2) The
+  new helper `FunGen::count_of`, shared by `retain` and the update. → Yes, both.
+  (asked in: implement)
+- Q27 [answered] Are the deviations logged under F8 acceptable? (1) The `while` test's step is
+  `set(0, s, @addSxS(s[0], a[1]))` instead of `set(0, s, a[1])`. (2) A second header line of
+  `llvm.rs` is rewrapped. → Yes, both.
+  (asked in: implement)
+- Q28 [answered] The potts window still pauses after `MAX_STEPS = 2000`, which was there only because nothing
+  was freed. Remove the limit? → Yes, remove `MAX_STEPS`. (asked in: implement)
+- Q29 [answered] Is the extra allocation in matmul's four `sel` functions acceptable? In
+  `naive_matmul` it is one `malloc` per element read (S16's check). → Yes: the measured timings
+  already include it. Correct the reason in the S16 log, and add the allocations per `sel` call to
+  TODO.md. (asked in: implement)
+- Q30 [answered] Is the deviation logged under S16 acceptable? The ignore reason in `test_potts.rs`
+  (outside the step's file list) and the error text in potts's `main.rs` now say "too slow" instead
+  of "out of memory". → Yes. (asked in: implement)
 
 ## Design
 
@@ -131,12 +154,15 @@ A use **consumes** an array if it gives the reference away:
 
 - the array operand of `@setVxAxS`;
 - an argument for an owned parameter;
+- an array passed for a surely-scalar parameter: the scalar is loaded, the array released, and then
+  the call is made (Q22, Q23). This does not make the caller's own parameter owned;
 - the result of a block: a function body, a branch of a conditional, or a comprehension or closure
   body, also as a component of a tuple;
 - the `init` of a `while` or the neutral of a `fold`.
 
 Every other use only reads. A parameter is **owned** if the function body consumes it, also under
-another name, in one branch, or as part of a tuple. Uses inside comprehension bodies and closures
+another name, in one branch, or as part of a tuple. Passing it for a surely-scalar parameter does
+not count, and a surely-scalar parameter is itself always borrowed. Uses inside comprehension bodies and closures
 do not make it owned (see Captures). It is also owned if a recursive call in tail position, also a
 mutually recursive one, passes an array for it that the caller would otherwise have to release after
 the call (see Recursion). Otherwise it is **borrowed**. The compiler infers this for
@@ -158,8 +184,9 @@ and does not affect typing, overloading or dispatch.
 - A borrowed argument needs no counting, unless the call is its last use.
 - A dispatch wrapper's parameter is owned if it is owned, or surely a scalar, in any UDF of the
   family. If the chosen UDF borrows it, the wrapper releases it after the call, and if that UDF
-  takes a scalar, before the call. The host interface owns every array
-  argument and does the same.
+  takes a scalar, before the call. The host interface owns every array argument, but releases one
+  that is passed for a scalar parameter after the call, not before it. This holds at most one
+  rank-0 array per argument.
 
 ```imp
 fn f(i32[n] a, i32[n] b) -> i32 {  // a: owned, b: borrowed
@@ -757,7 +784,7 @@ extern block), `optimise::dead_code_removal` (runs before `refcount`), `build.rs
   Files: imp_lang/src/ast/balance.rs (tests), imp_lang/tests/refcount/{consuming_uses,wrapper}.{imp,out}.
   Done when: `scripts/test.sh` passes, and both new tests fail when `call_consumes` returns true for
   every `Callee::Wrapper`.
-- [ ] S14 (W): Codegen releases its temporaries (decisions 13-15), and `Jit` asserts `live()` and
+- [x] S14 (W): Codegen releases its temporaries (decisions 13-15), and `Jit` asserts `live()` and
   `live_buffers()` on drop.
   If the diff grows too large, split it: first calls, thunks, wrappers and conversions, then
   comprehensions and folds. Files: imp_lang/src/codegen/llvm/{fundef,dispatch,tensor,fold,clone,test_jit}.rs,
@@ -767,12 +794,88 @@ extern block), `optimise::dead_code_removal` (runs before `refcount`), `build.rs
   `go(bool c, i32[n] x, i32[d:s] y)`, and `b(bool c, i32 x, i32[1] y)`, `b(bool c, i32 x, i32[n] y)` and
   `b(bool c, i32[n] x, i32[n] y)`, where the second tail-calls `b(c, x, y)` with a boxed `x`. The timings
   and allocation counts are compared with S1's in the implementation log.
-- [ ] S15 (W): `@setVxAxS` updates in place at count 1, and counts `updates_in_place` and
+- [x] F7: Findings 1, 3, 4 and 5 of S14's check.
+  (1) In S14's log, replace "which one is not determined" with the cause: in `sel`, the release of
+  `_12` (the shape of `arr`) sits between two copies, so LLVM keeps the buffer of `_13`. Say that this was
+  confirmed for one of the four `sel` functions only, and that S16 decides whether it matters.
+  (2) In S14's log, say that S14's timings are the baseline from here on, since S1 leaks, and that
+  the cost of counting itself is not measured.
+  (3) In `run_on_state` of `while_.rs`, assert that the representations of the state and the closure
+  parameter are equal, as `fold.rs` does for its cell. Drop the `owns` flag, both
+  `release_where_scalar` calls and the header paragraph about them, and make `release_where_scalar`
+  private to `represent_as_owned` if nothing else uses it.
+  (4) Rewrap the doc of `call_wrapper` in `dispatch.rs`.
+  Files: imp_lang/src/codegen/llvm/{while_,dispatch}.rs, the file that defines
+  `release_where_scalar`, and S14's log in this doc.
+  Done when: `scripts/test.sh` passes, and the allocation counts are the same as S14's.
+- [x] S15 (W): `@setVxAxS` updates in place at count 1, and counts `updates_in_place` and
   `updates_copied`. Files: imp_lang/src/codegen/llvm/fundef.rs, imp/src/stats.rs. Done when: the
   Design's counter table passes.
-- [ ] S16 (W): Speed and docs. Files: CLAUDE.md (Q21), doc/{tutorial,architecture,glossary}.md, TODO.md, the potts and
+- [x] F8: Findings 2 to 5 of S15's check.
+  (1) JIT tests that update an array inside a comprehension, a `fold` and a `while`. Each asserts the
+  values and the counters `updates_in_place` and `updates_copied`:
+  `[set(0, iv, 7) : iv < u]` with a `usize` `set` (every cell copies, and the loop index survives);
+  `[set(0, a, x)[0] : [x] < [n]]` (`n` copies, and `a` is unchanged);
+  `fold(a, |x, y| set(0, x, y[0]), c)` (in place for each step);
+  `while(a, cond, |s| set(0, s, a[1]))` (exactly one copy, since `init` is also captured).
+  If a test shows a wrong value or counter, report it as `STUCK:` instead of changing the expectation.
+  (2) The `call_*` helpers of `update_counters` return their results, and the test compares them.
+  The `i32` cases of the test `set` run a second time with `a` handed over, so that they also
+  update in place.
+  (3) The doc of the test `set` says that an operand keeps its value and buffers only when the host
+  still holds it. Rewrap the header line of `llvm.rs` that is longer than 100 columns.
+  Files: imp_lang/src/codegen/llvm/{fundef,tensor,fold,while_}.rs and imp_lang/src/codegen/llvm.rs.
+  Done when: `scripts/test.sh` passes with the new tests, and no code outside tests and docs changed.
+- [x] F9: Findings 1, 3 and 4 of F8's check.
+  (1) The `iv` update test also runs with a static length (`usize[2] u`), and stores a value that
+  depends on `iv[0]`. (2) The capture test also covers a comprehension that is the last use of the
+  array. (3) The test `set` asserts that the buffer is reused exactly when `a` is handed over.
+  Files: imp_lang/src/codegen/llvm/{tensor,fundef}.rs. Done when: `scripts/test.sh` passes, and only
+  tests and docs changed.
+- [x] S16 (W): Speed and docs. Files: CLAUDE.md (Q21), doc/{tutorial,architecture,glossary}.md, TODO.md, the potts and
   pathfinding comments, the headers listed above. Done when: the timings are at most 10%
-  worse than S1's and S14's, the allocation counts are compared with S1's, and the Design's list of outdated docs is done.
+  worse than S1's and S14's, the allocation counts are compared with S1's, it is decided whether
+  the extra allocation in matmul's four `sel` functions (S14 log) matters, and the Design's list of
+  outdated docs is done.
+- [x] F10: The findings of S16's check.
+  (1) The S16 log gives the correct reason for accepting the extra `sel` allocation (Q29): in
+  `naive_matmul` it is one `malloc` per element read, so two of about 24 per inner iteration, and
+  the measured timings include it. Drop the comparison with S1, which leaks. TODO.md gets an item
+  for the allocations per `sel` call.
+  (2) The glossary entries "Consuming use" and "Owned parameter / borrowed parameter" include the
+  rule of Q22 and Q23: an array passed for a surely-scalar parameter is also consumed. They agree
+  with the header of `refcount.rs`.
+  (3) The tutorial's "Counting arrays in tests" says that dry runs also count in
+  `updates_in_place` and `updates_copied`.
+  (4) The S16 log refers to Q30 for its deviation.
+  (5) architecture.md, "Traversals": the optimisations take `Program<Typed>` and the code generators
+  `Program<Counted>`, so neither can run on the wrong side of `refcount`.
+  (6) Remove `MAX_STEPS` and its comment from potts, so the simulation no longer pauses (Q28).
+  Files: doc/{glossary,tutorial,architecture}.md, TODO.md, examples/potts/src/main.rs, and the S16
+  log. Done when: `scripts/test.sh` passes, the potts example builds without new warnings, and
+  the only code change is the removal of `MAX_STEPS`.
+- [x] F11: Findings 1 to 4 and 7 to 9 of the feature check.
+  (1) A host test in matmul, under `debug_assertions`: a refused call (`naive_matmul` on arrays whose
+  inner lengths differ) returns `Err(NoMatchingUdf)`, and `imp::stats::live()` is the same after it
+  as before its arguments were made.
+  (2) A host test in matmul, under `debug_assertions`, of a small new function `incr` in `matmul.imp`
+  that updates one element of its argument: `incr(a.clone())` copies and leaves `a` unchanged,
+  `incr(a)` updates in place, the counters `updates_copied` and `updates_in_place` say so, and
+  `live()` returns to its old value once the results are dropped. If a test shows a wrong value or
+  counter, report it as `STUCK:` instead of changing the expectation.
+  (3) The Design, "Ownership of parameters": the host interface owns every array argument, but
+  releases one that is passed for a scalar parameter after the call, not before it. This holds at
+  most one rank-0 array per argument. The generated code does not change.
+  (4) `refcount.rs`, "Limitations": a call whose tuple result is taken apart and rebuilt
+  (`let (x, y) = f(i - 1, b); (x, y)`) is not a tail call, so arrays released after it stay alive
+  at every level of the recursion. TODO.md gets an item for treating this as a tail call.
+  (5) Rewrap the overlong header line of `tensor.rs`, and write `i32[_:_]` instead of `i32[*]` in the
+  header of `while_.rs`.
+  (6) Remove the TODO about `sum(kernel.clone())` from the stencil example (Q7).
+  Files: examples/matmul/src/{matmul.imp,test_matmul.rs}, examples/stencil/src/main.rs,
+  imp_lang/src/refcount.rs, imp_lang/src/codegen/llvm/{tensor,while_}.rs, TODO.md, and the Design.
+  Done when: `scripts/test.sh` and `cargo test --workspace` pass with the new tests, and no compiler
+  or runtime code changed outside comments.
 
 ## Reviews
 
@@ -1237,6 +1340,108 @@ Tests: `scripts/test.sh` 550 passed, 0 failed. With `call_consumes` true for eve
 `a_borrowing_wrapper_does_not_consume` and the `wrapper` golden case fail.
 Deviations: none.
 
+### S14
+Files: imp_lang/src/codegen/llvm.rs,
+imp_lang/src/codegen/llvm/{fundef,dispatch,tensor,fold,while_,clone,rt,test_jit}.rs. Tests:
+`scripts/test.sh` 552 passed, 0 failed; `cargo test --workspace` passes in debug (704) and release
+(691). Not split.
+A thunk, a caller and a wrapper share `FunGen::call_with`, which converts the arguments and
+releases what the callee does not take. A thunk's tuple result needs no release, since a field is a
+scalar only where every UDF of the family returns one. `test_jit::peak_live` records the peak of
+`live()`; with the release of an unboxed argument moved behind the call, the new test of bounded
+tail calls fails (102 arrays at depth 100).
+Deviations: (1) `rt.rs` (the doc of `array_type`: a view has a null `desc`) is beyond the step's
+list. (2) Changes to existing tests: the hand-counted programs in `fundef.rs` now own their
+parameters, since the thunk would release a borrowed one a second time; `stack` and `take_drop`
+return shape and data, since they dropped their `Jit` while the result was alive. (3) The
+limitation in the header of `fundef.rs` about `(a, a)` is removed: it was fixed by S13.
+
+Timings, as in S1 (10 runs, median and range). Not timed against S1's code again, as none is near
+the limit. These timings are the baseline from here on, since S1 leaks. The cost of counting itself
+is not measured.
+
+| Test | S1 | S14 | S14 range | S14 / S1 |
+|---|---|---|---|---|
+| `naive_matmul` | 111 ms | 22.5 ms | 22.5-22.5 ms | -80% |
+| `transpose_matmul` | 161 ms | 32.2 ms | 32.1-32.2 ms | -80% |
+| `stencil` | 167 ms | 36.2 ms | 36.1-39.4 ms | -78% |
+
+Remaining allocations: matmul 67 (S1: 62, S7b: 63), stencil 48 (S1: 47, S7b: 48), the same per
+function as before this step. Since S7b, the four `sel` functions of matmul have one call more
+each. Without the statements that `refcount` inserts they have S7b's counts, so the releases of S13
+keep LLVM from removing one allocation. In `sel`, the release of `_12` (the shape of `arr`) sits
+between two copies, so LLVM keeps the buffer of `_13`. This was confirmed for one of the four `sel`
+functions only, and S16 decides whether it matters. `transpose_matmul` (7, S1: 6) and `normalize`
+(2, S1: 1) are as after S7b.
+
+### F7
+Files: imp_lang/src/codegen/llvm/{while_,dispatch,fundef}.rs, and the S14 log. Tests:
+`scripts/test.sh` 552 passed, 0 failed; `cargo test --workspace` passes in debug (704).
+`scripts/allocs.sh` gives 67 and 48, as after S14.
+Deviations: none.
+
+### S15
+Files: imp_lang/src/codegen/llvm/{fundef,clone}.rs, imp_lang/src/codegen/llvm.rs,
+imp/src/{stats,rt}.rs. Tests: `scripts/test.sh` 561 passed, 0 failed; `cargo test --workspace` passes
+in debug and release. The Design's counter table is `update_counters` in `fundef.rs`.
+`scripts/allocs.sh` gives 67 and 48, as after S14.
+Deviations: (1) `rt.rs` (the two `Counter` variants) and the headers of `llvm.rs` and `clone.rs` are
+beyond the step's list. (2) `retain` and the update read the count through a new `FunGen::count_of`.
+
+### F8
+Files: imp_lang/src/codegen/llvm/{fundef,tensor,fold,while_}.rs, imp_lang/src/codegen/llvm.rs. Tests:
+`scripts/test.sh` 565 passed, 0 failed; `cargo test --release -p imp_lang` passes. Only tests and
+docs changed. The new counter tests exist only under `debug_assertions`.
+Deviations: (1) The `while` test's step is `|s| set(0, s, @addSxS(s[0], a[1]))`, not the Design's
+`|s| set(0, s, a[1])`, so that it runs three times: one copy, then two updates in place. (2) A second
+line of the `llvm.rs` header, of 101 columns, is rewrapped too.
+
+### F9
+Files: imp_lang/src/codegen/llvm/{tensor,fundef}.rs. Tests: `scripts/test.sh` 565 passed, 0 failed;
+`cargo test --release -p imp_lang` passes. Only tests and docs changed, inside existing tests, so
+the test count is the same as F8's. Done in the main session, without a checker review.
+Deviations: none.
+
+### S16
+Files: CLAUDE.md, TODO.md, doc/{tutorial,architecture,glossary}.md,
+examples/potts/src/{main.rs,test_potts.rs,potts.imp},
+examples/pathfinding/src/{main.rs,pathfinding.imp}. Tests: `scripts/test.sh` 565 passed, 0 failed; `cargo test --workspace` passes in debug (717) and
+release (691).
+No header needed a change: the ones that the plan lists were updated by the steps that changed them.
+Deviations: (1) `test_potts.rs` is beyond the step's list, and the reason of its `ignore` and the
+error text in potts's `main.rs` changed along with the comments: a debug build of `test_sorting`
+peaked at 52 MB and did not finish within 500 s, so it is slow, not out of memory. No behaviour
+changed (see Q30).
+
+Timings, as in S1 (10 runs, median and range).
+
+| Test | S1 | S14 | S16 | S16 range | S16 / S1 | S16 / S14 |
+|---|---|---|---|---|---|---|
+| `naive_matmul` | 111 ms | 22.5 ms | 22.8 ms | 22.6-27.6 ms | -79% | +1% |
+| `transpose_matmul` | 161 ms | 32.2 ms | 32.8 ms | 32.4-40.6 ms | -80% | +2% |
+| `stencil` | 167 ms | 36.2 ms | 37.7 ms | 36.2-65.3 ms | -77% | +4% |
+
+Remaining allocations, as in S14: matmul 67 (S1: 62), stencil 48 (S1: 47). The calls beyond S1's are
+one in each of the four `sel` functions, one in `transpose_matmul` and one in `normalize`.
+
+The extra allocation in the four `sel` functions is accepted (Q29). In `naive_matmul`, `a[[i,k]]`
+and `b[[k,j]]` are calls of `sel` in the innermost loop, so it is one `malloc` per element read,
+two of about 24 per inner iteration. The measured timings include it.
+
+### F10
+Files: doc/{glossary,tutorial,architecture}.md, TODO.md, examples/potts/src/main.rs, and the S16
+log. Tests: `scripts/test.sh` 565 passed, 0 failed; `cargo build --release -p potts` has no
+warnings. The only code change is the removal of `MAX_STEPS`.
+Deviations: none.
+
+### F11
+Files: examples/matmul/src/{matmul.imp,test_matmul.rs}, examples/stencil/src/main.rs,
+imp_lang/src/refcount.rs, imp_lang/src/codegen/llvm/{tensor,while_}.rs, TODO.md, and the Design.
+Tests: `scripts/test.sh` 565 passed, 0 failed; `cargo test --workspace` passes, with the two new
+matmul tests. No compiler or runtime code changed outside comments.
+Deviations: none.
+
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
@@ -1683,3 +1888,212 @@ Done when: met. The new Q23 tests fail with `.all`, and the tests for points (6)
 Log check: the one deviation is that (6) to (8) needed no change, because the follow-up under F4 had already added those tests. I confirmed that the tests exist and work. No answered question covers this deviation (Q24 is about S13), but it changes nothing in the outcome.
 
 Comments and headers match the code and contain no `Qn`, `Dn` or `doc/` references. The traversal overrides are unchanged in shape and still minimal. I found no unplanned changes.
+
+### S14 2026-12-26
+
+Verdict: pass (no bugs found; the findings are docs and nits)
+Tests: `scripts/test.sh` 552 passed, 0 failed. `cargo test --workspace` passes in debug and in release (ignored timing tests aside). No pre-existing failures.
+
+Verified:
+- I traced every reference path in codegen by reading: thunk, direct call, wrapper, `.dry` clone, `Cond`, tuple, `while`, `fold`, open/closed/dry cells, both kinds of `iv`, and `@setVxAxS`. I found no leak, double free or use after free.
+- Null-`desc` views only reach reading code. `imp_rt_fail` accepts their null shape, because it handles length 0 separately.
+- The bounded-live-arrays test covers Q22's `go`, the `go` overload and the `b` family, as "Done when" asks.
+- One run of the timing tests reproduces the log: 22.5, 32.3 and 36.2 ms. `scripts/allocs.sh` gives 67 and 48, also as logged.
+
+Findings (most severe first):
+1. [severity: docs] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, S14 log, "which one is not determined": the test plan says that a function with more allocations than in S1 must be explained. The cause can be found:
+   - In `sel(usize[o] idx, f64[o:oshp,i:ishp] arr)`, the statements are `_12 = @shapeA(arr); _13 = @dropSxV(o, _12); release _12; ishp = @takeSxV(i, _13)`.
+   - The `free` of `_12`'s buffer sits between two `memcpy`s. It seems to stop LLVM from copying `ishp` straight from `_12`, so `_13`'s buffer stays.
+   - I checked this by deleting only that `imp.release` from the unoptimised IR. `opt -O2` then gives 6 `malloc`s instead of 7. Deleting the release of `_7` or of `_13` leaves 7.
+   - I tested this one `sel` only. The other three have the same pattern.
+   Suggested fix: put this in the log. S16 can then decide whether it matters, for example by computing `ishp` without the intermediate copy.
+2. [severity: docs] Same file, S14 log, "Deviations": three are listed, but no question in Questions covers them (Q24 stops at S13). They look harmless to me:
+   - (1) an edit to `rt.rs`, which is outside the file list
+   - (2) changed existing tests
+   - (3) the removed `(a, a)` limitation
+   Suggested fix: add a question and let the user answer it, as for earlier steps.
+3. [severity: design] Same file, S14 timing table: the comparison with S1 can no longer detect a slowdown. S1 leaks, so S14 is about 80% faster, and a later regression of several times S14's time would still pass "at most 10% slower than S1". S16 is also compared with S14, which covers later steps. The cost of counting itself inside S14 is measured nowhere. Suggested fix: say in the log that S14's numbers are the baseline from here on, and treat finding 1 as the only known cost of counting.
+4. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/while_.rs:64-88 and its header ("`update`'s conversion releases an unboxed array, and `cond`'s box is released after its body"): this case cannot occur. `type_infer::while_` gives both closure parameters exactly the state's type, so their representations never differ. The new `owns` flag and both `release_where_scalar` calls in `run_on_state` therefore emit nothing and are untested. Suggested fix: assert that the representations are equal, as `fold.rs` does for its cell, and drop the flag and the header paragraph. `release_where_scalar` can then become private to `represent_as_owned`.
+5. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/dispatch.rs:193-198: the doc of `call_wrapper` was not rewrapped ("The result is" / "stored in `lhs`'s slot" is broken mid-line).
+
+### F7 2026-12-26
+
+Verdict: pass (one docs finding and two nits, none blocking)
+Tests: `scripts/test.sh` 552 passed, 0 failed. `cargo test --workspace` (debug) passes. No pre-existing failures. I did not run the release tests or the timings.
+
+"Done when" is met: `scripts/allocs.sh` gives matmul 67 and stencil 48, the same totals as S14.
+
+Verified:
+- (1) The logged cause is right. In the unoptimised IR of `sel(usize[o], f64[o:oshp,i:ishp])`, I deleted each `imp.release` in turn and ran `opt -O2`. Only deleting the release of `_12` drops the `malloc` count from 7 to 6. The log limits the claim to one of the four `sel` functions, as asked.
+- (2) The log names S14's timings as the baseline and says that the cost of counting is not measured.
+- (3) The `owns` flag, both `release_where_scalar` calls and the header paragraph are gone. `release_where_scalar` is private, and `represent_as_owned` is its only caller.
+- (3) The new assertion holds by construction: `type_infer::while_` gives both closure parameters the state's type, and no later pass changes it. It compares LLVM types, so it also covers tuples per element. No assertion fired on `while`s with array, tuple, boxed-scalar and nested-in-`fold` states. A scalar state whose closure parameter is annotated `i32[_:_]` stays a scalar.
+- (4) The doc of `call_wrapper` is rewrapped, and its content matches the code.
+- F7's log lists no deviations, and I found no unplanned changes in its files. S14 is also uncommitted, so I separated the two using the step's text.
+
+Findings (most severe first):
+1. [severity: docs] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, step S16: the S14 log now says "S16 decides whether it matters" about the extra allocation in the `sel` functions, but S16's own text does not mention it. Its implementer could miss it, because the totals are only "compared with S1's". Suggested fix: add to S16 "decide whether the extra allocation in matmul's four `sel` functions (S14 log) matters".
+2. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/while_.rs:7: the header says that the result "goes through `represent_as`", but the code calls `represent_as_owned` (since S14), which also releases an unboxed array. Suggested fix: name `represent_as_owned`.
+3. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/dispatch.rs:193: the first line of the rewrapped doc still breaks one word early ("representation" fits within 100 columns). Can be left as is.
+
+Not part of F7, still open: finding 2 of S14's check. S14's three logged deviations have no answered question (Q24 stops at S13), and F7 deliberately leaves this out. The user still has to be asked.
+
+### S15 2026-12-26
+
+Verdict: pass (one unanswered deviation question and some test gaps; no bug found)
+Tests: `scripts/test.sh`: 561 passed, 0 failed. `cargo test --workspace`: 713 passed in debug, 691 in release, 0 failed. There were no pre-existing failures.
+
+Scope: the working tree also holds S14/F7. I looked at those changes only where S15 depends on them.
+
+"Done when" is met. `update_counters` in fundef.rs covers every row of the Design's counter table, plus `dup`, and checks that `live()` returns to its starting value.
+
+What I checked in `FunGen::set` by reading the source:
+- The bounds check and the loads of `idx` and `value` come before the write, so `@setVxAxS(a, a, x)` is safe.
+- The old array is released only after its data is copied.
+- A boxed scalar gets a real descriptor, so its count can be read.
+- No parameter carries `noalias` or `readonly`, so LLVM gets no false promise about the in-place write.
+
+I also compiled a scratch program and read its `refcount` output. I did not execute it. It covers a comprehension's `iv`, a captured array, a `while` whose `init` is also captured, a `fold` accumulator, a shape variable, and `a` used as its own index. Wherever the array is still needed, a `retain` comes before the update, so the count is above 1 and the update copies. For the `iv` case I also read the unoptimised IR of the loop, and it matches.
+
+Findings (most severe first):
+1. [severity: docs] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, log "### S15": it lists two deviations: (1) edits to `rt.rs` and to the headers of `llvm.rs` and `clone.rs`, outside the step's file list, and (2) the new helper `FunGen::count_of`. No answered question covers them; Q25 stops at S14. Both look harmless and necessary to me. Suggested fix: add a question and have the user answer it, as for the earlier steps.
+2. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/{tensor,fold,while_}.rs: I found no JIT test in these files that updates an array inside a comprehension or fold. A wrong in-place write would corrupt results silently there. `update_counters` covers only straight-line code and one `while`. Suggested cases, asserting both values and update counters:
+   - `[set(0, iv, 7) : iv < u]` with a `usize` `set`: every cell copies and the loop index survives.
+   - `[set(0, a, x)[0] : [x] < [n]]`: `n` copies, and `a` is unchanged. This is the Design's own example under "Captures".
+   - `fold(a, |x, y| set(0, x, y[0]), c)`: updated in place for each step. The Design promises this for `fold`, and no counter test checks it.
+   - A `while` whose `init` is also captured: exactly one copy. This is the Design's `while(a, cond, |s| set(0, s, a[1]))`.
+3. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/fundef.rs, `call_*` helpers of `update_counters`: they discard every result, so the table proves which path ran but not that the result is right (for example `g` = `h` = 10, or `both` = `([1, 2], [9, 2])`). In the test `set`, the `i32` cases of rank 0 to 3 pass `a.clone()`, so they only take the copy path. In place, that test checks only `flag` (rank 1) and `scalar`. Suggested fix: return and compare the results, and run the `i32` cases of `set` a second time with `a` handed over.
+4. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/fundef.rs:2387: the doc of the test `set` says "The operand keeps its value and its own buffers". That now holds only when the host keeps a handle, since `flag` is overwritten in place. Suggested fix: "An operand that the host still holds keeps ...".
+5. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm.rs:65: this header line is 109 characters long. Rewrap it.
+
+For S16, not a finding against this step: doc/tutorial.md:326 ("Each `set` currently copies the whole array") and the "nothing is freed" remarks in the potts and pathfinding examples are now wrong. S16 already plans the tutorial and example updates.
+
+### F8 2026-12-26
+
+Verdict: changes needed (small: tests, comments and one open question; no bug found)
+Tests: `scripts/test.sh`: 565 passed, 0 failed. `cargo test --release -p imp_lang` passes. No pre-existing failures.
+
+"Done when" is met as far as I can tell. F8's items are all there, and I saw no non-test code that belongs to F8. S14, S15 and F7 are also uncommitted, so I separated them by the step texts and the log, not by a diff. I checked the expected values and counters of the four new tests by hand. I also read the `refcount` output of a scratch program with the same shapes: the `retain`s agree with the counters.
+
+Findings (most severe first):
+1. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs:728 (`update_of_the_index_vector_copies`): the values cannot show that "the loop's indices survive", which the doc comment claims and the plan asks for.
+   - The bound is `usize[d] u`, so the length of `iv` is only known at run time. That takes the flat loop of `index_loops`, which rewrites all of `iv` before every cell. An in-place write of 7 would give the same result, so only the counter `(0, 4)` protects this.
+   - A clobbered `iv` does harm in the static path (`axis_loops`): `iv[0]` is stored only once per outer iteration, and `position` reads it for the next cell. There, a wrong in-place write gives a wrong position, so an out-of-bounds write.
+   - I found this by reading; I did not run a mutated compiler.
+   Suggested fix: also run the test with `usize[2] u`, with the same expected values and counters. To make the values sensitive too, store something that depends on `iv[0]`, such as `iv[0] + 7`.
+2. [severity: docs] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, log "### F8": it lists two deviations, and no answered question covers them (Q26 stops at S15).
+   - (1) The `while` step is `set(0, s, @addSxS(s[0], a[1]))` instead of `set(0, s, a[1])`. I think this is better than the plan: it also shows that later iterations update in place.
+   - (2) A second header line in `llvm.rs` is rewrapped. This is harmless.
+   Suggested fix: add a question and have the user answer it, as for the earlier steps.
+3. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs:745 (`update_of_a_capture_copies`): `f` returns `(r, a)`, so `a` is still live after the comprehension. The more error-prone case, where the comprehension is the last use of `a` (the plan's plain `[set(0, a, x)[0] : [x] < [n]]`), has no JIT test. Only golden cases cover its `retain` (`capture_consumed` in `insertion.imp`, `captured_by_comprehension` in `consuming_uses.imp`). The comment "also if nothing uses the array afterwards but the result" is unclear, and reads as if that case were covered.
+   Suggested fix: add a second fundef that returns only the comprehension, also expecting `(0, 3)`, and reword the comment.
+4. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/fundef.rs:2408 (test `set`): the comment says that a handed-over operand "is updated in place", but nothing asserts it. If every update copied, this loop would still pass; `update_counters` would catch it, but only for rank 1.
+   Suggested fix: save `a.data().as_ptr()` before the call and compare it with `r.data().as_ptr()`, equal exactly when `!kept`. This also works in release.
+
+### S16 2026-12-26
+
+Verdict: changes needed (docs and log only; no code defect found in S16)
+
+Tests: `scripts/test.sh` 565 passed, 0 failed. `cargo test --workspace` passes in debug and release. No pre-existing failures seen.
+
+Timings, re-measured (10 runs, median): naive_matmul 22.6 ms, transpose_matmul 32.2 ms, stencil 36.2 ms. All are within 1% of S14's and far below S1's, so the 10% criterion holds. `scripts/allocs.sh` gives 67 and 48, as logged. I did not rebuild S1; its numbers come from the log. S1 leaks, so the -80% is not evidence about allocation cost.
+
+Findings (most severe first):
+
+1. [docs] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, S16 log: the reason for accepting the extra `sel` allocation is wrong for `naive_matmul`.
+   - The log says "one `malloc` per call of `sel` and none per element". In `naive_matmul`, `a[[i,k]]` and `b[[k,j]]` are each an out-of-line call of `IMP_sel__usize_o__f64_o0_oshp_i0_ishp.body` in the innermost loop. It is therefore one extra `malloc` per element read, or two per inner iteration.
+   - An LD_PRELOAD counter gives 15.0M mallocs for 5 calls at 50x50, about 24 per inner iteration. The extra ones are about 8% of those, assuming this `sel` is one of the affected four, as the log says.
+   - The other argument, "far below S1's times", does not support the decision either, because S1 leaks.
+   - Accepting it may still be right: the cost is already in S14's timings, and `sel` makes 7 allocations per call anyway. "It is decided whether it matters" is a Done-when criterion, so the reason should be correct.
+   - Fix: rewrite the reason, and add a TODO.md item for the allocations per `sel` call. TODO.md has none, and the Design says counting must not make `sel` slow inside a comprehension.
+
+2. [docs] /home/jordy/Documents/imp-lang/doc/glossary.md, "Consuming use" (new) and "Owned parameter / borrowed parameter" (existing): both miss the rule of Q22 and Q23.
+   - An array passed for a surely-scalar parameter is also consumed. Through a wrapper, one UDF that owns the parameter or takes a scalar there is enough.
+   - "Every other use only reads" and "borrowed: the caller keeps its reference" therefore contradict the header of `refcount.rs`, which says such a parameter is borrowed but its argument is consumed.
+   - Fix: add the scalar case to both entries.
+
+3. [docs] /home/jordy/Documents/imp-lang/doc/tutorial.md, "Counting arrays in tests": the Design's caveat on the update counters is missing.
+   - The Design says to rely on `updates_in_place` and `updates_copied` only where no dry run happens, and the header of `stats.rs` says dry runs count too. The tutorial warns only about `allocated` and `freed`, so a reader may assert update counts on an empty comprehension.
+   - Fix: add one sentence.
+
+4. [docs] S16 log, deviation (1): no answered question covers it.
+   - The edit to `test_potts.rs`, outside the step's file list, and the changed error text in potts's `main.rs` have no matching question. Q28 is open and asks only about `MAX_STEPS`.
+   - The change itself looks right: `test_sorting` in a debug build did not finish within my 60 s limit.
+   - Fix: ask the user, as Q24 to Q27 did for earlier steps.
+
+5. [nit] /home/jordy/Documents/imp-lang/doc/architecture.md, end of the per-fundef paragraph under "Traversals": "Only the optimisations accept `Program<Typed>`" is false, since `refcount` takes it too. Suggest: "The optimisations take `Program<Typed>` and the code generators `Program<Counted>`, so neither can run on the wrong side of `refcount`."
+
+6. [nit] /home/jordy/Documents/imp-lang/examples/potts/src/main.rs:21: "The simulation then pauses." no longer says why there is a limit. Resolve this with Q28: remove `MAX_STEPS`, or state a reason.
+
+Checked and fine:
+- The Design's list of outdated docs is done: tutorial sections 4 and 12, the TODO.md `dup` item, and the potts and pathfinding comments.
+- CLAUDE.md covers Q21.
+- A search of the sources, examples and docs found no leftover "not freed" or "leaks" claims.
+- "Would allocate for every pixel/cell" holds: with `rows` and `cols` taken only from the pattern, potts's `volume` and `neighbor` each keep 2 mallocs per call after `-O2`.
+
+### F10 2026-12-26
+
+Verdict: pass
+
+Tests: `scripts/test.sh` 565 passed, 0 failed. No pre-existing failures seen. `cargo build --release -p potts`, into a scratch target directory, gives no warnings. `cargo test --release -p potts` gives 10 passed.
+
+Findings (most severe first):
+
+1. [severity: nit, outside F10's file list] /home/jordy/Documents/imp-lang/doc/design/reference-counting.md, Design, "Ownership of parameters (Q2)": the list of consuming uses still lacks an array passed for a surely-scalar parameter, and is followed by "Every other use only reads". That is the gap F10 (2) fixed in the glossary. The glossary entry "Owned parameter / borrowed parameter" links to this doc, so the two now disagree. Suggested fix: add the rule of Q22 and Q23 as one bullet, and say that it does not make the caller's parameter owned.
+
+I found nothing wrong in F10 itself. By item:
+- (1) The S16 log gives the per-element reason (two of about 24 `malloc`s per inner iteration, included in the timings). It no longer argues from S1. TODO.md has the item. `scripts/allocs.sh` still gives 67 and 48. I did not re-measure the 24; it matches the figure in the S16 check.
+- (2) Both glossary entries agree with the header of `refcount.rs` and with `refcount/ownership.rs`, including that passing an array for a scalar parameter does not make the caller's parameter owned.
+- (3) The tutorial sentence is true. In a scratch debug host, a comprehension over 0 cells whose body updates an array of unknown static rank reported `updates_copied: 1`, and `live()` was 0 after the drop.
+- (4) The S16 log refers to Q30, which is answered.
+- (5) The architecture.md sentence is as planned, and correct.
+- (6) `MAX_STEPS`, its comment and the pause are gone, with no other reference outside the design doc. Running without a limit looks safe: the 500 steps of `test_sorting` peak at 3.6 MB resident, whereas the old leak of 0.45 MB per step would have reached about 225 MB. I did not open the window itself.
+
+The F10 log lists no deviations, and I found none. The working tree also holds uncommitted earlier steps, so I could not separate F10's diff mechanically. The only code change I can attribute to it is the `MAX_STEPS` removal.
+
+### Feature 2026-12-26
+
+Verdict: pass. I found no bugs. The findings are test gaps, one small design deviation, and nits.
+
+Tests:
+- `scripts/test.sh`: 565 passed, 0 failed. `cargo test --workspace` had no failures in debug or release. There were no pre-existing failures.
+- Timings, one run each: naive_matmul 22.5 ms, transpose_matmul 32.1 ms, stencil 36.1 ms. These equal S14's numbers.
+- I read `refcount/`, `balance.rs`, the runtime (`desc`, `array`, `stats`) and the non-test codegen that counts. I spot-checked the test modules but did not read them in full.
+- I ran about 25 extra functions through `-b refcount`: nested and captured updates, aliased and swapped tuples in `while`, one-branch use, cells that are `iv`, and tail calls with extra live arrays. In the output I read, every `retain` and `release` was where the insertion rules put it. I only inspected these programs and did not execute them. Execution is covered by the JIT tests, which also check for leaks in debug builds.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/examples/xoshiro/src/test_xoshiro.rs:338: the Design says a call that returns `Err(NoMatchingUdf)` releases its arguments, but no test checks it. The only host test of a refused call that I found asserts `is_err()`. The JIT tests call the thunks directly, so they never run the generated family function. By reading `ffi.rs` it is correct, because the arguments are dropped by value. Suggested fix: in matmul's `debug_assertions` test, make a refused call and assert that `imp::stats::live()` is unchanged.
+2. [test] /home/jordy/Documents/imp-lang/examples/matmul/src/test_matmul.rs: this is the only host test that uses `imp::stats`, and it only checks `allocated`. `a.clone()` versus handing `a` over, and `live()` returning to its old value, are checked only through the JIT's hand-written ABI macro, not through `build.rs` and the generated Rust. Suggested fix: one host test with `incr(a.clone())`, `incr(a)` and `live()`.
+3. [design] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/ffi.rs:418: under "Ownership of parameters", the Design says a wrapper releases an array before the call if the chosen UDF takes a scalar there, and that the host interface "does the same". The generated Rust passes `argN.unwrap_scalar()`, so `argN` is dropped only when the family function returns, after the call. This holds at most one rank-0 array per such argument and does not grow with recursion depth, so it is harmless. Suggested fix: correct the Design sentence, or bind the scalar and drop the array first.
+4. [design] Tail calls that return tuples: `let (x, y) = st(i - 1, b); (x, y)` is not a tail call under decision 6, so `st` borrows its array and every level keeps its own `b` alive (`release` comes after the call in my run). This follows the Design, but it is easy to write by accident and brings back the O(depth) memory that Q11 rejected. Suggested fix: list it under "Limitations" in /home/jordy/Documents/imp-lang/imp_lang/src/refcount.rs, or treat re-tupling all components in order as the same value.
+5. [docs] Implementation log, S2: its deviation (two renamed golden cases) has no matching answered question. Q16 covers only S3 and S6. The rename is harmless and only needs the user's approval on record. F5 also lists a deviation without a question, but it only says that (6) to (8) needed no change. All other logged deviations have one.
+6. [docs] Implementation log, F9: it says it was done "without a checker review". I did not review its test changes separately, beyond the passing suite. The user may want to look at that diff.
+7. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs:24: this header line is far over 100 columns. Rewrap it.
+8. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/while_.rs, header: it uses the type `i32[*]`, which the parser rejects ("expected an axis pattern, found `*`"). Write `i32[_:_]`.
+9. [nit] /home/jordy/Documents/imp-lang/examples/stencil/src/main.rs:115: the TODO says `sum(kernel.clone())` should not need a clone. Q7 decided against `&ImpArray` for now, and `clone()` is now O(1). Remove or reword it.
+
+Known and accepted, so not a finding: `sel` allocates its small vectors on every element read in `naive_matmul` (Q29, in TODO.md).
+
+The repository is unchanged. My test programs are in /tmp/claude-1000/s/546690493537/scratchpad.
+
+### F11 2026-12-26
+
+Verdict: pass
+Tests: `scripts/test.sh`: 565 passed, 0 failed. `cargo test --workspace`: no failures, and both new matmul tests ran and passed. `cargo test --release -p matmul`: 6 passed, 2 ignored, no warnings; the `debug_assertions` tests are left out there, as intended. No pre-existing failures.
+
+Findings: none in F11.
+
+What I checked, per item:
+- (1) `refused_call_releases_its_arguments` goes through the generated Rust family function. It matches on `NoMatchingUdf`, and takes the `live()` baseline before the arguments are made, so a leaked argument would fail it.
+- (2) `incr_updates_in_place_only_without_another_handle` checks both update counters for both calls, that `a` is unchanged, both results, and `live()`. A wrong in-place update, a needless copy or a leak would each fail it.
+- (3) The new Design sentence matches the code I read in /home/jordy/Documents/imp-lang/imp_lang/src/codegen/ffi.rs: the thunk gets `argN.unwrap_scalar()`, and `argN` is dropped when the family function returns.
+- (4) I confirmed the new limitation with `-b refcount`. For a UDF that only reads its array and returns `(i32, i32)`, `let (x, y) = h(i - 1, b); (x, y)` leaves `a` borrowed and puts `release b` after the call. The direct tail call `k(i - 1, b)` makes `a` owned and has no release after the call. The text in `refcount.rs` and the open TODO.md item both describe this correctly.
+- (5) The `tensor.rs` header is wrapped, and `while_.rs` says `i32[_:_]`.
+- (6) The stencil TODO is gone.
+- The log lists no deviations, and I found none.
+
+Limits of this review:
+- F11 is uncommitted together with earlier steps, so git cannot isolate its diff. For "no compiler or runtime code changed outside comments" I relied on file modification times (in `imp_lang` and `imp`, only `refcount.rs`, `tensor.rs` and `while_.rs` date from F11) and on the header diffs of those files. I did not review their non-comment changes from earlier steps.
+- Findings 5 and 6 of the feature check are outside F11 and still open for the user: S2's deviation has no answered question, and F9 had no checker review.
+
+I changed no source or doc files. The cargo runs only updated `target/`. My test program is /tmp/claude-1000/s/257188005514/scratchpad/t.imp.

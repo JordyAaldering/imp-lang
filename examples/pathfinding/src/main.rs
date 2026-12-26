@@ -6,8 +6,8 @@
 //!
 //! Cells are coloured by their distance from the start.
 //!
-//! Use a release build: nothing is freed yet, and the debug checks of IMP allocate on every selection,
-//! so a debug build leaks around 100 MB per click.
+//! Use a release build: the debug checks of IMP allocate on every selection, so a debug build is
+//! slow.
 
 #[cfg(test)]
 mod test_pathfinding;

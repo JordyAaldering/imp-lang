@@ -4,16 +4,15 @@
 //! the state to `cond`'s parameter, emits `cond`'s body inline and branches on its `bool`. The
 //! loop body assigns the state to `update`'s parameter, emits `update`'s body inline, stores
 //! its result as the new state and jumps back: no call, no recursion, no iteration limit.
-//! The result goes through `represent_as`, because it may be more precise than the
-//! state type (a scalar where the state is `i32[*]`).
+//! The result goes through `represent_as_owned`, because it may be more precise than the
+//! state type (a scalar where the state is `i32[_:_]`). An array that is unboxed is released.
 //!
 //! Edge case, dry mode: a dry run executes on made-up values and could loop forever, so
 //! it emits no loop. It evaluates only `init`, stores it as the result and runs neither
 //! closure. The dry run only needs the shape, which it takes from `init`: exact when the state
 //! type's shape is fixed, an approximation when it has `_` extents.
 //!
-//! Nothing is hoisted or run speculatively yet, although aborts are unspecified. Temporaries
-//! still leak.
+//! Nothing is hoisted or run speculatively yet, although aborts are unspecified.
 //!
 //! A `while` that never stops hangs. This relies on UDFs having no `mustprogress` or
 //! `willreturn` attribute: with either, LLVM may delete or assume away a side-effect-free
@@ -31,7 +30,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     pub(super) fn while_(&mut self, lhs: VarId, w: &While<Counted>) {
         let context = self.cx.context;
         let state_ty = self.vars[lhs].ty.clone();
-        let init = self.represent_as(self.load(w.init), &self.vars[w.init].ty, &state_ty);
+        let init = self.represent_as_owned(self.load(w.init), &self.vars[w.init].ty, &state_ty);
         self.store(lhs, init);
         if self.dry {
             return;
@@ -43,14 +42,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
         self.builder.position_at_end(head);
         let cond = self.run_on_state(lhs, &w.cond);
-        let pred = self.represent(cond, &BaseType::Bool, self.is_scalar(w.cond.body.ret), true);
+        let ret_scalar = self.is_scalar(w.cond.body.ret);
+        let pred = self.represent_owned(cond, &BaseType::Bool, ret_scalar, true);
         (self.builder)
             .build_conditional_branch(pred.into_int_value(), body, exit)
             .unwrap();
 
         self.builder.position_at_end(body);
         let next = self.run_on_state(lhs, &w.update);
-        let next = self.represent_as(next, &self.vars[w.update.body.ret].ty, &state_ty);
+        let next = self.represent_as_owned(next, &self.vars[w.update.body.ret].ty, &state_ty);
         self.store(lhs, next);
         self.builder.build_unconditional_branch(head).unwrap();
 
@@ -63,8 +63,12 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let [param] = c.params[..] else {
             panic!("a while closure has one parameter");
         };
-        let state = self.represent_as(self.load(lhs), &self.vars[lhs].ty, &self.vars[param].ty);
-        self.store(param, state);
+        debug_assert_eq!(
+            self.cx.value_type(&self.vars[param].ty),
+            self.cx.value_type(&self.vars[lhs].ty),
+            "the closure parameter's representation"
+        );
+        self.store(param, self.load(lhs));
         self.block(&c.body);
         self.load(c.body.ret)
     }
@@ -149,6 +153,25 @@ mod tests {
             let r = call!(j, "IMP_halve_while_big__f64_2"(arr v) -> arr f64);
             assert_eq!(r.data(), &want);
         }
+    }
+
+    /// An `init` that the step function also captures is copied by the first update only: later
+    /// states are the loop's own.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn captured_init_is_copied_once() {
+        let j = jit("
+            fn set(usize i, i32[n] a, i32 s) -> i32[n] { @setVxAxS([i], a, s) }
+            fn sel(usize i, i32[n] a) -> i32 { @selVxA([i], a) }
+            fn f(i32[n] a) -> i32[n] {
+                while(a, |s| @ltSxS(s[0], 50i32), |s| set(0, s, @addSxS(s[0], a[1])))
+            }");
+        let a = ImpArray::vec(vec![1, 20]);
+        imp::stats::reset();
+        let r = call!(j, "IMP_f__i32_n"(arr a) -> arr i32);
+        let stats = imp::stats::get();
+        assert_eq!(r.data(), &[61, 20]);
+        assert_eq!((stats.updates_in_place, stats.updates_copied), (2, 1));
     }
 
     /// A dry run of `f` takes `init` as the `while`'s result and runs neither closure. An

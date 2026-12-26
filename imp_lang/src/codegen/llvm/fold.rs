@@ -10,8 +10,8 @@
 //! directly; any other is a fresh `%ImpArray` holding a copy of the array's trailing shape and
 //! of its data at offset `k * cell length`. It is a copy, not a view into the array's buffers,
 //! because the closure body may return its cell, which then escapes as the accumulator and
-//! perhaps to the host, which frees its buffers. An array that is surely a scalar is boxed
-//! first.
+//! perhaps to the host, which frees its buffers. An array or neutral that is surely a scalar is
+//! read through a view. The closure owns the accumulator and the cell.
 //!
 //! Unless the neutral is surely a scalar or `fold_cells` proves the split, a split check runs
 //! before the loop, also for an empty frame: it fails with `FoldSplit` (the array's shape, the
@@ -38,14 +38,13 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// the new accumulator. `span` locates the split check, which is omitted when `fold_cells`
     /// proves the split.
     pub(super) fn fold(&mut self, lhs: VarId, f: &Fold<Counted>, span: Span) {
-        self.assign(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         let (neutral_ty, arr_ty) = (self.ty(f.neutral), self.ty(f.arr));
         let cells =
             fold_cells(neutral_ty, arr_ty).expect("typecheck::type_infer checked the split");
         let cell_is_scalar = cells.ty.is_definitely_scalar();
         let base = arr_ty.base.clone();
         let (neutral_rank, arr_rank) = (neutral_ty.rank(), arr_ty.rank());
-        let arr = self.array_of(f.arr);
+        let arr = self.view_of(f.arr);
         let shp = self.field(arr, SHP).into_pointer_value();
         let data = self.field(arr, DATA).into_pointer_value();
         let da = match arr_rank {
@@ -56,7 +55,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             Some(0) => self.cx.usize(0),
             Some(dn) if cells.proven => self.cx.usize(dn as u64),
             _ => {
-                let neutral = self.array_of(f.neutral);
+                let neutral = self.view_of(f.neutral);
                 let dn = match neutral_rank {
                     Some(dn) => self.cx.usize(dn as u64),
                     None => self.field(neutral, DIM).into_int_value(),
@@ -68,6 +67,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let lead = self.builder.build_int_sub(da, dn, "").unwrap();
         let frame = self.extent_product(shp, self.cx.usize(0), lead, da, span);
         let clen = self.extent_product(shp, lead, da, da, span);
+        // After the split check, which reads the neutral's shape.
+        self.assign_owned(lhs, self.load(f.neutral), self.is_scalar(f.neutral));
         self.count_loop(frame, |g, k| {
             let cell = if cell_is_scalar {
                 (g.load_elem(data, k, &base), true)
@@ -84,7 +85,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             let [acc_var, cell_var] = f.fun.params[..] else {
                 panic!("a fold closure has two parameters");
             };
-            g.assign(acc_var, g.load(lhs), g.is_scalar(lhs));
+            g.assign_owned(acc_var, g.load(lhs), g.is_scalar(lhs));
             debug_assert_eq!(
                 g.is_scalar(cell_var),
                 cell.1,
@@ -92,7 +93,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             );
             g.assign(cell_var, cell.0, cell.1);
             g.block(&f.fun.body);
-            g.assign(lhs, g.load(f.fun.body.ret), g.is_scalar(f.fun.body.ret));
+            g.assign_owned(lhs, g.load(f.fun.body.ret), g.is_scalar(f.fun.body.ret));
         });
     }
 
@@ -284,6 +285,24 @@ mod tests {
         );
         let r = call!(j, "IMP_last__i32_n__i32_m_n"(arr z, arr a) -> arr i32);
         assert_eq!(parts(r), (vec![2], vec![5, 6]));
+    }
+
+    /// An accumulator that only the fold holds is updated in place in every step.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn accumulator_is_updated_in_place() {
+        let j = jit("
+            fn set(usize i, i32[n] a, i32 s) -> i32[n] { @setVxAxS([i], a, s) }
+            fn sel(usize i, i32[n] a) -> i32 { @selVxA([i], a) }
+            fn f(i32[n] a, i32[m,n] c) -> i32[n] { fold(a, |x, y| set(0, x, y[0]), c) }
+        ");
+        let a = ImpArray::vec(vec![1, 2]);
+        let c = ImpArray::new(vec![3, 2], vec![3, 4, 5, 6, 7, 8]);
+        imp::stats::reset();
+        let r = call!(j, "IMP_f__i32_n__i32_m_n"(arr a, arr c) -> arr i32);
+        let stats = imp::stats::get();
+        assert_eq!(r.data(), &[7, 2]);
+        assert_eq!((stats.updates_in_place, stats.updates_copied), (3, 0));
     }
 
     /// The cell parameter is the meet of the cell and the neutral: `foo` takes two

@@ -5,6 +5,11 @@
 //! return arrays or tuples; scalar-only thunks may also be called through `Jit::get`.
 //! `assert_aborts` runs a test that should abort in a child process, `child_stderr` one whose
 //! stderr a test checks. `jit_program` runs a `Program<Counted>` that a test has changed.
+//!
+//! Under `debug_assertions`, dropping a `Jit` asserts that no array and no buffer is left: that
+//! `imp::stats`'s `live()` and `live_buffers()` are what they were when it was made. So every test
+//! is also a leak test, and must drop its arrays before the `Jit`, and make those that it hands
+//! over after it. `peak_live` measures how many arrays IMP's code holds at once.
 
 use std::ptr::NonNull;
 
@@ -23,6 +28,42 @@ use crate::{codegen::llvm::target_machine, test_util::run_to_with};
 /// A module compiled into memory.
 pub struct Jit {
     engine: ExecutionEngine<'static>,
+    /// `live()` and `live_buffers()` when the `Jit` was made.
+    #[cfg(debug_assertions)]
+    live: (usize, usize),
+}
+
+#[cfg(debug_assertions)]
+impl Drop for Jit {
+    fn drop(&mut self) {
+        // A panic while unwinding would abort the whole test process.
+        if !std::thread::panicking() {
+            let live = (imp::stats::live(), imp::stats::live_buffers());
+            assert_eq!(live, self.live, "leaked (arrays, buffers)");
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `imp_rt_count`, which also records the peak of `live()`.
+#[cfg(debug_assertions)]
+extern "C" fn count_peak(counter: u32) {
+    imp::rt::imp_rt_count(counter);
+    PEAK.set(PEAK.get().max(imp::stats::live()));
+}
+
+/// The most arrays that exist at once while `run` runs, beyond those that exist before. It sees
+/// only the moments at which the code of a `Jit` counts.
+#[cfg(debug_assertions)]
+pub fn peak_live(run: impl FnOnce()) -> usize {
+    let before = imp::stats::live();
+    PEAK.set(before);
+    run();
+    PEAK.get() - before
 }
 
 /// `src` compiled for the host with a default `Ctx`.
@@ -78,7 +119,7 @@ fn load(ir: &str, ctx: &Ctx) -> Jit {
             imp::rt::imp_rt_free_vec as *const () as usize,
         ),
         #[cfg(debug_assertions)]
-        ("imp_rt_count", imp::rt::imp_rt_count as *const () as usize),
+        ("imp_rt_count", count_peak as *const () as usize),
     ];
     // O2 drops the declarations that nothing calls.
     for (name, addr) in runtime {
@@ -86,7 +127,11 @@ fn load(ir: &str, ctx: &Ctx) -> Jit {
             engine.add_global_mapping(&f, addr);
         }
     }
-    Jit { engine }
+    Jit {
+        engine,
+        #[cfg(debug_assertions)]
+        live: (imp::stats::live(), imp::stats::live_buffers()),
+    }
 }
 
 impl Jit {

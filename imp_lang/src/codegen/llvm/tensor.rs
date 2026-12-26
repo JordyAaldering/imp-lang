@@ -21,8 +21,8 @@
 //!   extents and segments with a shape variable, gives the cell shape from the fundef's
 //!   pattern variables, and the result is allocated up front, also when no body runs.
 //! - Any other is allocated **lazily**: the first body that runs allocates the result from
-//!   its cell's shape. If no body runs, the first partition's body is dry-run (`clone.rs`) with `iv` all zeros, and the zero-filled result is allocated from the shape
-//!   of its value.
+//!   its cell's shape. If no body runs, the first partition's body is dry-run (`clone.rs`) with
+//!   `iv` all zeros, and the zero-filled result is allocated from the shape of its value.
 //!
 //! With `ctx.checks`, every cell whose body type is not AKS is compared with the result's
 //! cell shape, else `CellShape`; a closed cell too, since `typecheck::type_infer` does not prove
@@ -40,6 +40,10 @@
 //! partition's body, once: its value is the result. Where that value is a `usize` array, it may
 //! be `iv` itself, so there `iv` gets its descriptor from `imp.desc` and its data from
 //! `imp.alloc` instead.
+//!
+//! Each cell is released once it is copied, and that heap `iv` after the body. The buffers that
+//! belong to no array are freed after their last use: the frame shape when the cells are not all
+//! scalars, a closed cell's shape, and a run-time length `iv`.
 
 use imp::rt::FailKind;
 use inkwell::{
@@ -87,7 +91,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
             // One index, `[]`: the result is the body's value itself, as `typecheck::type_infer`
             // types it.
             let ret = first.body.ret;
-            if *self.base(ret) == BaseType::Usize && !self.is_scalar(ret) {
+            let heap_iv = *self.base(ret) == BaseType::Usize && !self.is_scalar(ret);
+            if heap_iv {
                 // That value may be `iv` itself (also through a call or a `Cond`), so `iv`
                 // lives on the heap: the result may outlive this frame.
                 let one = self.cx.usize(1);
@@ -103,7 +108,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 self.set_iv(first.iv, self.cx.usize(0), iv_data);
             }
             self.block(&first.body);
-            self.assign(lhs, self.load(ret), self.is_scalar(ret));
+            self.assign_owned(lhs, self.load(ret), self.is_scalar(ret));
+            if heap_iv {
+                self.release(self.load(first.iv));
+            }
             return;
         }
         let dim = match k {
@@ -134,7 +142,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
         });
         let single = t.parts.len() == 1 && first.lb.is_none();
         let Some(desc) = desc else {
-            return self.tensor_of_cells(lhs, t, &bounds, (shp, dim), single, span);
+            self.tensor_of_cells(lhs, t, &bounds, (shp, dim), single, span);
+            return self.free_buffer(shp);
         };
         let len = self.extent_product(shp, self.cx.usize(0), dim, dim, span);
         let base = self.base(lhs).clone();
@@ -179,7 +188,10 @@ impl<'ctx> FunGen<'_, 'ctx> {
             .expect("a comprehension has a partition");
         let closed = self.closed_cell_shape(&cell_ty);
         match closed {
-            Some(cell) => self.alloc_cells(result, cell_len, frame, cell, !single, &base, span),
+            Some(cell) => {
+                self.alloc_cells(result, cell_len, frame, cell, !single, &base, span);
+                self.free_buffer(cell.0);
+            }
             None => {
                 // A null `desc` marks the result as not yet allocated.
                 let null = self.cx.null();
@@ -216,6 +228,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                 let to = g.elem_ptr(data, start, &base);
                 let from = g.field(cell, DATA).into_pointer_value();
                 g.copy_elems(to, from, clen, &base);
+                g.release(cell.into());
             });
         }
         if closed.is_none() {
@@ -223,7 +236,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
             let (dry_bb, cont_bb) = self.branch_if_null(self.result_desc(result), "dry");
             self.builder.position_at_end(dry_bb);
             let cell = self.dry_run(&t.parts[0], bounds[0].n);
-            self.alloc_cells(result, cell_len, frame, cell, true, &base, span);
+            let shape = self.array_shape(cell);
+            self.alloc_cells(result, cell_len, frame, shape, true, &base, span);
+            self.release(cell.into());
             self.builder.build_unconditional_branch(cont_bb).unwrap();
             self.builder.position_at_end(cont_bb);
         }
@@ -316,7 +331,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
                     let extent = self.represent(value, &BaseType::Usize, self.is_scalar(*v), true);
                     Ok(extent.into_int_value())
                 }
-                AxisPattern::Segment { shp: Some(s), .. } => Err(self.array_of(*s)),
+                AxisPattern::Segment { shp: Some(s), .. } => Err(self.view_of(*s)),
                 _ => unreachable!("the cell is closed"),
             })
             .collect();
@@ -353,8 +368,8 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// emitted on the same variables in this or an enclosing block (`FunGen::checked`) is
     /// skipped, and so is `BoundLength` when `lb` and `ub` are one variable.
     fn bounds(&mut self, p: &Partition<Counted>, span: Span) -> Bounds<'ctx> {
-        let lb = p.lb.map(|lb| self.array_of(lb));
-        let ub = self.array_of(p.ub);
+        let lb = p.lb.map(|lb| self.view_of(lb));
+        let ub = self.view_of(p.ub);
         for (v, array) in p.lb.zip(lb).into_iter().chain([(p.ub, ub)]) {
             if self.ty(v).rank() == Some(1) || self.checked.contains(&Checked::Rank(v)) {
                 continue;
@@ -455,6 +470,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
             });
             body(g, Some(flat), iv_data);
         });
+        self.free_buffer(iv_data);
     }
 
     /// One loop per axis from `d` to `rank`, each setting `iv_data[d]`, and `body` inside the
@@ -704,6 +720,64 @@ mod tests {
     fn empty_index_vector() {
         let j = jit("fn e(i32 x) -> i32 { [x : iv < []] }");
         assert_eq!(call!(j, "IMP_e__i32_0"(5i32) -> i32), 5);
+    }
+
+    /// An update of `iv` copies it in every cell, so the loop's indices survive. With a static
+    /// length, `iv[0]` is stored only once per outer iteration, so a write into `iv` would reach
+    /// the next cell.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn update_of_the_index_vector_copies() {
+        let j = jit("
+            fn set(usize i, usize[n] a, usize s) -> usize[n] { @setVxAxS([i], a, s) }
+            fn sel(usize i, usize[n] a) -> usize { @selVxA([i], a) }
+            fn flat(usize[d] u) -> usize[_:_] { [set(0, iv, @addSxS(iv[0], 7)) : iv < u] }
+            fn axes(usize[2] u) -> usize[_:_] { [set(0, iv, @addSxS(iv[0], 7)) : iv < u] }
+        ");
+        let expect = (vec![2, 2, 2], vec![7, 0, 7, 1, 8, 0, 8, 1]);
+
+        let u = ImpArray::vec(vec![2usize, 2]);
+        imp::stats::reset();
+        let r = call!(j, "IMP_flat__usize_d"(arr u) -> arr usize);
+        let stats = imp::stats::get();
+        assert_eq!(parts(r), expect);
+        assert_eq!((stats.updates_in_place, stats.updates_copied), (0, 4));
+
+        let u = ImpArray::vec(vec![2usize, 2]);
+        imp::stats::reset();
+        let r = call!(j, "IMP_axes__usize_2"(arr u) -> arr usize);
+        let stats = imp::stats::get();
+        assert_eq!(parts(r), expect);
+        assert_eq!((stats.updates_in_place, stats.updates_copied), (0, 4));
+    }
+
+    /// An update of a captured array copies it in every cell, whether the array is used after the
+    /// comprehension (`f`) or the comprehension is its last use (`last`).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn update_of_a_capture_copies() {
+        let j = jit("
+            fn set(usize i, usize[n] a, usize s) -> usize[n] { @setVxAxS([i], a, s) }
+            fn sel(usize i, usize[n] a) -> usize { @selVxA([i], a) }
+            fn f(usize n, usize[m] a) -> (usize[n], usize[m]) {
+                let r = [set(0, a, x)[0] : [x] < [n]];
+                (r, a)
+            }
+            fn last(usize n, usize[m] a) -> usize[n] { [set(0, a, x)[0] : [x] < [n]] }
+        ");
+        let a = ImpArray::vec(vec![1usize, 2]);
+        imp::stats::reset();
+        let (r, a) = call!(j, "IMP_f__usize_0__usize_m"(3usize, arr a) -> (arr usize, arr usize));
+        let stats = imp::stats::get();
+        assert_eq!((r.data(), a.data()), (&[0, 1, 2][..], &[1, 2][..]));
+        assert_eq!((stats.updates_in_place, stats.updates_copied), (0, 3));
+
+        let a = ImpArray::vec(vec![1usize, 2]);
+        imp::stats::reset();
+        let r = call!(j, "IMP_last__usize_0__usize_m"(3usize, arr a) -> arr usize);
+        let stats = imp::stats::get();
+        assert_eq!(r.data(), &[0, 1, 2]);
+        assert_eq!((stats.updates_in_place, stats.updates_copied), (0, 3));
     }
 
     #[test]

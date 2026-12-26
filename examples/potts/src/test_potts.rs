@@ -196,7 +196,7 @@ fn test_rectangular_step() {
 
 /// Cells keep their volume near the target, and the two kinds sort
 #[rstest]
-#[cfg_attr(debug_assertions, ignore = "a debug build runs out of memory")]
+#[cfg_attr(debug_assertions, ignore = "too slow in a debug build")]
 fn test_sorting() {
     let seed = 42;
     let kinds = init_kinds(BLOCK * BLOCK + 1, seed).unwrap();

@@ -323,8 +323,31 @@ fn set(usize idx, i32[n,i>0:ishp] arr, i32[i>0:ishp] row) -> i32[n,i>0:ishp] {
 Here nothing checks `idx`: if it is outside the array, no row is replaced.
 
 An indexed `let` is a `let` like any other: it binds a new `a` that shadows the old one, and
-does not change the old array. Each `set` currently copies the whole array, so to compute many
-elements, use a comprehension.
+does not change the old array. Under the hood, `@setVxAxS` overwrites the array when nothing
+else can still see it, and copies it otherwise:
+
+```imp
+fn incr(i32[n] a) -> i32[n] {
+    let a[0] = a[0] + 1;    // in place, if the caller gave up its only reference
+    a
+}
+
+fn both(i32[n] a) -> (i32[n], i32[n]) {
+    let b = set(0, a, 9);   // copies, because `a` is used below
+    (a, b)
+}
+```
+
+IMP finds this out with **reference counting**: every array counts how many variables, tuple
+components and host handles hold it. An update is in place when it is the last use of the array
+and the count is 1. The result is the same either way; only the speed differs. An array is freed
+as soon as its count reaches 0, directly after its last use.
+
+So a `while` that sets one element per iteration copies at most once, on the first iteration,
+as long as the state does not also keep the old array and `cond` only reads it. A comprehension
+body and a closure run many times, so an update of an array that they capture copies it every
+time. A row replacement `let m[1] = row;` is a comprehension, so it always copies. To compute
+many elements, a comprehension is still the better tool.
 
 ## 5. Function bodies
 
@@ -775,6 +798,44 @@ The host includes `<name>.rs`, which has one Rust function per family:
 
 A debug build of the host also enables `debug_print` and IMP's debug checks, like
 `debug_assertions` in Rust.
+
+### Sharing arrays with IMP
+
+An `ImpArray<T>` is a counted handle to an array. `clone()` takes another reference and dropping
+a handle gives one up. Neither copies the elements. A function takes its array arguments by
+value: passing `a` hands the reference over, so IMP may update the array in place, and passing
+`a.clone()` keeps it, so an update copies.
+
+```rust
+let a = ImpArray::vec(vec![1, 2]);
+let b = incr(a.clone())?;   // copies: `a` is still held
+let c = incr(a)?;           // in place
+```
+
+Results are not copied either, and two of them may be handles to one array. No handle gives
+mutable access, so an update is never visible through another handle. `ImpArray::new` takes over
+the `Vec`'s buffer without copying it.
+
+Counts are not atomic, so an `ImpArray` is neither `Send` nor `Sync`. To move an array to
+another thread, copy its data into a `Vec`.
+
+### Counting arrays in tests
+
+In a debug build, `imp::stats` counts per thread what happens to arrays:
+
+| `imp::stats::get()` | Counts |
+|---|---|
+| `allocated` | arrays created, by the host or by IMP, including temporaries and copies |
+| `freed` | arrays whose count reached 0 |
+| `updates_in_place` | `@setVxAxS` that overwrote its array |
+| `updates_copied` | `@setVxAxS` that copied it first |
+
+`imp::stats::live()` is the number of arrays that exist now, and `imp::stats::reset()` sets the
+four counters to 0 without changing it. `allocated` and `freed` depend on optimisations, so a
+test should rely on `live()`. A dry run, which evaluates a comprehension's body once only to
+learn the cell shape, also counts in `updates_in_place` and `updates_copied`, so a test should
+rely on those only where no dry run happens. The module does not exist in a release build, so a
+test that uses it needs `#[cfg(debug_assertions)]`.
 
 ### Shape knowledge at the boundary
 

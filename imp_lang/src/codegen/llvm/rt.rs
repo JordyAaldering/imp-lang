@@ -36,7 +36,7 @@ pub(super) const ALLOC: &str = "imp.alloc";
 /// `%ImpArray = type { iN len, iN dim, ptr shp, ptr data, ptr desc }`, an array value.
 /// `len` is the element count, `dim` the rank; `shp` and `data` are those of the descriptor
 /// `desc`. Every array value has a `desc`; it is null only in a comprehension's result slot that
-/// is not yet allocated.
+/// is not yet allocated, and in a view of a scalar that is only read.
 pub(super) fn array_type<'ctx>(context: &'ctx Context, usize_t: IntType<'ctx>) -> StructType<'ctx> {
     let array_t = context.opaque_struct_type("ImpArray");
     let ptr_t = context.ptr_type(AddressSpace::default());

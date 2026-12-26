@@ -34,7 +34,7 @@ intrinsic fn tou32(usize) -> u32 = "trunc";
 //   rows * cols, which is more than the length of any shortest path.
 //
 // Functions that run per cell take `rows` and `cols` as arguments. Reading them from the shape of
-// an array allocates, and nothing is freed yet.
+// an array would allocate for every cell.
 //
 
 /// The smallest distance among the neighbours of cell [i,j]

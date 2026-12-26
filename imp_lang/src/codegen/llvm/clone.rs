@@ -7,7 +7,7 @@
 //!
 //! - `@selVxA` yields a zero of the element type, without a load, when the index has the wrong
 //!   length or lies outside the shape; its `OutOfBounds` check is off. `@setVxAxS` with such
-//!   an index yields a plain copy of its array, also unchecked.
+//!   an index stores nothing, also unchecked.
 //! - `debug_print` emits nothing.
 //! - A call goes to its callee's clone `<name>.dry` instead, where `<name>` is the UDF's link
 //!   name or the dispatch wrapper's name. A clone has the original's signature and is the
@@ -23,13 +23,12 @@ use std::{cell::RefCell, collections::HashMap};
 
 use inkwell::{
     module::Linkage,
-    values::{BasicValueEnum, FunctionValue, IntValue, PointerValue},
+    values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue},
 };
 
 use super::{
     dispatch,
     fundef::{self, Callees, Cx, FASTCC, FunGen},
-    rt::Slice,
 };
 use crate::prelude::*;
 
@@ -97,16 +96,22 @@ impl<'ctx> FunGen<'_, 'ctx> {
         clone
     }
 
-    /// Dry-runs `p`'s body with `iv` all zeros of length `n`, and returns the shape and
-    /// rank of its result.
-    pub(super) fn dry_run(&mut self, p: &Partition<Counted>, n: IntValue<'ctx>) -> Slice<'ctx> {
+    /// Dry-runs `p`'s body with `iv` all zeros of length `n`, and returns its result, boxed if
+    /// it is a scalar. The caller reads only its shape, and then releases it.
+    pub(super) fn dry_run(
+        &mut self,
+        p: &Partition<Counted>,
+        n: IntValue<'ctx>,
+    ) -> StructValue<'ctx> {
         let iv_data = self.alloc(n, &BaseType::Usize, true);
         self.set_iv(p.iv, n, iv_data);
         let saved = self.dry;
         self.dry = true;
         self.block(&p.body);
         self.dry = saved;
-        self.array_shape(self.array_of(p.body.ret))
+        let result = self.array_of(p.body.ret);
+        self.free_buffer(iv_data);
+        result
     }
 
     /// Element `flat` of `data` if `inside` holds, else a zero of `base`, without a load: the

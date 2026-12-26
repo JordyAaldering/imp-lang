@@ -86,3 +86,8 @@ fn transpose_matmul(f64[u,v] a, f64[v,w] b) -> f64[u,w] {
     let bt = transpose(b);
     [sum(a[i] * bt[j]) : [i,j] < [u,w]]
 }
+
+/// Adds 1 to the first element, in place if the caller gives up its only reference.
+fn incr(f64[n] a) -> f64[n] {
+    @setVxAxS([0], a, a[0] + 1f64)
+}

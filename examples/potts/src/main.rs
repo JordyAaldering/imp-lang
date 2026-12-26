@@ -18,9 +18,6 @@ const MARGIN: usize = 24;
 const SIZE: usize = BLOCK * CELL_SIZE + 2 * MARGIN;
 
 const STEPS_PER_FRAME: usize = 2;
-/// The simulation then pauses. IMP does not free memory yet, and every step leaks four grids
-/// (0.45 MB), so running on would eventually exhaust the memory.
-const MAX_STEPS: usize = 2000;
 
 const TEMPERATURE: f64 = 10.0;
 
@@ -61,10 +58,9 @@ fn draw(cells: &ImpArray<usize>, kinds: &ImpArray<usize>) -> Result<ImpArray<u32
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The debug checks of IMP allocate on every selection.
-    // Nothing is freed yet, so a debug build leaks over 100MB per step.
+    // The debug checks of IMP allocate on every selection, which makes a debug build very slow.
     if cfg!(debug_assertions) {
-        return Err("a debug build runs out of memory, use `cargo run --release`".into());
+        return Err("a debug build is too slow, use `cargo run --release`".into());
     }
 
     let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
@@ -85,13 +81,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while window.is_open() && !window.is_key_down(Key::Escape) {
         window.update_with_buffer(frame.data(), SIZE, SIZE)?;
 
-        if time < MAX_STEPS {
-            for _ in 0..STEPS_PER_FRAME {
-                cells = monte_carlo_step(cells, &kinds, seed, time)?;
-                time += 1;
-            }
-            frame = draw(&cells, &kinds)?;
+        for _ in 0..STEPS_PER_FRAME {
+            cells = monte_carlo_step(cells, &kinds, seed, time)?;
+            time += 1;
         }
+        frame = draw(&cells, &kinds)?;
     }
 
     Ok(())

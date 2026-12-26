@@ -79,6 +79,40 @@ fn imp_counts_its_arrays() {
     assert!(imp::stats::get().allocated > 0);
 }
 
+#[test]
+#[cfg(debug_assertions)]
+fn refused_call_releases_its_arguments() {
+    let live = imp::stats::live();
+    let a = matrix(2, 3).unwrap();
+    let b = matrix(4, 2).unwrap();
+    let res = naive_matmul(a, b);
+    assert!(matches!(res, Err(ImpError::NoMatchingUdf { .. })));
+    assert_eq!(imp::stats::live(), live);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn incr_updates_in_place_only_without_another_handle() {
+    let live = imp::stats::live();
+    let a = ImpArray::vec(vec![1.0, 2.0]);
+
+    imp::stats::reset();
+    let copied = incr(a.clone()).unwrap();
+    let stats = imp::stats::get();
+    assert_eq!((stats.updates_in_place, stats.updates_copied), (0, 1));
+    assert_eq!(a.data(), [1.0, 2.0]);
+    assert_eq!(copied.data(), [2.0, 2.0]);
+
+    imp::stats::reset();
+    let in_place = incr(a).unwrap();
+    let stats = imp::stats::get();
+    assert_eq!((stats.updates_in_place, stats.updates_copied), (1, 0));
+    assert_eq!(in_place.data(), [2.0, 2.0]);
+
+    drop((copied, in_place));
+    assert_eq!(imp::stats::live(), live);
+}
+
 /// Prints the fastest of 5 calls of `f` on two 50x50 matrices, not counting making the inputs.
 fn time_matmul(name: &str, f: fn(ImpArray<f64>, ImpArray<f64>) -> Result<ImpArray<f64>, ImpError>) {
     let best: Duration = (0..5)

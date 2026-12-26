@@ -112,7 +112,6 @@ fn main() -> Result<(), ImpError> {
     let kernel = normalize(kernel)?;
     println!("kernel = {:?}", kernel);
 
-    // TODO: Shouldn't need to be clone; read-only argument could be an `&ImpArray`
     debug_assert!(
         sum(kernel.clone())?.abs() - 1.0 < 1e-5,
         "Weights should sum to 1.0"

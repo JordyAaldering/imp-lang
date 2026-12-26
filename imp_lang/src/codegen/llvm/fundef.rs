@@ -18,13 +18,17 @@
 //!
 //! An array is built in a new descriptor (`imp.desc`): the shape is written there, and the
 //! length and data pointer are stored once the data is filled, so that LLVM still knows that a
-//! new data buffer aliases nothing.
+//! new data buffer aliases nothing. `@setVxAxS` builds one only if its operand's count is above
+//! 1; at count 1 it overwrites the operand, which is then its result.
 //!
 //! A thunk takes and returns arrays as pointers to `imp`'s descriptors. It loads an argument's
 //! fields into an `%ImpArray`, and returns the descriptor of each array of the result.
 //!
-//! Limitation: a tuple result whose array elements are one array (`(a, a)`) gives the host two
-//! handles that share one reference, so dropping the second is a use after free.
+//! `retain` and `release` statements count the references that variables hold. `FunGen` releases
+//! what has no variable: an array that is unboxed where its reference is consumed, a box that
+//! the callee of a call does not take, the operand of `@setVxAxS` after a copy, and in a thunk
+//! an argument that the body borrows, as the host hands over every array. A surely-scalar operand
+//! that is only read is not boxed, but read through a view (`view_of`).
 
 use imp::rt::{BaseCode, Counter, FailKind};
 use inkwell::{
@@ -61,8 +65,8 @@ pub(super) struct Cx<'a, 'ctx> {
     pub context: &'ctx Context,
     pub module: &'a Module<'ctx>,
     pub ctx: &'a Ctx,
-    /// The program's UDFs, for the representation of a callee's parameters and result.
-    pub fundefs: &'a IndexVec<FundefId, Fundef<Counted>>,
+    /// The program, for the representation and ownership of a callee's parameters and result.
+    pub program: &'a Program<Counted>,
     /// `usize`: the target's pointer-sized integer.
     pub usize_t: IntType<'ctx>,
     /// `%ImpArray`.
@@ -248,15 +252,22 @@ pub(super) fn emit_udf<'ctx>(
         ValueType::Array(_) => (None, &params[..]),
         ValueType::Tuple(_) => (Some(params[0].into_pointer_value()), &params[1..]),
     };
-    let args: Vec<BasicMetadataValueEnum> = (f.params.iter().zip(params))
+    // The host hands over a reference to every array.
+    let args: Vec<Arg> = (f.params.iter().zip(params))
         .map(|(p, &arg)| match p.ty.is_definitely_scalar() {
-            true => arg.into(),
-            false => g.load_desc(arg.into_pointer_value()).into(),
+            true => Arg {
+                value: arg,
+                scalar: true,
+                held: false,
+            },
+            false => Arg {
+                value: g.load_desc(arg.into_pointer_value()).into(),
+                scalar: false,
+                held: true,
+            },
         })
         .collect();
-    let call = builder.build_call(udf.body, &args, "result").unwrap();
-    call.set_call_convention(FASTCC);
-    let result = call.try_as_basic_value().unwrap_basic();
+    let result = g.call_body(f.vars.owner(), &args);
     match (out, &f.ret) {
         (Some(out), ValueType::Tuple(elems)) => {
             let t = tuple.expect("a family whose UDFs return tuples has a tuple struct");
@@ -289,7 +300,7 @@ pub(super) fn emit_body<'ctx>(
     }
     g.block(&f.body);
     let ret = f.body.ret;
-    let result = g.represent_as(g.load(ret), &f.vars[ret].ty, &f.ret);
+    let result = g.represent_as_owned(g.load(ret), &f.vars[ret].ty, &f.ret);
     g.builder.build_return(Some(&result)).unwrap();
 }
 
@@ -300,6 +311,16 @@ pub(super) struct Callees<'ctx> {
     pub udfs: IndexVec<FundefId, Udf<'ctx>>,
     pub wrappers: IndexVec<FamilyId, Option<Wrapper<'ctx>>>,
     pub clones: Clones<'ctx>,
+}
+
+/// One argument of a call, as the caller has it.
+#[derive(Clone, Copy)]
+pub(super) struct Arg<'ctx> {
+    pub value: BasicValueEnum<'ctx>,
+    /// Whether `value` is an LLVM scalar, not an `%ImpArray`.
+    pub scalar: bool,
+    /// Whether the caller holds a reference to the array that it gives up with this call.
+    pub held: bool,
 }
 
 /// Emits one function's statements.
@@ -384,27 +405,43 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             Some(i) => self.field(value.into_struct_value(), i as u32),
             None => value,
         };
-        let desc = self.field(array.into_struct_value(), DESC);
         match r.op {
             RefCountOp::Retain => {
-                let desc_t = rt::desc_type(self.cx.context, self.cx.usize_t);
-                let desc = desc.into_pointer_value();
-                let ptr = (self.builder)
-                    .build_struct_gep(desc_t, desc, rt::DESC_COUNT, "")
-                    .unwrap();
-                let count = self.builder.build_load(self.cx.usize_t, ptr, "").unwrap();
+                let (ptr, count) = self.count_of(array.into_struct_value());
                 let count = (self.builder)
-                    .build_int_add(count.into_int_value(), self.cx.usize(1), "")
+                    .build_int_add(count, self.cx.usize(1), "")
                     .unwrap();
                 self.builder.build_store(ptr, count).unwrap();
             }
-            RefCountOp::Release => {
-                let release = self.cx.module.get_function(rt::RELEASE).unwrap();
-                self.builder
-                    .build_call(release, &[desc.into()], "")
-                    .unwrap();
-            }
+            RefCountOp::Release => self.release(array),
         }
+    }
+
+    /// The address of the count in `array`'s descriptor, and the count.
+    fn count_of(&self, array: StructValue<'ctx>) -> (PointerValue<'ctx>, IntValue<'ctx>) {
+        let desc_t = rt::desc_type(self.cx.context, self.cx.usize_t);
+        let desc = self.field(array, DESC).into_pointer_value();
+        let ptr = (self.builder)
+            .build_struct_gep(desc_t, desc, rt::DESC_COUNT, "")
+            .unwrap();
+        let count = self.builder.build_load(self.cx.usize_t, ptr, "").unwrap();
+        (ptr, count.into_int_value())
+    }
+
+    /// Gives up a reference to the `%ImpArray` `array` (`imp.release`).
+    pub(super) fn release(&self, array: BasicValueEnum<'ctx>) {
+        let desc = self.field(array.into_struct_value(), DESC);
+        let release = self.cx.module.get_function(rt::RELEASE).unwrap();
+        self.builder
+            .build_call(release, &[desc.into()], "")
+            .unwrap();
+    }
+
+    /// Frees a buffer from `alloc` that belongs to no array. Counted as freed.
+    pub(super) fn free_buffer(&self, buffer: PointerValue<'ctx>) {
+        rt::count(&self.builder, self.cx.module, Counter::BufferFreed);
+        let free = self.cx.module.get_function("free").unwrap();
+        self.builder.build_call(free, &[buffer.into()], "").unwrap();
     }
 
     /// `debug_print(var)`: calls `imp_rt_debug_print` with `span`'s `<file>:<line>` as
@@ -507,22 +544,27 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
     }
 
     /// A call of the callee's `.body` or its family's dispatch wrapper, or in dry mode of its
-    /// `.dry` clone; `span` is the call site that a failed dispatch reports.
+    /// `.dry` clone; `span` is the call site that a failed dispatch reports. The caller holds a
+    /// reference to each argument that the call consumes.
     fn call(&mut self, lhs: VarId, c: &Call<Counted>, span: Span) {
-        let args: Vec<_> = (c.args.iter())
-            .map(|&a| (self.load(a), self.is_scalar(a)))
+        let program = self.cx.program;
+        let args: Vec<Arg> = (c.args.iter().enumerate())
+            .map(|(i, &a)| Arg {
+                value: self.load(a),
+                scalar: self.is_scalar(a),
+                held: program.call_consumes(&c.callee, i, |udf| program.fundefs[udf].ownership[i]),
+            })
             .collect();
         self.call_callee(lhs, c.callee, &args, span);
     }
 
-    /// Calls `callee` with `args`, each a value and whether it is a scalar, and stores the
-    /// result in `lhs`'s slot: a UDF's `.body` directly, a wrapper with `span` as the call site.
-    /// In dry mode, the callee's `.dry` clone.
+    /// Calls `callee` with `args` and stores the result in `lhs`'s slot: a UDF's `.body`
+    /// directly, a wrapper with `span` as the call site. In dry mode, the callee's `.dry` clone.
     pub(super) fn call_callee(
         &mut self,
         lhs: VarId,
         callee: Callee,
-        args: &[(BasicValueEnum<'ctx>, bool)],
+        args: &[Arg<'ctx>],
         span: Span,
     ) {
         match callee {
@@ -531,33 +573,57 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         }
     }
 
-    /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args`, each a value and
-    /// whether it is a scalar, and stores the result in `lhs`'s slot. Each argument and the
-    /// result are converted to the callee's or `lhs`'s representation.
-    fn call_udf(&mut self, lhs: VarId, udf: FundefId, args: &[(BasicValueEnum<'ctx>, bool)]) {
-        let result = self.call_body(udf, args.iter().copied());
-        let ret = &self.cx.fundefs[udf].ret;
-        self.store(lhs, self.represent_as(result, ret, &self.vars[lhs].ty));
+    /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args`, and stores the result
+    /// in `lhs`'s slot, in `lhs`'s representation.
+    fn call_udf(&mut self, lhs: VarId, udf: FundefId, args: &[Arg<'ctx>]) {
+        let result = self.call_body(udf, args);
+        let ret = &self.cx.program.fundefs[udf].ret;
+        let result = self.represent_as_owned(result, ret, &self.vars[lhs].ty);
+        self.store(lhs, result);
     }
 
-    /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args`, each a value and
-    /// whether it is a scalar, converted to the parameter's representation, and returns the
-    /// result in the callee's representation.
-    pub(super) fn call_body(
+    /// Calls `udf`'s `.body` (or a clone, see `call_callee`) with `args` (`call_with`), and
+    /// returns the result in the callee's representation.
+    pub(super) fn call_body(&self, udf: FundefId, args: &[Arg<'ctx>]) -> BasicValueEnum<'ctx> {
+        let f = &self.cx.program.fundefs[udf];
+        let params = (f.params.iter().zip(&f.ownership)).map(|(p, &ownership)| {
+            let to_scalar = p.ty.is_definitely_scalar();
+            (&p.ty.base, to_scalar, ownership == Ownership::Owned)
+        });
+        self.call_with(self.callee_fn(Original::Udf(udf)), args, params, &[])
+    }
+
+    /// Calls `function` with `args`, followed by `extra`. `params` gives per argument the
+    /// parameter's base type, whether it is a scalar, and whether the callee takes a reference
+    /// to it. Each argument is converted to the parameter's representation. A held array that
+    /// is unboxed is released before the call. After it, so is an array that the callee does not
+    /// take but that the caller holds or has just boxed.
+    pub(super) fn call_with<'b>(
         &self,
-        udf: FundefId,
-        args: impl IntoIterator<Item = (BasicValueEnum<'ctx>, bool)>,
+        function: FunctionValue<'ctx>,
+        args: &[Arg<'ctx>],
+        params: impl Iterator<Item = (&'b BaseType, bool, bool)>,
+        extra: &[BasicMetadataValueEnum<'ctx>],
     ) -> BasicValueEnum<'ctx> {
-        let args: Vec<BasicMetadataValueEnum> =
-            (args.into_iter().zip(&self.cx.fundefs[udf].params))
-                .map(|((value, from_scalar), p)| {
-                    let to_scalar = p.ty.is_definitely_scalar();
-                    (self.represent(value, &p.ty.base, from_scalar, to_scalar)).into()
-                })
-                .collect();
-        let function = self.callee_fn(Original::Udf(udf));
-        let call = self.builder.build_call(function, &args, "").unwrap();
+        let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
+        let mut after = Vec::new();
+        for (arg, (base, to_scalar, taken)) in args.iter().zip(params) {
+            let value = self.represent(arg.value, base, arg.scalar, to_scalar);
+            if to_scalar {
+                if !arg.scalar && arg.held {
+                    self.release(arg.value);
+                }
+            } else if !taken && (arg.held || arg.scalar) {
+                after.push(value);
+            }
+            values.push(value.into());
+        }
+        values.extend_from_slice(extra);
+        let call = self.builder.build_call(function, &values, "").unwrap();
         call.set_call_convention(FASTCC);
+        for array in after {
+            self.release(array);
+        }
         call.try_as_basic_value().unwrap_basic()
     }
 
@@ -576,10 +642,8 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             self.builder.position_at_end(bb);
             self.block(block);
             let value = self.load(block.ret);
-            self.store(
-                lhs,
-                self.represent_as(value, &self.vars[block.ret].ty, &self.vars[lhs].ty),
-            );
+            let (from, to) = (&self.vars[block.ret].ty, &self.vars[lhs].ty);
+            self.store(lhs, self.represent_as_owned(value, from, to));
             self.builder.build_unconditional_branch(join_bb).unwrap();
         }
         self.builder.position_at_end(join_bb);
@@ -591,8 +655,10 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
             panic!("invariant violated: a tuple's lhs is a tuple");
         };
         let struct_t = self.slots[lhs.index()].0.into_struct_type();
-        let values =
-            (elems.iter().zip(tys)).map(|(&e, ty)| self.load_as(e, ty.is_definitely_scalar()));
+        let values = (elems.iter().zip(tys)).map(|(&e, ty)| {
+            let to_scalar = ty.is_definitely_scalar();
+            self.represent_owned(self.load(e), self.base(e), self.is_scalar(e), to_scalar)
+        });
         self.store(lhs, self.build_struct(struct_t, values).into());
     }
 
@@ -826,6 +892,79 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// `v`'s value as an `%ImpArray`, boxed if it is surely a scalar.
     pub(super) fn array_of(&self, v: VarId) -> StructValue<'ctx> {
         self.load_as(v, false).into_struct_value()
+    }
+
+    /// `v`'s value as an `%ImpArray` to only read. A surely-scalar `v` is not boxed: the view has
+    /// its element in a stack slot, and a null `desc`.
+    pub(super) fn view_of(&self, v: VarId) -> StructValue<'ctx> {
+        if !self.is_scalar(v) {
+            return self.load(v).into_struct_value();
+        }
+        let base = self.base(v);
+        let slot = self.entry_alloca(self.cx.elem_type(base), "view");
+        self.store_elem(slot, self.cx.usize(0), base, self.load(v));
+        let (one, zero, null) = (self.cx.usize(1), self.cx.usize(0), self.cx.null());
+        self.array_value(one, zero, null, slot, null)
+    }
+
+    /// `assign` of a value whose reference moves to `lhs`: an array that is unboxed is released.
+    pub(super) fn assign_owned(&self, lhs: VarId, value: BasicValueEnum<'ctx>, from_scalar: bool) {
+        self.assign(lhs, value, from_scalar);
+        if !from_scalar && self.is_scalar(lhs) {
+            self.release(value);
+        }
+    }
+
+    /// `represent` of a value whose reference moves with it: an array that is unboxed is
+    /// released.
+    pub(super) fn represent_owned(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        base: &BaseType,
+        from_scalar: bool,
+        to_scalar: bool,
+    ) -> BasicValueEnum<'ctx> {
+        let converted = self.represent(value, base, from_scalar, to_scalar);
+        if !from_scalar && to_scalar {
+            self.release(value);
+        }
+        converted
+    }
+
+    /// `represent_as` of a value whose references move with it: each array that is unboxed is
+    /// released.
+    pub(super) fn represent_as_owned(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        from: &ValueType,
+        to: &ValueType,
+    ) -> BasicValueEnum<'ctx> {
+        let converted = self.represent_as(value, from, to);
+        self.release_where_scalar(value, from, to);
+        converted
+    }
+
+    /// Releases each array of `value`, of type `ty`, that is surely a scalar in `other`: the
+    /// value itself, or per element of a tuple.
+    fn release_where_scalar(&self, value: BasicValueEnum<'ctx>, ty: &ValueType, other: &ValueType) {
+        let unboxes = |ty: &Type<VarId>, other: &Type<VarId>| {
+            !ty.is_definitely_scalar() && other.is_definitely_scalar()
+        };
+        match (ty, other) {
+            (ValueType::Array(ty), ValueType::Array(other)) => {
+                if unboxes(ty, other) {
+                    self.release(value);
+                }
+            }
+            (ValueType::Tuple(tys), ValueType::Tuple(others)) => {
+                for (i, (ty, other)) in tys.iter().zip(others).enumerate() {
+                    if unboxes(ty, other) {
+                        self.release(self.field(value.into_struct_value(), i as u32));
+                    }
+                }
+            }
+            _ => panic!("invariant violated: a tuple meets an array"),
+        }
     }
 
     /// Stores `value`, a scalar or not (`from_scalar`), in `lhs`'s slot, in `lhs`'s
@@ -1230,17 +1369,17 @@ impl<'ctx> FunGen<'_, 'ctx> {
     }
 
     /// `@dimA`, `@shapeA`, `@selVxA`, `@setVxAxS`, `@reshapeVxA`, `@takeSxV` or `@dropSxV`,
-    /// stored in `lhs`'s slot. An operand that is surely a scalar is boxed first. `span`
-    /// locates the checks.
+    /// stored in `lhs`'s slot. An operand that is surely a scalar is read through a view, the
+    /// array of `@setVxAxS` boxed. `span` locates the checks.
     fn array_prf(&mut self, lhs: VarId, prf: &Prf<VarId>, span: Span) {
         match *prf {
             Prf::DimA(a) => {
-                let dim = self.field(self.array_of(a), DIM);
+                let dim = self.field(self.view_of(a), DIM);
                 self.assign(lhs, dim, true);
             }
             Prf::ShapeA(a) => {
                 let shape = self.shape(a);
-                self.assign(lhs, shape.into(), false);
+                self.assign_owned(lhs, shape.into(), false);
             }
             Prf::SelVxA(idx, arr) => {
                 let elem = self.sel(idx, arr, span);
@@ -1248,15 +1387,15 @@ impl<'ctx> FunGen<'_, 'ctx> {
             }
             Prf::SetVxAxS(idx, arr, value) => {
                 let updated = self.set(idx, arr, value, span);
-                self.assign(lhs, updated.into(), false);
+                self.assign_owned(lhs, updated.into(), false);
             }
             Prf::ReshapeVxA(shp, arr) => {
                 let reshaped = self.reshape(shp, arr, span);
-                self.assign(lhs, reshaped.into(), false);
+                self.assign_owned(lhs, reshaped.into(), false);
             }
             Prf::TakeSxV(n, v) | Prf::DropSxV(n, v) => {
                 let part = self.take_drop(matches!(prf, Prf::DropSxV(..)), n, v, span);
-                self.assign(lhs, part.into(), false);
+                self.assign_owned(lhs, part.into(), false);
             }
             _ => unreachable!("`array_prf` takes only the array primitives"),
         }
@@ -1264,7 +1403,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// `@shapeA(a)`: a new vector holding a copy of `a`'s shape.
     fn shape(&mut self, a: VarId) -> StructValue<'ctx> {
-        let a = self.array_of(a);
+        let a = self.view_of(a);
         let dim = self.field(a, DIM).into_int_value();
         let shp = self.field(a, SHP).into_pointer_value();
         let data = self.alloc(dim, &BaseType::Usize, false);
@@ -1276,7 +1415,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// index outside the shape yields a zero without a load.
     fn sel(&mut self, idx: VarId, arr: VarId, span: Span) -> BasicValueEnum<'ctx> {
         let base = self.base(arr).clone();
-        let (idx, arr) = (self.array_of(idx), self.array_of(arr));
+        let (idx, arr) = (self.view_of(idx), self.view_of(arr));
         let data = self.field(arr, DATA).into_pointer_value();
         let (flat, inside) = self.flat_index(idx, arr, span);
         match inside {
@@ -1285,14 +1424,34 @@ impl<'ctx> FunGen<'_, 'ctx> {
         }
     }
 
-    /// `@setVxAxS(idx, arr, value)`: a copy of `arr`, shape and data, with `value` stored at
-    /// `idx`'s `flat_index`. The copy means that freeing both the operand and the result is no
-    /// double free. In dry mode, an index outside the shape stores nothing.
+    /// `@setVxAxS(idx, arr, value)`: `arr` with `value` stored at `idx`'s `flat_index`. The
+    /// update consumes a reference to `arr`. At count 1 that is the only one, so `arr`'s data is
+    /// overwritten. Otherwise a copy of shape and data is updated, and the reference released.
+    /// In dry mode, an index outside the shape stores nothing.
     fn set(&mut self, idx: VarId, arr: VarId, value: VarId, span: Span) -> StructValue<'ctx> {
         let base = self.base(arr).clone();
         let value = self.load(value);
-        let (idx, arr) = (self.array_of(idx), self.array_of(arr));
+        let (idx, arr) = (self.view_of(idx), self.array_of(arr));
         let (flat, inside) = self.flat_index(idx, arr, span);
+
+        let context = self.cx.context;
+        let in_place_bb = context.append_basic_block(self.function, "in_place");
+        let copy_bb = context.append_basic_block(self.function, "copy");
+        let store_bb = context.append_basic_block(self.function, "store");
+        let (_, count) = self.count_of(arr);
+        let unique = (self.builder)
+            .build_int_compare(IntPredicate::EQ, count, self.cx.usize(1), "")
+            .unwrap();
+        (self.builder)
+            .build_conditional_branch(unique, in_place_bb, copy_bb)
+            .unwrap();
+
+        self.builder.position_at_end(in_place_bb);
+        rt::count(&self.builder, self.cx.module, Counter::UpdateInPlace);
+        self.builder.build_unconditional_branch(store_bb).unwrap();
+
+        self.builder.position_at_end(copy_bb);
+        rt::count(&self.builder, self.cx.module, Counter::UpdateCopied);
         let len = self.field(arr, LEN).into_int_value();
         let (shp, dim) = self.array_shape(arr);
         let desc = self.new_desc(dim);
@@ -1300,11 +1459,20 @@ impl<'ctx> FunGen<'_, 'ctx> {
         let data = self.alloc(len, &base, false);
         let from = self.field(arr, DATA).into_pointer_value();
         self.copy_elems(data, from, len, &base);
+        self.release(arr.into());
+        let copy = self.finish_array(desc, len, dim, data);
+        self.builder.build_unconditional_branch(store_bb).unwrap();
+
+        self.builder.position_at_end(store_bb);
+        let updated = self.builder.build_phi(self.cx.array_t, "").unwrap();
+        updated.add_incoming(&[(&arr, in_place_bb), (&copy, copy_bb)]);
+        let updated = updated.as_basic_value().into_struct_value();
+        let data = self.field(updated, DATA).into_pointer_value();
         match inside {
             Some(inside) => self.store_elem_if(inside, data, flat, &base, value),
             None => self.store_elem(data, flat, &base, value),
         }
-        self.finish_array(desc, len, dim, data)
+        updated
     }
 
     /// The row-major flat index of the index vector `idx` in `arr`. With `ctx.checks`, `idx`'s
@@ -1385,7 +1553,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     /// `extent_product` because it must saturate, where `extent_product` fails.
     fn reshape(&mut self, shp: VarId, arr: VarId, span: Span) -> StructValue<'ctx> {
         let base = self.base(arr).clone();
-        let (new, arr) = (self.array_of(shp), self.array_of(arr));
+        let (new, arr) = (self.view_of(shp), self.view_of(arr));
         let n = self.field(new, LEN).into_int_value();
         let extents = self.field(new, DATA).into_pointer_value();
         let len = self.field(arr, LEN).into_int_value();
@@ -1429,7 +1597,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
     fn take_drop(&mut self, drop: bool, n: VarId, v: VarId, span: Span) -> StructValue<'ctx> {
         let base = self.base(v).clone();
         let n = self.load(n).into_int_value();
-        let v = self.array_of(v);
+        let v = self.view_of(v);
         let len = self.field(v, LEN).into_int_value();
         if self.cx.ctx.checks {
             let count = self.entry_alloca(self.cx.usize_t, "count");
@@ -1474,13 +1642,13 @@ impl<'ctx> FunGen<'_, 'ctx> {
 
     /// An array literal of `k` elements that are not all surely scalars, stored in
     /// `lhs`'s slot: shape `[k] ++ shape(elems[0])`, each element's data copied in order (a
-    /// scalar is boxed first). A shape whose element count overflows fails with
+    /// scalar is read through a view). A shape whose element count overflows fails with
     /// `ShapeOverflow`. With `ctx.checks`, every later element whose shape `typecheck::type_infer`
     /// has not proven equal to the first's (both AKS) is compared with it, else `CellShape` at
     /// `span`; without, a different shape is undefined behaviour.
     fn array_of_cells(&mut self, lhs: VarId, elems: &[VarId], span: Span) {
         let base = self.base(lhs).clone();
-        let first = self.array_of(elems[0]);
+        let first = self.view_of(elems[0]);
         let cell_len = self.field(first, LEN).into_int_value();
         let cell_dim = self.field(first, DIM).into_int_value();
         let cell_shp = self.field(first, SHP).into_pointer_value();
@@ -1501,7 +1669,7 @@ impl<'ctx> FunGen<'_, 'ctx> {
         self.fail_unless(fits, FailKind::ShapeOverflow, span, (shp, dim), none);
         let data = self.alloc(len, &base, false);
         for (i, &e) in elems.iter().enumerate() {
-            let cell = if i == 0 { first } else { self.array_of(e) };
+            let cell = if i == 0 { first } else { self.view_of(e) };
             if i > 0 && self.cx.ctx.checks && !(self.is_aks(elems[0]) && self.is_aks(e)) {
                 self.cell_shape_check((cell_shp, cell_dim), cell, span);
             }
@@ -1595,7 +1763,7 @@ mod tests {
     use crate::prelude::*;
     use crate::{
         codegen::llvm::test_jit::{
-            Jit, assert_aborts, call, child_stderr, jit, jit_with, malformed_desc,
+            Jit, assert_aborts, call, child_stderr, jit, jit_with, malformed_desc, parts,
         },
         test_util::run_to_with,
     };
@@ -2141,10 +2309,10 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
 
     /// `[a, b]` of two vectors whose lengths `typecheck::type_infer` does not relate, compiled with
     /// `ctx`.
-    fn stack(ctx: Ctx, a: Vec<i32>, b: Vec<i32>) -> ImpArray<i32> {
+    fn stack(ctx: Ctx, a: Vec<i32>, b: Vec<i32>) -> (Vec<usize>, Vec<i32>) {
         let j = jit_with("fn st(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }", ctx);
         let (a, b) = (ImpArray::vec(a), ImpArray::vec(b));
-        call!(j, "IMP_st__i32_n__i32_m"(arr a, arr b) -> arr i32)
+        parts(call!(j, "IMP_st__i32_n__i32_m"(arr a, arr b) -> arr i32))
     }
 
     /// With `ctx.checks`, literal elements of different shapes abort with `CellShape`.
@@ -2163,7 +2331,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[test]
     fn literal_cell_shape_unchecked() {
         let r = stack(Ctx::new("IMPtest"), vec![1, 2], vec![3, 4, 5]);
-        assert_eq!((r.shape(), r.data()), (&[2, 2][..], &[1, 2, 3, 4][..]));
+        assert_eq!(r, (vec![2, 2], vec![1, 2, 3, 4]));
     }
 
     /// With `ctx.checks`, a rank difference aborts before any extent is read: a scalar first
@@ -2216,8 +2384,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         assert!(call!(j, "IMP_first__bool_X"(arr a) -> bool));
     }
 
-    /// `@setVxAxS` on any rank, including 0, and on `bool`s (one byte each). The operand
-    /// keeps its value and its own buffers.
+    /// `@setVxAxS` on any rank, including 0, and on `bool`s (one byte each). An operand that
+    /// the host still holds keeps its value and its own buffers.
     #[test]
     fn set() {
         let src = "
@@ -2235,14 +2403,22 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             ] {
                 let len = shape.iter().product::<usize>();
                 let data: Vec<i32> = (0..len as i32).collect();
-                let a = ImpArray::new(shape.clone(), data.clone());
-                let i = ImpArray::vec(i);
-                let r = call!(j,
-                    "IMP_set__usize_d__i32_d0_t__i32_0"(arr i, arr a.clone(), -1i32) -> arr i32);
                 let mut expect = data.clone();
                 expect[flat] = -1;
-                assert_eq!((r.shape(), r.data()), (&shape[..], &expect[..]));
-                assert_eq!((a.shape(), a.data()), (&shape[..], &data[..]));
+                // Kept by the host the operand is copied, handed over it is updated in place.
+                for kept in [true, false] {
+                    let a = ImpArray::new(shape.clone(), data.clone());
+                    let held = kept.then(|| a.clone());
+                    let buffer = a.data().as_ptr();
+                    let i = ImpArray::vec(i.clone());
+                    let r = call!(j,
+                        "IMP_set__usize_d__i32_d0_t__i32_0"(arr i, arr a, -1i32) -> arr i32);
+                    assert_eq!((r.shape(), r.data()), (&shape[..], &expect[..]));
+                    assert_eq!(r.data().as_ptr() == buffer, !kept);
+                    if let Some(a) = held {
+                        assert_eq!((a.shape(), a.data()), (&shape[..], &data[..]));
+                    }
+                }
             }
 
             let a = ImpArray::vec(vec![false; 3]);
@@ -2327,7 +2503,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     ";
 
     /// Calls `t` (`drop` false) or `d` of `TAKE_DROP` on `n` and `v`.
-    fn take_drop<T: Copy>(ctx: Ctx, drop: bool, n: usize, v: Vec<T>) -> ImpArray<T> {
+    fn take_drop<T: Copy>(ctx: Ctx, drop: bool, n: usize, v: Vec<T>) -> (Vec<usize>, Vec<T>) {
         let j = jit_with(TAKE_DROP, ctx);
         let name = if drop {
             "IMP_d__usize_0__f64_X"
@@ -2335,7 +2511,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             "IMP_t__usize_0__i32_X"
         };
         let v = ImpArray::vec(v);
-        call!(j, name(n, arr v) -> arr T)
+        parts(call!(j, name(n, arr v) -> arr T))
     }
 
     /// The result is a new vector, also when it is empty.
@@ -2343,7 +2519,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     fn take_and_drop() {
         for (n, expect) in [(0, &[][..]), (2, &[1, 2][..]), (3, &[1, 2, 3][..])] {
             let r = take_drop(Ctx::new("IMPtest"), false, n, vec![1i32, 2, 3]);
-            assert_eq!((r.shape(), r.data()), (&[expect.len()][..], expect));
+            assert_eq!(r, (vec![expect.len()], expect.to_vec()));
         }
         for (n, expect) in [
             (0, &[1.0, 2.0, 3.0][..]),
@@ -2351,10 +2527,10 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             (3, &[][..]),
         ] {
             let r = take_drop(Ctx::new("IMPtest"), true, n, vec![1.0f64, 2.0, 3.0]);
-            assert_eq!((r.shape(), r.data()), (&[expect.len()][..], expect));
+            assert_eq!(r, (vec![expect.len()], expect.to_vec()));
         }
         let r = take_drop(checked(), true, 0, Vec::<f64>::new());
-        assert_eq!((r.shape(), r.data()), (&[0][..], &[][..]));
+        assert_eq!(r, (vec![0], vec![]));
     }
 
     /// With `ctx.checks`, a count above the length aborts with `OutOfBounds`.
@@ -2697,6 +2873,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     #[cfg(debug_assertions)]
     mod counting {
         use imp::{ImpArray, stats};
+        use rstest::rstest;
 
         use crate::prelude::*;
         use crate::{
@@ -2705,10 +2882,12 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         };
 
         /// `src` with `ops` on `var`, or on its component `elem`, at the end of its first fundef,
-        /// after what `refcount` inserted.
+        /// after what `refcount` inserted. Its parameters are made owned, so that the thunk does
+        /// not release them as well.
         fn with_counting(src: &str, var: &str, elem: Option<usize>, ops: &[RefCountOp]) -> Jit {
             let mut p = counted(src);
             let f = &mut p.fundefs[FundefId::new(0)];
+            f.ownership.fill(Ownership::Owned);
             let (var, _) = (f.vars.iter_enumerated())
                 .find(|(_, info)| info.name.is_some_and(|n| n.as_str() == var))
                 .unwrap();
@@ -2769,6 +2948,102 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             assert_eq!((stats::live(), stats::live_buffers()), before);
         }
 
+        /// What `update_counters` calls. `once` sets every element of its array once, in a
+        /// `while`.
+        const UPDATES: &str = "
+            fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
+            fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+            fn < (usize a, usize b) -> bool { @ltSxS(a, b) }
+            fn set(usize i, i32[n] arr, i32 s) -> i32[n] { @setVxAxS([i], arr, s) }
+            fn sel(usize i, i32[n] arr) -> i32 { @selVxA([i], arr) }
+            fn incr(i32[n] a) -> i32[n] { let a[0] = a[0] + 1i32; a }
+            fn both(i32[n] a) -> (i32[n], i32[n]) { let b = set(0, a, 9i32); (a, b) }
+            fn f(i32[n] a, i32[n] b) -> i32 { let c = set(0, a, 9i32); c[0] + b[0] }
+            fn g(i32[n] x) -> i32 { f(x, x) }
+            fn h(i32[n] a) -> i32 { let b = a; let c = set(0, b, 9i32); c[0] + a[0] }
+            fn once(i32[n] a) -> i32[n] {
+                let (_, b) = while((0usize, a), |(i, s)| i < n, |(i, s)| (i + 1, set(i, s, 7i32)));
+                b
+            }
+            fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }
+        ";
+
+        /// One call of a fundef of `UPDATES`, which hands `a` over. Returns the elements of the
+        /// result, those of a pair one after the other.
+        type Host = fn(&Jit, ImpArray<i32>) -> Vec<i32>;
+
+        fn call_incr(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            let r = call!(j, "IMP_incr__i32_n"(arr a) -> arr i32);
+            r.data().to_vec()
+        }
+
+        fn call_both(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            let (x, y) = call!(j, "IMP_both__i32_n"(arr a) -> (arr i32, arr i32));
+            [x.data(), y.data()].concat()
+        }
+
+        fn call_g(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            vec![call!(j, "IMP_g__i32_n"(arr a) -> i32)]
+        }
+
+        fn call_h(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            vec![call!(j, "IMP_h__i32_n"(arr a) -> i32)]
+        }
+
+        /// `f(a.clone(), a)`.
+        fn call_f(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            vec![call!(j, "IMP_f__i32_n__i32_n"(arr a.clone(), arr a) -> i32)]
+        }
+
+        fn call_once(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            let r = call!(j, "IMP_once__i32_n"(arr a) -> arr i32);
+            r.data().to_vec()
+        }
+
+        fn call_dup(j: &Jit, a: ImpArray<i32>) -> Vec<i32> {
+            let (x, y) = call!(j, "IMP_dup__i32_n"(arr a) -> (arr i32, arr i32));
+            [x.data(), y.data()].concat()
+        }
+
+        /// Each call overwrites its array if it holds the only reference and copies it if not,
+        /// and leaves no array once the host has dropped its handles. `kept` passes a clone.
+        /// The array is `[1, 2]`, and `expect` is what the call returns.
+        #[rstest]
+        #[case::incr(call_incr, false, &[2, 2], 1, 0)]
+        #[case::incr_kept(call_incr, true, &[2, 2], 0, 1)]
+        #[case::both(call_both, false, &[1, 2, 9, 2], 0, 1)]
+        #[case::g(call_g, false, &[10], 0, 1)]
+        #[case::h(call_h, false, &[10], 0, 1)]
+        #[case::f_shared(call_f, false, &[10], 0, 1)]
+        #[case::once(call_once, false, &[7, 7], 2, 0)]
+        #[case::once_kept(call_once, true, &[7, 7], 1, 1)]
+        #[case::dup(call_dup, false, &[1, 2, 1, 2], 0, 0)]
+        fn update_counters(
+            #[case] host: Host,
+            #[case] kept: bool,
+            #[case] expect: &[i32],
+            #[case] in_place: usize,
+            #[case] copied: usize,
+        ) {
+            let j = jit(UPDATES);
+            let before = stats::live();
+            let a = ImpArray::vec(vec![1i32, 2]);
+            stats::reset();
+            if kept {
+                assert_eq!(host(&j, a.clone()), expect);
+                assert_eq!(a.data(), [1, 2]);
+                drop(a);
+            } else {
+                assert_eq!(host(&j, a), expect);
+            }
+            let stats = stats::get();
+            assert_eq!(
+                (stats.updates_in_place, stats.updates_copied),
+                (in_place, copied)
+            );
+            assert_eq!(stats::live(), before);
+        }
+
         /// `dup` retains its array, so the host gets two handles to it.
         #[test]
         fn an_array_returned_twice_is_two_handles() {
@@ -2782,6 +3057,20 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             drop(y);
             assert_eq!(stats::live(), before);
         }
+    }
+
+    /// A scalar that is boxed for the array of `@setVxAxS`, or for a parameter that only reads,
+    /// is freed.
+    #[test]
+    fn boxed_scalars_are_freed() {
+        let j = jit("
+            fn set(usize[0] i, i32 a) -> i32 { @setVxAxS(i, a, 5i32) }
+            fn rank(i32[d:s] a) -> usize { @dimA(a) }
+            fn f(i32 x) -> usize { rank(x) }
+        ");
+        let i = ImpArray::<usize>::vec(vec![]);
+        assert_eq!(call!(j, "IMP_set__usize_0__i32_0"(arr i, 1i32) -> i32), 5);
+        assert_eq!(call!(j, "IMP_f__i32_0"(1i32) -> usize), 0);
     }
 
     /// Freeing a `Vec`'s buffer writes no memory that LLVM can see, so shapes and other
