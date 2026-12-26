@@ -1,0 +1,8 @@
+let e1 = |(a, ^(b, &(c, <<(d, +(a, b)))));
+let e2 = |(^(&(<<(a, b), c), d), a);
+let e3 = ==(&(a, b), |(c, d));
+let e4 = >>(<<(a, b), c);
+let e5 = <(a, >>(b, c));
+let e6 = ||(|(a, b), &&(&(c, d), a));
+
+let e8 = fold(a, |x, y| |(x, y), e7);

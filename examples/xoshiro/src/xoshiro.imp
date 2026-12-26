@@ -28,20 +28,11 @@ intrinsic fn log(f64) -> f64 = "llvm.log";
 intrinsic fn cos(f64) -> f64 = "llvm.cos";
 intrinsic fn sin(f64) -> f64 = "llvm.sin";
 
-/// Shift left (<<)
-intrinsic fn shl(u64, u64) -> u64 = "shl";
-
-/// Shift right (>>)
-intrinsic fn shr(u64, u64) -> u64 = "lshr";
-
-/// Bitwise and (&)
-intrinsic fn bitand(u64, u64) -> u64 = "and";
-
-/// Bitwise or (|)
-intrinsic fn bitor(u64, u64) -> u64 = "or";
-
-/// Bitwise xor (^)
-intrinsic fn xor(u64, u64) -> u64 = "xor";
+intrinsic fn << (u64, u64) -> u64 = "shl";
+intrinsic fn >> (u64, u64) -> u64 = "lshr";
+intrinsic fn & (u64, u64) -> u64 = "and";
+intrinsic fn | (u64, u64) -> u64 = "or";
+intrinsic fn ^ (u64, u64) -> u64 = "xor";
 
 //
 // Xoshiro256
@@ -52,18 +43,18 @@ intrinsic fn xor(u64, u64) -> u64 = "xor";
 
 /// Rotate left, for 0 < k < 64
 fn rotl(u64 x, u64 k) -> u64 {
-    bitor(shl(x, k), shr(x, 64u64 - k))
+    (x << k) | (x >> (64u64 - k))
 }
 
 /// The state transition shared by all generators. Works on scalars, so that the loop in `jump`
 /// does not allocate a state per step.
 fn step(u64 s0, u64 s1, u64 s2, u64 s3) -> (u64, u64, u64, u64) {
-    let t = shl(s1, 17u64);
-    let s2 = xor(s2, s0);
-    let s3 = xor(s3, s1);
-    let s1 = xor(s1, s2);
-    let s0 = xor(s0, s3);
-    let s2 = xor(s2, t);
+    let t = s1 << 17u64;
+    let s2 = s2 ^ s0;
+    let s3 = s3 ^ s1;
+    let s1 = s1 ^ s2;
+    let s0 = s0 ^ s3;
+    let s2 = s2 ^ t;
     let s3 = rotl(s3, 45u64);
     (s0, s1, s2, s3)
 }
@@ -96,9 +87,9 @@ fn xoshiro256ss(u64[4] state) -> (u64, u64[4]) {
 
 fn splitmix64(u64 x) -> u64 {
     let x = x + 11400714819323198485u64;
-    let z = xor(x, shr(x, 30u64)) * 13787848793156543929u64;
-    let z = xor(z, shr(z, 27u64)) * 10723151780598845931u64;
-    xor(z, shr(z, 31u64))
+    let z = (x ^ (x >> 30u64)) * 13787848793156543929u64;
+    let z = (z ^ (z >> 27u64)) * 10723151780598845931u64;
+    z ^ (z >> 31u64)
 }
 
 /// Expand a seed into a state. Reading the system time is an effect, so the host does that.
@@ -160,12 +151,12 @@ fn jump(u64[4] state, u64[128] table, usize j) -> u64[4] {
         |(b, _, _, _, _, _, _, _, _)| b < 256,
         |(b, r0, r1, r2, r3, s0, s1, s2, s3)| {
             let word = table[j * 4 + b / 64];
-            let bit = bitand(shr(word, tou64(b % 64)), 1u64);
+            let bit = (word >> tou64(b % 64)) & 1u64;
             // Adds the state to the result when the bit is set
-            let r0 = xor(r0, bit * s0);
-            let r1 = xor(r1, bit * s1);
-            let r2 = xor(r2, bit * s2);
-            let r3 = xor(r3, bit * s3);
+            let r0 = r0 ^ (bit * s0);
+            let r1 = r1 ^ (bit * s1);
+            let r2 = r2 ^ (bit * s2);
+            let r3 = r3 ^ (bit * s3);
             let (s0, s1, s2, s3) = step(s0, s1, s2, s3);
             (b + 1, r0, r1, r2, r3, s0, s1, s2, s3)
         }
@@ -180,7 +171,7 @@ fn advance(u64[4] state, usize k) -> u64[4] {
         (0, state),
         |(j, _)| j < 32,
         |(j, state)| {
-            let bit = bitand(shr(tou64(k), tou64(j)), 1u64);
+            let bit = (tou64(k) >> tou64(j)) & 1u64;
             let state = if bit == 1u64 { jump(state, table, j) } else { state };
             (j + 1, state)
         }
@@ -212,7 +203,7 @@ fn seed_arr(usize[d] shp, u64[4] state) -> u64[_:_] {
 /// Convert a random number to U(a, b)
 fn to_uniform(u64 x, f64 a, f64 b) -> f64 {
     let eps = 1.1102230246251565e-16f64; // 2^-53
-    a + (b - a) * (tof64(shr(x, 11u64)) * eps)
+    a + (b - a) * (tof64(x >> 11u64) * eps)
 }
 
 /// Convert two random numbers to two independent samples of N(mean, stddev), using the Box-Muller

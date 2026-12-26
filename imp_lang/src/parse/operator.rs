@@ -23,7 +23,7 @@ impl Floor {
         precedence: usize::MAX,
         comparison: false,
     };
-    /// A comprehension bound: `<` and `<=` end it, arithmetic binds.
+    /// A comprehension bound: `<` and `<=` end it, arithmetic and bitwise operators bind.
     pub(super) const BOUND: Floor = Floor {
         precedence: Bop::Lt.precedence(),
         comparison: false,
@@ -55,6 +55,11 @@ pub(super) enum Bop {
     Mod,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Lt,
     Le,
     Gt,
@@ -76,8 +81,12 @@ impl Bop {
             Or => 1,
             And => 2,
             Lt | Le | Gt | Ge | Eq | Ne => 3,
-            Add | Sub => 4,
-            Mul | Div | Mod => 5,
+            BitOr => 4,
+            BitXor => 5,
+            BitAnd => 6,
+            Shl | Shr => 7,
+            Add | Sub => 8,
+            Mul | Div | Mod => 9,
         }
     }
 
@@ -96,6 +105,11 @@ impl Bop {
             Bop::Mod => "%",
             Bop::And => "&&",
             Bop::Or => "||",
+            Bop::BitAnd => "&",
+            Bop::BitOr => "|",
+            Bop::BitXor => "^",
+            Bop::Shl => "<<",
+            Bop::Shr => ">>",
             Bop::Lt => "<",
             Bop::Le => "<=",
             Bop::Gt => ">",
@@ -128,6 +142,11 @@ impl TryInto<Bop> for Token {
             Token::Mod => Ok(Bop::Mod),
             Token::And => Ok(Bop::And),
             Token::Or => Ok(Bop::Or),
+            Token::BitAnd => Ok(Bop::BitAnd),
+            Token::Bar => Ok(Bop::BitOr),
+            Token::BitXor => Ok(Bop::BitXor),
+            Token::Shl => Ok(Bop::Shl),
+            Token::Shr => Ok(Bop::Shr),
             Token::Lt => Ok(Bop::Lt),
             Token::Le => Ok(Bop::Le),
             Token::Gt => Ok(Bop::Gt),

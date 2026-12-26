@@ -222,7 +222,8 @@ subtraction and a read of the shape, both at compile time and at run time.
 IMP has no built-in arithmetic on arrays. An operator is a call to a function named by its
 symbol, which you define yourself with `fn + (...)`:
 
-- two parameters: `+`, `-`, `*`, `/`, `%`, `&&`, `||`, `<`, `<=`, `>`, `>=`, `==`, `!=`;
+- two parameters: `+`, `-`, `*`, `/`, `%`, `&&`, `||`, `&`, `|`, `^`, `<<`, `>>`, `<`, `<=`,
+  `>`, `>=`, `==`, `!=`;
 - one parameter: `-` (negation) and `!`.
 
 A selection `a[i]` is a call too, to the function `sel(i, a)`.
@@ -250,6 +251,12 @@ The prfs are:
   `@geSxS`, `@eqSxS`, `@neSxS`;
 - arrays: `@dimA(a)` (rank), `@shapeA(a)` (shape), `@selVxA(idx, a)` (the element at index
   vector `idx`), `@reshapeVxA(shp, a)`, `@takeSxV(n, v)`, `@dropSxV(n, v)`.
+
+There are no prfs for the bitwise operators and shifts. Define those as intrinsics, such as
+`intrinsic fn >> (u64, u64) -> u64 = "lshr";`.
+
+Operators bind as in Rust, from tight to loose: `*` `/` `%`, then `+` `-`, `<<` `>>`, `&`, `^`,
+`|`, the comparisons, `&&`, `||`.
 
 Because operators are functions, you decide what `+` means on which shapes. The definitions
 above make `+` work on scalars and element-wise on two arrays of equal shape, and adding
@@ -722,8 +729,8 @@ The host includes `<name>.rs`, which has one Rust function per family:
 
 - The function is named after the IMP function. When the name has several families, the base
   types of the arguments are appended: `foo_i32` next to `foo_f64`. An operator is named by a
-  word: `add`, `sub`, `mul`, `div`, `mod`, `and`, `or`, `lt`, `le`, `gt`, `ge`, `eq`, `ne`, and
-  `neg` and `not` for the unary ones. Both `+` functions in section 1 take two `i32`s, so they
+  word: `add`, `sub`, `mul`, `div`, `mod`, `and`, `or`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `lt`,
+  `le`, `gt`, `ge`, `eq`, `ne`, and `neg` and `not` for the unary ones. Both `+` functions in section 1 take two `i32`s, so they
   are one family and the Rust function is just `add`. A Rust keyword is a raw identifier
   (`r#mod`), or gets a `_` suffix where Rust forbids that (`self_`). Two functions with the same
   Rust name (`foo_i32` for `foo(i32)` next to `foo(u32)`, and a function named `foo_i32`) are a

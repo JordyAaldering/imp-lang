@@ -887,15 +887,19 @@ impl<'src> Parser<'src> {
     /// `|parse'1, .., parse'N| g(parse'1, .., parse'N)` with `arity` fresh parameters, a
     /// primitive `@p` the same with `@p(..)`. A bare operator is read with `arity` operands: a
     /// binary operator when `arity` is 2 (`-` subtracts), a unary one when it is 1 (`-`
-    /// negates). Every part has the span of the name. A `(` after it is an error: the
-    /// function is not a call.
+    /// negates). A `|` is an operator iff a `,` follows it; otherwise it opens a closure. Every
+    /// part has the span of the name. A `(` after it is an error: the function is not a call.
     fn parse_fun_arg(&mut self, arity: usize, what: &'static str) -> ParseResult<ParseClosure> {
         debug_assert!(
             arity == 1 || arity == 2,
             "fold and while functions take 1 or 2 operands"
         );
         let (token, span) = self.next()?;
-        if token == Token::Bar {
+        // Both a closure and the bare operator `|` start with a `|` here: `fold(x, |a, b| .., arr)`
+        // and `fold(x, |, arr)`. Only the operator is directly followed by the `,` that ends the
+        // argument, because a closure has at least one parameter.
+        let is_bare_bitor = matches!(self.peek(), Some((Token::Comma, _)));
+        if token == Token::Bar && !is_bare_bitor {
             let closure = self.parse_closure(span)?;
             if closure.params.len() != arity {
                 let found = closure.params.len();

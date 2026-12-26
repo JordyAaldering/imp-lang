@@ -1,0 +1,14 @@
+//! The bitwise operators and shifts bind as in Rust: looser than arithmetic, tighter than
+//! comparisons, and `<<` `>>` before `&` before `^` before `|`. They also bind in the bounds of a
+//! comprehension. In a closure, `|` after the parameters is the operator.
+fn f(u32 a, u32 b, u32 c, u32 d, usize n) -> u32 {
+    let e1 = a | b ^ c & d << a + b;
+    let e2 = a << b & c ^ d | a;
+    let e3 = a & b == c | d;
+    let e4 = a << b >> c;
+    let e5 = a < b >> c;
+    let e6 = a | b || c & d && a;
+    let e7 = [a : n >> 1 <= i < n << 1 | 1];
+    let e8 = fold(a, |x, y| x | y, e7);
+    a
+}

@@ -12,6 +12,16 @@ fn !(bool a) -> bool {
 
 fn <=(u32 arg0, u32 arg1) -> bool {
 
+fn &(u32 arg0, u32 arg1) -> u32 {
+
+fn |(u32 arg0, u32 arg1) -> u32 {
+
+fn ^(u32 arg0, u32 arg1) -> u32 {
+
+fn <<(u32 arg0, u32 arg1) -> u32 {
+
+fn >>(u32 arg0, u32 arg1) -> u32 {
+
 fn add(i32 a, i32 b) -> i32 {
 
 +(a, -(b))

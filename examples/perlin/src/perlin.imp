@@ -61,16 +61,13 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 // Perlin code
 //
 
-/// Shift right (>>)
-intrinsic fn shr(usize, usize) -> usize = "lshr";
-
-/// XoR (^)
-intrinsic fn xor(usize, usize) -> usize = "xor";
+intrinsic fn >> (usize, usize) -> usize = "lshr";
+intrinsic fn ^ (usize, usize) -> usize = "xor";
 
 fn hash(usize x, usize y) -> usize {
     let h = x * 374761393 + y * 668265263;
-    let h = xor(h, shr(h, 13)) * 1274126177;
-    xor(h, shr(h, 16))
+    let h = (h ^ (h >> 13)) * 1274126177;
+    h ^ (h >> 16)
 }
 
 fn hash(usize[2:shp] x, usize[2:shp] y) -> usize[2:shp] {

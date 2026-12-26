@@ -7,4 +7,9 @@ fn - (i32 a, i32 b) -> i32 { @subSxS(a, b) }
 fn -(i32 a) -> i32 { @negS(a) }
 fn !(bool a) -> bool { @notS(a) }
 intrinsic fn <= (u32, u32) -> bool = "icmp ule";
+intrinsic fn & (u32, u32) -> u32 = "and";
+intrinsic fn | (u32, u32) -> u32 = "or";
+intrinsic fn ^ (u32, u32) -> u32 = "xor";
+intrinsic fn << (u32, u32) -> u32 = "shl";
+intrinsic fn >>(u32, u32) -> u32 = "lshr";
 fn add(i32 a, i32 b) -> i32 { a + -b }

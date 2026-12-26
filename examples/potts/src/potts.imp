@@ -38,11 +38,8 @@ intrinsic fn tof64(u64) -> f64 = "uitofp";
 
 intrinsic fn exp(f64) -> f64 = "llvm.exp";
 
-/// Shift right (>>)
-intrinsic fn shr(u64, u64) -> u64 = "lshr";
-
-/// Bitwise xor (^)
-intrinsic fn xor(u64, u64) -> u64 = "xor";
+intrinsic fn >> (u64, u64) -> u64 = "lshr";
+intrinsic fn ^ (u64, u64) -> u64 = "xor";
 
 //
 // Random numbers
@@ -53,9 +50,9 @@ intrinsic fn xor(u64, u64) -> u64 = "xor";
 
 fn splitmix64(u64 x) -> u64 {
     let x = x + 11400714819323198485u64;
-    let z = xor(x, shr(x, 30u64)) * 13787848793156543929u64;
-    let z = xor(z, shr(z, 27u64)) * 10723151780598845931u64;
-    xor(z, shr(z, 31u64))
+    let z = (x ^ (x >> 30u64)) * 13787848793156543929u64;
+    let z = (z ^ (z >> 27u64)) * 10723151780598845931u64;
+    z ^ (z >> 31u64)
 }
 
 /// The `index`-th output of the SplitMix64 generator that starts at `key`
@@ -65,7 +62,7 @@ fn random(u64 key, usize index) -> u64 {
 
 /// Convert the upper 53 bits of a random number to U(0, 1)
 fn to_uniform(u64 x) -> f64 {
-    tof64(shr(x, 11u64)) * 1.1102230246251565e-16f64 // 2^-53
+    tof64(x >> 11u64) * 1.1102230246251565e-16f64 // 2^-53
 }
 
 //

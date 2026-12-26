@@ -1,0 +1,7 @@
+//! In a `fold`, a `|` followed by a `,` is the operator; any other `|` opens a closure.
+fn f(u32 a, u32[_] v) -> u32 {
+    let s1 = fold(a, |, v);
+    let s2 = fold(a, ^, v);
+    let s3 = fold(a, >>, v);
+    a
+}
