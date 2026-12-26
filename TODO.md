@@ -4,20 +4,6 @@ Known problems and work to look at later. The project is not stable, and this li
 place for things we noticed but chose not to fix yet. Small items can go through `/quick`, and
 larger ones get a design doc. Each phase's `//!` header also lists its limitations.
 
-## Towards a stable `main`
-
-Pause new features and optimisations until `main` is a stable, human-verified target.
-
-- [ ] Manually check the code: much of it is AI generated and not yet carefully reviewed, so it
-      likely contains unnecessary decisions.
-- [ ] Reduce the unit tests in the compiler sources to internal logic and state. Behaviour is
-      covered by the golden cases (`imp_lang/tests`), `examples` and `stdlib`.
-- [ ] The `codegen::llvm` unit tests (`codegen/llvm/*.rs`, run through `test_jit`) mostly test
-      run-time behaviour: wrapping, selection, comprehension bounds, the abort paths. Move them to
-      the tests in `stdlib/src/lib.rs`, which cover only a few functions so far.
-- [ ] Add CI pipelines.
-- [ ] Once `main` is stable, make changes through merge requests to keep it so.
-
 ## Memory
 
 - [ ] A result can hold the same buffer twice: `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }`
