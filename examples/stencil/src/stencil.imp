@@ -54,7 +54,7 @@ fn <= (usize a, usize b) -> bool {
     @leSxS(a, b)
 }
 
-fn sel(usize[n] idx, usize[n:shp] arr) -> usize {
+fn sel(usize[n] idx, usize[n:_] arr) -> usize {
     @selVxA(idx, arr)
 }
 
@@ -62,7 +62,7 @@ fn sel(usize idx, usize[n] arr) -> usize {
     @selVxA([idx], arr)
 }
 
-fn sel(usize[n] idx, f64[n:shp] arr) -> f64 {
+fn sel(usize[n] idx, f64[n:_] arr) -> f64 {
     @selVxA(idx, arr)
 }
 
