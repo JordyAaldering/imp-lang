@@ -4,3 +4,4 @@ fn f1(usize lb) -> usize[_] { [1 : lb <= iv < [4]] }
 fn f2(usize[2, 2] lb) -> usize[_, _] { [1 : lb <= iv < [4, 4]] }
 fn f3(usize[d>1:s] ub) -> usize { fold(0, +, [1 : iv < ub]) }
 fn ok(usize[d:s] ub) -> usize[d:s] { [1 : iv < ub] }
+fn f4(usize n) -> usize[_] { [i : [i] < n] }

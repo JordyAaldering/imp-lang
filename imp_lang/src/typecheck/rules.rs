@@ -404,35 +404,52 @@ fn array_type<'a>(
     Ok(Type::new(elem.base, axes))
 }
 
-/// The type of the index vector of a comprehension with upper bound `ub`: a vector with `ub`'s
-/// extent and base type.
-pub fn iv_type(ub: &Type<VarId>) -> Type<VarId> {
+/// The type of the index vector of a comprehension with upper bound `ub`: a `usize` vector with
+/// `ub`'s extent, or `None` when `ub` cannot be a bound (`check_bound`), which `bounds` reports.
+pub fn iv_type(ub: &Type<VarId>) -> Option<Type<VarId>> {
+    check_bound("upper", ub).ok()?;
     let extent = ub.vector_extent().cloned().unwrap_or(Extent::Any);
-    Type::new(ub.base.clone(), vec![AxisPattern::Extent(extent)])
+    Some(Type::new(
+        BaseType::Usize,
+        vec![AxisPattern::Extent(extent)],
+    ))
 }
 
-/// The type of `p`'s upper bound, after checking that both bounds are arrays, that neither's
-/// rank provably differs from 1 (a known rank other than 1, or a minimum rank above 1), and that
-/// their lengths do not provably differ (two different constants).
+/// Checks that the rank of a bound does not provably differ from 1 (a known rank other than 1,
+/// or a minimum rank above 1), and that its base type is `usize`. `name` is `lower` or `upper`.
+fn check_bound(name: &str, bound: &Type<VarId>) -> Result<(), TypeError> {
+    let rank = match bound.rank() {
+        Some(r) if r != 1 => Some(format!("{r}")),
+        None if bound.shape.min_rank() > 1 => Some(format!("at least {}", bound.shape.min_rank())),
+        _ => None,
+    };
+    if let Some(rank) = rank {
+        return Err(invalid(format!(
+            "the {name} bound must be a vector, but its rank is {rank}"
+        )));
+    }
+    if bound.base != BaseType::Usize {
+        return Err(invalid(format!(
+            "the {name} bound must be a `usize` vector, but its base type is `{}`",
+            bound.base
+        )));
+    }
+    Ok(())
+}
+
+/// The type of `p`'s upper bound, after checking that both bounds are arrays, that both can be
+/// a bound (`check_bound`), and that their lengths do not provably differ (two different
+/// constants).
 pub fn bounds<'a, I: Inv>(
     p: &Partition<I>,
     ty: impl Fn(VarId) -> Result<&'a ValueType, ()>,
 ) -> Result<&'a Type<VarId>, TypeError> {
     let lb = p.lb.map(|lb| array(ty(lb))).transpose()?;
     let ub = array(ty(p.ub))?;
-    for (name, bound) in [("lower", lb), ("upper", Some(ub))] {
-        let Some(bound) = bound else {
-            continue;
-        };
-        let rank = match bound.rank() {
-            Some(r) if r != 1 => format!("{r}"),
-            None if bound.shape.min_rank() > 1 => format!("at least {}", bound.shape.min_rank()),
-            _ => continue,
-        };
-        return Err(invalid(format!(
-            "the {name} bound must be a vector, but its rank is {rank}"
-        )));
+    if let Some(lb) = lb {
+        check_bound("lower", lb)?;
     }
+    check_bound("upper", ub)?;
     if let Some(m) = lb.and_then(Type::vector_len)
         && let Some(n) = ub.vector_len()
         && m != n
@@ -1633,8 +1650,8 @@ mod tests {
             message(type_in(tensor(0, 3), &env)),
             "a tuple-valued comprehension body is not supported yet"
         );
-        assert_eq!(iv_type(&ty(Usize, &[Some(2)])), ty(Usize, &[Some(2)]));
-        assert_eq!(iv_type(&Type::new_aud(Usize)), ty(Usize, &[None]));
+        assert_eq!(iv_type(&ty(Usize, &[Some(2)])), Some(ty(Usize, &[Some(2)])));
+        assert_eq!(iv_type(&Type::new_aud(Usize)), Some(ty(Usize, &[None])));
     }
 
     #[test]

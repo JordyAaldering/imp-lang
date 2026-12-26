@@ -1,0 +1,11 @@
+j : ({{$A:parse'[0-9]+}}: usize[2]) < shp
+
+// annotation: {{$A}}: usize[2]
+
+j : {{_[0-9]+}} <= ({{$B:parse'[0-9]+}}: usize[2]) < s
+
+// annotation: {{$B}}: usize[2]
+
+{{_[0-9]+}} : ({{$C:parse'[0-9]+}}: usize[0]) < {{_[0-9]+}}
+
+// annotation: {{$C}}: usize[0]

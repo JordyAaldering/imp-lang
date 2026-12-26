@@ -42,10 +42,21 @@ fn negate_if<T: std::ops::Neg<Output = T>>(negative: bool, v: T) -> T {
 }
 
 /// For the index vector `[i, j, ..]` of a partition with index variable `iv`, the statements
-/// `let i = @selVxA([0], iv); let j = @selVxA([1], iv); ..`, each with the span of its name.
-fn index_lets(iv: Ustr, names: Vec<ParseExpr>) -> ParseResult<Vec<ParseStmt>> {
+/// `let usize[k] _ = iv; let i = @selVxA([0], iv); let j = @selVxA([1], iv); ..`. The first has
+/// the number of names `k` and the span of the whole index vector, the others that of their name.
+fn index_lets(iv: Ustr, names: Vec<ParseExpr>, span: Span) -> ParseResult<Vec<ParseStmt>> {
     let mut seen = Vec::with_capacity(names.len());
-    let mut stmts = Vec::with_capacity(names.len());
+    let mut stmts = Vec::with_capacity(names.len() + 1);
+    let len = AxisPattern::Extent(Extent::Const(names.len()));
+    stmts.push(ParseStmt::Let(ParseLet {
+        pat: ParsePattern::Binder(ParseBinder {
+            name: Ustr::from("_"),
+            ty: Some(ParseType::new(BaseType::Usize, vec![len])),
+            span,
+        }),
+        rhs: expr(ParseExprKind::Var(iv), span),
+        span,
+    }));
     for (axis, name) in names.into_iter().enumerate() {
         let ParseExprKind::Var(lhs) = name.kind else {
             return Err(ParseError::NotAnIndexVar.at(name.span));
@@ -654,8 +665,10 @@ impl<'src> Parser<'src> {
     ///
     /// Called after the separator, with the partition's already parsed `body`. An index vector
     /// of names `[i, j]` is sugar: the index variable is a fresh `parse'N`, and the body starts
-    /// with `let i = @selVxA([0], parse'N); let j = @selVxA([1], parse'N);`, each statement and its
-    /// parts having the span of its name. A repeated name is an error.
+    /// with `let usize[2] _ = parse'N; let i = @selVxA([0], parse'N); let j = @selVxA([1], parse'N);`.
+    /// The annotation makes `typecheck::type_infer` prove that the upper bound has one element per
+    /// name. It has the span of the index vector, and each selection that of its name. A repeated
+    /// name is an error.
     fn parse_range(&mut self, mut body: ParseBlock) -> ParseResult<ParsePartition> {
         let lb = self.parse_expr(Floor::BOUND)?;
 
@@ -677,7 +690,7 @@ impl<'src> Parser<'src> {
             ParseExprKind::Var(iv) => iv,
             ParseExprKind::Array(ParseArray { elems }) => {
                 let iv = Ustr::from(&self.fresh.next());
-                let lets = index_lets(iv, elems)?;
+                let lets = index_lets(iv, elems, index.span)?;
                 body.stmts.splice(0..0, lets);
                 iv
             }
@@ -1330,7 +1343,8 @@ mod tests {
         assert_eq!(args, ["[0]", "arr", "1i32"]);
     }
 
-    /// Every statement of an index-vector expansion, and its parts, has the span of its name.
+    /// In an index-vector expansion, the length annotation has the span of the index vector, and
+    /// every selection, with its parts, that of its name.
     #[test]
     fn index_vector_spans() {
         let ret = parse_body("[0 : [ii, j] < [x, x]]");
@@ -1339,8 +1353,8 @@ mod tests {
             panic!("expected a comprehension, got {ret:?}")
         };
         let stmts = &t.parts[0].body.stmts;
-        assert_eq!(stmts.len(), 2);
-        for (stmt, name) in stmts.iter().zip(["ii", "j"]) {
+        assert_eq!(stmts.len(), 3);
+        for (stmt, name) in stmts.iter().zip(["[ii, j]", "ii", "j"]) {
             let ParseStmt::Let(l) = stmt else {
                 panic!("expected an assignment, got {stmt:?}")
             };

@@ -1,0 +1,14 @@
+expected an index vector of length 2, but its upper bound gives it type `usize[1]`
+  at 3:34 `[i, j]`
+
+expected an index vector of length 1, but its upper bound gives it type `usize[2]`
+  at 4:45 `[i]`
+
+expected an index vector of length 2, but its upper bound gives it type `usize[d]`
+  at 5:39 `[i, j]`
+
+expected an index vector of length 0, but its upper bound gives it type `usize[1]`
+  at 6:34 `[]`
+
+expected an index vector of length 2, but its upper bound gives it type `usize[d]`
+  at 7:49 `[i, j]`

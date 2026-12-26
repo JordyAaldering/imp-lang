@@ -43,11 +43,15 @@ Which is syntactic sugar for:
 
 ```imp
 arr = [
+    let usize[2] _ = iv;
     let i = @selVxA([0], iv);
     let j = @selVxA([1], iv);
     expr(i, j) : iv < [n,m]
 ];
 ```
+
+The annotation makes the compiler prove that the upper bound has as many elements as there are
+names. An upper bound whose length is wrong or not known is an error.
 
 ## Partitions
 

@@ -426,6 +426,10 @@ fn transpose(i32[m,n] a) -> i32[n,m] {
 }
 ```
 
+Bounds are `usize` vectors. The number of names must be the length of the upper bound, and the
+compiler must be able to prove it: `[i,j] < s` is an error for `usize[d] s`, and fine for
+`usize[2] s`.
+
 The body may start with `let` statements:
 
 ```imp

@@ -1,0 +1,7 @@
+//! An index vector of names needs an upper bound that provably has one element per name: too many
+//! names, too few names, and a length that is not known, also when the lower bound's is, are errors.
+fn f(usize m) -> usize[_] { [j : [i, j] < [m]] }
+fn g(usize m, usize n) -> usize[_,_] { [i : [i] < [m, n]] }
+fn h(usize[d] s) -> usize[_:_] { [i : [i, j] < s] }
+fn k(usize m) -> usize[_] { [0 : [] < [m]] }
+fn l(usize[d] s) -> usize[_:_] { [i : [1, 1] <= [i, j] < s] }

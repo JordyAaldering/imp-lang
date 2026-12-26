@@ -61,8 +61,13 @@
 //! - A comprehension's `lb` and `ub` whose lengths are two different constants are an
 //!   error. Lengths not known equal are checked at run time by `codegen::llvm`.
 //! - A bound whose rank provably differs from 1 (a known rank other than 1, or a minimum rank
-//!   above 1) is an error. A bound whose rank is not known is checked at run time by
-//!   `codegen::llvm`.
+//!   above 1) is an error, and so is one whose base type is not `usize`. After such an upper
+//!   bound the index variable is `Error`. A bound whose rank is not known is checked at run
+//!   time by `codegen::llvm`.
+//! - An index vector of names `[i, j]` annotates its index variable with `usize[2]`, so an upper
+//!   bound not provably of length 2 is an error, whatever the lower bound: "expected an index
+//!   vector of length 2, but its upper bound gives it type `usize[d]`". A handwritten
+//!   `usize[k]` annotation on an index variable gets the same message.
 //! - The bounds of all partitions of a comprehension must have equal lengths: two different
 //!   constants are an error, other lengths are checked at run time by `codegen::llvm`.
 //! - The bodies of a comprehension's partitions must not provably differ in base type, rank or
@@ -171,10 +176,20 @@ pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnosti
                     if satisfies(ty, &normal_form(want)) {
                         continue;
                     }
-                    format!(
-                        "cannot prove the annotation `{want}`: the value has type `{}`",
-                        show_type(f.vars, ty)
-                    )
+                    let ty = show_type(f.vars, ty);
+                    match want.shape.0.as_slice() {
+                        [AxisPattern::Extent(Extent::Const(len))]
+                            if want.base == BaseType::Usize
+                                && matches!(f.vars[ann.var].kind, VarKind::IndexVar) =>
+                        {
+                            format!(
+                                "expected an index vector of length {len}, but its upper bound gives it type `{ty}`"
+                            )
+                        }
+                        _ => format!(
+                            "cannot prove the annotation `{want}`: the value has type `{ty}`"
+                        ),
+                    }
                 }
                 (AnnotationKind::Type(want), TypeState::Known(ValueType::Tuple(_))) => {
                     format!("cannot prove the annotation `{want}`: the value is a tuple")
@@ -527,10 +542,14 @@ impl VisitMut<Untyped> for TypeInfer<'_> {
     fn visit_closure_mut(&mut self, _: &mut Closure<Untyped>) {}
 
     /// Types the partition's `iv` from its own `ub` before its body (`iv_type`). A `ub` that
-    /// failed or is a tuple makes the `iv` `Error`; the comprehension's `Let` reports the tuple.
+    /// failed, is a tuple or cannot be a bound makes the `iv` `Error`; the comprehension's `Let`
+    /// reports the last two.
     fn visit_partition_mut(&mut self, p: &mut Partition<Untyped>) {
         self.vars[p.iv].ty = match self.ty(p.ub) {
-            Ok(ValueType::Array(ub)) => TypeState::Known(ValueType::Array(iv_type(ub))),
+            Ok(ValueType::Array(ub)) => match iv_type(ub) {
+                Some(ty) => TypeState::Known(ValueType::Array(ty)),
+                None => TypeState::Error,
+            },
             Ok(ValueType::Tuple(_)) | Err(()) => TypeState::Error,
         };
         p.walk_mut(self);

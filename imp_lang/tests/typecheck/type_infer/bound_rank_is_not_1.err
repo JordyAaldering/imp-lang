@@ -6,3 +6,6 @@ the lower bound must be a vector, but its rank is 2
 
 the upper bound must be a vector, but its rank is at least 2
   at 5:46 `[1 : iv < ub]`
+
+the upper bound must be a vector, but its rank is 0
+  at 7:30 `[i : [i] < n]`

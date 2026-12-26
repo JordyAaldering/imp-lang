@@ -1,0 +1,8 @@
+the upper bound must be a `usize` vector, but its base type is `i32`
+  at 3:30 `[let j = @selVxA([1], iv); j : iv < s]`
+
+the upper bound must be a `usize` vector, but its base type is `i32`
+  at 4:25 `[i : [i] < [m]]`
+
+the lower bound must be a `usize` vector, but its base type is `i32`
+  at 5:31 `[i : lb <= [i] < [4]]`

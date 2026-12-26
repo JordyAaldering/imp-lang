@@ -1,0 +1,5 @@
+//! The length of the bounds may follow from the type of a variable, and a lower bound does not
+//! matter. The check adds no statement to the body.
+fn f(i32[2:shp] a) -> usize[2:shp] { [j : [i, j] < shp] }
+fn g(usize[2] s) -> usize[_,_] { [j : [1, 1] <= [i, j] < s] }
+fn h() -> usize { [0 : [] < []] }
