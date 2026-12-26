@@ -55,7 +55,7 @@ Pause new features and optimisations until `main` is a stable, human-verified ta
       patterns do not line up one to one: `q(usize n, usize k, i32[n:s, k:t] a)` next to
       `q(usize n, usize k, i32[_:_] a)` is reported as having no order, although the first is
       more precise.
-- [ ] doc/tutorial.md section 10 ("Not checked yet") is outdated: instances that differ only in
+- [x] doc/tutorial.md section 10 ("Not checked yet") is outdated: instances that differ only in
       shared variables or value occurrences are now ordered, and some ambiguous pairs are
       rejected.
 

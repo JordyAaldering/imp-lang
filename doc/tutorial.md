@@ -697,10 +697,6 @@ fn foo(i32[n] a, i32[5] b) -> i32 { 1i32 }   // two length-5 vectors: neither wi
 
 A third instance that covers exactly their overlap, `foo(i32[5] a, i32[5] b)`, resolves this.
 
-Not checked yet: ambiguous instances are not rejected, and the order between instances that
-differ only in shared variables or value occurrences is unspecified, so the more precise one
-may be unreachable.
-
 ### The cost of dispatch
 
 When the compiler knows enough about the argument shapes, it picks the instance at compile
