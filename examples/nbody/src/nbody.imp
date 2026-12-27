@@ -142,6 +142,15 @@ fn sum(f64[n,3] arr) -> f64[3] {
     fold([0f64, 0f64, 0f64], +, arr)
 }
 
+/// Set the first body's velocity so that the total momentum is zero.
+/// The first body must have nonzero mass.
+fn offset_momentum(f64[5,3] vel, f64[5] mass) -> f64[5,3] {
+    let momentum = sum([mass[[i+1]] * vel[[i+1]] : [i] < [4]]);
+    let sun_vel = (0f64 - 1f64 / mass[[0]]) * momentum;
+    [sun_vel  : [0] <= [i] < [1];
+     vel[[i]] : [1] <= [i] < [5]]
+}
+
 fn acc(
     f64[3] pos_a,
     f64[3] pos_b,

@@ -14,24 +14,66 @@
 //! Later, we could have three variants.
 //! That provides us with more tests, and a good way to check if all compute
 //! the same result. The cleanest way to do this is with three separate binaries.
-//!
-//! It would also be nice if we could visualize the bodies in a flattened 2d view.
 mod planet;
 #[cfg(test)]
 mod test_nbody;
 
 include!(concat!(env!("OUT_DIR"), "/nbody.rs"));
 
+use clap::Parser;
 use imp::*;
+use minifb::{Key, Window, WindowOptions};
 
 use crate::planet::*;
 
-fn main() -> Result<(), ImpError> {
-    let n = std::env::args_os()
-        .nth(1)
-        .and_then(|s| s.into_string().ok())
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(1000);
+const SIZE: usize = 720;
+const VIEW_RADIUS: f64 = 35.0;
+const BACKGROUND: u32 = 0x08111F;
+const COLORS: [u32; 5] = [0xFFD166, 0xE9A76A, 0xE9D8A6, 0x90DDE0, 0x6699FF];
+
+#[derive(Parser)]
+struct Args {
+    /// Simulated time per step, in years
+    #[clap(short('t'), long, default_value_t = 0.05)]
+    delta_time: f64,
+}
+
+fn project(x: f64, y: f64) -> Option<(usize, usize)> {
+    if !(-VIEW_RADIUS..=VIEW_RADIUS).contains(&x) || !(-VIEW_RADIUS..=VIEW_RADIUS).contains(&y) {
+        return None;
+    }
+
+    let scale = (SIZE - 1) as f64 / (2.0 * VIEW_RADIUS);
+    Some((
+        ((x + VIEW_RADIUS) * scale).round() as usize,
+        ((VIEW_RADIUS - y) * scale).round() as usize,
+    ))
+}
+
+fn render(pos: &ImpArray<f64>, trails: &mut [u32], frame: &mut [u32]) {
+    for (body, &color) in pos.data().chunks_exact(3).zip(&COLORS) {
+        if let Some((x, y)) = project(body[0], body[1]) {
+            trails[x + y * SIZE] = (color >> 2) & 0x3F3F3F;
+        }
+    }
+
+    frame.copy_from_slice(trails);
+
+    for (body, &color) in pos.data().chunks_exact(3).zip(&COLORS) {
+        if let Some((x, y)) = project(body[0], body[1]) {
+            for py in y.saturating_sub(3)..=(y + 3).min(SIZE - 1) {
+                for px in x.saturating_sub(3)..=(x + 3).min(SIZE - 1) {
+                    if px.abs_diff(x).pow(2) + py.abs_diff(y).pow(2) <= 9 {
+                        frame[px + py * SIZE] = color;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args { delta_time } = Args::parse();
 
     let mut pos = ImpArray::new(
         vec![5, 3],
@@ -56,14 +98,21 @@ fn main() -> Result<(), ImpError> {
         URANUS.mass,
         NEPTUNE.mass,
     ]);
+    vel = offset_momentum(vel, mass.clone())?;
 
-    println!("{:?}", &pos);
+    let mut window = Window::new("N-body simulation", SIZE, SIZE, WindowOptions::default())?;
+    window.set_target_fps(30);
+    let mut trails = vec![BACKGROUND; SIZE * SIZE];
+    let mut frame = trails.clone();
+    render(&pos, &mut trails, &mut frame);
 
-    for _ in 0..n {
-        (pos, vel) = advance(pos, vel, mass.clone(), 0.01)?;
+    while window.is_open() && !window.is_key_down(Key::Escape) {
+        window.update_with_buffer(&frame, SIZE, SIZE)?;
+        if window.is_open() && !window.is_key_down(Key::Escape) {
+            (pos, vel) = advance(pos, vel, mass.clone(), delta_time)?;
+            render(&pos, &mut trails, &mut frame);
+        }
     }
-
-    println!("{:?}", &pos);
 
     Ok(())
 }

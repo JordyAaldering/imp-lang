@@ -47,21 +47,21 @@ mod expected {
         }
     }
 
-    pub fn _offset_momentum(bodies: &mut [Planet; 5]) {
+    pub fn offset_momentum(bodies: &mut [Planet; 5]) {
         let mut px = 0.0;
         let mut py = 0.0;
         let mut pz = 0.0;
 
-        for bi in bodies.iter() {
+        for bi in bodies.iter().skip(1) {
             px += bi.vx * bi.mass;
             py += bi.vy * bi.mass;
             pz += bi.vz * bi.mass;
         }
 
         let sun = &mut bodies[0];
-        sun.vx = -px / SOLAR_MASS;
-        sun.vy = -py / SOLAR_MASS;
-        sun.vz = -pz / SOLAR_MASS;
+        sun.vx = -px / sun.mass;
+        sun.vy = -py / sun.mass;
+        sun.vz = -pz / sun.mass;
     }
 
     pub fn energy(bodies: &[Planet; 5]) -> f64 {
@@ -180,7 +180,19 @@ fn test_nbody() {
         NEPTUNE.mass,
     ]);
 
+    expected::offset_momentum(&mut expected);
+    vel = offset_momentum(vel, mass.clone()).unwrap();
+
     check_bodies(0, &expected, &pos, &vel, &mass);
+    for axis in 0..3 {
+        let momentum: f64 = vel
+            .data()
+            .chunks_exact(3)
+            .zip(mass.data())
+            .map(|(v, m)| v[axis] * m)
+            .sum();
+        assert!(momentum.abs() < 1e-12, "axis {axis}: {momentum}");
+    }
 
     for i in 1..=10 {
         expected::advance(&mut expected, 0.01);

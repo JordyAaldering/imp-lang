@@ -3,14 +3,16 @@
 ![]()
 
 This example simulates the gravitational motion of the Sun and the four giant planets.
-Every body contributes an acceleration to every other body, after which their velocities and positions are advanced by a small time step.
+Each body contributes an acceleration to every other body, after which their velocities and positions are advanced by a small time step.
+Initially, the sun's velocity is adjusted so that the total momentum is zero.
 
 N-body simulations are used in astrophysics and other fields to study systems whose objects interact over a distance.
 They are also a useful example of repeatedly applying one computation to all pairs in a set of objects.
 
 ```rust
-cargo run --release -p nbody -- 1000
+cargo run --release -p nbody -- -t 0.01
 ```
 
-The optional argument is the number of time steps.
-The program prints the positions before and after the simulation.
+The window shows the XY projection of the simulation, with trails for each body.
+The sun is yellow, Jupiter orange, Saturn pale yellow, Uranus cyan, and Neptune blue.
+`-t` or `--delta-time` sets the simulated time per step in years (default: 0.05).
