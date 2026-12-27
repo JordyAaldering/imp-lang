@@ -8,7 +8,7 @@ It combines smoothly interpolated gradients on a regular lattice to produce rand
 Perlin noise is useful for generating natural-looking textures, terrain, clouds, and motion in games and computer graphics.
 It is also suitable for parallel evaluation because each output point can be computed from its surrounding lattice coordinates.
 
-```rust
+```sh
 cargo run --release -p perlin
 ```
 

@@ -8,7 +8,7 @@ Each output pixel is a weighted combination of its neighbourhood, smoothing abru
 Stencil computations are a common pattern in image processing, scientific simulation, and edge detection.
 They are useful for expressing operations that repeatedly combine local data across a grid.
 
-```rust
+```sh
 cargo run --release -p stencil
 ```
 

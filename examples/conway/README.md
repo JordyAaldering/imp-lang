@@ -8,7 +8,7 @@ Simple local rules produce still lifes, oscillators, moving patterns, and other 
 The Game of Life is useful for exploring emergence and cellular automata.
 It also provides a compact example of a computation performed independently over a grid.
 
-```rust
+```sh
 cargo run --release -p conway -- examples/conway/assets/gosperglidergun.rle
 ```
 

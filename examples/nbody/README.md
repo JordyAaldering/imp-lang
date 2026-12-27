@@ -9,7 +9,7 @@ Initially, the sun's velocity is adjusted so that the total momentum is zero.
 N-body simulations are used in astrophysics and other fields to study systems whose objects interact over a distance.
 They are also a useful example of repeatedly applying one computation to all pairs in a set of objects.
 
-```rust
+```sh
 cargo run --release -p nbody -- -t 0.01
 ```
 

@@ -9,7 +9,7 @@ As the simulation runs, cells of the same kind cluster together and their bounda
 CPMs are useful for studying spatial biological processes such as cell sorting, tissue development, and cell migration.
 They make it possible to model irregularly shaped cells while keeping simple rules for interaction and movement.
 
-```rust
+```sh
 cargo run --release -p potts
 ```
 

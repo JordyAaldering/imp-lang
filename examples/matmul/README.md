@@ -9,7 +9,7 @@ rows.
 Matrix multiplication is a fundamental operation in linear algebra, graphics, statistics, and machine learning.
 It is also useful for demonstrating data layout, parallelism, and reductions over arrays.
 
-```rust
+```sh
 cargo run --release -p matmul -- 2 3 4
 ```
 

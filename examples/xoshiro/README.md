@@ -8,7 +8,7 @@ It also creates multiple generator states that are widely separated in the seque
 Reliable random number streams are useful in simulations, testing, games, and procedural generation.
 Jumping ahead in the sequence avoids sharing mutable generator state while keeping the parallel computation deterministic.
 
-```rust
+```sh
 cargo run --release -p xoshiro
 ```
 

@@ -8,7 +8,7 @@ Points are coloured according to how quickly the iteration escapes, with points 
 The Mandelbrot set is useful as a compact example of complex dynamics and fractals.
 It also exposes large-scale parallelism because every pixel can be calculated independently.
 
-```rust
+```sh
 cargo run --release -p mandelbrot
 ```
 

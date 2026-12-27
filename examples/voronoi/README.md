@@ -8,7 +8,7 @@ Every pixel is assigned to its nearest site, partitioning the plane into regions
 Voronoi diagrams are useful for modelling nearest-neighbour regions in mapping, biology, robotics, and procedural graphics.
 Computing every pixel from the same collection of sites makes this a clear example of a parallel spatial query.
 
-```rust
+```sh
 cargo run --release -p voronoi
 ```
 

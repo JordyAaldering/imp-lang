@@ -8,7 +8,7 @@ Bellman-Ford repeatedly improves the distance of every cell until the shortest d
 Shortest-path algorithms are useful in navigation, networking, games, and planning.
 This grid version makes the progress of the algorithm visible and allows obstacles to be added interactively.
 
-```rust
+```sh
 cargo run --release -p pathfinding
 ```
 
