@@ -12,5 +12,5 @@ It also provides a compact example of a computation performed independently over
 cargo run --release -p conway -- examples/conway/assets/gosperglidergun.rle
 ```
 
-The example reads a pattern in RLE format and prints each generation to the terminal.
-Press Ctrl+C to stop it.
+The example reads a pattern in RLE format and displays it in a window: white cells are alive and black cells are dead.
+Use `--sleep-ms` (or `-s`) to set the delay between generations in milliseconds (default: 100).

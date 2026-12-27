@@ -5,27 +5,32 @@ mod test_conway;
 
 include!(concat!(env!("OUT_DIR"), "/conway.rs"));
 
-use std::{fs::File, path::PathBuf, thread, time::Duration};
+use std::{
+    fs::File,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use ca_formats::rle::Rle;
 use clap::Parser;
 use imp::*;
+use minifb::{Key, Scale, Window, WindowOptions};
 
 #[derive(Parser)]
 struct Args {
     path: PathBuf,
     #[clap(short('s'), long, default_value_t = 100)]
     sleep_ms: u64,
-    #[clap(short('c'), long)]
-    clear: bool,
 }
 
-fn main() -> Result<(), ImpError> {
-    let Args {
-        path,
-        sleep_ms,
-        clear,
-    } = Args::parse();
+fn render(cells: &ImpArray<bool>, frame: &mut [u32]) {
+    for (pixel, &alive) in frame.iter_mut().zip(cells.data()) {
+        *pixel = if alive { 0xFFFFFF } else { 0x000000 };
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args { path, sleep_ms } = Args::parse();
 
     let file = File::open(path).unwrap();
     let rle = Rle::new_from_file(file).unwrap();
@@ -43,23 +48,26 @@ fn main() -> Result<(), ImpError> {
     }
 
     let mut arr = ImpArray::new(vec![yres, xres], data);
+    let mut frame = vec![0; xres * yres];
+    render(&arr, &mut frame);
 
-    loop {
-        // Clear terminal and move cursor to top-left
-        if clear {
-            print!("\x1B[2J\x1B[H");
+    let options = WindowOptions {
+        scale: Scale::X8,
+        ..WindowOptions::default()
+    };
+    let mut window = Window::new("Conway's Game of Life", xres, yres, options)?;
+    window.set_target_fps(60);
+
+    let delay = Duration::from_millis(sleep_ms);
+    let mut last_step = Instant::now();
+    while window.is_open() && !window.is_key_down(Key::Escape) {
+        window.update_with_buffer(&frame, xres, yres)?;
+        if window.is_open() && !window.is_key_down(Key::Escape) && last_step.elapsed() >= delay {
+            arr = step(arr)?;
+            render(&arr, &mut frame);
+            last_step = Instant::now();
         }
-
-        for y in 0..yres {
-            for x in 0..xres {
-                let alive = arr.data()[x + y * xres];
-                print!("{}", if alive { "#" } else { "." });
-            }
-            println!();
-        }
-
-        arr = step(arr)?;
-
-        thread::sleep(Duration::from_millis(sleep_ms));
     }
+
+    Ok(())
 }
