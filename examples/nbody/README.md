@@ -17,8 +17,8 @@ The window shows the XY projection of the simulation, with trails for each body.
 The sun is yellow, Jupiter orange, Saturn pale yellow, Uranus cyan, and Neptune blue.
 `-t` or `--delta-time` sets the simulated time per step in years (default: 0.05).
 
-To record a GIF without opening a window, run:
+Record a GIF without opening a window:
 
 ```sh
-cargo run --release -p nbody -- --record nbody.gif
+cargo run --release -p nbody -- --record nbody.gif --frames 300
 ```

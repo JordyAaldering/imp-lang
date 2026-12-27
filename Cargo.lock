@@ -973,6 +973,8 @@ dependencies = [
 name = "potts"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "gif",
  "imp",
  "imp_lang",
  "minifb",
