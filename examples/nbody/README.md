@@ -1,6 +1,6 @@
 # N-body simulation
 
-![]()
+![N-body simulation](nbody.gif)
 
 This example simulates the gravitational motion of the Sun and the four giant planets.
 Each body contributes an acceleration to every other body, after which their velocities and positions are advanced by a small time step.
@@ -10,9 +10,15 @@ N-body simulations are used in astrophysics and other fields to study systems wh
 They are also a useful example of repeatedly applying one computation to all pairs in a set of objects.
 
 ```sh
-cargo run --release -p nbody -- -t 0.01
+cargo run --release -p nbody
 ```
 
 The window shows the XY projection of the simulation, with trails for each body.
 The sun is yellow, Jupiter orange, Saturn pale yellow, Uranus cyan, and Neptune blue.
 `-t` or `--delta-time` sets the simulated time per step in years (default: 0.05).
+
+To record a GIF without opening a window, run:
+
+```sh
+cargo run --release -p nbody -- --record nbody.gif
+```

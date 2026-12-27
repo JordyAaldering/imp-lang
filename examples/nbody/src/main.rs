@@ -15,16 +15,20 @@
 //! That provides us with more tests, and a good way to check if all compute
 //! the same result. The cleanest way to do this is with three separate binaries.
 mod planet;
+mod record;
 #[cfg(test)]
 mod test_nbody;
 
 include!(concat!(env!("OUT_DIR"), "/nbody.rs"));
+
+use std::path::PathBuf;
 
 use clap::Parser;
 use imp::*;
 use minifb::{Key, Window, WindowOptions};
 
 use crate::planet::*;
+use crate::record::Recorder;
 
 const SIZE: usize = 720;
 const VIEW_RADIUS: f64 = 35.0;
@@ -36,6 +40,14 @@ struct Args {
     /// Simulated time per step, in years
     #[clap(short('t'), long, default_value_t = 0.05)]
     delta_time: f64,
+
+    /// Record the simulation directly to a looping GIF
+    #[clap(long)]
+    record: Option<PathBuf>,
+
+    /// Number of frames to record
+    #[clap(long, default_value_t = 300)]
+    frames: usize,
 }
 
 fn project(x: f64, y: f64) -> Option<(usize, usize)> {
@@ -72,22 +84,29 @@ fn render(pos: &ImpArray<f64>, trails: &mut [u32], frame: &mut [u32]) {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let Args { delta_time } = Args::parse();
-
-    let mut pos = ImpArray::new(
+fn initial_state()
+-> Result<(ImpArray<f64>, ImpArray<f64>, ImpArray<f64>), Box<dyn std::error::Error>> {
+    #[rustfmt::skip]
+    let pos = ImpArray::new(
         vec![5, 3],
         vec![
-            SUN.x, SUN.y, SUN.z, JUPITER.x, JUPITER.y, JUPITER.z, SATURN.x, SATURN.y, SATURN.z,
-            URANUS.x, URANUS.y, URANUS.z, NEPTUNE.x, NEPTUNE.y, NEPTUNE.z,
+            SUN.x, SUN.y, SUN.z,
+            JUPITER.x, JUPITER.y, JUPITER.z,
+            SATURN.x, SATURN.y, SATURN.z,
+            URANUS.x, URANUS.y, URANUS.z,
+            NEPTUNE.x, NEPTUNE.y, NEPTUNE.z,
         ],
     );
 
-    let mut vel = ImpArray::new(
+    #[rustfmt::skip]
+    let vel = ImpArray::new(
         vec![5, 3],
         vec![
-            SUN.vx, SUN.vy, SUN.vz, JUPITER.vx, JUPITER.vy, JUPITER.vz, SATURN.vx, SATURN.vy,
-            SATURN.vz, URANUS.vx, URANUS.vy, URANUS.vz, NEPTUNE.vx, NEPTUNE.vy, NEPTUNE.vz,
+            SUN.vx, SUN.vy, SUN.vz,
+            JUPITER.vx, JUPITER.vy, JUPITER.vz,
+            SATURN.vx, SATURN.vy, SATURN.vz,
+            URANUS.vx, URANUS.vy, URANUS.vz,
+            NEPTUNE.vx, NEPTUNE.vy, NEPTUNE.vz,
         ],
     );
 
@@ -98,8 +117,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         URANUS.mass,
         NEPTUNE.mass,
     ]);
-    vel = offset_momentum(vel, mass.clone())?;
+    let vel = offset_momentum(vel, mass.clone())?;
 
+    Ok((pos, vel, mass))
+}
+
+fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut pos, mut vel, mass) = initial_state()?;
+    let mut trails = vec![BACKGROUND; SIZE * SIZE];
+    let mut frame = trails.clone();
+    render(&pos, &mut trails, &mut frame);
+
+    let colors = [BACKGROUND]
+        .into_iter()
+        .chain(COLORS)
+        .chain(COLORS.map(|color| (color >> 2) & 0x3F3F3F))
+        .collect::<Vec<_>>();
+    let mut recorder = Recorder::new(path, SIZE, SIZE, colors)?;
+
+    for frame_index in 0..frames {
+        recorder.record_frame(&frame)?;
+
+        if frame_index + 1 < frames {
+            (pos, vel) = advance(pos, vel, mass.clone(), delta_time)?;
+            render(&pos, &mut trails, &mut frame);
+        }
+    }
+
+    Ok(())
+}
+
+fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut pos, mut vel, mass) = initial_state()?;
     let mut window = Window::new("N-body simulation", SIZE, SIZE, WindowOptions::default())?;
     window.set_target_fps(30);
     let mut trails = vec![BACKGROUND; SIZE * SIZE];
@@ -115,4 +164,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args {
+        delta_time,
+        record: path,
+        frames,
+    } = Args::parse();
+
+    match path {
+        Some(path) => record(path, frames, delta_time),
+        None => run_window(delta_time),
+    }
 }

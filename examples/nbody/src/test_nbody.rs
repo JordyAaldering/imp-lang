@@ -156,19 +156,27 @@ fn check_bodies(
 fn test_nbody() {
     let mut expected = [SUN, JUPITER, SATURN, URANUS, NEPTUNE];
 
+    #[rustfmt::skip]
     let mut pos = ImpArray::new(
         vec![5, 3],
         vec![
-            SUN.x, SUN.y, SUN.z, JUPITER.x, JUPITER.y, JUPITER.z, SATURN.x, SATURN.y, SATURN.z,
-            URANUS.x, URANUS.y, URANUS.z, NEPTUNE.x, NEPTUNE.y, NEPTUNE.z,
+            SUN.x, SUN.y, SUN.z,
+            JUPITER.x, JUPITER.y, JUPITER.z,
+            SATURN.x, SATURN.y, SATURN.z,
+            URANUS.x, URANUS.y, URANUS.z,
+            NEPTUNE.x, NEPTUNE.y, NEPTUNE.z,
         ],
     );
 
+    #[rustfmt::skip]
     let mut vel = ImpArray::new(
         vec![5, 3],
         vec![
-            SUN.vx, SUN.vy, SUN.vz, JUPITER.vx, JUPITER.vy, JUPITER.vz, SATURN.vx, SATURN.vy,
-            SATURN.vz, URANUS.vx, URANUS.vy, URANUS.vz, NEPTUNE.vx, NEPTUNE.vy, NEPTUNE.vz,
+            SUN.vx, SUN.vy, SUN.vz,
+            JUPITER.vx, JUPITER.vy, JUPITER.vz,
+            SATURN.vx, SATURN.vy, SATURN.vz,
+            URANUS.vx, URANUS.vy, URANUS.vz,
+            NEPTUNE.vx, NEPTUNE.vy, NEPTUNE.vz,
         ],
     );
 

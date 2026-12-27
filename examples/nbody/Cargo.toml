@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+gif = "0.14"
 imp = { path = "../../imp" }
 minifb = "0.29"
 
