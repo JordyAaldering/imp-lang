@@ -24,13 +24,13 @@ mod expected {
         a + t * (b - a)
     }
 
-    /// The [2, w, h] coordinates as two row-major [w, h] planes.
+    /// The [2, h, w] coordinates as two row-major [h, w] planes.
     pub fn coordinates(w: usize, h: usize, scale: f64) -> (Vec<f64>, Vec<f64>) {
-        let xs = (0..w)
-            .flat_map(|x| (0..h).map(move |_| x as f64 * scale))
+        let xs = (0..h)
+            .flat_map(|_| (0..w).map(move |x| x as f64 * scale))
             .collect();
-        let ys = (0..w)
-            .flat_map(|_| (0..h).map(move |y| y as f64 * scale))
+        let ys = (0..h)
+            .flat_map(|y| (0..w).map(move |_| y as f64 * scale))
             .collect();
         (xs, ys)
     }
@@ -98,13 +98,13 @@ fn test_perlin(#[case] w: usize, #[case] h: usize, #[case] scale: f64) {
     let coords = coordinates(w, h, scale).unwrap();
 
     let expected_coords = xs.iter().chain(&ys).copied().collect::<Vec<_>>();
-    assert_eq!(vec![2, w, h], coords.shape());
+    assert_eq!(vec![2, h, w], coords.shape());
     assert_eq!(expected_coords.as_slice(), coords.data());
 
     let expected = expected::perlin_map(&xs, &ys);
     let actual = perlin_map(coords).unwrap();
 
-    assert_eq!(vec![w, h], actual.shape());
+    assert_eq!(vec![h, w], actual.shape());
     assert_eq!(expected.as_slice(), actual.data());
 }
 
@@ -114,6 +114,6 @@ fn test_perlin_lattice() {
     let coords = coordinates(5, 4, 1.0).unwrap();
     let actual = perlin_map(coords).unwrap();
 
-    assert_eq!(vec![5, 4], actual.shape());
+    assert_eq!(vec![4, 5], actual.shape());
     assert!(actual.data().iter().all(|&n| n == 0.0));
 }

@@ -12,4 +12,6 @@ It is also suitable for parallel evaluation because each output point can be com
 cargo run --release -p perlin
 ```
 
-The program prints a 10 by 10 noise map.
+The program displays a black-and-white noise map in a window.
+The width and height can be passed with `--width` and `--height`.
+Drag the slider along the bottom of the window to adjust the noise scale.

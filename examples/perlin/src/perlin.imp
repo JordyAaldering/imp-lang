@@ -137,9 +137,9 @@ fn lerp(f64[2:shp] a, f64[2:shp] b, f64[2:shp] t) -> f64[2:shp] {
 }
 
 /// Coordinates in noise space.
-fn coordinates(usize w, usize h, f64 scale) -> f64[2,w,h] {
-    let xs = [tof64(x) * scale : [x,y] < [w,h]];
-    let ys = [tof64(y) * scale : [x,y] < [w,h]];
+fn coordinates(usize w, usize h, f64 scale) -> f64[2,h,w] {
+    let xs = [tof64(x) * scale : [y,x] < [h,w]];
+    let ys = [tof64(y) * scale : [y,x] < [h,w]];
     [xs, ys]
 }
 
