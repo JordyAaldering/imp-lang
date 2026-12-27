@@ -1,5 +1,3 @@
-//! Cell sorting with the Cellular Potts Model.
-
 #[cfg(test)]
 mod test_potts;
 
@@ -58,11 +56,6 @@ fn draw(cells: &ImpArray<usize>, kinds: &ImpArray<usize>) -> Result<ImpArray<u32
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The debug checks of IMP allocate on every selection, which makes a debug build very slow.
-    if cfg!(debug_assertions) {
-        return Err("a debug build is too slow, use `cargo run --release`".into());
-    }
-
     let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
 
     let kinds = init_kinds(BLOCK * BLOCK + 1, seed)?;
