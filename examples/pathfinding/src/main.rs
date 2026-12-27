@@ -155,7 +155,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let title = grid.title(&solution);
     let mut window = Window::new(&title, WIDTH, HEIGHT, WindowOptions::default())?;
-    window.set_target_fps(60);
+    window.set_target_fps(30);
 
     let (mut left_was_down, mut right_was_down) = (false, false);
 

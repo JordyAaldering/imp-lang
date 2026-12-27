@@ -202,13 +202,13 @@ fn test_nbody() {
         check_bodies(i, &expected, &pos, &vel, &mass);
     }
 
-    let _nb_e = expected::energy(&expected);
-    let _e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
+    let nb_e = expected::energy(&expected);
+    let e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
     // TODO: imp returns -inf
-    // assert!(
-    //     (nb_e - e).abs() < 1e-10,
-    //     "Expected energy: {}, actual energy: {}",
-    //     nb_e,
-    //     e
-    // );
+    assert!(
+        (nb_e - e).abs() < 1e-10,
+        "Expected energy: {}, actual energy: {}",
+        nb_e,
+        e
+    );
 }

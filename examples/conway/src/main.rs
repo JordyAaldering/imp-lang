@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..WindowOptions::default()
     };
     let mut window = Window::new("Conway's Game of Life", xres, yres, options)?;
-    window.set_target_fps(60);
+    window.set_target_fps(30);
 
     let delay = Duration::from_millis(sleep_ms);
     let mut last_step = Instant::now();

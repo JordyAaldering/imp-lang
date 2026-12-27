@@ -793,8 +793,10 @@ dependencies = [
 name = "nbody"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "imp",
  "imp_lang",
+ "minifb",
 ]
 
 [[package]]
