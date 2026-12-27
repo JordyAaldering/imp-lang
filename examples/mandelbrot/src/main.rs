@@ -1,16 +1,20 @@
+mod record;
 #[cfg(test)]
 mod test_mandelbrot;
 mod view;
 
 include!(concat!(env!("OUT_DIR"), "/mandelbrot.rs"));
 
-use std::time::Instant;
+use std::{path::PathBuf, time::Instant};
 
 use clap::Parser;
 use imp::*;
 use minifb::{Key, MouseButton, MouseMode, Window};
 
+use crate::record::Recorder;
 use crate::view::*;
+
+const FPS: f64 = 30.0;
 
 #[derive(Parser)]
 struct Args {
@@ -27,8 +31,16 @@ struct Args {
     zoom: Option<(f64, f64)>,
 
     /// Automatic zoom magnification factor per second
-    #[arg(long, default_value_t = 1.15, value_parser = parse_zoom_speed)]
+    #[arg(long, default_value_t = 1.5, value_parser = parse_zoom_speed)]
     zoom_speed: f64,
+
+    /// Record the automatic zoom directly to a looping GIF
+    #[arg(long, requires = "zoom")]
+    record: Option<PathBuf>,
+
+    /// Number of frames to record
+    #[arg(long, default_value_t = 300)]
+    frames: usize,
 }
 
 fn parse_complex(value: &str) -> Result<(f64, f64), String> {
@@ -109,14 +121,13 @@ fn draw_selection(
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let Args {
-        width,
-        depth,
-        mut zoom,
-        zoom_speed,
-    } = Args::parse();
-
+fn run_window(
+    width: usize,
+    depth: usize,
+    zoom: Option<(f64, f64)>,
+    zoom_speed: f64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut zoom = zoom;
     let height = (width as f64 * 0.75) as usize;
 
     let mut window = Window::new(
@@ -126,7 +137,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         minifb::WindowOptions::default(),
     )?;
 
-    window.set_target_fps(30);
+    window.set_target_fps(FPS as usize);
 
     let mut view = INITIAL_VIEW;
     let mut history: Vec<View> = Vec::new();
@@ -220,4 +231,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+fn record(
+    path: PathBuf,
+    frames: usize,
+    width: usize,
+    depth: usize,
+    target: (f64, f64),
+    zoom_speed: f64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let height = (width as f64 * 0.75) as usize;
+    let mut view = INITIAL_VIEW;
+    let mut framebuffer = vec![0u32; width * height];
+    let mut recorder = Recorder::new(path, width, height)?;
+    let scale = zoom_speed.powf(-1.0 / FPS);
+
+    for frame_index in 0..frames {
+        render(width, height, depth, &view, &mut framebuffer);
+        recorder.record_frame(&framebuffer)?;
+
+        if frame_index + 1 < frames {
+            let Some(next_view) = view.zoom_toward(target, scale) else {
+                return Err("automatic zoom exhausted floating-point precision".into());
+            };
+            view = next_view;
+        }
+    }
+
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args {
+        width,
+        depth,
+        zoom,
+        zoom_speed,
+        record: path,
+        frames,
+    } = Args::parse();
+
+    match path {
+        Some(path) => record(path, frames, width, depth, zoom.unwrap(), zoom_speed),
+        None => run_window(width, depth, zoom, zoom_speed),
+    }
 }

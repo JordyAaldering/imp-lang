@@ -1,6 +1,6 @@
 # The Mandelbrot set
 
-![]()
+![Mandelbrot zoom](mandelbrot.gif)
 
 This example renders the Mandelbrot set by repeatedly applying a complex quadratic function to the coordinates of each pixel.
 Points are coloured according to how quickly the iteration escapes, with points in the set shown in black.
@@ -21,3 +21,9 @@ cargo run --release -p mandelbrot -- --zoom=-0.75,0.1 --zoom-speed 1.15
 ```
 
 The zoom speed is the magnification factor per second.
+
+Record a GIF without opening a window:
+
+```sh
+cargo run --release -p mandelbrot -- --zoom=-0.75,0.1 --record mandelbrot.gif --frames 300
+```
