@@ -13,3 +13,11 @@ cargo run --release -p mandelbrot
 ```
 
 Drag with the left mouse button to zoom into a region, right click to return to the previous view.
+
+To automatically zoom toward a complex coordinate, specify its real and imaginary parts:
+
+```sh
+cargo run --release -p mandelbrot -- --zoom=-0.75,0.1 --zoom-speed 1.15
+```
+
+The zoom speed is the magnification factor per second.

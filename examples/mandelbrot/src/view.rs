@@ -15,6 +15,26 @@ pub const INITIAL_VIEW: View = View {
 };
 
 impl View {
+    pub fn zoom_toward(&self, target: (f64, f64), scale: f64) -> Option<Self> {
+        let next = Self {
+            xmin: self.xmin * scale + target.0 * (1.0 - scale),
+            xmax: self.xmax * scale + target.0 * (1.0 - scale),
+            ymin: self.ymin * scale + target.1 * (1.0 - scale),
+            ymax: self.ymax * scale + target.1 * (1.0 - scale),
+        };
+        let width = next.xmax - next.xmin;
+        let height = next.ymax - next.ymin;
+        if width > 0.0
+            && height > 0.0
+            && width < self.xmax - self.xmin
+            && height < self.ymax - self.ymin
+        {
+            Some(next)
+        } else {
+            None
+        }
+    }
+
     pub fn screen_to_complex(&self, width: usize, height: usize, x: f32, y: f32) -> (f64, f64) {
         let x = x as f64 / (width - 1) as f64;
         let y = y as f64 / (height - 1) as f64;

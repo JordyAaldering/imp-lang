@@ -4,6 +4,8 @@ mod view;
 
 include!(concat!(env!("OUT_DIR"), "/mandelbrot.rs"));
 
+use std::time::Instant;
+
 use clap::Parser;
 use imp::*;
 use minifb::{Key, MouseButton, MouseMode, Window};
@@ -19,6 +21,36 @@ struct Args {
     /// Maximum number of escape time iterations
     #[arg(short('d'), long, default_value_t = 256)]
     depth: usize,
+
+    /// Automatically zoom toward a complex coordinate (real,imaginary)
+    #[arg(long, value_parser = parse_complex, allow_hyphen_values = true)]
+    zoom: Option<(f64, f64)>,
+
+    /// Automatic zoom magnification factor per second
+    #[arg(long, default_value_t = 1.15, value_parser = parse_zoom_speed)]
+    zoom_speed: f64,
+}
+
+fn parse_complex(value: &str) -> Result<(f64, f64), String> {
+    let (real, imaginary) = value
+        .split_once(',')
+        .ok_or("expected a complex coordinate as real,imaginary")?;
+    let real: f64 = real.parse().map_err(|_| "invalid real component")?;
+    let imaginary: f64 = imaginary
+        .parse()
+        .map_err(|_| "invalid imaginary component")?;
+    if !real.is_finite() || !imaginary.is_finite() {
+        return Err("complex coordinate components must be finite".into());
+    }
+    Ok((real, imaginary))
+}
+
+fn parse_zoom_speed(value: &str) -> Result<f64, String> {
+    let speed: f64 = value.parse().map_err(|_| "invalid zoom speed")?;
+    if !speed.is_finite() || speed <= 1.0 {
+        return Err("zoom speed must be finite and greater than 1".into());
+    }
+    Ok(speed)
 }
 
 fn render(width: usize, height: usize, depth: usize, view: &View, buffer: &mut [u32]) {
@@ -46,7 +78,10 @@ fn selection_end(start: (f32, f32), cursor: (f32, f32)) -> (f32, f32) {
     let dy = cursor.1 - start.1;
     let width = dx.abs().min(dy.abs() * 4.0 / 3.0);
     let height = width * 3.0 / 4.0;
-    (start.0 + dx.signum() * width, start.1 + dy.signum() * height)
+    (
+        start.0 + dx.signum() * width,
+        start.1 + dy.signum() * height,
+    )
 }
 
 fn draw_selection(
@@ -78,6 +113,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Args {
         width,
         depth,
+        mut zoom,
+        zoom_speed,
     } = Args::parse();
 
     let height = (width as f64 * 0.75) as usize;
@@ -105,6 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut previous_left = false;
     let mut previous_right = false;
+    let mut last_zoom = Instant::now();
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
         let mouse_pos = window.get_mouse_pos(MouseMode::Clamp);
@@ -119,39 +157,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         previous_left = left_down;
         previous_right = right_down;
 
-        if let Some(pos) = mouse_pos {
-            if left_pressed {
-                dragging = true;
-                drag_start = pos;
-                drag_end = pos;
+        if zoom.is_none() {
+            if let Some(pos) = mouse_pos {
+                if left_pressed {
+                    dragging = true;
+                    drag_start = pos;
+                    drag_end = pos;
+                }
+
+                if dragging && left_down {
+                    drag_end = selection_end(drag_start, pos);
+                }
             }
 
-            if dragging && left_down {
-                drag_end = selection_end(drag_start, pos);
+            // Zoom into the selected region when the mouse is released.
+            if dragging && left_released {
+                dragging = false;
+
+                let dx = (drag_end.0 - drag_start.0).abs();
+                let dy = (drag_end.1 - drag_start.1).abs();
+
+                // Ignore accidental clicks and very small selections.
+                if dx >= 3.0 && dy >= 3.0 {
+                    history.push(view);
+                    view = view.zoom_to_selection(width, height, drag_start, drag_end);
+
+                    render(width, height, depth, &view, &mut framebuffer);
+                }
             }
-        }
 
-        // Zoom into the selected region when the mouse is released.
-        if dragging && left_released {
-            dragging = false;
-
-            let dx = (drag_end.0 - drag_start.0).abs();
-            let dy = (drag_end.1 - drag_start.1).abs();
-
-            // Ignore accidental clicks and very small selections.
-            if dx >= 3.0 && dy >= 3.0 {
-                history.push(view);
-                view = view.zoom_to_selection(width, height, drag_start, drag_end);
-
-                render(width, height, depth, &view, &mut framebuffer);
+            // Right-click restores the previous view.
+            if right_pressed {
+                if let Some(previous_view) = history.pop() {
+                    view = previous_view;
+                    render(width, height, depth, &view, &mut framebuffer);
+                }
             }
-        }
-
-        // Right-click restores the previous view.
-        if right_pressed {
-            if let Some(previous_view) = history.pop() {
-                view = previous_view;
-                render(width, height, depth, &view, &mut framebuffer);
+        } else if let Some(target) = zoom {
+            let now = Instant::now();
+            let scale = zoom_speed.powf(-now.duration_since(last_zoom).as_secs_f64());
+            if scale < 1.0 {
+                last_zoom = now;
+                if let Some(next_view) = view.zoom_toward(target, scale) {
+                    view = next_view;
+                    render(width, height, depth, &view, &mut framebuffer);
+                } else {
+                    eprintln!("Automatic zoom stopped: floating-point precision exhausted.");
+                    zoom = None;
+                }
             }
         }
 
