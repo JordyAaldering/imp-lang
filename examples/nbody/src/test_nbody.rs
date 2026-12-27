@@ -204,7 +204,6 @@ fn test_nbody() {
 
     let nb_e = expected::energy(&expected);
     let e = energy(pos.clone(), vel.clone(), mass.clone()).unwrap();
-    // TODO: imp returns -inf
     assert!(
         (nb_e - e).abs() < 1e-10,
         "Expected energy: {}, actual energy: {}",
