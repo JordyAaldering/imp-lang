@@ -4,24 +4,32 @@ mod view;
 
 include!(concat!(env!("OUT_DIR"), "/mandelbrot.rs"));
 
+use clap::Parser;
 use imp::*;
 use minifb::{Key, MouseButton, MouseMode, Window};
 
 use crate::view::*;
 
-const WIDTH: usize = 200;
-const HEIGHT: usize = 100;
-const DEPTH: usize = 256;
+#[derive(Parser)]
+struct Args {
+    /// Width of the window in pixels
+    #[arg(short('w'), long, default_value_t = 400)]
+    width: usize,
 
-fn render(view: &View, buffer: &mut [u32]) {
+    /// Maximum number of escape time iterations
+    #[arg(short('d'), long, default_value_t = 256)]
+    depth: usize,
+}
+
+fn render(width: usize, height: usize, depth: usize, view: &View, buffer: &mut [u32]) {
     let cmin = ImpArray::vec(vec![view.xmin, view.ymin]);
     let cmax = ImpArray::vec(vec![view.xmax, view.ymax]);
 
-    let arr = gen_complex_array(WIDTH, HEIGHT, cmin, cmax).unwrap();
-    let (ts, _vs) = escape_time_and_value(arr, DEPTH).unwrap();
+    let arr = gen_complex_array(width, height, cmin, cmax).unwrap();
+    let (ts, _vs) = escape_time_and_value(arr, depth).unwrap();
     // let vs = normalize_values(ts, vs).unwrap();
 
-    let colors = gradient(ts, DEPTH).unwrap();
+    let colors = gradient(ts, depth).unwrap();
 
     // Colors is a 2D array of RGB (usize,usize,usize) values.
     // Convert to a 1D array of u32 values for the framebuffer.
@@ -33,30 +41,43 @@ fn render(view: &View, buffer: &mut [u32]) {
     }
 }
 
-fn draw_selection(buffer: &mut [u32], start: (f32, f32), end: (f32, f32)) {
-    let x0 = (start.0.min(end.0) as usize).min(WIDTH - 1);
-    let x1 = (start.0.max(end.0) as usize).min(WIDTH - 1);
-    let y0 = (start.1.min(end.1) as usize).min(HEIGHT - 1);
-    let y1 = (start.1.max(end.1) as usize).min(HEIGHT - 1);
+fn draw_selection(
+    width: usize,
+    height: usize,
+    buffer: &mut [u32],
+    start: (f32, f32),
+    end: (f32, f32),
+) {
+    let x0 = (start.0.min(end.0) as usize).min(width - 1);
+    let x1 = (start.0.max(end.0) as usize).min(width - 1);
+    let y0 = (start.1.min(end.1) as usize).min(height - 1);
+    let y1 = (start.1.max(end.1) as usize).min(height - 1);
 
     let color = 0xFFFFFF;
 
     for x in x0..=x1 {
-        buffer[x + y0 * WIDTH] = color;
-        buffer[x + y1 * WIDTH] = color;
+        buffer[x + y0 * width] = color;
+        buffer[x + y1 * width] = color;
     }
 
     for y in y0..=y1 {
-        buffer[x0 + y * WIDTH] = color;
-        buffer[x1 + y * WIDTH] = color;
+        buffer[x0 + y * width] = color;
+        buffer[x1 + y * width] = color;
     }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args {
+        width,
+        depth,
+    } = Args::parse();
+
+    let height = (width as f64 * 0.75) as usize;
+
     let mut window = Window::new(
         "Mandelbrot",
-        WIDTH,
-        HEIGHT,
+        width,
+        height,
         minifb::WindowOptions::default(),
     )?;
 
@@ -65,10 +86,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut view = INITIAL_VIEW;
     let mut history: Vec<View> = Vec::new();
 
-    let mut framebuffer = vec![0u32; WIDTH * HEIGHT];
-    let mut display_buffer = vec![0u32; WIDTH * HEIGHT];
+    let mut framebuffer = vec![0u32; width * height];
+    let mut display_buffer = vec![0u32; width * height];
 
-    render(&view, &mut framebuffer);
+    render(width, height, depth, &view, &mut framebuffer);
 
     let mut dragging = false;
     let mut drag_start = (0f32, 0f32);
@@ -112,9 +133,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Ignore accidental clicks and very small selections.
             if dx >= 3.0 && dy >= 3.0 {
                 history.push(view);
-                view = view.zoom_to_selection(drag_start, drag_end);
+                view = view.zoom_to_selection(width, height, drag_start, drag_end);
 
-                render(&view, &mut framebuffer);
+                render(width, height, depth, &view, &mut framebuffer);
             }
         }
 
@@ -122,7 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if right_pressed {
             if let Some(previous_view) = history.pop() {
                 view = previous_view;
-                render(&view, &mut framebuffer);
+                render(width, height, depth, &view, &mut framebuffer);
             }
         }
 
@@ -131,10 +152,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Draw the selection rectangle on top of the image.
         if dragging {
-            draw_selection(&mut display_buffer, drag_start, drag_end);
+            draw_selection(width, height, &mut display_buffer, drag_start, drag_end);
         }
 
-        window.update_with_buffer(&display_buffer, WIDTH, HEIGHT)?;
+        window.update_with_buffer(&display_buffer, width, height)?;
     }
 
     Ok(())

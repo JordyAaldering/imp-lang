@@ -1,5 +1,3 @@
-use super::{HEIGHT, WIDTH};
-
 #[derive(Clone, Copy)]
 pub struct View {
     pub xmin: f64,
@@ -9,9 +7,6 @@ pub struct View {
 }
 
 /// Initial view of the complex plane.
-///
-/// TODO: calculate initial view based on aspect ratio of WIDTH and HEIGHT,
-/// which will later be passed as clap arguments.
 pub const INITIAL_VIEW: View = View {
     xmin: -2.5,
     xmax: 1.0,
@@ -20,15 +15,21 @@ pub const INITIAL_VIEW: View = View {
 };
 
 impl View {
-    pub fn screen_to_complex(&self, x: f32, y: f32) -> (f64, f64) {
-        let x = x as f64 / (WIDTH - 1) as f64;
-        let y = y as f64 / (HEIGHT - 1) as f64;
+    pub fn screen_to_complex(&self, width: usize, height: usize, x: f32, y: f32) -> (f64, f64) {
+        let x = x as f64 / (width - 1) as f64;
+        let y = y as f64 / (height - 1) as f64;
         let re = self.xmin + x * (self.xmax - self.xmin);
         let im = self.ymax - y * (self.ymax - self.ymin);
         (re, im)
     }
 
-    pub fn zoom_to_selection(&self, start: (f32, f32), end: (f32, f32)) -> Self {
+    pub fn zoom_to_selection(
+        &self,
+        width: usize,
+        height: usize,
+        start: (f32, f32),
+        end: (f32, f32),
+    ) -> Self {
         let (x0, y0) = start;
         let (x1, y1) = end;
 
@@ -37,19 +38,19 @@ impl View {
         let top = y0.min(y1);
         let bottom = y0.max(y1);
 
-        let (xmin, ymax) = self.screen_to_complex(left, top);
-        let (xmax, ymin) = self.screen_to_complex(right, bottom);
+        let (xmin, ymax) = self.screen_to_complex(width, height, left, top);
+        let (xmax, ymin) = self.screen_to_complex(width, height, right, bottom);
 
-        let mut width = xmax - xmin;
-        let mut height = ymax - ymin;
+        let mut plane_width = xmax - xmin;
+        let mut plane_height = ymax - ymin;
 
         // Preserve the aspect ratio of the rendered image.
-        let aspect = WIDTH as f64 / HEIGHT as f64;
+        let aspect = width as f64 / height as f64;
 
-        if width / height > aspect {
-            height = width / aspect;
+        if plane_width / plane_height > aspect {
+            plane_height = plane_width / aspect;
         } else {
-            width = height * aspect;
+            plane_width = plane_height * aspect;
         }
 
         // Expand around the centre of the selection.
@@ -57,10 +58,10 @@ impl View {
         let cy = (ymin + ymax) / 2.0;
 
         Self {
-            xmin: cx - width / 2.0,
-            xmax: cx + width / 2.0,
-            ymin: cy - height / 2.0,
-            ymax: cy + height / 2.0,
+            xmin: cx - plane_width / 2.0,
+            xmax: cx + plane_width / 2.0,
+            ymin: cy - plane_height / 2.0,
+            ymax: cy + plane_height / 2.0,
         }
     }
 }
