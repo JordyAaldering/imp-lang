@@ -41,6 +41,14 @@ fn render(width: usize, height: usize, depth: usize, view: &View, buffer: &mut [
     }
 }
 
+fn selection_end(start: (f32, f32), cursor: (f32, f32)) -> (f32, f32) {
+    let dx = cursor.0 - start.0;
+    let dy = cursor.1 - start.1;
+    let width = dx.abs().min(dy.abs() * 4.0 / 3.0);
+    let height = width * 3.0 / 4.0;
+    (start.0 + dx.signum() * width, start.1 + dy.signum() * height)
+}
+
 fn draw_selection(
     width: usize,
     height: usize,
@@ -119,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if dragging && left_down {
-                drag_end = pos;
+                drag_end = selection_end(drag_start, pos);
             }
         }
 
