@@ -78,12 +78,12 @@
 //!   names the meet of the earlier elements and the offending element's type.
 //! - A comprehension's leading extent on axis `d` is the max of the partitions' `ub` elements
 //!   when all are constants, the pattern variable when all are the same one, else `_`.
-//! - The accumulator starts as the neutral element's type. The cells are checked against the
-//!   neutral's type (`fold_cells`), but each function result only against the current
-//!   accumulator, which may already be widened: a result that provably differs from it
-//!   (base type, rank, a constant extent) is an error. The cell is met with the neutral and
-//!   never widens the accumulator; a less precise result widens the accumulator to the join
-//!   and the body is typed again, until stable. Only the last iteration's diagnostics are kept.
+//! - The accumulator starts as the neutral element's type. The cells (`fold_cells`) and each
+//!   function result are checked against the neutral's type, not against the possibly widened
+//!   accumulator: a result that provably differs from the neutral's type (base type, rank, a
+//!   constant extent) is an error. The cell is met with the neutral and never widens the
+//!   accumulator; a less precise result widens the accumulator to the join and the body is
+//!   typed again, until stable. Only the last iteration's diagnostics are kept.
 //! - An `Intrinsic` (the body of an intrinsic declaration) has the scalar type of its `ret`;
 //!   its parameters already have their declared scalar types (`rules::type_of`).
 //! - The declared return type's constants must be proven, but its pattern variables and minimum
@@ -125,10 +125,13 @@
 //!   and a `+` that needs equal lengths, `a + b` is `i32[5]`, which does not prove `i32[n]`.
 //!   Array literals and comprehensions that combine `i32[n] a` and `i32[m] b` are accepted, and
 //!   keep only the first name: `[a, b]` is `i32[2,n]`, so it proves `i32[2,n]` but not `i32[2,m]`.
-//! - A fold's function result is checked against the current, possibly widened, accumulator
-//!   and not against the neutral's type, so with neutral `i32[5]`, a first result `i32[_]`
-//!   and then a result `i32[6]` is accepted. Sound for dispatch, but looser than the intended
-//!   `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`.
+//! - A fold's function result is only rejected when its type provably differs from the
+//!   neutral's (`rules::provably_differs`). A pattern variable differs from nothing, so a
+//!   neutral `i32[n]` accepts a result `i32[6]` or `i32[m]`, which `rules::contradicts` rejects
+//!   for a declared return type `i32[n]`. A call through a dispatch wrapper has the join of the
+//!   selectable UDFs' results as its type, so with neutral `i32[5]`, a UDF that returns `i32[6]`
+//!   is hidden behind another that returns `i32[_]`. Sound for dispatch, but looser than the
+//!   intended `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`.
 //! - Inherits `typecheck::sort_overloads`'s ordering limits.
 
 use indexmap::IndexMap;
@@ -455,12 +458,12 @@ impl TypeInfer<'_> {
     /// starts as the neutral element's type; the second is the meet of the cell from
     /// `fold_cells` and the neutral, where `fold_cells` also rejects a split that
     /// provably fails (so the cells are checked against the neutral's type). The body is
-    /// walked, and its result is joined with the current, possibly widened, accumulator, not
-    /// the neutral's type: a result that provably differs from it is an error, a less
-    /// precise one widens the accumulator and the body is walked again until stable. This is
-    /// looser than the intended `foldfun` type (see Limitations). Only
-    /// the last walk's diagnostics are kept. The cell never widens the accumulator. A
-    /// fold that fails before the loop types its parameters `Error` and walks the body once.
+    /// walked, and its result is checked against the neutral's type: a result that provably
+    /// differs from it is an error, a less precise one widens the accumulator to the join of
+    /// both and the body is walked again until stable. This is still looser than the intended
+    /// `foldfun` type (see Limitations). Only the last walk's diagnostics are kept. The cell
+    /// never widens the accumulator. A fold that fails before the loop types its parameters
+    /// `Error` and walks the body once.
     fn fold(&mut self, fold: &mut Fold<Untyped>) -> Result<ValueType, TypeError> {
         let &[acc_var, cell_var] = &fold.fun.params[..] else {
             unreachable!("parse: a fold closure takes two parameters");
@@ -496,8 +499,10 @@ impl TypeInfer<'_> {
     }
 
     /// Walks the body with the accumulator `acc_var` typed `neutral`, widening it until the
-    /// body's result joins to it. Each walk overwrites the types, `defs` and resolved callees
-    /// of the body; nothing is kept between walks.
+    /// body's result joins to it. A result that provably differs from `neutral` is an error; the
+    /// accumulator shows no rank or constant that `neutral` does not, so it needs no check of
+    /// its own. Each walk overwrites the types, `defs` and resolved callees of the body; nothing
+    /// is kept between walks.
     fn fold_loop(
         &mut self,
         fun: &mut Closure<Untyped>,
@@ -506,7 +511,7 @@ impl TypeInfer<'_> {
     ) -> Result<ValueType, TypeError> {
         let changes =
             || TypeError::Invalid("the fold function changes the accumulator's type".to_owned());
-        let mut acc = neutral;
+        let mut acc = neutral.clone();
         loop {
             self.vars[acc_var].ty = TypeState::Known(ValueType::Array(acc.clone()));
             let mark = self.diags.len();
@@ -516,7 +521,7 @@ impl TypeInfer<'_> {
                 Ok(ValueType::Tuple(_)) => return Err(changes()),
                 Ok(ValueType::Array(result)) => result,
             };
-            if provably_differs(&acc, result) {
+            if provably_differs(&neutral, result) {
                 return Err(changes());
             }
             let joined = join_type(&acc, result).expect("equal base types");

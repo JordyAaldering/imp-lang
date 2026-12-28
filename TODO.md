@@ -75,10 +75,19 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Type inference
 
-- [ ] Folds: check each call result against the neutral's type, not only against the current
+- [x] Folds: check each call result against the neutral's type, not only against the current
       (possibly widened) accumulator, so that neutral `i32[5]`, a first result `i32[_]`, then a
       result `i32[6]` is rejected, as the intended `foldfun :: (T[d:shp], T[d:shp]) -> T[d:shp]`
-      requires. Currently a Limitation in the `type_infer.rs` header.
+      requires.
+- [ ] Folds are still looser than the intended `foldfun` type. Decide whether to reject these
+      (a Limitation in the `type_infer.rs` header):
+      - A neutral `i32[n]` accepts a result `i32[6]` or `i32[m]`. Folds use
+        `rules::provably_differs`; a declared return type `i32[n]` uses `rules::contradicts`,
+        which rejects both.
+      - A UDF whose result provably differs from the neutral's type is hidden behind a dispatch
+        wrapper, whose type is the join of the selectable UDFs' results: neutral `i32[5]` with
+        `foo(i32[5], i32[5]) -> i32[_]` and `foo(i32[n], i32[5]) -> i32[6]`. The second UDF may
+        never run, so rejecting it could reject valid programs.
 - [x] The number of names in an index vector is not checked against the length of the bounds:
       `[j : [i, j] < [m]]` compiles, and `@selVxA([1], iv)` reads past the one-element `iv`
       without a diagnostic. `typecheck::type_infer` knows `iv: usize[d]` and should require `d`

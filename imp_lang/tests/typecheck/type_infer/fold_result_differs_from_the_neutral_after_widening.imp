@@ -1,0 +1,8 @@
+//! A fold's result is checked against the neutral's type, also after a widening. In the first
+//! walk `z` is `i32[2,5,p]`, so `g@0` is not proven and the result is `i32[_,_]`. In the second
+//! walk `z` is `i32[2,_,m]`, so `g@0` is proven, and its `i32[6,m]` is not an `i32[5,p]`.
+fn g(i32[2,_,n] z, i32[_,n] q) -> i32[6,n] { [0i32 : iv < [6,n]] }
+fn g(i32[_,_,_] z, i32[_,_] q) -> i32[_,_] { q }
+fn f(i32[5,p] x, i32[_,m] q, i32[_,5,p] xs) -> i32[_,_] {
+    fold(x, |a, b| { let z = [a, q]; g(z, q) }, xs)
+}
