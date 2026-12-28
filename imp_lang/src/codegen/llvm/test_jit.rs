@@ -217,11 +217,26 @@ pub fn malformed_desc<const N: usize>(shp: [usize; N]) -> NonNull<Desc> {
     desc
 }
 
+/// Marks this process as non-dumpable, so that the system's crash reporter does not report an
+/// expected abort. The process still dies with SIGABRT. Does nothing outside Linux.
+fn disable_core_dump() {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+        }
+        const PR_SET_DUMPABLE: i32 = 4;
+        // Best effort: on failure the abort is merely reported.
+        unsafe { prctl(PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) };
+    }
+}
+
 /// Asserts that `run` aborts with `expected` in its stderr. `test` is the calling test's full
 /// path (`concat!(module_path!(), "::<name>")`). The parent re-runs only that test in a child
 /// process with `IMP_ABORT_CHILD` set; the child calls `run`, which must abort.
 pub fn assert_aborts(test: &str, expected: &str, run: impl FnOnce()) {
     if std::env::var_os("IMP_ABORT_CHILD").is_some() {
+        disable_core_dump();
         run();
         panic!("`{test}` did not abort");
     }
