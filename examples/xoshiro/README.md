@@ -1,15 +1,12 @@
 # Xoshiro random number generators
 
-![]()
+This example generates uniformly distributed point pairs using xoshiro256 and writes them to a binary file for the [pi example](../pi/).
 
-This example generates pseudorandom numbers with the xoshiro256 family and converts them to uniform and normal distributions.
-It also creates multiple generator states that are widely separated in the sequence, allowing independent workers to generate streams in parallel.
-
-Reliable random number streams are useful in simulations, testing, games, and procedural generation.
-Jumping ahead in the sequence avoids sharing mutable generator state while keeping the parallel computation deterministic.
+The output path is required:
 
 ```sh
-cargo run --release -p xoshiro
+cargo run --release -p xoshiro -- --output points.postcard --samples 1000000 --seed 42
 ```
 
-The program prints raw values, samples from the supported distributions, and four independent generator states.
+The file contains a serde-encoded `ImpArray<f64>` of shape `[samples, 2]`, with each coordinate in `[0, 1)`.
+The default sample count is 100,000, if no seed is provided, a random one is generated.

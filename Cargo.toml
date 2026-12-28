@@ -10,6 +10,7 @@ members = [
     "examples/nbody",
     "examples/pathfinding",
     "examples/perlin",
+    "examples/pi",
     "examples/potts",
     "examples/stencil",
     "examples/voronoi",

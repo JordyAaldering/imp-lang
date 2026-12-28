@@ -1,0 +1,27 @@
+//
+// Mini-stdlib
+//
+
+fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+
+fn + (f64 a, f64 b) -> f64 { @addSxS(a, b) }
+fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
+fn / (f64 a, f64 b) -> f64 { @divSxS(a, b) }
+fn <= (f64 a, f64 b) -> bool { @leSxS(a, b) }
+
+fn sel(usize[2] iv, f64[n,2] a) -> f64 { @selVxA(iv, a) }
+
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+
+//
+// Pi estimation
+//
+
+/// Estimate pi from n > 0 uniform points in the unit square.
+fn estimate_pi(f64[n,2] points) -> f64 {
+    let inside = fold(0, +, [
+        if points[[i,0]] * points[[i,0]] + points[[i,1]] * points[[i,1]] <= 1f64 { 1 } else { 0 }
+        : [i] < [n]
+    ]);
+    4f64 * tof64(inside) / tof64(n)
+}

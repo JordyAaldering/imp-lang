@@ -19,7 +19,8 @@ cargo test -p <name>
 | [`nbody`](nbody/) | Gravitational simulation of the Sun and four giant planets. |
 | [`pathfinding`](pathfinding/) | Shortest paths on a grid with the Bellman-Ford algorithm. |
 | [`perlin`](perlin/) | Two-dimensional Perlin noise. |
+| [`pi`](pi/) | Monte Carlo estimation of pi using random points. |
 | [`potts`](potts/) | Cell sorting with the Cellular Potts Model. |
 | [`stencil`](stencil/) | Image blurring with a 5×5 binomial kernel. |
 | [`voronoi`](voronoi/) | A Voronoi diagram of moving points. |
-| [`xoshiro`](xoshiro/) | xoshiro256 random generators and independent streams. |
+| [`xoshiro`](xoshiro/) | Random point generation with xoshiro256+. |

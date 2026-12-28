@@ -3,27 +3,47 @@ mod test_xoshiro;
 
 include!(concat!(env!("OUT_DIR"), "/xoshiro.rs"));
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
+use clap::Parser;
 use imp::*;
 
+#[derive(Parser)]
+struct Args {
+    /// Write uniformly distributed point pairs to a postcard file.
+    #[arg(long)]
+    output: PathBuf,
+
+    /// Number of point pairs to write.
+    #[arg(long, default_value_t = 100_000)]
+    samples: usize,
+
+    /// Seed for reproducible output (defaults to the current time).
+    #[arg(long)]
+    seed: Option<u64>,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
-    let mut state = srand256(seed)?;
-
-    for _ in 0..5 {
-        let (x1, next) = xoshiro256p(state)?;
-        let (x2, next) = xoshiro256p(next)?;
-        state = next;
-
-        let uniform = to_uniform(x1, 0.0, 1.0)?;
-        let (n1, n2) = to_normal(x1, x2, 0.0, 1.0)?;
-        println!("{x1:20} uniform: {uniform:.6} normal: {n1:9.6} {n2:9.6}");
+    let args = Args::parse();
+    let seed = match args.seed {
+        Some(seed) => seed,
+        None => SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64,
+    };
+    if args.samples == 0 {
+        return Err("the number of samples must be positive".into());
     }
-
-    // Independent states for four parallel workers
-    let states = seed_arr(ImpArray::vec(vec![4]), state)?;
-    println!("{:?}", states);
-
+    if args.samples > isize::MAX as usize / (2 * size_of::<f64>()) {
+        return Err("the requested point array is too large".into());
+    }
+    let points = uniform_points(args.samples, srand256(seed)?)?;
+    let writer = BufWriter::new(File::create(args.output)?);
+    let mut writer = postcard::to_io(&points, writer)?;
+    writer.flush()?;
+    println!("Wrote {} point pairs (seed {seed})", args.samples);
     Ok(())
 }

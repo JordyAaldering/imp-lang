@@ -2,6 +2,14 @@ use super::*;
 
 use rstest::*;
 
+#[test]
+fn test_output_path_is_required() {
+    assert!(Args::try_parse_from(["xoshiro"]).is_err());
+    let args = Args::try_parse_from(["xoshiro", "--output", "points.postcard"]).unwrap();
+    assert_eq!(args.output, std::path::Path::new("points.postcard"));
+    assert_eq!(args.samples, 100_000);
+}
+
 mod expected {
     use std::f64::consts::PI;
 
@@ -406,6 +414,21 @@ fn test_to_uniform(#[case] a: f64, #[case] b: f64) {
         let actual = to_uniform(x, a, b).unwrap();
         assert_eq!(expected::to_uniform(x, a, b), actual);
         assert!(a <= actual && actual < b);
+    }
+}
+
+#[test]
+fn test_uniform_points_and_postcard_roundtrip() {
+    for n in [0, 1, 100] {
+        let mut s = expected::srand256(42);
+        let expected = (0..2 * n)
+            .map(|_| expected::to_uniform(expected::xoshiro256p(&mut s), 0.0, 1.0))
+            .collect::<Vec<_>>();
+        let points = uniform_points(n, state(expected::srand256(42))).unwrap();
+        let bytes = postcard::to_stdvec(&points).unwrap();
+        let decoded: ImpArray<f64> = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(decoded.shape(), &[n, 2]);
+        assert_eq!(decoded.data(), expected);
     }
 }
 

@@ -206,6 +206,25 @@ fn to_uniform(u64 x, f64 a, f64 b) -> f64 {
     a + (b - a) * (tof64(x >> 11u64) * eps)
 }
 
+/// Draw n pairs from U(0, 1), in row-major order.
+fn uniform_points(usize n, u64[4] state) -> f64[n,2] {
+    let points = [0f64 : [i,j] < [n,2]];
+    let (_, _, _, _, _, points) = while(
+        (0, state[0], state[1], state[2], state[3], points),
+        |(i, _, _, _, _, _)| i < n,
+        |(i, s0, s1, s2, s3, points)| {
+            let x = to_uniform(s0 + s3, 0f64, 1f64);
+            let (s0, s1, s2, s3) = step(s0, s1, s2, s3);
+            let y = to_uniform(s0 + s3, 0f64, 1f64);
+            let (s0, s1, s2, s3) = step(s0, s1, s2, s3);
+            let points = @setVxAxS([i,0], points, x);
+            let points = @setVxAxS([i,1], points, y);
+            (i + 1, s0, s1, s2, s3, points)
+        }
+    );
+    points
+}
+
 /// Convert two random numbers to two independent samples of N(mean, stddev), using the Box-Muller
 /// transform
 fn to_normal(u64 x1, u64 x2, f64 mean, f64 stddev) -> (f64, f64) {
