@@ -14,3 +14,9 @@ cargo run --release -p conway -- assets/gosperglidergun.rle
 
 The example reads a pattern in RLE format and displays it in a window.
 Cells are coloured by how long they have been alive.
+
+Record a GIF without opening a window:
+
+```sh
+cargo run --release -p conway -- assets/gosperglidergun.rle --record conway.gif --frames 300
+```
