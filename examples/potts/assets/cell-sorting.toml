@@ -1,0 +1,22 @@
+[grid]
+blocks = 12
+cell_size = 6
+margin = 24
+
+[cpm]
+temperature = 10.0
+adhesion = [
+    [0.0, 16.0, 16.0],
+    [16.0, 2.0, 11.0],
+    [16.0, 11.0, 14.0],
+]
+lambda = [0.0, 1.0, 1.0]
+target = [0.0, 40.0, 40.0]
+
+[simulation]
+steps_per_frame = 2
+
+[display]
+scale = 4
+palette = ["F1FAEE", "1D3557", "E9C46A"]
+border = "6C757D"

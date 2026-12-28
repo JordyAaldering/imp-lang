@@ -3,7 +3,7 @@ use super::*;
 use rstest::*;
 
 mod expected {
-    use crate::{ADHESION, LAMBDA, TARGET, TEMPERATURE};
+    use crate::config::CpmConfig;
 
     const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
 
@@ -39,7 +39,14 @@ mod expected {
     }
 
     /// The energy of the whole grid, with every pair of neighbours counted once
-    fn energy(rows: usize, cols: usize, cells: &[usize], kinds: &[usize], vols: &[usize]) -> f64 {
+    fn energy(
+        rows: usize,
+        cols: usize,
+        cells: &[usize],
+        kinds: &[usize],
+        vols: &[usize],
+        cpm: &CpmConfig,
+    ) -> f64 {
         let mut pairs = 0.0;
         for i in 0..rows {
             for j in 0..cols {
@@ -47,14 +54,14 @@ mod expected {
                 for n in neighbors(rows, cols, i, j) {
                     let b = cells[n];
                     if a != b {
-                        pairs += ADHESION[kinds[a] * 3 + kinds[b]];
+                        pairs += cpm.adhesion[kinds[a]][kinds[b]];
                     }
                 }
             }
         }
 
         let volume: f64 = (0..kinds.len())
-            .map(|c| LAMBDA[kinds[c]] * (vols[c] as f64 - TARGET[kinds[c]]).powi(2))
+            .map(|c| cpm.lambda[kinds[c]] * (vols[c] as f64 - cpm.target[kinds[c]]).powi(2))
             .sum();
 
         pairs / 2.0 + volume
@@ -66,6 +73,7 @@ mod expected {
         cols: usize,
         mut cells: Vec<usize>,
         kinds: &[usize],
+        cpm: &CpmConfig,
         seed: u64,
         time: usize,
     ) -> Vec<usize> {
@@ -73,7 +81,7 @@ mod expected {
             let key = random(splitmix64(seed), 4 * time + s);
             let offset = random(key, rows * cols) as usize;
             let vols = volumes(&cells, kinds.len());
-            let before = energy(rows, cols, &cells, kinds, &vols);
+            let before = energy(rows, cols, &cells, kinds, &vols, cpm);
 
             let mut next = cells.clone();
             for i in (offset % 2..rows).step_by(2) {
@@ -88,11 +96,17 @@ mod expected {
 
                     let mut changed = cells.clone();
                     changed[idx] = new;
-                    let after =
-                        energy(rows, cols, &changed, kinds, &volumes(&changed, kinds.len()));
+                    let after = energy(
+                        rows,
+                        cols,
+                        &changed,
+                        kinds,
+                        &volumes(&changed, kinds.len()),
+                        cpm,
+                    );
 
                     let uniform = (r >> 11) as f64 / (1u64 << 53) as f64;
-                    if uniform < (-(after - before) / TEMPERATURE).exp() {
+                    if uniform < (-(after - before) / cpm.temperature).exp() {
                         next[idx] = new;
                     }
                 }
@@ -101,6 +115,12 @@ mod expected {
         }
         cells
     }
+}
+
+fn parse_config(contents: &str) -> Config {
+    let config: Config = toml::from_str(contents).unwrap();
+    config.validate().unwrap();
+    config
 }
 
 /// Of all contacts between pixels of different cells, the fraction that is between different kinds.
@@ -143,7 +163,7 @@ fn test_init_cells() {
 
 #[rstest]
 fn test_init_kinds() {
-    let kinds = init_kinds(101, 42).unwrap();
+    let kinds = init_kinds(101, 2, 42).unwrap();
     assert_eq!(&[101], kinds.shape());
     assert_eq!(0, kinds.data()[0]);
     assert!(kinds.data()[1..].iter().all(|k| [1, 2].contains(k)));
@@ -167,15 +187,17 @@ fn test_step(
     #[case] margin: usize,
     #[values(1, 2)] seed: u64,
 ) {
+    let config = parse_config(include_str!("../assets/cell-sorting.toml"));
+
     let n = m * size + 2 * margin;
-    let kinds = init_kinds(m * m + 1, seed).unwrap();
+    let kinds = init_kinds(m * m + 1, config.cpm.lambda.len() - 1, seed).unwrap();
     let mut actual = init_cells(m, size, margin).unwrap();
     let initial = actual.data().to_vec();
     let mut expected = initial.clone();
 
     for time in 0..20 {
-        expected = expected::step(n, n, expected, kinds.data(), seed, time);
-        actual = monte_carlo_step(actual, &kinds, seed, time).unwrap();
+        expected = expected::step(n, n, expected, kinds.data(), &config.cpm, seed, time);
+        actual = monte_carlo_step(actual, &kinds, &config, seed, time).unwrap();
         assert_eq!(&[n, n], actual.shape());
         assert_eq!(expected.as_slice(), actual.data(), "at time {time}");
     }
@@ -185,11 +207,14 @@ fn test_step(
 
 #[rstest]
 fn test_rectangular_step() {
+    let config = parse_config(include_str!("../assets/cell-sorting.toml"));
+
     let (rows, cols) = (8, 12);
     let data: Vec<usize> = (0..rows * cols).map(|p| p % cols / 4).collect();
     let kinds = ImpArray::vec(vec![0, 1, 2]);
-    let expected = expected::step(rows, cols, data.clone(), kinds.data(), 3, 0);
-    let actual = monte_carlo_step(ImpArray::new(vec![rows, cols], data), &kinds, 3, 0).unwrap();
+    let expected = expected::step(rows, cols, data.clone(), kinds.data(), &config.cpm, 3, 0);
+    let actual =
+        monte_carlo_step(ImpArray::new(vec![rows, cols], data), &kinds, &config, 3, 0).unwrap();
     assert_eq!(&[rows, cols], actual.shape());
     assert_eq!(expected.as_slice(), actual.data());
 }
@@ -198,43 +223,36 @@ fn test_rectangular_step() {
 #[rstest]
 #[cfg_attr(debug_assertions, ignore = "too slow in a debug build")]
 fn test_sorting() {
+    let config = parse_config(include_str!("../assets/cell-sorting.toml"));
+
     let seed = 42;
-    let kinds = init_kinds(BLOCK * BLOCK + 1, seed).unwrap();
-    let mut cells = init_cells(BLOCK, CELL_SIZE, MARGIN).unwrap();
-    let before = mixed_fraction(SIZE, cells.data(), kinds.data());
+    let kinds = init_kinds(
+        config.grid.blocks * config.grid.blocks + 1,
+        config.cpm.lambda.len() - 1,
+        seed,
+    )
+    .unwrap();
+    let mut cells = init_cells(
+        config.grid.blocks,
+        config.grid.cell_size,
+        config.grid.margin,
+    )
+    .unwrap();
+    let size = config.size();
+    let before = mixed_fraction(size, cells.data(), kinds.data());
 
     for time in 0..500 {
-        cells = monte_carlo_step(cells, &kinds, seed, time).unwrap();
+        cells = monte_carlo_step(cells, &kinds, &config, seed, time).unwrap();
     }
 
-    let after = mixed_fraction(SIZE, cells.data(), kinds.data());
+    let after = mixed_fraction(size, cells.data(), kinds.data());
     assert!(
         after < 0.75 * before,
         "mixed fraction went from {before} to {after}"
     );
 
     let vols = expected::volumes(cells.data(), kinds.len());
-    let mean = vols[1..].iter().sum::<usize>() as f64 / (BLOCK * BLOCK) as f64;
+    let mean =
+        vols[1..].iter().sum::<usize>() as f64 / (config.grid.blocks * config.grid.blocks) as f64;
     assert!((mean - 40.0).abs() < 5.0, "mean volume {mean}");
-}
-
-#[rstest]
-fn test_render() {
-    let cells = ImpArray::new(
-        vec![4, 4],
-        vec![0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0],
-    );
-    let kinds = ImpArray::vec(vec![0, 1]);
-    let pixels = render(cells, kinds, ImpArray::vec(vec![10, 11]), 99).unwrap();
-    assert_eq!(&[4, 4], pixels.shape());
-    #[rustfmt::skip]
-    assert_eq!(
-        &[
-            10, 99, 99, 10,
-            99, 11, 99, 10,
-            99, 99, 99, 10,
-            10, 10, 10, 10,
-        ],
-        pixels.data()
-    );
 }

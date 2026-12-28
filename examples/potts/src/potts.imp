@@ -216,11 +216,11 @@ fn init_cells(usize m, usize size, usize margin) -> usize[_,_] {
     ]
 }
 
-/// The medium, followed by n - 1 cells of random kinds 1 and 2
-fn init_kinds(usize n, u64 seed) -> usize[n] {
+/// The medium, followed by n - 1 cells of random kinds from 1 through k
+fn init_kinds(usize n, usize k, u64 seed) -> usize[n] {
     [
         0                                 : [c] < [1];
-        1 + tousize(random(seed, c)) % 2 : [c] < [n]
+        1 + tousize(random(seed, c)) % k : [c] < [n]
     ]
 }
 
