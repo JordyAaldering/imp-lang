@@ -31,14 +31,14 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       body's type contradicts is rejected. Annotations cannot name pattern variables.
 - [ ] `typecheck::type_infer`: a return type's pattern variable or minimum rank is trusted where
       the body's type shows no difference, mostly `_` and `_:_`. Requiring a proof there needs
-      symbolic segment bindings (below), since most calls on segments return `_:_`. Also
-      accepted, although the body's type does show it:
-      - segments in another order: a body `i32[b:t,a:s]` for `-> i32[a:s,b:t]`, also with
-        constant ranks (`i32[2:s,3:t]` for `-> i32[3:t,2:s]`);
-      - one segment against several: a body `i32[2:t,3:u]` for `-> i32[5:s]`, or the reverse;
-      - a body `i32[2:s]` for `-> i32[n,m]` (the reverse is rejected);
-      - a repeated return-only variable: `fn f() -> i32[o,o]` with a 2x3 literal, because
-        `lower` turns `o` into `_`.
+      symbolic segment bindings (below), since most calls on segments return `_:_`: with
+      `rules::refines` as the proof, the stdlib and 8 of the 12 examples are rejected. Also
+      accepted: a repeated return-only variable, `fn f() -> i32[o,o]` with a 2x3 literal,
+      because `lower` turns `o` into `_`.
+- [x] `rules::contradicts`: accepted although the body's type shows the difference: segments in
+      another order (`i32[b:t,a:s]` for `-> i32[a:s,b:t]`), one segment against several
+      (`i32[2:t,3:u]` for `-> i32[5:s]`, or the reverse), and `i32[2:s]` for `-> i32[n,m]`.
+      Fixed: compared axis by axis, from the front and from the back.
 - [ ] Reject combining arrays whose extents have different names (needs its own design doc).
       Arrays are homogeneous, so in `fn f(i32[n] a, i32[m] b) -> i32[2,m] { [a, b] }` `n` and
       `m` may not differ, and the signature should say so: `i32[n] a, i32[n] b`. Today

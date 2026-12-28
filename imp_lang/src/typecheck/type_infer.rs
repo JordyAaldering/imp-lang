@@ -119,10 +119,8 @@
 //!   values of unknown rank usually go through a dispatch wrapper.
 //! - A declared return type's pattern variables and minimum ranks are trusted where
 //!   `rules::contradicts` finds no difference. That is mostly `_` and `_:_`, as after calls on
-//!   values of unknown rank, but also: segments that do not line up (a body `i32[e:t,d:s]` for
-//!   `i32[d:s,e:t]`), one segment against several (`i32[2:t,3:u]` for `i32[5:s]`, or the
-//!   reverse), a body segment `i32[2:s]` for `i32[n,m]`, a named segment for a minimum
-//!   rank (`i32[d:s]` for `i32[_>0:_]`), and a repeated return-only variable (`i32[o,o]`).
+//!   values of unknown rank, but also: a named segment for a minimum rank (`i32[d:s]` for
+//!   `i32[_>0:_]`), and a repeated return-only variable (`i32[o,o]`), which is `_` twice here.
 //! - Equalities that a call checks at run time are not remembered: with `i32[n] a`, `i32[5] b`
 //!   and a `+` that needs equal lengths, `a + b` is `i32[5]`, which does not prove `i32[n]`.
 //!   Array literals and comprehensions that combine `i32[n] a` and `i32[m] b` are accepted, and
@@ -673,6 +671,33 @@ mod tests {
                 "i32[d:s,n]",
                 "i32[e:t,n]",
             ),
+            // The same segments in another order.
+            (
+                "fn f(i32[a:s] x, i32[b:t] y, i32[b:t,a:s] z) -> i32[a:s,b:t] { z }",
+                "i32[a:s,b:t]",
+                "i32[b:t,a:s]",
+            ),
+            (
+                "fn f(i32[2:s] x, i32[3:t] y, i32[2:s,3:t] z) -> i32[3:t,2:s] { z }",
+                "i32[3:t,2:s]",
+                "i32[2:s,3:t]",
+            ),
+            // One segment against several, and the reverse.
+            (
+                "fn f(i32[5:s] x, i32[2:t,3:u] y) -> i32[5:s] { y }",
+                "i32[5:s]",
+                "i32[2:t,3:u]",
+            ),
+            (
+                "fn f(i32[5:s] x, i32[2:t,3:u] y) -> i32[2:t,3:u] { x }",
+                "i32[2:t,3:u]",
+                "i32[5:s]",
+            ),
+            (
+                "fn f(i32[n,m] x, i32[2:s] y) -> i32[n,m] { y }",
+                "i32[n,m]",
+                "i32[2:s]",
+            ),
             // A named rank without a shape variable.
             (
                 "fn f(i32[d:_] a, i32[_,_] b) -> i32[d:_] { b }",
@@ -710,6 +735,9 @@ mod tests {
             "fn f(i32[d:s] a) -> i32[_:_] { a }",
             "fn f(i32[2:s] a, i32[_,_] b) -> i32[2:s] { b }",
             "fn f(i32[_:_] a) -> i32[_>0:_] { a }",
+            "fn f(i32[2:s,3:t] a) -> i32[2:s,3:t] { a }",
+            "fn f(i32[2:s] a, i32[3:t] b, i32[_,_,_,_,_] c) -> i32[2:s,3:t] { c }",
+            "fn f(i32[2:s] a) -> i32[_,_] { a }",
             // `o` occurs only in the return type.
             "fn f(i32[n] a) -> i32[o] { a }",
         ] {

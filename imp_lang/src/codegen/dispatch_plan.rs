@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn sel_splits_once_o_is_bound() {
         let plans = plan(
-            "fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] { arr }",
+            "fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] { sel(idx, arr) }",
             "sel",
         );
         let o = Extent(0, at(0));
