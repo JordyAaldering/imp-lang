@@ -5,7 +5,7 @@
 source "$(dirname "$0")/lib.sh"
 
 rc=0
-if out=$(cargo test -q --no-fail-fast -p imp_lang -p imp 2>&1); then
+if out=$(cargo test -q --no-fail-fast -p imp_lang -p imp --features imp/serde 2>&1); then
     echo "tests: $(echo "$out" | grep -E '^test result' |
         awk '{p+=$4; f+=$6} END {print p" passed, "f" failed"}')"
 else

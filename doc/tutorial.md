@@ -819,6 +819,25 @@ the `Vec`'s buffer without copying it.
 Counts are not atomic, so an `ImpArray` is neither `Send` nor `Sync`. To move an array to
 another thread, copy its data into a `Vec`.
 
+### Reading and writing arrays
+
+With the `serde` feature of `imp`, `ImpArray<T>` implements serde's `Serialize` and `Deserialize`
+for every element type that does:
+
+```toml
+imp = { path = "../../imp", features = ["serde"] }
+```
+
+An array is written as its shape and its data in row-major order. With `serde_json`:
+
+```rust
+let a = ImpArray::new(vec![2, 2], vec![1, 2, 3, 4]);
+let json = serde_json::to_string(&a)?;   // {"shape":[2,2],"data":[1,2,3,4]}
+let b: ImpArray<i32> = serde_json::from_str(&json)?;
+```
+
+Reading gives an error if the shape does not match the number of elements.
+
 ### Counting arrays in tests
 
 In a debug build, `imp::stats` counts per thread what happens to arrays:
