@@ -3,7 +3,7 @@
 This example estimates pi by counting uniform random points in the unit square that also lie inside the unit quarter-circle.
 The fraction inside, multiplied by four, estimates pi.
 
-Generate a postcard file with the [xoshiro example](../xoshiro/) and estimate pi:
+Generate a point file with the [xoshiro](../xoshiro/) example, then run:
 
 ```sh
 cargo run --release -p xoshiro -- --output assets/points.postcard --samples 1000000 --seed 42

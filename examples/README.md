@@ -14,6 +14,7 @@ cargo test -p <name>
 | Example | Description |
 | --- | --- |
 | [`conway`](conway/) | Conway's Game of Life. |
+| [`kmeans`](kmeans/) | K-means clustering of two-dimensional points. |
 | [`mandelbrot`](mandelbrot/) | The Mandelbrot set, coloured by escape time. |
 | [`matmul`](matmul/) | Matrix multiplication with two data layouts. |
 | [`nbody`](nbody/) | Gravitational simulation of the Sun and four giant planets. |

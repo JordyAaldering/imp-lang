@@ -1,0 +1,77 @@
+//
+// Mini-stdlib
+//
+
+fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+fn == (usize a, usize b) -> bool { @eqSxS(a, b) }
+fn != (usize a, usize b) -> bool { @neSxS(a, b) }
+fn < (usize a, usize b) -> bool { @ltSxS(a, b) }
+
+fn + (f64 a, f64 b) -> f64 { @addSxS(a, b) }
+fn - (f64 a, f64 b) -> f64 { @subSxS(a, b) }
+fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
+fn / (f64 a, f64 b) -> f64 { @divSxS(a, b) }
+fn < (f64 a, f64 b) -> bool { @ltSxS(a, b) }
+
+fn sel(usize i, usize[n] a) -> usize { @selVxA([i], a) }
+fn sel(usize[2] iv, f64[n,2] a) -> f64 { @selVxA(iv, a) }
+
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+
+//
+// K-means clustering
+//
+
+/// Find the nearest centroid; the first wins when distances are equal.
+fn nearest(f64 x, f64 y, f64[k,2] centers) -> usize {
+    let (_, best, _) = while(
+        (0, 0, 3f64),
+        |(i, _, _)| i < k,
+        |(i, best, distance)| {
+            let dx = x - centers[[i,0]];
+            let dy = y - centers[[i,1]];
+            let d = dx * dx + dy * dy;
+            if d < distance { (i + 1, i, d) } else { (i + 1, best, distance) }
+        }
+    );
+    best
+}
+
+fn assign(f64[n,2] points, f64[k,2] centers) -> usize[n] {
+    [nearest(points[[i,0]], points[[i,1]], centers) : [i] < [n]]
+}
+
+/// Calculate means, keeping the previous centroid for an empty cluster.
+fn means(f64[n,2] points, usize[n] labels, f64[k,2] centers) -> f64[k,2] {
+    [
+        let count = fold(0, +, [if labels[i] == c { 1 } else { 0 } : [i] < [n]]);
+        let sum = fold(0f64, +, [
+            if labels[i] == c { points[[i,axis]] } else { 0f64 } : [i] < [n]
+        ]);
+        if count == 0 { centers[[c,axis]] } else { sum / tof64(count) }
+    : [c,axis] < [k,2]]
+}
+
+fn differ(usize[n] a, usize[n] b) -> bool {
+    let (_, found) = while(
+        (0, false),
+        |(i, found)| if found { false } else { i < n },
+        |(i, _)| (i + 1, a[i] != b[i])
+    );
+    found
+}
+
+/// Run Lloyd's algorithm until assignments stop changing or the iteration limit is reached.
+fn kmeans(f64[n,2] points, f64[k,2] initial, usize max_iterations) -> (usize[n], f64[k,2], bool) {
+    let labels = assign(points, initial);
+    let (_, labels, centers, converged) = while(
+        (0, labels, initial, false),
+        |(i, _, _, converged)| if converged { false } else { i < max_iterations },
+        |(i, labels, centers, _)| {
+            let centers = means(points, labels, centers);
+            let next = assign(points, centers);
+            (i + 1, next, centers, if differ(labels, next) { false } else { true })
+        }
+    );
+    (labels, centers, converged)
+}

@@ -5,6 +5,7 @@ members = [
     "imp_lang",
     "stdlib",
     "examples/conway",
+    "examples/kmeans",
     "examples/mandelbrot",
     "examples/matmul",
     "examples/nbody",

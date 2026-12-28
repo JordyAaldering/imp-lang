@@ -654,6 +654,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kmeans"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "imp",
+ "imp_lang",
+ "minifb",
+ "postcard",
+]
+
+[[package]]
 name = "lazy-regex"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

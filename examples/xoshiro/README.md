@@ -1,6 +1,6 @@
 # Xoshiro random number generators
 
-This example generates uniformly distributed point pairs using xoshiro256 and writes them to a binary file for the [pi example](../pi/).
+This example generates uniformly distributed point pairs using xoshiro256 and writes them to a binary file for the [pi](../pi/) and [kmeans](../kmeans/) examples.
 
 The output path is required:
 

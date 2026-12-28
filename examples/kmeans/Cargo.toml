@@ -1,0 +1,13 @@
+[package]
+name = "kmeans"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+imp = { path = "../../imp", features = ["serde"] }
+minifb = "0.29"
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+
+[build-dependencies]
+imp_lang = { path = "../../imp_lang" }
