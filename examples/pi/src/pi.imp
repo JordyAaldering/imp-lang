@@ -9,7 +9,7 @@ fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 fn / (f64 a, f64 b) -> f64 { @divSxS(a, b) }
 fn <= (f64 a, f64 b) -> bool { @leSxS(a, b) }
 
-fn sel(usize[2] iv, f64[n,2] a) -> f64 { @selVxA(iv, a) }
+fn sel(usize[2] iv, f64[n,2] arr) -> f64 { @selVxA(iv, arr) }
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
 

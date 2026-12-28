@@ -11,3 +11,6 @@ postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 
 [build-dependencies]
 imp_lang = { path = "../../imp_lang" }
+
+[dev-dependencies]
+rstest = "0.29"

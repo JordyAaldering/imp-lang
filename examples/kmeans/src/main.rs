@@ -6,7 +6,7 @@ include!(concat!(env!("OUT_DIR"), "/kmeans.rs"));
 use std::{fs, path::PathBuf};
 
 use clap::Parser;
-use imp::ImpArray;
+use imp::*;
 use minifb::{Key, Window, WindowOptions};
 
 const RESOLUTION: usize = 720;
@@ -53,9 +53,9 @@ fn pixel(x: f64, y: f64) -> (usize, usize) {
     (x, y)
 }
 
-fn render(points: &ImpArray<f64>, labels: &ImpArray<usize>, centers: &ImpArray<f64>) -> Vec<u32> {
+fn render(points: &ImpArray<f64>, labels: &ImpArray<usize>, centroids: &ImpArray<f64>) -> Vec<u32> {
     let mut buffer = vec![0xFFFFFF; RESOLUTION * RESOLUTION];
-    let mut occupied = vec![false; centers.shape()[0]];
+    let mut occupied = vec![false; centroids.shape()[0]];
 
     for (point, &label) in points.data().chunks_exact(2).zip(labels.data()) {
         let (x, y) = pixel(point[0], point[1]);
@@ -63,19 +63,25 @@ fn render(points: &ImpArray<f64>, labels: &ImpArray<usize>, centers: &ImpArray<f
         occupied[label] = true;
     }
 
-    for (cluster, center) in centers.data().chunks_exact(2).enumerate() {
+    for (cluster, centroid) in centroids.data().chunks_exact(2).enumerate() {
         if !occupied[cluster] {
             continue;
         }
 
-        let (x, y) = pixel(center[0], center[1]);
+        let (x, y) = pixel(centroid[0], centroid[1]);
         for dy in -7isize..=7 {
             for dx in -7isize..=7 {
                 if (dx.abs() <= 2 && dy.abs() <= 7) || (dy.abs() <= 2 && dx.abs() <= 7) {
-                    let index = x.checked_add_signed(dx).unwrap() +
-                        y.checked_add_signed(dy).unwrap() * RESOLUTION;
+                    // Clip the marker to the window
+                    let (Some(px), Some(py)) = (x.checked_add_signed(dx), y.checked_add_signed(dy))
+                    else {
+                        continue;
+                    };
+                    if px >= RESOLUTION || py >= RESOLUTION {
+                        continue;
+                    }
 
-                    buffer[index] = if dx.abs() <= 1 || dy.abs() <= 1 {
+                    buffer[px + py * RESOLUTION] = if dx.abs() <= 1 || dy.abs() <= 1 {
                         COLORS[cluster]
                     } else {
                         0x000000
@@ -100,14 +106,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let initial = ImpArray::new(vec![clusters, 2], points.data()[..2 * clusters].to_vec());
-    let (labels, centers, converged) = kmeans(points.clone(), initial, MAX_ITERATIONS)?;
+    let (labels, centroids, converged) = kmeans(points.clone(), initial, MAX_ITERATIONS)?;
     if !converged {
         return Err(
             format!("clustering did not converge within {MAX_ITERATIONS} iterations").into(),
         );
     }
 
-    let buffer = render(&points, &labels, &centers);
+    let buffer = render(&points, &labels, &centroids);
     let mut window = Window::new("K-means", RESOLUTION, RESOLUTION, WindowOptions::default())?;
     window.set_target_fps(30);
     while window.is_open() && !window.is_key_down(Key::Escape) {

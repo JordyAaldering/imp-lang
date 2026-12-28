@@ -6,7 +6,7 @@ include!(concat!(env!("OUT_DIR"), "/pi.rs"));
 use std::{fs, path::PathBuf};
 
 use clap::Parser;
-use imp::ImpArray;
+use imp::*;
 
 #[derive(Parser)]
 struct Args {

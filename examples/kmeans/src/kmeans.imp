@@ -13,8 +13,10 @@ fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 fn / (f64 a, f64 b) -> f64 { @divSxS(a, b) }
 fn < (f64 a, f64 b) -> bool { @ltSxS(a, b) }
 
-fn sel(usize i, usize[n] a) -> usize { @selVxA([i], a) }
-fn sel(usize[2] iv, f64[n,2] a) -> f64 { @selVxA(iv, a) }
+fn ! (bool a) -> bool { @notS(a) }
+
+fn sel(usize i, usize[n] arr) -> usize { @selVxA([i], arr) }
+fn sel(usize[2] iv, f64[n,2] arr) -> f64 { @selVxA(iv, arr) }
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
 
@@ -23,13 +25,14 @@ intrinsic fn tof64(usize) -> f64 = "uitofp";
 //
 
 /// Find the nearest centroid; the first wins when distances are equal.
-fn nearest(f64 x, f64 y, f64[k,2] centers) -> usize {
+/// Squared distances must be below 1e30.
+fn nearest(f64 x, f64 y, f64[k,2] centroids) -> usize {
     let (_, best, _) = while(
-        (0, 0, 3f64),
+        (0, 0, 1e30f64),
         |(i, _, _)| i < k,
         |(i, best, distance)| {
-            let dx = x - centers[[i,0]];
-            let dy = y - centers[[i,1]];
+            let dx = x - centroids[[i,0]];
+            let dy = y - centroids[[i,1]];
             let d = dx * dx + dy * dy;
             if d < distance { (i + 1, i, d) } else { (i + 1, best, distance) }
         }
@@ -37,19 +40,31 @@ fn nearest(f64 x, f64 y, f64[k,2] centers) -> usize {
     best
 }
 
-fn assign(f64[n,2] points, f64[k,2] centers) -> usize[n] {
-    [nearest(points[[i,0]], points[[i,1]], centers) : [i] < [n]]
+fn assign(f64[n,2] points, f64[k,2] centroids) -> usize[n] {
+    [nearest(points[[i,0]], points[[i,1]], centroids) : [i] < [n]]
 }
 
 /// Calculate means, keeping the previous centroid for an empty cluster.
-fn means(f64[n,2] points, usize[n] labels, f64[k,2] centers) -> f64[k,2] {
+fn means(f64[n,2] points, usize[n] labels, f64[k,2] centroids) -> f64[k,2] {
     [
-        let count = fold(0, +, [if labels[i] == c { 1 } else { 0 } : [i] < [n]]);
-        let sum = fold(0f64, +, [
-            if labels[i] == c { points[[i,axis]] } else { 0f64 } : [i] < [n]
-        ]);
-        if count == 0 { centers[[c,axis]] } else { sum / tof64(count) }
-    : [c,axis] < [k,2]]
+        // A fold would first build an array of the values to add, for every cluster.
+        let (_, count, sx, sy) = while(
+            (0, 0, 0f64, 0f64),
+            |(i, _, _, _)| i < n,
+            |(i, count, sx, sy)| {
+                if labels[i] == c {
+                    (i + 1, count + 1, sx + points[[i,0]], sy + points[[i,1]])
+                } else {
+                    (i + 1, count, sx, sy)
+                }
+            }
+        );
+        if count == 0 {
+            [centroids[[c,0]], centroids[[c,1]]]
+        } else {
+            [sx / tof64(count), sy / tof64(count)]
+        }
+    : [c] < [k]]
 }
 
 fn differ(usize[n] a, usize[n] b) -> bool {
@@ -64,14 +79,14 @@ fn differ(usize[n] a, usize[n] b) -> bool {
 /// Run Lloyd's algorithm until assignments stop changing or the iteration limit is reached.
 fn kmeans(f64[n,2] points, f64[k,2] initial, usize max_iterations) -> (usize[n], f64[k,2], bool) {
     let labels = assign(points, initial);
-    let (_, labels, centers, converged) = while(
+    let (_, labels, centroids, converged) = while(
         (0, labels, initial, false),
         |(i, _, _, converged)| if converged { false } else { i < max_iterations },
-        |(i, labels, centers, _)| {
-            let centers = means(points, labels, centers);
-            let next = assign(points, centers);
-            (i + 1, next, centers, if differ(labels, next) { false } else { true })
+        |(i, labels, centroids, _)| {
+            let centroids = means(points, labels, centroids);
+            let next = assign(points, centroids);
+            (i + 1, next, centroids, !differ(labels, next))
         }
     );
-    (labels, centers, converged)
+    (labels, centroids, converged)
 }

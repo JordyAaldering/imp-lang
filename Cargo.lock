@@ -662,6 +662,7 @@ dependencies = [
  "imp_lang",
  "minifb",
  "postcard",
+ "rstest",
 ]
 
 [[package]]
