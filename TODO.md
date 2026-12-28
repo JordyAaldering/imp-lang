@@ -13,15 +13,39 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] `refcount`: a call whose tuple result is taken apart and rebuilt
       (`let (x, y) = f(i - 1, b); (x, y)`) is not a tail call, so arrays released after it stay
       alive at every level of the recursion. Treat it as a tail call.
+- [ ] Question from Jordy: is it possible to somehow add memory validation
+      like valgrind or ASan to the generated code or directly
+      as a feature to imp/imp_lang? This would be useful for debugging memory
+      issues in the generated code and as extra tests.
 
 ## Type patterns
 
 - [ ] Return patterns are trusted, never checked at run time. Add post-checks of results (debug
-      builds at least), as in the type-patterns paper.
-- [ ] `typecheck::type_infer`: return-type and annotation checks ignore pattern variables:
+      builds at least), as in the type-patterns paper. Note from Jordy: we should not do checking
+      in the compiled imp code. Ideally, type patterns are expressive enough to prove in most cases
+      that the return type is correct. For performance reasons, we should only check the return
+      type in the generated rust wrapper code. This is an idea, not a strict requirement.
+- [x] `typecheck::type_infer`: return-type and annotation checks ignore pattern variables:
       `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` is accepted. The same erasure drops minimum
-      ranks, so `fn f() -> i32[_>0:_] { 5i32 }` is accepted. Fix together with symbolic segment
-      bindings (below); then `type_infer.rs`'s `return_type_check_drops_its_minimum_rank` flips.
+      ranks, so `fn f() -> i32[_>0:_] { 5i32 }` is accepted. Fixed: a return type that the
+      body's type contradicts is rejected. Annotations cannot name pattern variables.
+- [ ] `typecheck::type_infer`: a return type's pattern variable or minimum rank is trusted where
+      the body's type shows no difference, mostly `_` and `_:_`. Requiring a proof there needs
+      symbolic segment bindings (below), since most calls on segments return `_:_`. Also
+      accepted, although the body's type does show it:
+      - segments in another order: a body `i32[b:t,a:s]` for `-> i32[a:s,b:t]`, also with
+        constant ranks (`i32[2:s,3:t]` for `-> i32[3:t,2:s]`);
+      - one segment against several: a body `i32[2:t,3:u]` for `-> i32[5:s]`, or the reverse;
+      - a body `i32[2:s]` for `-> i32[n,m]` (the reverse is rejected);
+      - a repeated return-only variable: `fn f() -> i32[o,o]` with a 2x3 literal, because
+        `lower` turns `o` into `_`.
+- [ ] Reject combining arrays whose extents have different names (needs its own design doc).
+      Arrays are homogeneous, so in `fn f(i32[n] a, i32[m] b) -> i32[2,m] { [a, b] }` `n` and
+      `m` may not differ, and the signature should say so: `i32[n] a, i32[n] b`. Today
+      `[a, b]` is accepted with a run-time check and typed `i32[2,n]` (`rules::meet_type` keeps
+      the first name), so `-> i32[2,n]` passes and `-> i32[2,m]` does not. The same holds for
+      the partitions of a comprehension. To decide: a name against a constant
+      (`i32[n]` with `i32[5]`), and calls (`a + b` with `+(i32[k] a, i32[k] b)`).
 - [ ] Symbolic segment bindings: a call's result type does not keep the caller's segment pattern
       variables, so with `a, b: usize[d:shp]` and an `add` that returns `usize[d:shp]`, `add(a, b)`
       is typed `usize[_:_]`. A segment binds only to a fully known shape.

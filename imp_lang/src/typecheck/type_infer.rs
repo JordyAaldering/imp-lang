@@ -86,6 +86,10 @@
 //!   and the body is typed again, until stable. Only the last iteration's diagnostics are kept.
 //! - An `Intrinsic` (the body of an intrinsic declaration) has the scalar type of its `ret`;
 //!   its parameters already have their declared scalar types (`rules::type_of`).
+//! - The declared return type's constants must be proven, but its pattern variables and minimum
+//!   ranks are only rejected when the body's type shows something else (`rules::contradicts`):
+//!   for `-> i32[n]`, a body `i32[m]` or `i32[5]` is an error ("contradicts"), and a body
+//!   `i32[_]` is trusted. A return-only variable is `_` here, so it accepts any extent.
 //! - Declared parameter types and annotations are put in `normal_form` first, so `join` and
 //!   `satisfies` never compare two spellings of one type.
 //!
@@ -103,18 +107,26 @@
 //! callees; nested folds multiply the iterations, which the shallow type lattice keeps small.
 //! Types are not kept between iterations. `typecheck::type_infer` records the definition in a
 //! `VarMap` (`rules::Defs`), from which a comprehension's leading axes are read. After the body,
-//! each annotation is checked with `rules::satisfies`, and so is the body's result against the
-//! declared return type, reported at that type (`Fundef::ret_span`). In debug builds, a fundef
-//! that typed a variable `Error` without a diagnostic panics.
+//! each annotation is checked with `rules::satisfies`, and the body's result against the
+//! declared return type with `satisfies` and `rules::contradicts`, reported at that type
+//! (`Fundef::ret_span`). In debug builds, a fundef that typed a variable `Error` without a
+//! diagnostic panics.
 //!
 //! ## Limitations
 //!
 //! - `refines` proves a named segment of `S` only by an identical type.
 //! - Proofs are syntactic, and segments are not tracked symbolically: calls on
 //!   values of unknown rank usually go through a dispatch wrapper.
-//! - A body's type is checked against the declared return type only after
-//!   `erase_pattern_vars`: base type, tuple arity, constant ranks and constant extents.
-//!   A pattern variable is not compared, so `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` passes.
+//! - A declared return type's pattern variables and minimum ranks are trusted where
+//!   `rules::contradicts` finds no difference. That is mostly `_` and `_:_`, as after calls on
+//!   values of unknown rank, but also: segments that do not line up (a body `i32[e:t,d:s]` for
+//!   `i32[d:s,e:t]`), one segment against several (`i32[2:t,3:u]` for `i32[5:s]`, or the
+//!   reverse), a body segment `i32[2:s]` for `i32[n,m]`, a named segment for a minimum
+//!   rank (`i32[d:s]` for `i32[_>0:_]`), and a repeated return-only variable (`i32[o,o]`).
+//! - Equalities that a call checks at run time are not remembered: with `i32[n] a`, `i32[5] b`
+//!   and a `+` that needs equal lengths, `a + b` is `i32[5]`, which does not prove `i32[n]`.
+//!   Array literals and comprehensions that combine `i32[n] a` and `i32[m] b` are accepted, and
+//!   keep only the first name: `[a, b]` is `i32[2,n]`, so it proves `i32[2,n]` but not `i32[2,m]`.
 //! - A fold's function result is checked against the current, possibly widened, accumulator
 //!   and not against the neutral's type, so with neutral `i32[5]`, a first result `i32[_]`
 //!   and then a result `i32[6]` is accepted. Sound for dispatch, but looser than the intended
@@ -125,9 +137,9 @@ use indexmap::IndexMap;
 
 use super::{
     rules::{
-        Arg, Def, Defs, TypeError, array, bind, erase_pattern_vars, fold_cells, iv_type, join_type,
-        meet_type, normal_form, provably_differs, refines, resolve, satisfies, type_of,
-        type_of_call,
+        Arg, Def, Defs, TypeError, array, bind, contradicts, erase_pattern_vars, fold_cells,
+        iv_type, join_type, meet_type, normal_form, provably_differs, refines, resolve, satisfies,
+        type_of, type_of_call,
     },
     signatures::{Signatures, signatures},
 };
@@ -228,7 +240,8 @@ pub fn type_infer(p: &mut Program<Untyped>, _: &Ctx) -> Result<(), Vec<Diagnosti
 }
 
 /// Why the body's type `body` does not prove the declared return type `ret`, checked per tuple
-/// element like an annotation, after `erase_pattern_vars`.
+/// element: like an annotation after `erase_pattern_vars`, and then for a pattern variable or
+/// minimum rank that `body` contradicts.
 fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Option<String> {
     let pairs: Vec<_> = match (body, ret) {
         (ValueType::Array(b), ValueType::Array(r)) => vec![(b, r)],
@@ -247,13 +260,20 @@ fn check_return(vars: &Vars<Untyped>, body: &ValueType, ret: &ValueType) -> Opti
             ));
         }
     };
-    let (b, r) =
-        (pairs.into_iter()).find(|(b, r)| !satisfies(b, &normal_form(&erase_pattern_vars(r))))?;
-    Some(format!(
-        "cannot prove the return type `{}`: the body has type `{}`",
-        show_type(vars, r),
-        show_type(vars, b)
-    ))
+    pairs.into_iter().find_map(|(b, r)| {
+        let (body, ret) = (show_type(vars, b), show_type(vars, r));
+        if !satisfies(b, &normal_form(&erase_pattern_vars(r))) {
+            Some(format!(
+                "cannot prove the return type `{ret}`: the body has type `{body}`"
+            ))
+        } else if contradicts(b, r) {
+            Some(format!(
+                "the body's type `{body}` contradicts the return type `{ret}`"
+            ))
+        } else {
+            None
+        }
+    })
 }
 
 /// The fundef's name of pattern variable `v`.
@@ -598,14 +618,102 @@ mod tests {
     }
 
     #[test]
-    fn return_type_pattern_variables_are_not_compared() {
-        // A known gap: `n` is erased to `_`, so an `i32[m]` body passes.
-        typed("fn f(i32[n] a, i32[m] b) -> i32[n] { b }");
+    fn return_type_rejects_what_the_body_contradicts() {
+        for (src, ret, body) in [
+            (
+                "fn f(i32[n] a, i32[m] b) -> i32[n] { b }",
+                "i32[n]",
+                "i32[m]",
+            ),
+            (
+                "fn f(i32[n] a, i32[5] b) -> i32[n] { b }",
+                "i32[n]",
+                "i32[5]",
+            ),
+            (
+                "fn f(i32[n] a, i32[m] b) -> (i32[n], i32[n]) { (a, b) }",
+                "i32[n]",
+                "i32[m]",
+            ),
+            (
+                "fn f(i32[d:s] a, i32[e:t] b) -> i32[d:s] { b }",
+                "i32[d:s]",
+                "i32[e:t]",
+            ),
+            (
+                "fn f(i32[d:s] a, i32[n] b) -> i32[d:s] { b }",
+                "i32[d:s]",
+                "i32[n]",
+            ),
+            (
+                "fn f(i32[2:s] a, i32[2:t] b) -> i32[2:s] { b }",
+                "i32[2:s]",
+                "i32[2:t]",
+            ),
+            (
+                "fn f(i32[n,d:s] a, i32[n,e:t] b) -> i32[n,d:s] { b }",
+                "i32[n,d:s]",
+                "i32[n,e:t]",
+            ),
+            ("fn f() -> i32[_>0:_] { 5i32 }", "i32[_>0:_]", "i32"),
+            // `n` is the value of a parameter.
+            (
+                "fn f(usize n, i32[5] a) -> i32[n] { a }",
+                "i32[n]",
+                "i32[5]",
+            ),
+            // Read from the back, after a segment of variable rank.
+            (
+                "fn f(i32[d:s,n] a, i32[d:s,m] b) -> i32[d:s,n] { b }",
+                "i32[d:s,n]",
+                "i32[d:s,m]",
+            ),
+            (
+                "fn f(i32[d:s,n] a, i32[e:t,n] b) -> i32[d:s,n] { b }",
+                "i32[d:s,n]",
+                "i32[e:t,n]",
+            ),
+            // A named rank without a shape variable.
+            (
+                "fn f(i32[d:_] a, i32[_,_] b) -> i32[d:_] { b }",
+                "i32[d:_]",
+                "i32[_,_]",
+            ),
+        ] {
+            let diags = run_to(src, Pass::Typecheck(Typecheck::TypeInfer)).expect_err(src);
+            let want = format!("the body's type `{body}` contradicts the return type `{ret}`");
+            assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+            assert!(diags[0].message.contains(&want), "{src}: {diags:?}");
+        }
     }
 
-    /// Known gap: the declared-return check drops minimum ranks.
+    /// Known gap: `[a, b]` needs `n` and `m` to be equal, but only the first name is kept, so
+    /// one of the two return types is accepted.
     #[test]
-    fn return_type_check_drops_its_minimum_rank() {
-        typed("fn f() -> i32[_>0:_] { 5i32 }");
+    fn literal_of_differently_named_extents_keeps_the_first() {
+        typed("fn f(i32[n] a, i32[m] b) -> i32[2,n] { [a, b] }");
+        let src = "fn f(i32[n] a, i32[m] b) -> i32[2,m] { [a, b] }";
+        let diags = run_to(src, Pass::Typecheck(Typecheck::TypeInfer)).expect_err(src);
+        assert!(
+            diags[0]
+                .message
+                .contains("the body's type `i32[2,n]` contradicts")
+        );
+    }
+
+    #[test]
+    fn return_type_trusts_what_the_body_does_not_show() {
+        for src in [
+            "fn f(i32[n] a) -> i32[n] { a }",
+            "fn f(i32[n] a, i32[_] b) -> i32[n] { b }",
+            "fn f(i32[d:s] a, i32[_:_] b) -> i32[d:s] { b }",
+            "fn f(i32[d:s] a) -> i32[_:_] { a }",
+            "fn f(i32[2:s] a, i32[_,_] b) -> i32[2:s] { b }",
+            "fn f(i32[_:_] a) -> i32[_>0:_] { a }",
+            // `o` occurs only in the return type.
+            "fn f(i32[n] a) -> i32[o] { a }",
+        ] {
+            typed(src);
+        }
     }
 }

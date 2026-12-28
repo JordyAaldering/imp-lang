@@ -143,6 +143,11 @@ fn shape(i32[d:shp] a) -> usize[d] {
 A variable that occurs twice must have the same value both times. `i32[n,n]` accepts only
 square matrices, and `dot(i32[n] a, i32[n] b)` accepts only two vectors of the same length.
 
+A shape variable has one rank, so its rank must be written the same way everywhere in a
+signature. `fn f(i32[d:s] a, i32[e:s] b)` is an error: write `i32[d:s] b`.
+Only `_:s`, which says nothing about the rank, goes with any. A rank variable's bound must also
+be the same everywhere: `fn f(i32[d>0:s] a, i32[d:t] b)` is an error, write `i32[d>0:t] b`.
+
 ### Why shapes are part of the type
 
 Most optimisations in an array language depend on how much the compiler knows about shapes.
@@ -198,8 +203,23 @@ fn cat(usize[n] a, usize[m] b) -> usize[o] {
 ```
 
 Such a **return-only variable** says "some extent". It has no value and is not in scope in the
-body. Return types are trusted: nothing checks the result at run time. They are a promise to
-the caller, which uses them as shape knowledge.
+body.
+
+The compiler rejects a return type that the body's type contradicts. Constants must be proven,
+and a pattern variable must not be shown to be something else:
+
+```imp
+fn f(i32[n] a, i32[m] b) -> i32[n] { b }  // error: `i32[m]` contradicts `i32[n]`
+```
+
+The compiler does not remember that a call checked two extents to be equal. With an
+`i32[n] a`, an `i32[5] b` and a `+` that needs equal lengths, `a + b` has type `i32[5]`, so
+declare that as the return type instead of `i32[n]`.
+
+Where the body's type shows no such difference, the pattern variables of the return type are
+trusted: nothing checks the result at run time. This is common when the body's type is only `_`
+or `_:_`, as after most calls on arrays of unknown rank. They are a promise to the caller, which
+uses them as shape knowledge.
 
 ### Patterns the compiler cannot split
 

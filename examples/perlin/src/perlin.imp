@@ -116,7 +116,7 @@ fn floor(f64[d:shp] a) -> usize[d:shp] {
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
 
-fn tof64(usize[d>0:shp] a) -> f64[d:shp] {
+fn tof64(usize[d>0:shp] a) -> f64[d>0:shp] {
     [tof64(@selVxA(iv, a)) : iv < shp]
 }
 

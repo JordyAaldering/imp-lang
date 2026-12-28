@@ -6,15 +6,18 @@
 //! **Runs:** after `parse`, before `typepattern::analyse`. **Input:** `ast::ParseProgram`. Only
 //! signatures are inspected. **Establishes:** every signature's parameter patterns derive (`derive`
 //! returns `Ok`); no pattern variable is both a number and a shape, in the parameter and return
-//! types together; a parameter in a pattern is not in its own pattern, and is named only where
-//! its value fits: a rank-0 `usize` parameter as an extent or a segment's rank, a rank-1
-//! `usize` parameter as a segment's shape.
+//! types together; a shape variable has one rank and a rank variable one bound everywhere, in the
+//! parameter and return types together; a parameter in a pattern is not in its own pattern, and
+//! is named only where its value fits: a rank-0 `usize` parameter as an extent or a segment's
+//! rank, a rank-1 `usize` parameter as a segment's shape.
 //!
 //! ## Examples
 //!
 //! ```imp
 //! fn foo(i32[d1:shp1,d2:shp2] a) -> i32   // rejected: ambiguous split of `a` (`d1`, `d2`)
 //! fn bar(i32[n] a, i32[_:n] b) -> i32     // rejected: `n` is a number and a shape
+//! fn qux(i32[d:s] a, i32[e:s] b) -> i32   // rejected: `s` has rank `d` and rank `e`
+//! fn quy(i32[d>0:s] a, i32[d:t] b) -> i32 // rejected: `d` is written `d>0` and `d`
 //! fn baz(i32[a, n] a) -> i32              // rejected: `a` is in its own pattern
 //! fn h(i32[d1:s1, d2:s2] a, usize[d1] b)  // accepted: `b` defines `d1`, so `a` splits
 //! fn r(usize n, i32[n] a) -> i32          // accepted: a value occurrence of `n`
@@ -39,6 +42,13 @@
 //! - A clash and an ambiguous split are both reported, whether the clash is among the
 //!   parameters or completed by the return type: `fn f(i32[d1:s1, d2:s2] a, i32[n] b,
 //!   i32[_:n] c)` reports the split of `a` and the clash of `n`.
+//! - A shape variable has one rank everywhere: `i32[d:s]` with `i32[e:s]` or `i32[2:s]` is
+//!   rejected, although a call could make the ranks equal. A bounded anonymous rank (`_>0:s`)
+//!   goes only with itself. Only `_:s`, which says nothing about the rank, goes with any.
+//! - A rank variable has one bound everywhere, whatever the shape variables: `i32[d>0:s]` with
+//!   `i32[d:s]` or `i32[d:t]` is rejected. A use as an extent (`usize[d]`) has no bound to compare.
+//! - Both are reported once per variable, at the first parameter that differs from the first
+//!   occurrence, or at the return type. A misused parameter name gets no such error.
 //! - The return type may use return-only variables and `_:_`: it is static information.
 //! - A parameter in its own pattern is rejected: `fn f(usize[n] n)`. A parameter named
 //!   in another parameter's pattern is checked like one in the return type (below), and
@@ -47,15 +57,15 @@
 //!   signatures `derive` rejects with `DeriveError::Value`, with a message per misuse. Should
 //!   the two rule sets drift apart, a `Value` error with no misuse reported gets a fallback
 //!   error per parameter ("does not fit its use in a type pattern").
-//! - The return type may name a parameter for its value: `fn f(usize n) -> usize[n]`,
-//!   `fn f(usize n, i32[d:s] a) -> i32[n:s]` and `fn f(usize[o] sv, i32[o:s] a) -> i32[o:sv]`
-//!   are accepted. A rank-1 parameter is one whose type is exactly one extent axis or exactly
-//!   one segment of constant rank 1 (`usize[1:s] sv`). `lower` turns such a name into `_`,
-//!  so the dependency is lost. Other uses are rejected once per name at the return
-//!   type, each with its own message: a non-scalar as an extent or a rank
-//!   (`fn f(i32[n] x) -> i32[x]`: "is used as an extent but is not a scalar"), and a
-//!   non-vector as a shape (`fn f(usize n, i32[d:s] a) -> i32[d:n]`: "is used as a shape but
-//!   is not a vector").
+//! - The return type may name a parameter for its value: `fn f(usize n) -> usize[n]`, `fn
+//!   f(usize n, i32[d:s] a) -> i32[n:t]` and `fn f(usize[o] sv, i32[o:s] a) -> i32[o:sv]` are
+//!   accepted. A rank-1 parameter is one whose type is exactly one extent axis or exactly one
+//!   segment of constant rank 1 (`usize[1:s] sv`). `lower` keeps such a name, so
+//!   `typecheck::type_infer` compares it with the body's type. Other uses are rejected once per
+//!   name at the return type, each with its own message: a non-scalar as an extent or a rank
+//!   (`fn f(i32[n] x) -> i32[x]`: "is used as an extent but is not a scalar"), and a non-vector
+//!   as a shape (`fn f(usize n, i32[d:s] a) -> i32[d:n]`: "is used as a shape but is not a
+//!   vector").
 //! - A parameter used as an extent, a rank or a segment's shape must have base type `usize`:
 //!  `fn f(f32 n) -> i32[n]` ("is used as an extent but is not `usize`") and
 //!   `fn f(i32[o] sv, i32[o:s] a) -> i32[o:sv]` ("is used as a shape but is not `usize`") are
@@ -66,10 +76,12 @@
 //! Calls `derive` on the parameter types and turns its errors into diagnostics: one per
 //! underived parameter at that parameter, then one per clashing name that is not a misused
 //! parameter at the parameter found by `clash_span`. `return_clashes` adds the names that clash
-//! only with the return types counted, reported at the return type. The own-pattern and
-//! parameter-name checks walk the types by name, and report a misused parameter name at the
-//! parameter whose type names it, or at the return type (`ParseFundef::ret_span`). Every
-//! message is a `PatternError`.
+//! only with the return types counted, reported at the return type. After the misuse checks,
+//! `rank_mismatches` walks the segments of all types once, in order, for both `RankMismatch`
+//! and `BoundMismatch`; its set of reported names starts with the misused ones, so a name gets
+//! one of these errors. The own-pattern and parameter-name checks walk the types by name, and
+//! report a misused parameter name at the parameter whose type names it, or at the return type
+//! (`ParseFundef::ret_span`). Every message is a `PatternError`.
 //!
 //! ## Limitations
 //!
@@ -77,7 +89,7 @@
 //!   `fn f(usize[2] sv, i32[3:q] a) -> i32[3:sv]` is accepted. That belongs to type checking.
 //! - The phase abbreviation `typepattern::validate` predates the rename from "check" to "validate".
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
@@ -107,6 +119,22 @@ enum PatternError {
     AmbiguousSplit { param: Ustr, vars: Vec<Ustr> },
     #[error("pattern variable `{0}` is used both as a number (an extent or a rank) and as a shape")]
     Clash(Ustr),
+    /// `first` and `other` are the ranks as written.
+    #[error(
+        "shape variable `{shp}` has rank `{first}` in one pattern and rank `{other}` in another"
+    )]
+    RankMismatch {
+        shp: Ustr,
+        first: String,
+        other: String,
+    },
+    /// `first` and `other` are the rank variable and its bound as written.
+    #[error("rank variable `{var}` is written `{first}` in one pattern and `{other}` in another")]
+    BoundMismatch {
+        var: Ustr,
+        first: String,
+        other: String,
+    },
     /// A parameter `derive` rejects that no misuse check reported.
     #[error("parameter `{0}` does not fit its use in a type pattern")]
     Misfit(Ustr),
@@ -191,6 +219,8 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
             diags.push(PatternError::Misused { var, misuse }.at(fundef.ret_span));
         }
     }
+    misused.extend(reported);
+    rank_mismatches(fundef, ret_types, misused, diags);
 }
 
 /// An `AmbiguousSplit` error per parameter that `underived` leaves with a segment of unknown
@@ -203,6 +233,72 @@ fn ambiguous_splits(fundef: &ParseFundef, underived: Underived<Ustr>, diags: &mu
             vars,
         };
         diags.push(error.at(param.span));
+    }
+}
+
+/// A `RankMismatch` error per shape variable whose segments write different ranks, and a
+/// `BoundMismatch` error per rank variable whose segments write different bounds, in the
+/// parameter types and then `ret_types`. The names in `misused` are skipped.
+fn rank_mismatches(
+    fundef: &ParseFundef,
+    ret_types: &[ParseType],
+    misused: HashSet<Ustr>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let types = (fundef.params.iter().map(|p| (&p.ty, p.span)))
+        .chain(ret_types.iter().map(|ty| (ty, fundef.ret_span)));
+    // The first rank of each shape variable, and the first occurrence of each rank variable.
+    let mut ranks: HashMap<Ustr, &Rank<Ustr>> = HashMap::new();
+    let mut bounds: HashMap<Ustr, &Rank<Ustr>> = HashMap::new();
+    let mut reported = misused;
+    for (ty, span) in types {
+        for axis in &ty.shape.0 {
+            let AxisPattern::Segment { rank, shp } = axis else {
+                continue;
+            };
+            if let Rank::Var { name: Some(d), .. } = rank {
+                let first = *bounds.entry(*d).or_insert(rank);
+                if first != rank && reported.insert(*d) {
+                    let (first, other) = (show_rank(first), show_rank(rank));
+                    diags.push(
+                        PatternError::BoundMismatch {
+                            var: *d,
+                            first,
+                            other,
+                        }
+                        .at(span),
+                    );
+                }
+            }
+            let (Some(shp), false) = (*shp, matches!(rank, Rank::Var { name: None, min: 0 }))
+            else {
+                continue;
+            };
+            let first = *ranks.entry(shp).or_insert(rank);
+            // Two bounds of one rank variable are a `BoundMismatch`.
+            let same = match (first, rank) {
+                (Rank::Var { name: Some(d), .. }, Rank::Var { name: Some(e), .. }) => d == e,
+                _ => first == rank,
+            };
+            if !same && reported.insert(shp) {
+                let (first, other) = (show_rank(first), show_rank(rank));
+                diags.push(PatternError::RankMismatch { shp, first, other }.at(span));
+            }
+        }
+    }
+}
+
+/// `rank` as written: `2`, `d`, `d>0`, `_>0`.
+fn show_rank(rank: &Rank<Ustr>) -> String {
+    match rank {
+        Rank::Const(k) => k.to_string(),
+        Rank::Var { name, min } => {
+            let name = name.as_ref().map_or("_", |d| d.as_str());
+            match min {
+                0 => name.to_owned(),
+                min => format!("{name}>{}", min - 1),
+            }
+        }
     }
 }
 

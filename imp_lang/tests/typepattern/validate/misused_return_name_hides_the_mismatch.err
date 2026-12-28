@@ -1,0 +1,5 @@
+parameter `n` is used as a shape but is not a vector
+  at 2:19 `(i32[d:n], i32[e:n])`
+
+parameter `x` is used as a rank but is not `usize`
+  at 3:17 `(i32[x:s], i32[x>0:s])`

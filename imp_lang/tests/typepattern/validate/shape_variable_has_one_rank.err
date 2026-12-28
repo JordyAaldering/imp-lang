@@ -1,0 +1,20 @@
+shape variable `s` has rank `d` in one pattern and rank `e` in another
+  at 4:19 `i32[e:s] b`
+
+shape variable `s` has rank `d` in one pattern and rank `2` in another
+  at 5:19 `i32[2:s] b`
+
+shape variable `s` has rank `d` in one pattern and rank `e` in another
+  at 6:34 `i32[e:s]`
+
+shape variable `s` has rank `d` in one pattern and rank `2` in another
+  at 7:22 `(i32, i32[2:s])`
+
+shape variable `s` has rank `d>0` in one pattern and rank `_>0` in another
+  at 10:21 `i32[_>0:s] b`
+
+shape variable `s` has rank `d` in one pattern and rank `2` in another
+  at 11:31 `i32[2:s] c`
+
+shape variable `s` has rank `d` in one pattern and rank `e` in another
+  at 12:19 `i32[d:s,e:s] b`

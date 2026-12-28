@@ -1,0 +1,12 @@
+//! A shape variable's rank is written the same way everywhere, else one error per shape variable,
+//! at the first parameter or the return type that differs. The `ok`
+//! fundefs are accepted: a plain `_` says nothing about the rank.
+fn f1(i32[d:s] a, i32[e:s] b) -> i32 { 0i32 }
+fn f2(i32[d:s] a, i32[2:s] b, i32[3:s] c) -> i32 { 0i32 }
+fn f3(i32[d:s] a, i32[e:t] b) -> i32[e:s] { a }
+fn f4(i32[d:s] a) -> (i32, i32[2:s]) { (0i32, a) }
+fn ok1(i32[d:s] a, i32[d:s] b) -> i32[d:s] { a }
+fn ok2(i32[d>0:s] a, i32[_:s] b) -> i32[d>0:s] { a }
+fn f5(i32[d>0:s] a, i32[_>0:s] b) -> i32 { 0i32 }
+fn f6(i32[_:s] a, i32[d:s] b, i32[2:s] c) -> i32 { 0i32 }
+fn f7(usize[d] a, i32[d:s,e:s] b) -> i32 { 0i32 }

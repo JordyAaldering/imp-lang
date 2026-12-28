@@ -86,11 +86,12 @@
 //! relying on `typepattern::validate`.
 //!
 //! A pattern variable's first placed occurrence is its definition, and records its measure in
-//! `defs`. A later extent occurrence adds `EqualNum`, a later shape occurrence `EqualVec`.
-//! A later rank occurrence adds no test: the segment's rank was taken from the definition, so
-//! its length is the variable's value by construction. If the segment's shape variable has
-//! another length, `EqualVec` catches it by comparing the lengths first. A rank variable's
-//! minimum is the largest bound on any of its occurrences: `LenGe` follows its definition,
+//! `defs`. A later extent occurrence adds `EqualNum`, a later shape occurrence `EqualVec`. A
+//! later rank occurrence adds no test: the segment's rank was taken from the definition, so its
+//! length is the variable's value by construction. If the segment's shape variable has another
+//! length, `EqualVec` catches it by comparing the lengths first. A rank variable's minimum is
+//! the largest bound on any of its occurrences (`typepattern::validate` rejects different
+//! bounds on one rank variable, so there they are all equal): `LenGe` follows its definition,
 //! except for a subtracted segment, whose `RankGe` includes it. A non-subtracted anonymous
 //! segment with a bound gets `LenGe` on its rank (`foo(i32[_:v] b, i32[_>0:v] a)`).
 //!
@@ -982,7 +983,8 @@ mod tests {
         assert!(eval(&p.tests, &[&[3]]));
     }
 
-    /// The bound on one occurrence applies to `d`, also when written on the second one.
+    /// The bound on one occurrence applies to `d`, also when written on the second one. `derive`
+    /// accepts such a signature on its own, although `typepattern::validate` rejects it.
     #[test]
     fn bound_applies_to_the_variable() {
         for sig in [

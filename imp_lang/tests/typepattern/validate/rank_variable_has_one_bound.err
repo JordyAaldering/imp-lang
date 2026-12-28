@@ -1,0 +1,11 @@
+rank variable `d` is written `d>0` in one pattern and `d` in another
+  at 3:21 `i32[d:t] b`
+
+rank variable `d` is written `d>0` in one pattern and `d>1` in another
+  at 4:21 `i32[d>1:s] b`
+
+rank variable `d` is written `d>0` in one pattern and `d` in another
+  at 5:24 `i32[d:s]`
+
+rank variable `d` is written `d` in one pattern and `d>0` in another
+  at 6:22 `(i32, i32[d>0:_])`

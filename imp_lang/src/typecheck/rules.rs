@@ -13,7 +13,9 @@
 //!   and telling whether the split is proven, for `typecheck::type_infer` and again for
 //!   `codegen::llvm`'s cells.
 //! - `satisfies` proves a body annotation, and a declared return type after
-//!   `erase_pattern_vars`. `refines` proves a `while`'s `update` keeps its state type.
+//!   `erase_pattern_vars`. `contradicts` finds what that erasure hides: a pattern variable or
+//!   minimum rank of the return type that the body's type shows to be something else.
+//!   `refines` proves a `while`'s `update` keeps its state type.
 //!
 //! ## Binding
 //!
@@ -787,6 +789,89 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
         };
         axis_pos(&ranks, i).is_some_and(|pos| ty.extent(pos) == Extent::Const(*k))
     })
+}
+
+/// Whether a body of type `ty` shows something else where the declared return type `ret` names a
+/// pattern variable or a minimum rank:
+///
+/// - an extent `n` against a constant or another variable;
+/// - a rank `d` against a known or another rank, and a shape `s` against the shape of
+///   one other segment or an extent that is not `_`;
+/// - a known rank below the minimum rank of `ret`.
+///
+/// What `ty` does not show (`_`, `_:_`, a segment that does not line up) is no contradiction,
+/// and neither is one segment against several (`i32[5:s]` against `i32[2:t,3:u]`).
+/// Constant ranks and extents are left to `satisfies`.
+pub fn contradicts(ty: &Type<VarId>, ret: &Type<VarId>) -> bool {
+    let (ty, ret) = (normal_form(ty), normal_form(ret));
+    if ty.rank().is_some_and(|rank| rank < ret.shape.min_rank()) {
+        return true;
+    }
+    let ranks = item_ranks(&ret.shape.0);
+    let view = ArgView::of(&Arg::unknown(&ty));
+    ret.shape.0.iter().enumerate().any(|(i, axis)| match axis {
+        AxisPattern::Extent(Extent::Var(n)) => axis_pos(&ranks, i).is_some_and(|pos| {
+            let shown = view.extent(pos);
+            shown != Extent::Any && shown != Extent::Var(*n)
+        }),
+        AxisPattern::Extent(_) => false,
+        AxisPattern::Segment { rank, shp } => {
+            let front: Option<usize> = ranks[..i].iter().copied().sum();
+            let back: Option<usize> = ranks[i + 1..].iter().copied().sum();
+            (front.zip(back))
+                .and_then(|(front, back)| items_between(&ty.shape.0, front, back))
+                .is_some_and(|items| segment_contradicts(items, rank, shp.as_ref()))
+        }
+    })
+}
+
+/// `contradicts` for one segment `rank:shp` of the return type, against the body type's `items`
+/// at its place.
+fn segment_contradicts(
+    items: &[AxisPattern<VarId>],
+    rank: &Rank<VarId>,
+    shp: Option<&VarId>,
+) -> bool {
+    let name = match rank {
+        Rank::Var { name, .. } => name.as_ref(),
+        Rank::Const(_) => None,
+    };
+    let differs = |want: Option<&VarId>, shown: Option<&VarId>| {
+        want.zip(shown).is_some_and(|(want, shown)| want != shown)
+    };
+    if let [AxisPattern::Segment { rank, shp: shown }] = items {
+        return differs(shp, shown.as_ref())
+            || match rank {
+                Rank::Const(_) => name.is_some(),
+                Rank::Var { name: shown, .. } => differs(name, shown.as_ref()),
+            };
+    }
+    let known_rank = item_ranks(items).iter().all(Option::is_some);
+    let shows_extent = (items.iter())
+        .any(|item| matches!(item, AxisPattern::Extent(Extent::Const(_) | Extent::Var(_))));
+    (name.is_some() && known_rank) || (shp.is_some() && shows_extent)
+}
+
+/// `items` without the first `front` and the last `back` axes; `None` if either count does not
+/// end at the boundary of an item, or reaches a segment of variable rank.
+fn items_between<N>(
+    items: &[AxisPattern<N>],
+    front: usize,
+    back: usize,
+) -> Option<&[AxisPattern<N>]> {
+    let mut items = items;
+    let (mut front, mut back) = (front, back);
+    while front > 0 {
+        let (first, rest) = items.split_first()?;
+        front = front.checked_sub(first.rank()?)?;
+        items = rest;
+    }
+    while back > 0 {
+        let (last, rest) = items.split_last()?;
+        back = back.checked_sub(last.rank()?)?;
+        items = rest;
+    }
+    Some(items)
 }
 
 /// Each item's rank, `None` for a segment of variable rank.
@@ -2225,6 +2310,35 @@ mod tests {
         // An extent between two segments of variable rank is not proven.
         let between = Type::new(I32, vec![any(0), five, any(0)]);
         assert!(!satisfies(&ty, &between));
+    }
+
+    #[test]
+    fn contradicts_only_what_the_type_shows() {
+        let seg = |d, s| AxisPattern::Segment {
+            rank: Rank::Var {
+                name: Some(var(d)),
+                min: 0,
+            },
+            shp: Some(var(s)),
+        };
+        let ext = |e| AxisPattern::Extent(e);
+        let of = |axes: Vec<AxisPattern<VarId>>| Type::new(I32, axes);
+        let n = || ext(Extent::Var(var(4)));
+        let m = || ext(Extent::Var(var(5)));
+
+        let ret = of(vec![seg(0, 1), n()]);
+        assert!(!contradicts(&ret, &ret));
+        assert!(!contradicts(&Type::new_aud(I32), &ret));
+        assert!(!contradicts(&of(vec![seg(0, 1), ext(Extent::Any)]), &ret));
+        assert!(contradicts(&of(vec![seg(0, 1), m()]), &ret));
+        assert!(contradicts(&of(vec![seg(2, 3), n()]), &ret));
+        // The rank `d` is not known to be 1.
+        assert!(contradicts(&of(vec![ext(Extent::Any), n()]), &ret));
+        // A scalar is below the minimum rank.
+        assert!(contradicts(&of(vec![]), &ret));
+        // Two segments of variable rank do not line up.
+        let two = of(vec![seg(0, 1), seg(2, 3)]);
+        assert!(!contradicts(&of(vec![seg(2, 3), seg(0, 1)]), &two));
     }
 
     #[test]

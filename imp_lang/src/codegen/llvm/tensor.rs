@@ -1093,16 +1093,17 @@ mod tests {
     }
 
     /// With `ctx.checks`, a closed cell is checked too: `bad` claims `i32[k]` but
-    /// returns an `i32[3]`, so `g([1, 2])` builds a cell of shape `[3]` where `[2]` was
-    /// expected.
+    /// returns an `i32[3]`, which the type `i32[_]` of `three()` hides from type inference, so
+    /// `g([1, 2])` builds a cell of shape `[3]` where `[2]` was expected.
     #[test]
     fn closed_cell_shape_aborts() {
         assert_aborts(
             concat!(module_path!(), "::closed_cell_shape_aborts"),
-            "<input>:2: cell of shape [3] where shape [2] was expected",
+            "<input>:3: cell of shape [3] where shape [2] was expected",
             || {
                 let j = jit_with(
-                    "fn bad(i32[k] x) -> i32[k] { [1i32, 2i32, 3i32] }
+                    "fn three() -> i32[_] { [1i32, 2i32, 3i32] }
+                    fn bad(i32[k] x) -> i32[k] { three() }
                     fn g(i32[n] a) -> i32[_,_] { [bad(a) : iv < [2]] }",
                     checked(),
                 );

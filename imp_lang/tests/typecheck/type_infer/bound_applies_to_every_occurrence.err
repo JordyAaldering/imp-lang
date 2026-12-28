@@ -1,2 +1,2 @@
-no matching instance of `bnd` for (i32, i32): `bnd(i32[d>0:s] a, i32[d:t] b)` needs `dim(a) >= 1` (0 < 1)
+no matching instance of `bnd` for (i32, i32): `bnd(i32[_:v] b, i32[_>0:v] a)` needs `dim(b) >= 1` (0 < 1)
   at 3:24 `bnd(x, x)`
