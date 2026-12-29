@@ -15,8 +15,8 @@ Your prompt is `Feature: <feature>. Review: design` or `... Review: plan`.
 
 - `scripts/section.sh <feature> Summary`, `Questions`, and the section under review. For a plan,
   also read `Design`, which the plan must implement.
-- doc/glossary.md, the doc/*.md notes the section touches, and the `docs/tutorial/` chapters on the features it touches.
-- For a plan: doc/architecture.md, `scripts/phases.sh`, and `scripts/phase-docs.sh` for the phases
+- docs/glossary.md, the doc/*.md notes the section touches, and the `docs/tutorial/` chapters on the features it touches.
+- For a plan: docs/design/architecture.md, `scripts/phases.sh`, and `scripts/phase-docs.sh` for the phases
   it touches. Check claims about the code with `scripts/fn-doc.sh` or Grep rather than whole files.
 
 ## Reviewing a design
@@ -36,7 +36,7 @@ Your prompt is `Feature: <feature>. Review: design` or `... Review: plan`.
 
 - Does it implement the whole design, and nothing outside it?
 - Are AST, invariant, and phase-placement decisions justified, and consistent with
-  doc/architecture.md or with the refactor direction in doc/design/ast-refactor.md?
+  docs/design/architecture.md?
 - Is every step small, independently compilable, and testable, with concrete "Done when"
   criteria? Are refactors separated from behaviour changes?
 - Does the test plan cover the design's edge cases? Are the `//!` headers drafted?

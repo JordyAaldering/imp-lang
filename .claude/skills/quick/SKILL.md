@@ -31,7 +31,7 @@ will be tested. Ask about anything unclear, and wait for the user's approval.
 
 ## 3. Implement
 
-Implement it in this session, following doc/conventions.md. Update the `//!` header if the
+Implement it in this session, following docs/design/conventions.md. Update the `//!` header if the
 phase's behaviour changes, and add a unit test when the fix is testable. Run
 `scripts/test.sh`. Failures in code you did not touch are expected and not yours to fix.
 

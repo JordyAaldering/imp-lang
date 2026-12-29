@@ -18,7 +18,7 @@ If this session already contains another stage's work, ask the user to `/clear` 
 1. `scripts/section.sh $ARGUMENTS Design` and `scripts/section.sh $ARGUMENTS Questions`.
 2. `scripts/phases.sh` for the pipeline, then `scripts/phase-docs.sh <pass-or-phase>...` for the
    phases the feature touches.
-3. The source you need to make concrete decisions: usually `doc/architecture.md`, the relevant
+3. The source you need to make concrete decisions: usually `docs/design/architecture.md`, the relevant
    `ast/node/` files and `ast/` traversal traits, and the touched phases. Prefer Grep and line ranges to whole files.
 
 ## Review the design first
@@ -45,7 +45,7 @@ step.
 ## Write the Plan section
 
 - Decisions, each with a short reason.
-- A draft `//!` header for each new phase (doc/conventions.md format), and the change to the
+- A draft `//!` header for each new phase (docs/design/conventions.md format), and the change to the
   header of each phase whose behaviour changes.
 - A test plan: unit tests per step, plus `.imp` examples taken from the Design.
 - `### Steps`: `- [ ] S1: <title>. Files: <paths>. Done when: <observable result>.`

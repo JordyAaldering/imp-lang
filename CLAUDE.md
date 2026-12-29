@@ -4,7 +4,7 @@ IMP is a functional array language inspired by SaC. It deliberately cannot exist
 an IMP module has no IO and no state. All effects live in the **host language**, currently Rust.
 The compiler (`imp_lang`) emits LLVM IR, compiled in process to a native object, plus a Rust
 FFI wrapper.
-Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
+Read [docs/glossary.md](docs/glossary.md) for terminology. Use its terms exactly.
 
 ## Rules
 
@@ -35,17 +35,17 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
   traits, traversal traits `Visit`, `VisitMut`, `Rebuild`, the printers and the validator.
 - `imp_lang/src/common/`: leaves shared by both forms (names, spans, types, `IndexVec`).
 - `imp_lang/src/prelude.rs`: the common imports, `use crate::prelude::*;` (see
-  [doc/conventions.md](doc/conventions.md)).
+  [docs/design/conventions.md](docs/design/conventions.md)).
 - Phases (one module each, one file per pass): `parse/` scan-parse, `typepattern/` type
   patterns, `lower.rs` parse form to flat form, `typecheck/` intrinsics + overloads + type
   inference + dispatch, `optimise/` optimisations, `refcount.rs` reference counting,
   `codegen/` code generation.
 - `imp/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
   `stdlib/`, `examples/`: IMP sources compiled by `build.rs`.
-- `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
-  `doc/design/<feature>.md`: one doc per feature, holding all stages.
+- `doc/`: language notes. `doc/design/<feature>.md`: one doc per feature, holding all stages.
 - `docs/`: the mdBook, published by `.github/workflows/book.yml`. `docs/tutorial/` is the language
-  tutorial. List every chapter in `docs/SUMMARY.md`. Build with `mdbook build docs`.
+  tutorial. [docs/design/architecture.md](docs/design/architecture.md): AST and driver.
+  List every chapter in `docs/SUMMARY.md`. Build with `mdbook build docs`.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
 - [TODO.md](TODO.md): known problems we chose not to fix yet.
 
@@ -77,7 +77,7 @@ the AST or traversal, or grows beyond about three files.
 ## Conventions
 
 - Every phase module starts with a `//!` header. Per-node details go in `///` docs on the
-  overridden traversal methods (`visit_*`, `rebuild_*`). See [doc/conventions.md](doc/conventions.md).
+  overridden traversal methods (`visit_*`, `rebuild_*`). See [docs/design/conventions.md](docs/design/conventions.md).
 - Formatting: rustfmt defaults (`rustfmt.toml`). A hook formats edited files that are clean in HEAD.
 - Build/test: `scripts/test.sh`. Run a program to a pass: `scripts/run.sh <file> <pass>`.
 - Papers in `resources/` are PDFs and expensive to read. Read one only when a stage needs it,

@@ -1,8 +1,9 @@
-# Architecture: AST and the phase driver
+# Architecture
 
-This describes the compiler as it is after the AST refactor and the move to one file per node.
-The decisions behind it, and the alternatives that were rejected, are in
-[design/ast-refactor.md](design/ast-refactor.md) and [design/ast-per-node.md](design/ast-per-node.md).
+This chapter describes the structure of the IMP compiler: the passes it runs, the two forms of its
+AST, and the driver that ties them together. It ends with checklists for extending the compiler.
+Paths are relative to `imp_lang/src/`, unless they start with another top-level directory. The
+[Glossary](../glossary.md#compiler-structure) defines the terms.
 
 ## Pipeline
 
@@ -31,13 +32,13 @@ The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rule
 | flat form | `Program<I>`, `Expr<I>`, ... | `typecheck::validate_intrinsics` … `codegen::ffi` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
 `lower` (`lower.rs`) is the one translation between them. It resolves names, flattens and
-renames into SSA in a single walk, because IMP has no loops, only nested regions. It also
-builds the families and turns `typepattern::analyse`'s shape prelude into ordinary flat-form
-statements.
+renames into SSA in a single walk, because control flow in IMP is structured: there are only
+nested regions, no jumps. It also builds the families and turns `typepattern::analyse`'s shape
+prelude into ordinary flat-form statements.
 
 The code generators read `Program<Counted>` directly, in which `refcount` has made reference
 counting explicit. A third **codegen representation** (explicit memory operations, loop nests)
-is planned, and gets its nodes with the first feature that needs it.
+is planned, but not designed yet.
 
 Names are `Ustr`s (the `ustr` crate's global interner). Shared leaves live in `common/`: `Span`,
 `Type<N>` and `ValueType<N>` (generic over how a pattern variable is named: `Ustr` in the parse form,
@@ -46,12 +47,12 @@ operand) are nodes that serve both forms, in `ast/node/`.
 
 ## The phase driver
 
-A phase is a plain function, run by the `Driver` (`driver.rs`). It has one of three shapes:
+A pass is a plain function, run by the `Driver` (`driver.rs`). It has one of three shapes:
 
 ```rust
-fn phase(p: &mut R, ctx: &Ctx) -> Result<(), Vec<Diagnostic>>  // in place: d.run
-fn phase(p: A, ctx: &Ctx) -> Result<B, Vec<Diagnostic>>        // by value: d.run_into
-fn phase(p: &R, ctx: &Ctx) -> Result<String, Vec<Diagnostic>> // emit: d.emit
+fn pass(p: &mut R, ctx: &Ctx) -> Result<(), Vec<Diagnostic>>  // in place: d.run
+fn pass(p: A, ctx: &Ctx) -> Result<B, Vec<Diagnostic>>        // by value: d.run_into
+fn pass(p: &R, ctx: &Ctx) -> Result<String, Vec<Diagnostic>>  // emit: d.emit
 ```
 
 Around each call the driver:
@@ -59,7 +60,7 @@ Around each call the driver:
 1. sets the current pass, which `phase_log!` and `-d <pass>` read;
 2. turns `Err(diagnostics)` into `Stop::Errors`;
 3. runs the representation's validator (`trait Repr { fn validate(&self); fn show(&self) -> String; }`)
-   in debug builds, or with `Ctx::validate`;
+   in debug builds, or with `Ctx::validate` (an emit pass produces text, which is not validated);
 4. if this pass is the `-b` breakpoint (the named pass, or the last pass of the named phase),
    returns `Stop::Breakpoint` with the `show` text. `show` is taken
    before validating, so a malformed result can still be inspected next to the validator's
@@ -70,9 +71,9 @@ name, the target triple, the source data (`file`, `line_starts`), and the curren
 only read it. Apart from the driver setting the current pass, `compile` is the only writer: it
 fills `line_starts` right after `read`.
 
-**Phases communicate only through the program.** Anything a later phase needs (types, call
+**Passes communicate only through the program.** Anything a later pass needs (types, call
 targets) is stored in the flat form, in a field whose type the invariant fixes. A side table
-(`VarMap<T>`) lives inside one phase. A phase may run several traversals, or none.
+(`VarMap<T>`) lives inside one pass. A pass may run several traversals, or none.
 
 ## Layout
 
@@ -91,37 +92,42 @@ start at a `Block`. `ast/` holds what spans all nodes:
 - `visit.rs`, `visit_mut.rs`, `rebuild.rs`: the traversal traits (below).
 - `show.rs`: the printers `Printer` (flat form) and `ParsePrinter` (parse form), which offer
   the node files a small API and keep layout in one place.
-- `validate.rs`: the validator of both forms (`impl Repr`).
+- `validate.rs`: the validator of both forms (`impl Repr`), and `balance.rs`: its check that
+  reference counts are balanced.
 - `clone.rs` (`defs`, `clone_block_fresh`), `vars.rs` (`Vars`), `inv.rs` (the invariants).
 
 ## The parse form
 
 ```
 ParseProgram { fundefs: Vec<ParseFundef> }
-ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Ustr>, shape_prelude: Vec<ParseLet>, body: ParseBlock, span, .. }
+ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Ustr>, shape_prelude: Vec<ParseLet>,
+              body: ParseBlock, span, .. }
 ParseBlock  { stmts: Vec<ParseStmt>, ret: Box<ParseExpr> }
 ParseStmt   = Let(ParseLet { pat: ParsePattern, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
-ParsePattern = Binder(ParseBinder { name: Ustr, ty: Option<ParseType>, span }) | Tuple { elems: Vec<ParseBinder>, span }   (also the parameters of a ParseClosure)
+ParsePattern = Binder(ParseBinder { name: Ustr, ty: Option<ParseType>, span })
+             | Tuple { elems: Vec<ParseBinder>, span }    (also the parameters of a ParseClosure)
 ParseExpr   { kind: ParseExprKind, span }    nested; a tuple is ParseExprKind::Tuple, taken apart by ParseExprKind::Proj
 ```
 
 The parse form is an owned tree with no ids. `typepattern::validate` and `typepattern::analyse` look
 only at signatures (`typepattern::analyse` fills `shape_prelude`), so the parse form has no
-traversal traits yet. They are added with the first parse-form phase that walks bodies.
+traversal traits.
 
 ## The flat form
 
 ```
 Program<I> { fundefs: IndexVec<FundefId, Fundef<I>>,
-                 families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> }  // FamilyId = index
+             families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> }  // FamilyId = index
 Fundef<I> { name, params: Vec<Param>, ret: ValueType, vars: Vars<I>,
-            pattern_vars: IndexMap<Ustr, VarId>, annotations: I::Annotations, body: Block<I>, .. }
+            pattern_vars: IndexMap<Ustr, VarId>, annotations: I::Annotations,
+            ownership: I::Ownership, body: Block<I>, .. }
 Vars<I>   = VarInfo<I> per VarId, owned by one fundef    VarInfo { name: Option<Ustr>, ty: I::VarType, kind, span }
 Block<I>  { stmts: Vec<Stmt<I>>, ret: VarId }
 Stmt<I>   = Let(Let { lhs: VarId, rhs: Expr<I>, span }) | DebugPrint(DebugPrint { var, span })
           | RefCount(I::RefCount)    (`retain p;` or `release p;`, only in `Counted`)
-Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Tensor(Tensor) | Fold(Fold) | While(While) | Array(Array) | Const(Const)
-          | Tuple(Tuple) | Proj(Proj)    (operands are VarIds)
+Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Intrinsic(Intrinsic) | Tensor(Tensor) | Fold(Fold)
+          | While(While) | Array(Array) | Const(Const) | Tuple(Tuple) | Proj(Proj)
+          (operands are VarIds)
 ```
 
 - Variables, including parameters, are `VarId`s into the fundef's `Vars`. Variables are never
@@ -170,23 +176,24 @@ that misses it. Every `VarId` field is visited exactly once, as a use or a def, 
 order. A use that gives a reference away goes through `visit_consume`, which by default calls
 `visit_use`.
 
-Per-fundef phases use `each_fundef_mut` (`ast/node/fundef.rs`), which hands every fundef over as
-a `FundefMut` with its borrows split, so a phase can walk `body` while it reads or adds
+Per-fundef passes use `each_fundef_mut` (`ast/node/fundef.rs`), which hands every fundef over as
+a `FundefMut` with its borrows split, so a pass can walk `body` while it reads or adds
 `vars`. Whole-program data is collected before the loop: `typecheck::signatures` copies every UDF's
 signature, so `typecheck::type_infer` can read a callee while it mutates the caller. Whole-program
-phases (`typecheck::validate_overloads`, `typecheck::sort_overloads`) take `&mut Program`, and code
+passes (`typecheck::validate_overloads`, `typecheck::sort_overloads`) take `&mut Program`, and code
 generators take `&Program`. The optimisations take `Program<Typed>` and the code generators
 `Program<Counted>`, so neither can run on the wrong side of `refcount`.
 
 Helpers: `defs` (`ast/clone.rs`) maps variables to their defining expression for read-only
-phases, recursing through each node's `blocks()`, and `clone_block_fresh` copies a block with
-fresh variables through each node's `clone_fresh`.
+passes, recursing through each node's `blocks()`, and `clone_block_fresh` copies a block with
+fresh variables, for inlining and unrolling, through each node's `clone_fresh`. No pass uses them
+yet.
 
 ### Typing and dispatch rules
 
 `typecheck/rules.rs` holds the typing rules (`type_of`, `type_of_call`), the pattern matching of a
 call against a UDF (`bind`, `can_match`, `surely_matches`, `resolve`) and `join`. They do not
-depend on the invariant, so a later phase can apply them again on `Program<Typed>`.
+depend on the invariant, so a later pass can apply them again on `Program<Typed>`.
 
 ### Code generation
 
@@ -200,12 +207,13 @@ O2 pipeline and writes the object. Runtime support (failure messages, `debug_pri
 
 ## Checklists
 
-**Adding a phase**
+**Adding a pass**
 
-1. Add a variant to `enum Phase`, with its abbreviation.
-2. Add a module with a `//!` header (doc/conventions.md) and an entry function of one of the
-   three shapes above.
-3. Add one line to `compile`.
+1. Add a variant to `Pass` (`phase.rs`), or to the pass enum of its phase (such as `Optimise`), and
+   add it to `Pass::ALL` and `Pass::name`. A new phase also needs an arm in `Pass::phase`.
+2. Add a module with a `//!` header (see [Code conventions](conventions.md#phase-modules)) and an
+   entry function of one of the three shapes above.
+3. Add one line to `compile`, or to `typed` for a pass up to `typecheck::resolve_dispatch`.
 
 **Adding an `Expr` node**
 
@@ -219,11 +227,13 @@ O2 pipeline and writes the object. Runtime support (failure messages, `debug_pri
 4. One hook in each of `visit.rs`, `visit_mut.rs` and `rebuild.rs`.
 5. A `mod` line and re-export in `node.rs`.
 
-After that, only the phases that treat it specially, and those with an exhaustive `match`:
-`lower`, the typing rules, and the code generator `codegen::llvm`, and `codegen::ffi` if the node
-affects signatures.
+After that, only the passes that treat it specially, and those with an exhaustive `match`:
+`lower`, the typing rules and `codegen::llvm`. `codegen::ffi` changes only if the node affects
+signatures.
 
-**Adding a form** (for example a codegen form, Q12/Q19 of ast-per-node): a new form goes into
-the existing node files (the placement rule), next to the parse and flat forms, with a node
-trait of its own for its walks, `show` and checks. Add a validator (`impl Repr`), a lowering
-pass, and `Pass` variants for its passes.
+**Adding a form**, such as the planned codegen representation
+
+1. Put the form's types in the existing node files, next to the parse and flat forms, with a node
+   trait of its own for its walks, `show` and checks.
+2. Add a validator (`impl Repr`) and a lowering pass.
+3. Add `Pass` variants for its passes.

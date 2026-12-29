@@ -23,5 +23,7 @@ This book has three parts:
   built that way.
 - [Rules](rules/index.md) defines the language precisely, with grammars and formal semantics.
 
+The [Glossary](glossary.md) defines the terms that all three parts use.
+
 IMP is in development, and so is this book. The source code and example programs are
 [on GitHub](https://github.com/JordyAaldering/imp-lang).

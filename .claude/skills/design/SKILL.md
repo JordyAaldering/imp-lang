@@ -18,13 +18,13 @@ If this session already contains another stage's work, ask the user to `/clear` 
 
 1. If `doc/design/$ARGUMENTS.md` is missing, run `scripts/new-feature.sh $ARGUMENTS`. Otherwise read
    its Summary, Questions, and Design sections with `scripts/section.sh`.
-2. Read doc/glossary.md and only the doc/*.md notes that relate to the feature. Do not read
+2. Read docs/glossary.md and only the doc/*.md notes that relate to the feature. Do not read
    compiler source in this stage unless the user asks you to check what exists.
 
 **Compiler-internal features** (the Summary says so, as for `ast-refactor`): here the design
 *is* the compiler's internal API. Rust sketches of types, traits, and a few example phases
 written against the proposed API are the equivalent of `imp` examples. Read
-doc/architecture.md and the relevant source (`ast/node/`, `ast/` with its traversal traits, and two or three
+docs/design/architecture.md and the relevant source (`ast/node/`, `ast/` with its traversal traits, and two or three
 phases of different kinds), and compare alternatives by writing the same small phase in each. Leave the
 step-by-step migration to refine.
 
@@ -48,7 +48,7 @@ step-by-step migration to refine.
   Record any disagreement in the doc.
 - Write as you go: each question as `- Qn [open] ...` and each answer as `[answered] ... → ...`.
   Extend the Design section in prose plus `imp` code blocks. New terms go into
-  doc/glossary.md once the user agrees on them.
+  docs/glossary.md once the user agrees on them.
 
 The user may run `/critique $ARGUMENTS` at any time. Keep the Design section up to date
 as you go, so a critique sees the current state.

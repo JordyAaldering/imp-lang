@@ -1,82 +1,13 @@
 # Glossary
 
-Use these terms exactly in code, docs, and conversation. When a term changes, update it here
-first. Markers:
+This page defines the terms that this book, the code, and its documentation use. The sections on
+the language come first. [Compiler structure](#compiler-structure) and [Process](#process) are for
+people who work on IMP.
 
-- *(proposed)*: suggested by Claude and not yet accepted by the user.
+When you work on IMP, use these terms exactly. When a term changes, update it here first. Markers:
+
+- *(proposed)*: suggested, but not yet accepted.
 - *(code)*: the name the code uses today, where it differs from the term.
-
-## Process
-
-- **Stage**: one step of the collaboration workflow: design, refine, implement, check.
-  Never call this a phase.
-- **Design doc**: `doc/design/<feature>.md`. The single source of truth for a feature across
-  all stages.
-- **Open question**: an entry `Q<n> [open]` in a design doc's Questions section. Work that
-  depends on an open question must not proceed.
-- **Golden case** *(proposed)*: a file `<case>.imp` in a pass directory
-  (`imp_lang/tests/<phase>/<pass>/`) with one expected file, run by `tests/golden.rs`. A case
-  directly in a phase directory stops after the phase's last pass. See
-  [testing.md](testing.md).
-- **Expected file** *(proposed)*: the `.out` or `.err` file of a golden case. It holds
-  patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`).
-- **Fragment** *(proposed)*: a maximal run of non-blank positive lines in an `.out` file.
-  Fragments must match in order.
-- **Negative line** *(proposed)*: a line of an `.out` file that starts with `{{!}}`. It
-  passes when its pattern matches no line of the output. See [testing.md](testing.md).
-- **Directive** *(proposed)*: a line `//@ <key>: <value>` at the top of a golden case's
-  `.imp` file that configures how the case is compiled, such as `//@ flags: checks`. See
-  [testing.md](testing.md).
-
-## Compiler structure
-
-See [architecture.md](architecture.md) for how these fit together.
-
-- **Phase**: one module of the pipeline, holding one or more passes (`typecheck`). A variant of
-  `Pass` (`phase.rs`), whose payload, for a phase with several passes, is the phase's own pass
-  enum (`Typecheck`). `-b <phase>` stops after its last pass, `-d <phase>` traces all its
-  passes.
-- **Pass**: one call in `lib.rs::compile`, a value of `Pass`. Named `<phase>::<pass>`
-  (`typecheck::type_infer`), or just `<phase>` in a phase with one pass (`lower`). A pass in a
-  multi-pass phase lives in its own module, `<phase>/<pass>.rs`.
-- **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the flat
-  form. A pass may run several traversals, or none.
-- **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the
-  **flat form** below are its two stages.
-- **Parse form**: the nodes from parsing up to `typepattern::analyse`: nested operands, names as
-  `Ustr`s. Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
-- **Flat form**: the nodes from `lower` to codegen: every operand is a `VarId`, SSA, and nested
-  regions (comprehension and cond bodies) are blocks. Its types have plain names (`Expr<I>`).
-  Generic over an invariant. Formerly called the IR.
-- **Node**: a type reachable from a `Block` with its own variant (`Block`, `Stmt` and its
-  variants, `Expr` and its variants, `Tensor`). It has its own file in `ast/node/`, holding
-  every form. Its flat form has a hook in each traversal. `Program` and `Fundef` have files
-  but are not nodes. The parse form's `Var(Ustr)` is an inline variant, not a node.
-- **Codegen representation**: a planned third representation, lowered from
-  the flat form (`Program<Typed>`), with fewer structural rules, made for code generation
-  (explicit memory operations, loop nests). Not designed yet.
-- **Lowering**: a translation from one representation to the next. `lower` translates the
-  parse form to the flat form.
-- **Side table**: per-variable data that lives inside one pass, stored as a `VarMap<T>` beside
-  the flat form instead of on `VarInfo`. Never passed between passes.
-- **Phase driver**: the part of `compile` that runs each pass and handles `-b`,
-  `-d`, validation, and diagnostics around it (`driver.rs`).
-- **Invariant**: the type parameter `I: Inv` of the flat form, which fixes what is known at a
-  point in the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `lower`
-  to `typecheck::type_infer`, `Typed` (every variable typed, every call resolved to a UDF or a
-  dispatch wrapper) from `typecheck::resolve_dispatch` to the last optimisation, and `Counted`
-  (reference counting explicit) from `refcount` on. The parse form has no invariant.
-- **Flattening**: rewriting nested expressions so that every operand is a variable. Done by
-  `lower`.
-- **SSA**: every variable is defined exactly once. `lower` establishes it, and the validator
-  checks it.
-- **Shape prelude** *(code: `ParseFundef::shape_prelude`)*: the assignments that
-  `typepattern::analyse` generates at the start of a function body to compute the values of pattern
-  variables from the arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`.
-  It is not written by the user. `lower` turns it into ordinary `Let`s at the start of the flat-form
-  body, and `Fundef::pattern_vars` maps each pattern variable to its variable. Each variable is
-  computed from its defining occurrence, in derivation order (see derivation rules). Checking
-  occurrences are not in the prelude, because dispatch checks them.
 
 ## Arrays and shapes
 
@@ -136,11 +67,10 @@ See [architecture.md](architecture.md) for how these fit together.
   fixed extents agree, every occurrence of a pattern variable agrees with its derived value
   (extents, ranks, shapes, argument values), and every bound holds. A failed condition is a
   non-match, so dispatch tries the next instance. Checked statically where shape (or value)
-  knowledge proves it, otherwise at run time in every build. See
-  [design/atp-segments.md](design/atp-segments.md).
+  knowledge proves it, otherwise at run time in every build.
 - **Derivation rules** *(code: `derivation::derive`)*: the rules that compute pattern
-  variables from argument ranks, shapes and values, by subtraction only, repeated as a
-  foldfix: a `usize` argument used in a pattern is derived from its value; an argument's one
+  variables from argument ranks, shapes and values, by subtraction only, repeated until
+  nothing changes: a `usize` argument used in a pattern is derived from its value; an argument's one
   segment of unknown rank gets `dim(a)` minus the other ranks; extents and shapes are read at
   derived positions. A signature is accepted only when the rules derive every variable in its
   argument patterns and the rank of every axis pattern. One implementation in
@@ -192,7 +122,8 @@ See [architecture.md](architecture.md) for how these fit together.
   than `int[d:shp]`, and `int[5]` than `int[n]`. Precision is judged over the whole
   signature, so shared pattern variables count: `foo(int[n] a, int[n] b)` is more precise than
   `foo(int[n] a, int[m] b)`. Overlapping instances are allowed when one is
-  more precise. See [TUTORIAL.md](../TUTORIAL.md) section 10.
+  more precise. See
+  [Overloading and dispatch](tutorial/overloading.md).
 - **Ambiguous instances**: two instances that overlap while neither is more precise, such as
   `foo(int[5] a, int[n] b)` and `foo(int[n] a, int[5] b)`. Rejected at compile time, unless a
   third instance covers exactly their overlap (here `foo(int[5] a, int[5] b)`).
@@ -210,7 +141,7 @@ See [architecture.md](architecture.md) for how these fit together.
   result's shape is the element-wise maximum of the partitions' `ub`s. The element at `iv` is
   the value of the first partition (in source order) whose range contains `iv` (priority). An
   element that no partition covers is zero (coverage is not checked yet). See
-  [tensor.md](tensor.md) and [design/tensor-partitions.md](design/tensor-partitions.md).
+  [Tensor comprehensions](tutorial/comprehensions.md).
 - **Partition** *(code: `Partition`)*: one `expr : lb <= iv < ub` unit of a tensor
   comprehension: a body, evaluated at every index vector `iv` in its range, and the range.
   Each partition binds its own `iv`. Not SaC's "generator" or "part", whose meanings differ
@@ -222,36 +153,34 @@ See [architecture.md](architecture.md) for how these fit together.
   expression or a block. Closures are second-class: a closure may appear only directly as the
   function argument of a built-in construct (`fold`, `while`). It is always inlined
   where the construct calls it, so no closure value exists at run time. It may use every
-  variable in scope (captures). See [design/closures.md](design/closures.md).
+  variable in scope (captures). See [Closures](tutorial/closures.md).
 - **Fold**: `fold(neutral, foldfun, arr)`, a reduction of the cells of `arr` (see Frame and
   Cell) with an associative, commutative `foldfun` whose identity is `neutral`. `foldfun` is a
   closure or a bare function name, primitive or operator. `arr` may be any array expression, including a
-  tensor comprehension. See [design/fold-array.md](design/fold-array.md).
+  tensor comprehension. See [fold](tutorial/fold.md).
 - **While**: `while(init, cond, update)`, a built-in construct that replaces the
   state by `update(state)` while `cond(state)` is `true`, and returns the first state for which
   it is `false`. `cond` and `update` are one-parameter closures or bare function names,
   primitives or unary operators (`-` negates). Formerly
-  called foldfix or fixpoint. See [design/while.md](design/while.md).
+  called foldfix or fixpoint. See [while](tutorial/while.md).
 - **State**: the value that a `while` carries from one iteration to the next: one
   array or a flat tuple of arrays, with exactly `init`'s static type.
 - **Tuple pattern**: `(t, v)`, which binds each component of a tuple, in a `while`
   closure parameter or a `let` (`let (a, b) = e;`). Each element is optionally annotated
-  (`usize t`) or `_`, which binds nothing. See [design/while.md](design/while.md).
+  (`usize t`) or `_`, which binds nothing. See [while](tutorial/while.md).
 - **Frame**: the leading `rank(arr) - rank(neutral)` axes of the array in
   `fold(neutral, f, arr)`. The fold iterates over the frame. Usual APL/J/SaC term.
 - **Cell**: one sub-array over the trailing axes of an array, below its frame. In
   `fold(neutral, f, arr)`, a cell is `arr[iv]` over the trailing `rank(neutral)` axes, for an
-  index `iv` in the frame; it has the neutral's shape and is what `f` combines (see
-  [design/fold-array.md](design/fold-array.md)). In a tensor comprehension or array literal,
+  index `iv` in the frame; it has the neutral's shape and is what `f` combines. In a tensor comprehension or array literal,
   a cell is the value of one body or element: the result's shape is the frame shape
   (`max(ub...)`, or the element count) followed by the cell shape, and all cells must have the
-  same shape (see [design/llvm-codegen.md](design/llvm-codegen.md)).
+  same shape.
 - **Dry run**: one evaluation of a comprehension's first partition body at
   `iv = 0 * ub`, done only to learn the cell shape when no body runs and `typecheck::type_infer`
   does not know the cell shape statically. Its value is discarded and it never prints. Every
   out-of-range selection in it yields zeros without touching memory. Whether it is performed at all
-  is unspecified, because the compiler may compute the cell shape another way. See
-  [design/llvm-codegen.md](design/llvm-codegen.md) (Q6, Q14, Q18).
+  is unspecified, because the compiler may compute the cell shape another way.
 - **Body annotation**: a type on an assignment in a body, `let T y = e;`. It is a static
   assertion that the compiler proves or rejects with a compile error, and it never adds a
   runtime check. `y` keeps the inferred type of `e`. For now its extents are constants and
@@ -266,7 +195,7 @@ See [architecture.md](architecture.md) for how these fit together.
 - **Intrinsic**: a declaration `intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";`, a body-less
   family member with unnamed scalar arguments and one scalar result, implemented by an LLVM
   operation. It behaves as a UDF and is pure. Always write **LLVM intrinsic** for LLVM's own
-  `llvm.*` functions. See [design/intrinsics.md](design/intrinsics.md).
+  `llvm.*` functions. See [Intrinsics](tutorial/intrinsics.md).
 - **LLVM operation**: what an intrinsic's string names: an unmangled LLVM
   intrinsic (`"llvm.sqrt"`, type suffix derived from the signature) or an LLVM instruction
   whose operands and result are all IMP scalars (`"sitofp"`, `"icmp ult"`).
@@ -296,11 +225,11 @@ See [architecture.md](architecture.md) for how these fit together.
   reference once it has loaded the scalar. For an argument that a call does not consume, the
   caller keeps its reference, and releases it after the call if that was the last use. The call
   itself does no counting. Inferred per UDF, never written in the source, and without effect on
-  results or dispatch. See [design/reference-counting.md](design/reference-counting.md).
+  results or dispatch. See [reference-counting.md](https://github.com/JordyAaldering/imp-lang/blob/main/doc/design/reference-counting.md).
 
 ## Planned features
 
-- **Execution-time specialisation** (also **dynamic adaptation** *(confirm if these differ)*):
+- **Execution-time specialisation** (also **dynamic adaptation**):
   because shape information is lost at the host boundary, the runtime records the shapes each
   function is called with. An **oracle** decides when to compile a specialised instance (a
   **specialisation**). For example, after repeated calls of
@@ -314,3 +243,75 @@ See [architecture.md](architecture.md) for how these fit together.
 - **UDF wrapper**: the generated function that selects between a UDF
   and its specialisations. It always succeeds, because the UDF itself matches. Until
   specialisations exist, it is just the UDF.
+
+## Compiler structure
+
+See [Architecture](design/architecture.md) for how these fit together.
+
+- **Phase**: one module of the pipeline, holding one or more passes (`typecheck`). A variant of
+  `Pass` (`phase.rs`), whose payload, for a phase with several passes, is the phase's own pass
+  enum (`Typecheck`). `-b <phase>` stops after its last pass, `-d <phase>` traces all its
+  passes.
+- **Pass**: one call in `lib.rs::compile`, a value of `Pass`. Named `<phase>::<pass>`
+  (`typecheck::type_infer`), or just `<phase>` in a phase with one pass (`lower`). A pass in a
+  multi-pass phase lives in its own module, `<phase>/<pass>.rs`.
+- **Traversal**: a struct implementing `Visit`, `VisitMut`, or `Rebuild` that walks the flat
+  form. A pass may run several traversals, or none.
+- **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the
+  **flat form** below are its two stages.
+- **Parse form**: the nodes from parsing up to `typepattern::analyse`: nested operands, names as
+  `Ustr`s. Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
+- **Flat form**: the nodes from `lower` to codegen: every operand is a `VarId`, SSA, and nested
+  regions (comprehension and cond bodies) are blocks. Its types have plain names (`Expr<I>`).
+  Generic over an invariant. Formerly called the IR.
+- **Node**: a type reachable from a `Block` with its own variant (`Block`, `Stmt` and its
+  variants, `Expr` and its variants, `Tensor`). It has its own file in `ast/node/`, holding
+  every form. Its flat form has a hook in each traversal. `Program` and `Fundef` have files
+  but are not nodes. The parse form's `Var(Ustr)` is an inline variant, not a node.
+- **Codegen representation**: a planned third representation, lowered from
+  the flat form (`Program<Typed>`), with fewer structural rules, made for code generation
+  (explicit memory operations, loop nests). Not designed yet.
+- **Lowering**: a translation from one representation to the next. `lower` translates the
+  parse form to the flat form.
+- **Side table**: per-variable data that lives inside one pass, stored as a `VarMap<T>` beside
+  the flat form instead of on `VarInfo`. Never passed between passes.
+- **Phase driver**: the part of `compile` that runs each pass and handles `-b`,
+  `-d`, validation, and diagnostics around it (`driver.rs`).
+- **Invariant**: the type parameter `I: Inv` of the flat form, which fixes what is known at a
+  point in the pipeline: `Untyped` (types being inferred, calls not yet resolved) from `lower`
+  to `typecheck::type_infer`, `Typed` (every variable typed, every call resolved to a UDF or a
+  dispatch wrapper) from `typecheck::resolve_dispatch` to the last optimisation, and `Counted`
+  (reference counting explicit) from `refcount` on. The parse form has no invariant.
+- **Flattening**: rewriting nested expressions so that every operand is a variable. Done by
+  `lower`.
+- **SSA**: every variable is defined exactly once. `lower` establishes it, and the validator
+  checks it.
+- **Shape prelude** *(code: `ParseFundef::shape_prelude`)*: the assignments that
+  `typepattern::analyse` generates at the start of a function body to compute the values of pattern
+  variables from the arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`.
+  It is not written by the user. `lower` turns it into ordinary `Let`s at the start of the flat-form
+  body, and `Fundef::pattern_vars` maps each pattern variable to its variable. Each variable is
+  computed from its defining occurrence, in derivation order (see derivation rules). Checking
+  occurrences are not in the prelude, because dispatch checks them.
+
+## Process
+
+- **Stage**: one step of the collaboration workflow: design, refine, implement, check.
+  Never call this a phase.
+- **Design doc**: `doc/design/<feature>.md`. The single source of truth for a feature across
+  all stages.
+- **Open question**: an entry `Q<n> [open]` in a design doc's Questions section. Work that
+  depends on an open question must not proceed.
+- **Golden case** *(proposed)*: a file `<case>.imp` in a pass directory
+  (`imp_lang/tests/<phase>/<pass>/`) with one expected file, run by `tests/golden.rs`. A case
+  directly in a phase directory stops after the phase's last pass. See
+  [Testing](https://github.com/JordyAaldering/imp-lang#testing).
+- **Expected file** *(proposed)*: the `.out` or `.err` file of a golden case. It holds
+  patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`).
+- **Fragment** *(proposed)*: a maximal run of non-blank positive lines in an `.out` file.
+  Fragments must match in order.
+- **Negative line** *(proposed)*: a line of an `.out` file that starts with `{{!}}`. It
+  passes when its pattern matches no line of the output. See [Testing](https://github.com/JordyAaldering/imp-lang#testing).
+- **Directive** *(proposed)*: a line `//@ <key>: <value>` at the top of a golden case's
+  `.imp` file that configures how the case is compiled, such as `//@ flags: checks`. See
+  [Testing](https://github.com/JordyAaldering/imp-lang#testing).

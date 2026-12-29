@@ -16,8 +16,8 @@ Do not modify any file in the repository. Your prompt is `Feature: <feature>.`, 
 
 - `scripts/section.sh <feature> Summary`, `Questions`, and the section under attack. The
   Summary's priorities are the yardstick: judge the design against what it claims to achieve.
-- doc/glossary.md, and the doc/*.md notes the design touches.
-- For a compiler-internal design: doc/architecture.md, and the real code it would replace or
+- docs/glossary.md, and the doc/*.md notes the design touches.
+- For a compiler-internal design: docs/design/architecture.md, and the real code it would replace or
   affect. Use `scripts/phases.sh`, `scripts/phase-docs.sh`, `scripts/fn-doc.sh`, and Grep. A
   claim like "phases only implement what they need" is only true if it holds for the actual
   phases, such as `lower`, `type_infer`, and `codegen/llvm`, not just for the easy ones.
