@@ -42,10 +42,11 @@ Read [docs/glossary.md](docs/glossary.md) for terminology. Use its terms exactly
   `codegen/` code generation.
 - `imp/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.
   `stdlib/`, `examples/`: IMP sources compiled by `build.rs`.
-- `doc/`: language notes. `doc/design/<feature>.md`: one doc per feature, holding all stages.
+- `doc/`: language notes that are not in the book.
 - `docs/`: the mdBook, published by `.github/workflows/book.yml`. `docs/tutorial/` is the language
   tutorial. [docs/develop/architecture.md](docs/develop/architecture.md): AST and driver.
-  List every chapter in `docs/SUMMARY.md`. Build with `mdbook build docs`.
+  `docs/design/<feature>.md`: one doc per feature, holding all stages. These are not chapters; see
+  `docs/design/_index.md`. List every chapter in `docs/SUMMARY.md`. Build with `mdbook build docs`.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
 - [TODO.md](TODO.md): known problems we chose not to fix yet.
 

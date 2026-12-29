@@ -2,15 +2,13 @@
 
 **Stage:** done
 
-> Note: the `let` syntax changed in the while feature (`doc/design/while.md`, Q13, Q14). A tuple
-> pattern needs parentheses (`let (a, b) = e;`) and a type comes before the name (`let T y = e;`).
-> `let` examples in this historical design may still use the old forms `let a, b = e;` and
-> `let y: T = e;`.
+> **Finished, historical.** This doc describes a change to the compiler as it was planned, with the
+> names and paths of that time (see [_index.md](_index.md)). For the current state, see [Architecture](../develop/architecture.md).
 
 ## Summary
 
 Redesign the AST and the traversal mechanism before more features are built on them. The
-current structure is described in [../architecture.md](../architecture.md). This doc collects
+structure before the refactor is summarised under Background. This doc collects
 its strengths and weaknesses and the alternatives to discuss, ending in the questions to settle
 in the design stage.
 

@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Independently reviews the Design or the Plan section of doc/design/<feature>.md before the user approves it. Read-only. Only started by the /design and /refine skills.
+description: Independently reviews the Design or the Plan section of docs/design/<feature>.md before the user approves it. Read-only. Only started by the /design and /refine skills.
 tools: Read, Bash, Grep, Glob
 ---
 

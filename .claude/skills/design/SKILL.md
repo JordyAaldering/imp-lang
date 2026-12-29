@@ -16,7 +16,7 @@ If this session already contains another stage's work, ask the user to `/clear` 
 
 ## Start
 
-1. If `doc/design/$ARGUMENTS.md` is missing, run `scripts/new-feature.sh $ARGUMENTS`. Otherwise read
+1. If `docs/design/$ARGUMENTS.md` is missing, run `scripts/new-feature.sh $ARGUMENTS`. Otherwise read
    its Summary, Questions, and Design sections with `scripts/section.sh`.
 2. Read docs/glossary.md and only the doc/*.md notes that relate to the feature. Do not read
    compiler source in this stage unless the user asks you to check what exists.

@@ -1,16 +1,16 @@
 # fold-array
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
-Let `fold`'s third argument be any array expression, not only a tensor comprehension:
+`fold`'s third argument is any array expression, not only a tensor comprehension:
 `fold(0f64, +, arr)`. The neutral element fixes the shape of the cells being folded: the
 array is split into a frame and cells of the neutral's shape, and the cells are folded in. This
-is the TODO in [doc/fold.md](../fold.md), and it is what `examples/matmul` and `examples/blur`
-already write (TODO.md, Infrastructure). It removes the boilerplate
-`{ arr[iv] | iv < shp }` from every reduction in `stdlib.imp`.
+removes the boilerplate `[arr[iv] : iv < shp]` from every reduction.
 
 ## Questions
 
@@ -45,9 +45,8 @@ fold(neutral, f, arr)
 
 `arr` is any expression of array type: a variable, a call, a selection, a tensor
 comprehension. A tuple (a call with several results) is a compile error, "the folded value
-is a tuple" (tuples are not arrays, ast-refactor Q75). The fold function `f` keeps today's forms: a name (`+`, `max`) or a partial
-application with two placeholders (`frt(p, q, _, _)`, doc/fold.md). Nothing else changes in the
-grammar; the parser stops requiring a tensor comprehension as the third argument.
+is a tuple" (tuples are not arrays, ast-refactor Q75). The fold function `f` is a name (`+`, `max`) or a closure with two
+parameters ([closures.md](closures.md)).
 
 ### Semantics
 
@@ -61,11 +60,10 @@ The result is the fold of `f` over all cells `arr[iv]` for `iv < fshp`, starting
 `neutral`. It is defined as equal to
 
 ```imp
-fold(neutral, f, { arr[iv] | iv < fshp })
+fold(neutral, f, [arr[iv] : iv < fshp])
 ```
 
-written with today's comprehension form, so fold-array adds no new meaning, only a new way to
-write it.
+so a fold over an array adds no meaning to that of a fold over a comprehension.
 
 - **Order** (Q3): `f` must be associative and commutative. The order and bracketing of the
   calls are unspecified; the compiler may reorder, chunk, and parallelise. If `f` is not
@@ -75,15 +73,14 @@ write it.
   `x`. A chunked fold may use it once per chunk. Otherwise the result is unspecified. The
   compiler does not check this. Write `5 + fold(0, +, arr)`, not `fold(5, +, arr)`.
 - **Comprehension argument** (Q2): a tensor comprehension in the third position is just an
-  array value; `fold(n, f, { e | iv < ub })` and `let t = { e | iv < ub }; fold(n, f, t)` mean
+  array value; `fold(n, f, [e : iv < ub])` and `let t = [e : iv < ub]; fold(n, f, t)` mean
   the same. The comprehension's cells are split off by the neutral's rank like any array, so
-  a comprehension with a non-scalar body folded with a scalar neutral folds every element (today
-  this is a type error). A comprehension's shape is `ub ++ shape(body)`, so the frame may
-  take in leading axes of the body: in `fold({ 0i32 | _ < [2] }, +, { [[1i32, 2i32], [3i32,
-  4i32]] | iv < [3] })` the comprehension is `i32[3,2,2]`, the frame `[3,2]`, the cells
+  a comprehension with a non-scalar body folded with a scalar neutral folds every element. A comprehension's shape is `ub ++ shape(body)`, so the frame may
+  take in leading axes of the body: in `fold([0i32 : _ < [2]], +, [[[1i32, 2i32], [3i32,
+  4i32]] : iv < [3]])` the comprehension is `i32[3,2,2]`, the frame `[3,2]`, the cells
   `i32[2]`, and the result `[12, 18]`. The fold does not look at the comprehension's bounds:
-  it gets an array and folds all of it. A non-zero `lb` is out of scope (review finding 1,
-  skipped by the user): partitions will later make empty ranges impossible.
+  it gets an array and folds all of it. Elements that no partition covers, such as those below
+  a non-zero `lb`, are 0 for now (see [tensor-partitions.md](tensor-partitions.md)), and are folded too.
 
 ### Typing
 
@@ -92,18 +89,19 @@ With `neutral : T[...]` and `arr : U[...]`:
 - `T` and `U` must be the same base type; otherwise a compile error.
 - The cell type is `arr`'s type with the frame axes dropped, as far as it is known: with
   `arr : i32[d:shp,n]` and `neutral : i32[n]`, the cells are `i32[n]`; when `dn` is not
-  statically known, the cells are `i32[_:_]`. Like any fold element (ast-refactor Q94), a cell
-  type that is less precise than the accumulator's is accepted, and one that provably differs
-  is an error.
+  statically known, the cells are `i32[_:_]`. A cell type that is less
+  precise than the neutral's is accepted, and the closure sees the more precise of the two. One that
+  provably differs is an error.
 - Provable mismatches are compile errors (Q4): `dn > da` when both ranks are known, or a
   known extent of the cells that differs from the neutral's on the same axis.
-- The result type is the accumulator type, as today: the neutral's type, widened by the
-  fold function's results (ast-refactor Q91).
+- The result type is the accumulator type: the neutral's type, widened by the fold function's less
+  precise results. A result that provably differs from the neutral's type (base type, rank or a
+  constant extent) is an error.
 - Type patterns, overloading and dispatch are unchanged: `f` is resolved on
-  (accumulator, cell) as today.
+  (accumulator, cell).
 - Implicit assumption (review finding 3): `f` gives the same result type on (accumulator,
-  cell), (cell, accumulator) and (accumulator, accumulator), as doc/fold.md's
-  `(T[d:shp], T[d:shp]) -> T[d:shp]` already says. The compiler neither resolves nor checks
+  cell), (cell, accumulator) and (accumulator, accumulator), as in
+  `(T[d:shp], T[d:shp]) -> T[d:shp]`. The compiler neither resolves nor checks
   the other two combinations; a parallel fold, when it exists, may rely on the assumption.
 
 ### Runtime checks and the host
@@ -134,11 +132,11 @@ separate, wider question.)
   each, whatever is known about the ranks. Unknown rank costs only the up-front check.
 - A comprehension as the third argument is an ordinary array: it is built, then folded.
   Fusing the two loops (with-loop folding) is a later optimisation and not part of this
-  feature, so `fold(0i32, +, { arr[iv] | iv < shp })` now builds a copy of `arr`; write
+  feature, so `fold(0i32, +, [arr[iv] : iv < shp])` builds a copy of `arr`; write
   `fold(0i32, +, arr)` instead.
 - Whether a cell passed to `f` is a view into `arr` or a copy is not visible in the language
-  (values are immutable). A view is intended, to avoid one allocation per cell; refine decides
-  (review finding 6).
+  (values are immutable). Today a non-scalar cell is a copy, and
+  a scalar cell is a plain load.
 - Q3 and Q5 allow parallel and vectorised folds; nothing in this feature implements them.
 
 ### Examples
@@ -154,33 +152,33 @@ fn total(i32[d:shp] arr) -> i32 {
 // total(i32[0,3] empty) = 0     (empty frame)
 
 fn colsum(i32[m,n] arr) -> i32[n] {
-    fold({ 0i32 | _ < [n] }, +, arr)
+    fold([0i32 : _ < [n]], +, arr)
 }
 // colsum([[1, 2, 3], [4, 5, 6]]) = [5, 7, 9]   (frame [2], cells i32[3])
 
 fn sumlast(i32[d:shp,n] arr) -> i32[n] {
-    fold({ 0i32 | _ < [n] }, +, arr)
+    fold([0i32 : _ < [n]], +, arr)
 }
 // sumlast on an i32[2,2,3] array of 1s = [4, 4, 4]
 
 fn summat(i32[m,n] arr) -> i32 {
-    fold(0i32, +, { arr[iv] * 2i32 | iv < [m, n] })
+    fold(0i32, +, [arr[iv] * 2i32 : iv < [m, n]])
 }
 // summat([[1, 2], [3, 4]]) = 20                (comprehension as an array)
 
 fn stacked() -> i32[2] {
-    fold({ 0i32 | _ < [2] }, +, { [[1i32, 2i32], [3i32, 4i32]] | iv < [3] })
+    fold([0i32 : _ < [2]], +, [[[1i32, 2i32], [3i32, 4i32]] : iv < [3]])
 }
 // stacked() = [12, 18]           (frame [3,2] spans the body's first axis, cells i32[2])
 
 fn bad(i32[m,n] arr) -> i32[n] {
-    fold({ 0i32 | _ < [5] }, +, arr)
+    fold([0i32 : _ < [5]], +, arr)
 }
-// bad on an i32[2,3]: compile error if n is known to differ from 5; here n is a pattern
-// variable, so it compiles and aborts at runtime: trailing extent 3 is not 5.
+// compile error: the fold has the neutral's type i32[5], which contradicts i32[n]. With return type
+// i32[5] it compiles, because n may be 5, and aborts at run time on an i32[2,3]: 3 is not 5.
 
 fn tooBig(i32[n] arr) -> i32[2,2] {
-    fold({ 0i32 | _ < [2, 2] }, +, arr)
+    fold([0i32 : _ < [2, 2]], +, arr)
 }
 // compile error: the neutral has rank 2, the array rank 1.
 ```
@@ -194,16 +192,9 @@ fn tooBig(i32[n] arr) -> i32[2,2] {
 - **Range semantics for a comprehension in fold position** (Q2): a syntactic comprehension
   would fold only `lb..ub`. Rejected: `fold(n, f, t)` and `fold(n, f, {..})` would differ for
   the same `t`.
-- **Sequential left fold in row-major order** (Q3): fully defined for any `f` and matches
-  today's code generation. Rejected: it blocks parallelisation, as in SaC.
+- **Sequential left fold in row-major order** (Q3): fully defined for any `f`, and what the
+  generated code happens to do. Rejected: it blocks parallelisation, as in SaC.
 - **No runtime check** (Q4): faster, but a mismatch reads out of bounds silently.
-
-### Documentation updates
-
-- doc/glossary.md: **Fold** describes a fold over an array (done in design), **Frame** and
-  **Cell** added (done in design).
-- doc/fold.md: remove the TODO and rewrite `sum`/`sumlast` in the new form, pointing here for
-  the semantics. Part of this feature.
 
 ## Plan
 

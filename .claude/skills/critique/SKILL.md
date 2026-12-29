@@ -1,6 +1,6 @@
 ---
 name: critique
-description: Adversarial review of a design or plan in doc/design/<feature>.md by an independent critic subagent, which looks for what will go wrong, what will be hard to implement, and unquestioned assumptions. Can be run at any point in design or refine. Use when the user runs /critique <feature> [section] [focus].
+description: Adversarial review of a design or plan in docs/design/<feature>.md by an independent critic subagent, which looks for what will go wrong, what will be hard to implement, and unquestioned assumptions. Can be run at any point in design or refine. Use when the user runs /critique <feature> [section] [focus].
 argument-hint: <feature> [section] [focus...]
 disable-model-invocation: true
 ---
@@ -19,7 +19,7 @@ halfway through the design stage.
 3. Start the `critic` agent with the prompt
    `Feature: <feature>. Section: <section>.`, plus `Focus: <focus>.` if one was given.
    Do not add your own summary, opinions, or defence of the design.
-4. Append its report verbatim under `## Reviews` in `doc/design/<feature>.md` as
+4. Append its report verbatim under `## Reviews` in `docs/design/<feature>.md` as
    `### Critique <date>`, with the section and focus if given.
 5. Go through the findings with the user, most damaging first. Say which ones you think are real,
    which are wrong and why, and which need a decision. Push back on the critic where it is wrong,

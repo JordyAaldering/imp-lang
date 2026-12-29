@@ -1,17 +1,20 @@
 # tensor-partitions
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
 A tensor comprehension gets one or more **partitions**, separated by `;`. Each partition has its
-own range and body: `{ e1 | lb1 <= i < ub1; e2 | lb2 <= j < ub2 }`. When partitions overlap,
+own range and body: `[e1 : lb1 <= i < ub1; e2 : lb2 <= j < ub2]`. When partitions overlap,
 the **first** one in source order gives the value. This lets a comprehension be written by cases
-without conditionals in the body. For example, `cat` becomes two partitions, and a
-rank-polymorphic stencil becomes an interior partition plus a single fallback partition that
+without conditionals in the body. For example, `cat` is two partitions, and a
+rank-polymorphic stencil is an interior partition plus a single fallback partition that
 covers everything. Without priority, the number of edge and corner partitions would grow with the
-rank. The source idea is [doc/tensor.md](../tensor.md). Step and width are a separate, later
+rank. The source idea is in
+[doc/tensor.md](../../doc/tensor.md). Step and width are a separate, later
 feature.
 
 ## Questions
@@ -42,44 +45,44 @@ feature.
 ### Syntax
 
 ```bnf
-<tensor>    = "{" <partition> (";" <partition>)* "}"
-<partition> = <body> "|" (<expr> "<=")? <id> "<" <expr>
+<tensor>    = "[" <partition> (";" <partition>)* "]"
+<partition> = <body> ":" (<expr> "<=")? <index> "<" <expr>
+<index>     = <id> | "[" (<id> ("," <id>)*)? "]"
 ```
 
-`<body>` is as today: zero or more `let` statements followed by the result expression. The
-grammar is unambiguous. An upper bound ends at `;` or `}`, and a statement in the next body
-starts with `let`. A one-partition comprehension is exactly today's syntax.
+`<body>` is zero or more statements followed by the result expression. The grammar is unambiguous
+(see [tensor-brackets.md](tensor-brackets.md)). An upper bound ends at `;` or `]`, and a statement in
+the next body starts with `let` or `debug_print`.
 
 ```imp
-{ a[i]     | i < [n];
-  b[i - n] | [n] <= i < [n + m] }
+[a[i]     : i < [n];
+  b[i - n] : [n] <= i < [n + m]]
 ```
 
 ### Scope
 
 Each partition binds its own index variable. It is in scope only in that partition's body, not
 in any bounds and not in other partitions. Partitions may use different names, or the same name.
-Bounds are evaluated in the enclosing scope, as today. A `let` in a body is local to that
+Bounds are evaluated in the enclosing scope. A `let` in a body is local to that
 partition. One body cannot see another body's `let`s.
 
 A *partition* is one `body | range` unit, and a *range* is `lb <= iv < ub` (Q9).
 
 ### Typing
 
-- Every bound is a vector (rank 1) of the index type, as today. All bounds of all partitions
+- Every bound is a vector (rank 1) of `usize`. All bounds of all partitions
   have the same length `k`, which is the result's leading rank (Q8).
-- Each partition's index variable is typed from its own upper bound, as today.
+- Each partition's index variable is typed from its own upper bound.
 - All bodies have the same base type, otherwise there is a type error. The cell (the body's
-  shape) is taken from the bodies when their shape patterns agree, and `_` axes or `_:_`
-  otherwise. A provable difference in rank or constant extents is an error (Q12). The existing limitations still hold: code generation supports only scalar bodies,
-  and tuple bodies are not supported.
+  shape) is the meet of the bodies' types: per axis, the most precise extent any of them has (see
+  [llvm-codegen.md](llvm-codegen.md), Non-scalar elements). A provable difference in rank or constant
+  extents is an error (Q12). Tuple bodies are not supported.
 - Result type: `k` leading `_` axes (when `k` is a known constant, else `_:_`) followed by the
   cell. The leading extents are computed one axis at a time, from each `ub` that is an array
   literal (found through the def lookup of ast-refactor Q90). If on that axis every partition's
   `ub` element is a constant, the extent is their maximum. If every element is the same pattern
-  variable, the extent is that variable. Otherwise it is `_`. With one partition this is today's
-  rule. Without this rule, an annotated stencil such as `i32[3,3]` would fail the return check,
-  because constant extents are not erased (Q92). (Design review finding 1.)
+  variable, the extent is that variable. Otherwise it is `_`. Without this rule, an annotated stencil such as `i32[3,3]` would fail the return check,
+  because the return type's constants must be proven.
   - *Pushback, accepted by the user:* a max-of-ubs shape costs static extent information and a
     run-time max. The alternative was the last partition's `ub`, which is the fallback in the
     stencil idiom. The user chose the max.
@@ -93,59 +96,58 @@ A *partition* is one `body | range` unit, and a *range* is `lb <= iv < ub` (Q9).
    (in source order) whose index set contains `iv` (Q5).
 4. An element that no partition covers is 0 of the base type (Q2). This is not yet the intended
    final semantics. When coverage is checked, uncovered elements will be an error.
-5. When non-coverage is statically decidable (Q6, Q7), it is a compile-time error. *Deferred in
-   refine (Q6): not part of this feature.*
+5. When non-coverage is statically decidable (Q6, Q7), it is a compile-time error. *Not implemented
+   yet (Q6, TODO.md).*
 6. A body is evaluated **only** at indices in its own partition's index set. So `a[iv - 1]` in
    an interior partition is safe. At an index where an earlier partition wins, a later body may
    or may not be evaluated. Since IMP has no effects, this can only be observed through a
    run-time abort in that body, and a program must not depend on it.
 7. Allocation: the result must be zero-filled unless coverage is proven, e.g. by a partition
-   without `lb` whose `ub` equals the shape. How the compiler proves this is left to the Plan.
+   without `lb` whose `ub` equals the shape. Today
+   the only proof is a single partition without `lb`; every other comprehension is zero-filled.
 
 ### Examples (expected results)
 
 ```imp
 // Overlap: the first partition wins.
-{ 1 | i < [4]; 2 | i < [4] }                      // [1, 1, 1, 1]
+[1 : i < [4]; 2 : i < [4]]                      // [1, 1, 1, 1]
 
 // Shape is the max of the ubs; the first partition wins on [0,2).
-{ 1 | i < [2]; 2 | i < [4] }                      // [1, 1, 2, 2]
+[1 : i < [2]; 2 : i < [4]]                      // [1, 1, 2, 2]
 
-// cat, replacing the `if` in example/src/simple.imp.
-fn cat(usize[n] a, usize[m] b) -> usize[nm] {
-    { a[i]     | i < [n];
-      b[i - n] | [n] <= i < [n + m] }
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    [a[i]     : i < [n];
+      b[i - n] : [n] <= i < [n + m]]
 }
 // cat([1, 2], [3]) = [1, 2, 3]
 
 // Stencil with a fallback, a = [[1,2,3],[4,5,6],[7,8,9]]:
-{ 0i32 | [1, 1] <= i < [2, 2];
-  a[i] | i < [3, 3] }                            // [[1,2,3],[4,0,6],[7,8,9]]
+[0i32 : [1, 1] <= i < [2, 2];
+  a[i] : i < [3, 3]]                            // [[1,2,3],[4,0,6],[7,8,9]]
 
 // Statically uncovered: compile-time error (Q6). Deferred: for now [0, 0, 7, 7].
-{ 7 | [2] <= i < [4] }                           // error: index [0] is not covered
+[7 : [2] <= i < [4]]                           // error: index [0] is not covered
 
 // Empty ub = [] (k = 0): one element, the first partition wins.
-{ 1 | i < []; 2 | i < [] }                       // 1 (a scalar, as today)
+[1 : i < []; 2 : i < []]                       // 1 (a scalar)
 
 // All ubs zero: an empty result.
-{ 1 | i < [0]; 2 | i < [0, 0] }                  // error: lengths 1 and 2 differ (Q8)
-{ 1 | i < [0, 3]; 2 | i < [0, 0] }               // shape [0, 3], no elements
+[1 : i < [0]; 2 : i < [0, 0]]                  // error: lengths 1 and 2 differ (Q8)
+[1 : i < [0, 3]; 2 : i < [0, 0]]               // shape [0, 3], no elements
 
 // Unknown k: max taken at run time, after the length check (Q8). The result has type
-// i32[_:_], which no return type can state yet (Q15), so `h` sums it.
+// i32[_:_], which says nothing about its rank (Q15), so `h` sums it.
 // With s = [2], t = [3]: the comprehension is [1, 1, 2], and h returns 4.
-fn h(usize[_] s, usize[_] t) -> i32 { fold(0i32, add, { 1i32 | i < s; 2i32 | i < t }) }
+fn h(usize[_] s, usize[_] t) -> i32 { fold(0i32, +, [1i32 : i < s; 2i32 : i < t]) }
 
 // Not decidable: zero-filled (Q2, Q3). With lb = [2]:
-fn f(usize[1] lb) -> i32[_] { { 7 | lb <= i < [4] } }   // [0, 0, 7, 7]
+fn f(usize[1] lb) -> i32[_] { [7 : lb <= i < [4]] }   // [0, 0, 7, 7]
 ```
 
 ### Interaction with existing features
 
 - **fold** (fold-array): a partitioned comprehension is an array like any other, so
-  `fold(n, f, { ... ; ... })` folds the built array. fold-array Q2 expected uncovered ranges to
-  become errors with partitions. Under Q2 that is postponed.
+  `fold(n, f, [... ; ...])` folds the built array, uncovered zeros included (Q2).
 - **Host language**: none. Partitions are internal to a function.
 - **Step and width**: later (Q4). The syntax leaves room for them after each range.
 
@@ -155,16 +157,9 @@ fn f(usize[1] lb) -> i32[_] { { 7 | lb <= i < [4] } }   // [0, 0, 7, 7]
 - *Explicit shape clause* (`genarray(shp)`-like): adds syntax, and is not needed yet.
 - *Disjoint partitions only*: needs a partition for every edge and corner, and the number grows
   with the rank. That defeats the stencil use case.
-- *A conditional per element in one loop*: possible as a later optimisation (doc/tensor.md),
+- *A conditional per element in one loop*: possible as a later optimisation
+  ([doc/tensor.md](../../doc/tensor.md)),
   not as the definition.
-
-### Doc changes in this feature
-
-- doc/tensor.md: the stencil example reads `arr[iv]` while `arr` is the result being defined.
-  Use an input array. State that the shape is the max of the upper bounds, and that coverage is
-  not enforced yet (uncovered elements are 0).
-- doc/glossary.md, "Tensor comprehension": partitions, the shape as the max of the ubs, priority,
-  and zero-fill. Add the terms from Q9.
 
 ## Plan
 

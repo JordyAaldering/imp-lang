@@ -225,7 +225,7 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
   reference once it has loaded the scalar. For an argument that a call does not consume, the
   caller keeps its reference, and releases it after the call if that was the last use. The call
   itself does no counting. Inferred per UDF, never written in the source, and without effect on
-  results or dispatch. See [reference-counting.md](https://github.com/JordyAaldering/imp-lang/blob/main/doc/design/reference-counting.md).
+  results or dispatch. See [reference-counting.md](https://github.com/JordyAaldering/imp-lang/blob/main/docs/design/reference-counting.md).
 
 ## Planned features
 
@@ -298,7 +298,7 @@ See [Architecture](develop/architecture.md) for how these fit together.
 
 - **Stage**: one step of the collaboration workflow: design, refine, implement, check.
   Never call this a phase.
-- **Design doc**: `doc/design/<feature>.md`. The single source of truth for a feature across
+- **Design doc**: `docs/design/<feature>.md`. The single source of truth for a feature across
   all stages.
 - **Open question**: an entry `Q<n> [open]` in a design doc's Questions section. Work that
   depends on an open question must not proceed.

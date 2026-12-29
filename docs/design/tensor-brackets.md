@@ -2,18 +2,15 @@
 
 **Stage:** done
 
-> Note: the `let` syntax changed in the while feature (`doc/design/while.md`, Q13, Q14). A tuple
-> pattern needs parentheses (`let (a, b) = e;`) and a type comes before the name (`let T y = e;`).
-> `let` examples in this historical design may still use the old forms `let a, b = e;` and
-> `let y: T = e;`.
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
-A purely syntactic change to the tensor comprehension. It is written in square brackets
-`[ ]` instead of braces `{ }`, and the range follows a `:` instead of a `|`:
-`[a[iv] : iv < shp]`. A comprehension then looks like the array it builds, and `{` and `|`
-are freed for closure bodies and parameters (closures Q6). Semantics, typing and the AST do not change.
+The notation of a tensor comprehension: square brackets, with the range after a `:`, as in
+`[a[iv] : iv < shp]`. A comprehension looks like the array it builds, and `{` and `|` are free for
+closure bodies and parameters (closures Q6). It replaced `{ a[iv] | iv < shp }`, with the same
+semantics, typing and AST.
 
 ## Questions
 
@@ -63,8 +60,8 @@ are freed for closure bodies and parameters (closures Q6). Semantics, typing and
 <index>     = <id> | "[" (<id> ("," <id>)*)? "]"
 ```
 
-Only the delimiters change. Everything else is as in tensor-partitions: `<body>` is zero or
-more `let` statements followed by the result, `;` separates partitions with no trailing `;`,
+The meaning is described in [tensor-partitions.md](tensor-partitions.md). `<body>` is zero or
+more statements followed by the result, `;` separates partitions with no trailing `;`,
 and an index vector `[i, j]` is sugar.
 
 ```imp
@@ -95,10 +92,9 @@ Both start with `[`. A reader and the parser tell them apart as follows:
   literal. `[x]` is a one-element array, `[x : i < n]` a comprehension.
 
 The choice is made once, after the first element. So `[a, b : i < n]` (a `:` after several
-elements) and `[x :]` are errors, reported with the generic parse error like the old syntax.
+elements) and `[x :]` are errors, reported with the generic parse error.
 
-This is unambiguous because no expression contains a bare `:`. Inside a body, `:` occurs only
-after `let x` (an annotation), which the `let` already introduces. A selection `a[e]` stays a
+This is unambiguous because no expression contains a bare `:`. A selection `a[e]` stays a
 selection, because there `[` follows an expression. This is a constraint on future syntax: an
 expression form with a bare `:`, such as a type ascription `e : T`, would make it ambiguous.
 Closure parameter annotations do not conflict, since they are written `|i32 a|` (closures Q3). Nesting works as expected:
@@ -111,7 +107,7 @@ several lines on in a long body. Haskell's `[e | x <- xs]` has the same property
 ### Old syntax
 
 `{ e | iv < n }` is no longer an expression. It is reported with the parser's generic error at
-the `{` (Q1). Closures may later use `{` for a block body (closures Q6).
+the `{` (Q1). Closures use `{` for a block body (closures Q6).
 
 ### Printed form
 
@@ -127,45 +123,22 @@ The `-b`/`-d` printers of both AST forms follow the new syntax (Q3, Q4):
 
 [
     0 : [1] <= i < [n];
-    let x = add(i, 1);
+    let x = +(i, 1);
     x : i < [n]
 ]
 ```
 
-Hand-written sources are not bound by this layout (Q6). The flat form no longer prints the
-type of `iv` in parentheses (Q7): `[x : (iv: usize[1]) < _1]`, not
-`[x : iv: usize[1] < _1]`. Without a type, as before type inference, it is `[x : iv < _1]`. There is no blank line
+Hand-written sources are not bound by this layout (Q6). The flat form prints `iv` with its type in
+parentheses (Q7): `[x : (iv: usize[1]) < _1]`, not `[x : iv: usize[1] < _1]`. Without a type, as before type inference, it is `[x : iv < _1]`. There is no blank line
 between partitions (Q8).
-
-### Semantics, typing, host language
-
-Unchanged. See tensor-partitions.
 
 ### Interaction with existing features
 
 - **Array literals**: unchanged. They share the opening `[`, see above.
-- **closures** (in design): removes the clash behind its Q6. `{` after `|...|` is no longer a
-  comprehension, so a block body becomes possible. Whether to allow it stays closures' decision.
-  A `|` in a comprehension body is no longer next to a `|` separator.
+- **Closures**: `{` after `|...|` is never a comprehension, so it starts a block body.
 - **Type patterns**: `:` in `usize[d:shp]` is in a type, never in an expression (Q2).
-- **Step and width** (tensor-partitions Q4): still fit after the range,
+- **Step and width** (tensor-partitions Q4), when they are added, fit after the range,
   `[e : iv < ub step s]`.
-
-### Migration
-
-The old syntax stops parsing, so everything written in it moves to the new syntax, as part of
-this feature:
-
-- IMP sources: `stdlib/src/stdlib.imp`, every `examples/*/src/*.imp`, and
-  `imp_lang/tests/snapshot/codegen.imp`. Only the delimiters change, the layout stays (Q6).
-- IMP source embedded in Rust tests, and the expected printer output in Rust tests (among others
-  in `parse.rs`, `lower.rs`, `ast/show.rs`).
-- Code documentation that shows the syntax: the bnf doc comments in the parser, `//!` headers
-  (e.g. `ast/show.rs`), and `///` docs on the tensor nodes.
-- Living docs: `doc/tensor.md`, the glossary entries Tensor comprehension, Partition and Range,
-  and the other `doc/*.md` notes that show a comprehension (fold, generics, intrinsic,
-  module-boundaries). In the open `doc/design/closures.md`: a note at Q6 that the clash is gone,
-  and the comprehension examples. Finished design docs stay unchanged (Q5).
 
 ### Alternatives considered
 

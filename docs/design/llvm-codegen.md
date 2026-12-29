@@ -2,25 +2,17 @@
 
 **Stage:** done
 
-> Note: the `let` syntax changed in the while feature (`doc/design/while.md`, Q13, Q14). A tuple
-> pattern needs parentheses (`let (a, b) = e;`) and a type comes before the name (`let T y = e;`).
-> `let` examples in this historical design may still use the old forms `let a, b = e;` and
-> `let y: T = e;`.
-
-> Note: the conversion primitives `@tobool` .. `@tof64` mentioned below were removed by the
-> intrinsics feature (`doc/design/intrinsics.md`). Conversions are now intrinsic declarations in
-> the stdlib (`tobool` is `x != 0`).
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
-Replace C code generation (`CGH`, `CGC`) with LLVM, emitted in process through inkwell
-(LLVM 23, feature `llvm23-1`). The compiler writes a native object itself; hosts no longer need
-a C compiler, but need llvm-devel. C generation is removed entirely once the LLVM backend reaches
-parity. LLVM is the basis for multithreading, GPU kernels and, later, dynamic specialisation
-with ORC (https://llvm.org/docs/ORCv2.html). The port also lifts three limitations of the C
+Code is generated with LLVM, in process through inkwell (LLVM 23, feature `llvm23-1`). The compiler
+writes a native object itself, so hosts need llvm-devel but no C compiler. This replaced an earlier
+C backend. LLVM is the basis for multithreading, GPU kernels and, later, dynamic specialisation
+with ORC (https://llvm.org/docs/ORCv2.html). The port also lifted three limitations of the C
 backend: tuples (Q47), non-scalar array/comprehension elements, and `debug_print` printing
-values. Freeing memory stays out of scope (TODO.md).
+values. Memory is freed by [reference counting](reference-counting.md), a later feature.
 
 ## Questions
 
@@ -77,28 +69,23 @@ values. Freeing memory stays out of scope (TODO.md).
 
 ## Design
 
-<!-- Stage: design. Written with the user. Language-level only: syntax, semantics, typing,
-     examples (with expected results), edge cases, interaction with the host language and with
-     existing features, alternatives considered and why they were rejected. No Rust. -->
-
-This feature is mostly a backend change: IMP programs mean what they meant under the C backend.
 The Design records (1) what the host sees, (2) semantics that C left as "whatever C does" and that
-LLVM forces us to choose, and (3) the three limitations the port lifts: `debug_print` values,
+LLVM forced us to choose, and (3) the three limitations the port lifted: `debug_print` values,
 non-scalar elements, and tuples.
 
 ### Host interface (Q7, Q8)
 
-Unchanged for the host. Each family is still one safe `pub fn` returning `Result<_, ImpError>`;
-a tuple result is a Rust tuple of `ImpArray`s; `Err(ImpError::NoMatchingUdf)` still reports a
+Each family is one safe `pub fn` returning `Result<_, ImpError>`;
+a tuple result is a Rust tuple of `ImpArray`s; `Err(ImpError::NoMatchingUdf)` reports a
 failed dispatch at the boundary. The calling convention between the generated Rust and the
 generated object (arrays by pointer, results through an out-pointer) is internal and may change
-without notice. The only host-side change is `build.rs`: it calls one `imp_lang` build function
-instead of invoking a C compiler, and building needs LLVM 23 (llvm-devel) instead of `cc`.
+without notice. The host's `build.rs` calls one `imp_lang` build function,
+`build_module`.
 
 ### Build profiles
 
-Three behaviours depend on the host's build profile (debug or release), as `debug_print`
-already did:
+These behaviours depend on whether the host is built with `debug_assertions` (debug) or without
+(release):
 
 | | debug | release |
 |---|---|---|
@@ -128,18 +115,16 @@ them reaches the host as `Err`; that is a later feature.
 
 - Integer `+`, `-`, `*`, negation (`@negS(MIN) = MIN`) and integer-to-integer conversions wrap
   (two's complement) for every width and signedness. This is defined behaviour, not UB: a comprehension bound `n - 1` with `n = 0usize`
-  is `usize::MAX`, as TODO.md already describes.
+  is `usize::MAX` (TODO.md).
 - Integer `/` and `%` truncate toward zero (Q19): `%` has the sign of the dividend, and
-  `a == (a/b)*b + a%b` holds, so `-7 / 2 = -3` and `-7 % 2 = -1`. This changes `@modSxS`,
-  which was documented as floored; unsigned operands are unaffected.
-  Today every `%` in the stdlib and examples is on `usize`, so none changes meaning.
+  `a == (a/b)*b + a%b` holds, so `-7 / 2 = -3` and `-7 % 2 = -1`. 
 - Integer `/` and `%` by zero, signed `MIN / -1` and signed `MIN % -1` are undefined (Q15,
-  Q29): no check, and the whole program's behaviour is undefined, as `@modSxS` already
-  documents.
-- Float-to-int conversion saturates like Rust's `as` (Q16): NaN becomes 0, values out of
-  range clamp to the target's MIN/MAX. `@tobool` of a number is `x != 0` (NaN gives `true`).
+  Q29): no check, and the whole program's behaviour is undefined.
+- Conversions are stdlib functions, not primitives (see [intrinsics.md](intrinsics.md)).
+  Float-to-int conversion there saturates like Rust's `as` (Q16): NaN becomes 0, values out of
+  range clamp to the target's MIN/MAX. `tobool` of a number is `x != 0` (NaN gives `true`).
 - Floating point is IEEE without fast-math. A `fold` over floats may still regroup (its
-  function must be associative, fold.md), so its rounding is unspecified.
+  function must be associative, [fold-array.md](fold-array.md)), so its rounding is unspecified.
 
 ### `debug_print` (Q5)
 
@@ -183,7 +168,7 @@ them reaches the host as `Err`; that is a later feature.
   `true`/`false`.
 - `<file>` is the source path as given to the compiler. No variable name is printed (Q25).
 - A tuple prints as `(<value>, <value>)` with type `(T1, T2)`. `debug_print` is a statement,
-  not a call, so "tuples are never arguments" does not apply; `TI` already accepts it.
+  not a call, so "tuples are never arguments" does not apply.
 - Each entry is written with a single write, so entries from several threads do not
   interleave.
 - A `debug_print` never prints during a dry run.
@@ -195,28 +180,28 @@ them reaches the host as `Err`; that is a later feature.
 A comprehension body, and an array-literal element, may be an array (a **cell**). The result's
 shape is the frame shape followed by the cell shape:
 
-- `{ e | lb <= iv < ub; ... }` has shape `max(ub...) ++ shape(e)`.
+- `[e : lb <= iv < ub; ...]` has shape `max(ub...) ++ shape(e)`.
 - `[a, b, c]` has shape `[3] ++ shape(a)`.
 
 **Typing.** A comprehension's type is its base type, then one frame axis per entry of `ub`
-(extents as far as `TI` knows the `ub` values), then the **meet** of the partition body types: per axis,
+(extents as far as type inference knows the `ub` values), then the **meet** of the partition body types: per axis,
 the most precise extent any of them has (`i32[2,_]` and `i32[_,3]` meet in `i32[2,3]`; two
-different constants are a `TI` error). If the length of `ub` is unknown, the result is `T[_:_]`.
+different constants are a type error). If the length of `ub` is unknown, the result is `T[_:_]`.
 The cell's rank is known when any body's rank is (the known rank wins, D10); a cell of unknown
 rank stays a segment after the frame axes (`i32[_,d:s]`), not `T[_:_]`. A
 literal's type is `[k]` followed by the meet of its element types: `[a, b]` with `a : i32[2]`
 and `b : i32[n]` is `i32[2,2]`. Every extent the meet takes from one cell and does not prove for
 another is checked as below. The empty literal `[]` is `usize[0]` (ast-refactor Q54).
 
-Every cell must have the same shape. `TI` reports an error when it can prove two cells differ;
+Every cell must have the same shape. Type inference reports an error when it can prove two cells differ;
 otherwise debug builds check it at runtime (Q12). Uncovered elements are zero cells (zero is
-still the stand-in for coverage, tensor.md).
+the stand-in for coverage, [tensor-partitions.md](tensor-partitions.md)).
 
 **Cell shape when no body runs** (Q6). When the frame shape contains a 0, or the frame is
 non-empty but every partition's range is empty (its elements are then uncovered zero cells), no
 body runs, yet the result shape needs the cell shape:
 
-1. If `TI` knows the cell shape statically (AKS), that is used.
+1. If type inference knows the cell shape statically (AKS), that is used.
 2. Otherwise the first partition's body (in source order) is **dry-run** once at
    `iv = 0 * ub` (all zeros, of the bound's length). Only its shape is kept.
    - Every selection during the dry run, also inside called functions, that falls outside
@@ -225,7 +210,7 @@ body runs, yet the result shape needs the cell shape:
      depends on the zeros is still deterministic, though rarely meaningful.
    - `debug_print` does not print in a dry run. An abort in it (a failed dispatch or
      allocation, a `lb`/`ub` mismatch, a debug check) aborts, and a dry run that does not
-     terminate does not terminate (Q18). For example, a body `{ .. | j < [x[iv] - 1] }` reads
+     terminate does not terminate (Q18). For example, a body `[.. : j < [x[iv] - 1]]` reads
      `x[iv] = 0` and asks for a `usize::MAX` bound, so a dry run aborts on allocation.
    - Whether a dry run is performed is unspecified: the compiler may skip it whenever it can
      compute the cell shape another way, for example from pattern variables (`i32[n]` in `rows` below), which
@@ -233,35 +218,32 @@ body runs, yet the result shape needs the cell shape:
      symbolic equality may skip the debug cell check.
 
 Partial selection (`a[iv]` with `len(iv) < rank(a)`, giving a cell) is needed by every
-non-scalar body that reads an array. The stdlib's commented-out partial `sel` instances, with
-the `cat` they use, are enabled in this feature (Q17).
+non-scalar body that reads an array. The stdlib defines it as a rank-polymorphic `sel` (Q17).
 
 An empty index *vector* (`ub = []`) is not an empty space: it has one index `[]`, the body
 runs once, and the result is that cell.
 
 ### Tuples (Q47, Q76 of ast-refactor)
 
-Generated as designed there: a function or conditional result `(x, y)`, taken apart with `t.N`
-(literal `N`) or `let a, b = e;`. Tuples are flat, never elements, never arguments. They now
-link and run.
+A function or conditional result `(x, y)`, taken apart with `t.N` (literal `N`) or
+`let (a, b) = e;`. Tuples are flat, never elements, never arguments.
 
 ### Performance model
 
-- Same as C, plus LLVM's `O2` pipeline (vectorisation, unrolling) on every module.
+- LLVM's `O2` pipeline (vectorisation, unrolling) runs on every module.
 - Wrapping arithmetic costs nothing on modern targets, but forgoes the `nsw` assumption that
   helps some loop transformations. If this shows up, a later feature can add non-wrapping
   index arithmetic for compiler-generated loop counters only (those cannot overflow).
 - Non-scalar cells are copied into the result. A dry run costs one extra body evaluation, only
   when the space is empty and the cell is not AKS.
 - Debug builds pay a compare per selection and per cell; release builds pay nothing.
-- No memory is freed yet (TODO.md), as in C.
-- `@reshapeVxA` copies its data rather than sharing it, until reference counting exists (Q32).
+- `@reshapeVxA` copies its data rather than sharing it (Q32).
 
-### Examples (run by check)
+### Examples
 
 ```imp
 fn rows(i32[m,n] a) -> i32[m,n] {
-    { a[iv] | iv < [m] }            // cells i32[n]
+    [a[iv] : iv < [m]]            // cells i32[n]
 }
 // rows([[1, 2], [3, 4]]) = [[1, 2], [3, 4]]
 // rows(i32[0,3]) has shape [0, 3]
@@ -273,12 +255,12 @@ fn pairs(i32 x) -> i32[2,2] {
 // pairs(5) = [[5, 5], [5, 5]]
 
 fn whole(i32[d:shp] a) -> i32[d:shp] {
-    { a | iv < [] }                 // empty index vector: one cell
+    [a : iv < []]                 // empty index vector: one cell
 }
 // whole([1, 2, 3]) = [1, 2, 3]
 
 fn colsum(i32[m,d:shp] a) -> i32[d:shp] {
-    fold({ 0i32 | _ < shp }, +, { a[iv] | iv < [m] })   // non-scalar body, TODO.md entry lifted
+    fold([0i32 : _ < shp], +, [a[iv] : iv < [m]])   // non-scalar body
 }
 // colsum([[1, 2, 3], [4, 5, 6]]) = [5, 7, 9]
 // colsum(i32[0,3]) = [0, 0, 0]       (no body runs: the cell shape comes from a dry run)
@@ -301,8 +283,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }
 
 Errors (debug build, process aborts with one stderr line):
 
-- `{ a[iv] | iv < [m + 1] }` reads past `a`: out-of-bounds selection.
-- `{ g(i) | [i] < [2] }` where `g(0)` returns `i32[2]` and `g(1)` returns `i32[3]`: cell shape
+- `[a[iv] : iv < [m + 1]]` reads past `a`: out-of-bounds selection.
+- `[g(i) : [i] < [2]]` where `g(0)` returns `i32[2]` and `g(1)` returns `i32[3]`: cell shape
   disagreement.
 
 ### Alternatives considered

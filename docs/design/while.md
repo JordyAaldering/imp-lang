@@ -1,19 +1,19 @@
 # while
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
 `while(init, cond, update)` is a built-in construct for repeated computation: starting from
 `init`, it applies `update` while `cond` holds and returns the first state for which `cond` is
-false. `cond` and `update` are closures (or bare function names) as in `fold`. IMP has no loops,
-and today iteration needs a recursive helper that carries the loop state as extra arguments
-(see the Mandelbrot example in doc/while.md). `while` keeps the iteration in one place and
-deliberately offers no other loop control. The state is one array or a flat tuple of arrays,
-which needs the tuple closure parameters that closures.md (Q5) left to this design. The
-user's motivating note is doc/while.md (formerly doc/foldfix.md). The feature was called foldfix; this doc
-was renamed to `while.md` when the construct became `while` (Q1, Q12).
+false. `cond` and `update` are closures (or bare function names) as in `fold`. Without
+it, iteration needs a recursive helper that carries the loop state as extra arguments. `while`
+keeps the iteration in one place and deliberately offers no other loop control. The state is one array or a flat tuple of arrays,
+taken apart by tuple patterns as closure parameters. An earlier name of the construct was foldfix
+(Q1, Q12).
 
 ## Questions
 
@@ -124,10 +124,6 @@ was renamed to `while.md` when the construct became `while` (Q1, Q12).
 
 ## Design
 
-<!-- Stage: design. Written with the user. Language-level only: syntax, semantics, typing,
-     examples (with expected results), edge cases, interaction with the host language and with
-     existing features, alternatives considered and why they were rejected. No Rust. -->
-
 ### Overview
 
 `while(init, cond, update)` is a built-in construct for repeated computation (Q1). Starting
@@ -141,8 +137,7 @@ while cond(state) { state = update(state) }
 result = state
 ```
 
-`while` keeps the iteration in one place. Today the same loop needs a recursive helper that
-carries the state as extra arguments. Values that do not change between iterations are
+`while` keeps the iteration in one place. Values that do not change between iterations are
 captured by the closures and do not belong in the state. `while` has no `break`, no
 `continue`, no mutable variables, and no other way to stop.
 
@@ -158,11 +153,11 @@ fn gcd(usize a, usize b) -> usize {
 
 ```
 while   ::= 'while' '(' expr ',' fun ',' fun ')'
-fun       ::= closure | name                  (a function name, no operators: Q17)
+fun       ::= closure | name | prf | op       (op: a unary operator, `-` or `!`)
 closure   ::= '|' param '|' body              (exactly one parameter)
 param     ::= binder | tuple_pat
 tuple_pat ::= '(' binder (',' binder)+ ')'    (two or more elements)
-binder    ::= [type] (name | '_')          (Plan review, finding 1)
+binder    ::= [type] (name | '_')
 let       ::= 'let' (binder | tuple_pat) '=' expr ';'
 ```
 
@@ -183,34 +178,25 @@ let       ::= 'let' (binder | tuple_pat) '=' expr ';'
 - `_` binds nothing, and it may stand wherever a name is bound (Q9, Q16): a tuple pattern
   element, a whole closure parameter (`|_| e`), and a `let` (`let _ = e;`, which is dead
   code since IMP is pure). A name that starts with `_`, such as `_delta`, is an ordinary name.
-- A bare function name `g` means `|s| g(s)` (Q5). Unlike in `fold`, operators may not be bare
-  (Q17), because with one operand `-` could mean negation or subtraction. Write `|x| -x`.
-  *(Later reversed: a bare operator is read with one operand, so `-` is `neg`. See Q17.)*
-  For a tuple state
+- A bare function name `g` means `|s| g(s)` (Q5). A bare operator is read with one operand (Q17),
+  so `-` is negation, and an operator without a unary form, such as `+`, is an error. For a tuple
+  state
   that is a call with one tuple argument, which is a type error, because arguments are never
   tuples. So bare names are only useful with an array state.
 - Tuple patterns are also the only way to destructure a tuple in a `let` (Q13):
-  `let (a, b) = e;` replaces today's `let a, b = e;`, which becomes a parse error.
+  `let (a, b) = e;`. The form `let a, b = e;` is a parse error.
   `let (a, _) = e;` binds only `a`, and an element may be annotated as in closures:
   `let (usize t, _) = e;` (Q14).
-- Body annotations change order to match (Q14): `let T y = e;` replaces `let y: T = e;`,
-  which becomes a parse error. The rules of a body annotation are unchanged. Type, then name,
-  is now the order everywhere: fundef parameters, closure parameters, tuple pattern elements,
-  and `let`. This reverses the annotation order of ast-refactor Q74, but keeps Q74's goal:
-  no backtracking and no look-ahead scan. Today every base type is a keyword, so the token
+- Body annotations have the same order (Q14): `let T y = e;`, and `let y: T = e;` is a parse
+  error. Type, then name, is the order everywhere: fundef parameters, closure parameters, tuple
+  pattern elements, and `let`. The parser needs no backtracking and no look-ahead scan. Today every
+  base type is a keyword, so the token
   after `let` decides. Once generics add type names (`T`), `let T y` against `let y` needs
   two tokens (`ident ident` against `ident =`), which is still a fixed look-ahead.
 
-#### Migration of `let`
-
-Both `let` changes (Q13, Q14) break existing text that refine must update: the parser and
-its tests (`scp/parser.rs`), the tests in `lower.rs`, `tp/`, and `ast/show.rs` (the printer
-must print the new forms), TODO.md, doc/cond.md, doc/design/closures.md and
-doc/design/tensor-brackets.md (finished designs: update their examples or add a note), and
-the glossary. No `.imp` source in `examples/` or `stdlib/` uses either old form.
-  A plain `let t = e;` still binds the whole tuple, taken apart with `t.0`.
-- A `fold` closure cannot use a tuple pattern, because a fold accumulator is never a tuple.
-  *(Later: the parser allows it, and type inference rejects it. See Q17.)*
+- A plain `let t = e;` binds the whole tuple, taken apart with `t.0`.
+- A `fold` closure cannot use a tuple pattern, because a fold accumulator is never a tuple. Type
+  inference rejects it.
 
 ### State and typing
 
@@ -265,7 +251,7 @@ while(a ++ a, c, |x| a)      // ok: S is i32[_], and i32[n] refines the wildcard
   `while`, a recursive call) is never run speculatively, such as in a masked lane or hoisted
   out of `update`.
 - If `cond` never gives `false`, the program does not terminate (Q7), as with unbounded
-  recursion today. There is no iteration limit, and the host call does not return. The
+  recursion. There is no iteration limit, and the host call does not return. The
   compiler never evaluates a `while` at compile time (for example in constant folding), so
   a diverging `while` with constant arguments cannot hang the compiler.
 - A `while` whose result is never used may be removed, like any other dead expression
@@ -288,7 +274,7 @@ fn escape_times(f64[n,2] cs, usize depth) -> usize[n] {
 - Rank-0 state: the common case (a counter, a scalar `f64`).
 - Empty arrays in the state (`i32[0]`): nothing special. `cond` and `update` see them like any
   other value.
-- A state with an unknown rank (`i32[*]` / AUD) is allowed. `update` must return a type that
+- A state with an unknown rank (`i32[_:_]`, AUD) is allowed. `update` must return a type that
   is at least as precise as that.
 - Zero iterations: the result is `init` (see Semantics).
 
@@ -296,16 +282,16 @@ fn escape_times(f64[n,2] cs, usize depth) -> usize[n] {
 
 Unchanged. `while` is internal to a function body. A function that returns a `while` with a
 tuple state returns a tuple, which the host already sees as a Rust tuple of `ImpArray`s.
-Divergence shows up as a host call that never returns. No new `imp_core` support is needed.
+Divergence shows up as a host call that never returns.
 
 ### Performance model
 
 `while` compiles to a loop, not to recursion, so the iteration count is not limited by stack
 depth. Each iteration costs `cond` plus `update`. Closures are inlined, as for `fold`, with
-no indirect calls. Captured values are computed once, outside the loop. Each iteration's
-state is a fresh value. Whether `update` may reuse the old state's memory in place is left to
-the planned reference counting. Until then an array state allocates once per iteration, and
-the old one leaks (accepted, see TODO.md and the memory-leak note). Because aborts are
+no indirect calls. Captured values are computed once, outside the loop. The state
+is owned: each iteration hands it to `update`, which may overwrite it in place when nothing else
+holds it, and an old state that is not reused is freed (see
+[reference-counting.md](reference-counting.md)). Because aborts are
 unspecified (Q10), the compiler may hoist loop-invariant work, remove dead state components,
 and vectorise the per-element pattern `[while(...) : iv < shp]` with masked lanes, where an
 element that has stopped keeps running `update` on a discarded value.
@@ -318,7 +304,7 @@ arguments are host arrays of the parameter types (`[1, 2, 3]` for `i32[n]` is an
 array), not IMP literals.
 
 ```imp
-// 1. Mandelbrot escape time (doc/while.md), with init's type stated. `v * v` is
+// 1. Mandelbrot escape time, with init's type stated. `v * v` is
 //    element-wise here, not complex squaring; the expected results are for element-wise.
 fn escape_time_and_value(f64[2] c, usize depth) -> (usize, f64[2]) {
     while(
@@ -345,7 +331,7 @@ fn double_until(i32[n] v, i32 limit) -> i32[n] {
 // double_until([1, 2, 3], 100i32) == [32, 64, 96]    sums 6, 12, 24, 48, 96, 192
 // double_until([], 100i32) diverges: sum([]) == 0 < 100 forever (Q7). Do not run it.
 
-// 4. Convergence with extra state (the foldfix2 case from doc/while.md). The delta needs
+// 4. Convergence with extra state (comparing the previous and current state). The delta needs
 //    an initial value that makes cond true; 0.0 would stop before the first update.
 fn shrink(f64 x0) -> f64 {
     let (x, _) = while(
@@ -377,8 +363,7 @@ fn halve_while_big(f64[2] v) -> f64[2] {
 - `while` with a number of arguments other than three.
 - `while` used as a bare function name (`fold(n, while, a)`), or as the name of a variable,
   parameter, or function (it is a keyword).
-- A bare operator as `cond` or `update` (Q17). *(Later: only one that is not unary, such as
-  `+`. See Q17.)*
+- A bare operator that has no unary form, such as `+`, as `cond` or `update` (Q17).
 - `cond` or `update` with a parameter count other than one.
 - A one-element pattern `(t)`, a duplicate name in a tuple pattern (`|(x, x)|`,
   `let (x, x) = e;`), or a tuple type on a name parameter (Q11).
@@ -394,7 +379,7 @@ fn halve_while_big(f64[2] v) -> f64[2] {
 
 ### Alternatives considered
 
-- **Recursion only** (status quo). It works, but the state becomes extra arguments of a helper
+- **Recursion only.** It works, but the state becomes extra arguments of a helper
   function and the loop is hidden in a recursive call. It also depends on stack depth or tail
   calls for long iterations.
 - **General loops with mutable variables**. Rejected: IMP has no mutable state, and the
@@ -418,13 +403,13 @@ fn halve_while_big(f64[2] v) -> f64[2] {
   where vectorisation matters.
 - **Keeping `let a, b = e;`** next to `let (a, b) = e;` (Q13). Rejected: two spellings, and
   the parenthesised one is the same tuple pattern as in closures.
-- **Unary operators as bare names** (Q17). Rejected: `-` with one operand is ambiguous
-  between negation and subtraction, and a closure `|x| -x` is short.
+- **No bare operators** (Q17). First chosen, because `-` could mean negation or subtraction, and
+  later reversed: a `while` function takes one operand, so the meaning is clear.
 - **Speculation that may diverge** (Q15). Rejected: a terminating program could hang once
   optimised.
-- **Keeping `let y: T = e;`** (Q14), as ast-refactor Q74 chose. Rejected: a `let` tuple
+- **Keeping `let y: T = e;`** (Q14). Rejected: a `let` tuple
   pattern would then use a different annotation order from a closure tuple pattern. One
-  order everywhere is simpler, and Q74's no-backtracking goal still holds (see Syntax).
+  order everywhere is simpler, and still needs no backtracking (see Syntax).
 
 ## Plan
 

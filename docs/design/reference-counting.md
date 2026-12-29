@@ -1,12 +1,13 @@
 # reference-counting
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
-IMP never frees memory today, and every replacement of an element (`let a[i] = s;`) copies the
-whole array. Reference counting frees an array as soon as its last use is over, and lets an
+Reference counting frees an array as soon as its last use is over, and lets an
 operation overwrite its argument when nobody else holds it. It is a compiler-internal feature:
 no new syntax, and no program changes its result. It is visible only in memory use, in running
 time, and at the host boundary. The model is SaC's (`resources/sac-reference-counting-lecture.pdf`,
@@ -118,10 +119,6 @@ summarised under Design).
 
 ## Design
 
-<!-- Stage: design. Written with the user. Language-level only: syntax, semantics, typing,
-     examples (with expected results), edge cases, interaction with the host language and with
-     existing features, alternatives considered and why they were rejected. No Rust. -->
-
 ### Background: the model from the lecture
 
 Conceptually, a call copies its arguments into every use in the body, and every operation
@@ -139,10 +136,9 @@ IMP has no cyclic data, because arrays hold only scalars, so counting frees ever
 - Surely-scalar values are passed by value and are never counted.
 - A run-time abort ends the process, so nothing is freed on that path.
 
-### What must hold for today's programs
+### Requirements
 
-- `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }` is a double free in the host today (TODO.md).
-  It must become valid.
+- `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }` returns one array twice, which must be valid.
 - `let a[i] = s;` is a call to the user's `set`, and `arr[iv]` one to the user's `sel`. In-place
   updates must therefore work through a call, and counting must not make `sel` slow inside a
   comprehension.
@@ -207,7 +203,7 @@ fn h(i32[n] a) -> i32 {
 ### Updating in place (Q1)
 
 `@setVxAxS(iv, arr, x)` overwrites `arr`'s data when this is the last use of `arr` and its count
-is 1. Otherwise it copies, as it does today. The names do not matter: `let b = @setVxAxS(iv, a, x);`
+is 1. Otherwise it copies. The names do not matter: `let b = @setVxAxS(iv, a, x);`
 is also in place if `a` is not used afterwards.
 
 ```imp
@@ -225,7 +221,7 @@ fn both(i32[n] a) -> (i32[n], i32[n]) {
 }
 ```
 
-`incr([1, 2])` is `[2, 2]`, and `both([1, 2])` is `([1, 2], [9, 2])`, in both cases as today.
+`incr([1, 2])` is `[2, 2]`, and `both([1, 2])` is `([1, 2], [9, 2])`.
 
 - **while**: the state is owned, and each iteration hands it to `update`. A loop that sets one
   element per iteration therefore copies at most once, on the first iteration, provided that the
@@ -236,8 +232,8 @@ fn both(i32[n] a) -> (i32[n], i32[n]) {
   neutral itself is the result. A bare function name behaves like the closure that calls it.
 - **Captures**: a comprehension body or closure may run many times, so it borrows what it
   captures, and consuming a capture takes an extra reference in every run. `[set(0, a, x)[0] : [x] < [n]]` copies `a` for every `x`.
-- **Row replacement**: the overload `let m[1] = row;` is a comprehension, so it still copies.
-- **Out of bounds**: unchanged. The check comes before the write.
+- **Row replacement**: the overload `let m[1] = row;` is a comprehension, so it always copies.
+- **Out of bounds**: the check comes before the write.
 - **debug_print** is a use. Printing `a` after an update of `a` makes that update copy. The result
   is the same.
 
@@ -280,21 +276,20 @@ empty array.
 ### Memory layout (Q8)
 
 An array is a **descriptor**, which holds the count, the rank, the shape and a pointer to a separate
-**data buffer**. In this version every data buffer belongs to exactly one descriptor, so a count of
+**data buffer**. For now every data buffer belongs to exactly one descriptor, so a count of
 1 means that the data is not shared.
 
 - `ImpArray::new(shp, vec)` takes over the `Vec`'s buffer without a copy.
 - A buffer must be released by the allocator that made it: IMP's own buffers with libc `free`, a
   `Vec`'s buffer by Rust, with its original capacity and element type. The descriptor holds what
-  that needs, also when IMP drops the last reference. Today every buffer is released with `free`,
-  which is undefined behaviour for a `Vec`.
+  that needs, also when IMP drops the last reference.
 - The descriptor itself is always allocated and freed by IMP's runtime, for host arrays too.
 - An empty host array has no data buffer: its data pointer is null, and `new` drops an empty `Vec`.
-  An empty array made by IMP has a buffer of one byte, as today, which is freed like any other.
+  An empty array made by IMP has a buffer of one byte, which is freed like any other.
 - **Requirement:** reading elements of a borrowed array in a loop must not load the descriptor for
-  every element. The rank, shape and data pointer cannot change while the array is borrowed. The
-  `matmul` and `stencil` examples must not become slower. A small vector such as `[idx]` in `set`
-  now costs two allocations unless it is optimised away. Refine decides how.
+  every element. The rank, shape and data pointer cannot change while the array is borrowed, so the generated code
+  passes them by value next to the descriptor. A small vector such as `[idx]` in `set` costs two
+  allocations unless it is optimised away.
 - **Slices (later).** With several descriptors on one buffer, a count of 1 no longer proves that the
   data is unshared. `resources/TFP27_slices.pdf` (section 3.1) keeps one count per descriptor and
   chains them: a slice's descriptor has a parent, the descriptor it was taken from, and holds a
@@ -320,8 +315,8 @@ optimisations and dry runs, so tests should rely on `live()` instead, and on the
 where no dry run happens. In a release build
 `imp::stats` does not exist, so using it is a Rust compile error, and a check can never pass because
 nothing was counted (Q10). Tests that use it need `#[cfg(debug_assertions)]`.
-IMP's code must count under exactly the condition under which `imp::stats` exists. Today
-`build_module` looks at Cargo's `PROFILE` instead, which can differ from `debug_assertions`.
+IMP's code counts under exactly the condition under which `imp::stats` exists: `build_module` reads
+`debug_assertions`, not the profile's name.
 
 Expected for the examples above, in a debug build, counting updates only:
 
@@ -341,13 +336,13 @@ After the host drops every handle, `live()` is 0 in each case, and also after `d
 `ImpArray<T>` is a counted handle to an IMP array:
 
 - `clone()` takes a reference and dropping gives it up. Both are O(1).
-- Host functions take every array by value, as today. Passing `a` gives the reference up, so IMP
+- Host functions take every array by value. Passing `a` gives the reference up, so IMP
   may update the array in place. Passing `a.clone()` keeps it, so an update copies.
-- Results are handles. They are no longer copied.
-- `data()` and `shape()` return read-only slices, as today. A handle never gives mutable access,
+- Results are handles. They are not copied.
+- `data()` and `shape()` return read-only slices. A handle never gives mutable access,
   so an update can never be seen through another handle.
 - A call that returns `Err(NoMatchingUdf)` releases its arguments.
-- `dup(a)` returns two handles to one array with count 2, which is no longer a double free.
+- `dup(a)` returns two handles to one array with count 2.
 - `ImpArray` is not `Send` or `Sync`, because counts are not atomic. To move an array to another
   thread, the host copies its data into a `Vec`.
 
@@ -356,13 +351,6 @@ let a = ImpArray::vec(vec![1, 2]);
 let b = incr(a.clone())?;   // copies: a is still held
 let c = incr(a)?;           // in place
 ```
-
-### Docs that become outdated
-
-- doc/tutorial.md section 4: "Each `set` currently copies the whole array".
-- doc/tutorial.md section 12: `clone()`, uncopied results, not `Send`, and `imp::stats`.
-- TODO.md: the double free of `dup`.
-- The potts and pathfinding examples say that nothing is freed yet.
 
 ### Alternatives considered
 

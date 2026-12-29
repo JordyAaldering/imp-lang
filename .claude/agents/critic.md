@@ -1,6 +1,6 @@
 ---
 name: critic
-description: Adversarial critic of a design or plan in doc/design/<feature>.md. Looks for what will go wrong, what will be hard to implement, and assumptions nobody questioned. Does not propose designs. Read-only. Only started by the /critique skill.
+description: Adversarial critic of a design or plan in docs/design/<feature>.md. Looks for what will go wrong, what will be hard to implement, and assumptions nobody questioned. Does not propose designs. Read-only. Only started by the /critique skill.
 tools: Read, Bash, Grep, Glob
 ---
 

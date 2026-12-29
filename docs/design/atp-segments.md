@@ -1,18 +1,13 @@
 # atp-segments
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
-Type patterns with segments (`d:shp`) are bound wrongly today. `ATP`'s shape prelude binds
-every segment variable to the whole argument (`d = @dimA(a)`), reads extent variables after a
-variable-rank segment at the wrong axis, declares shape variables as scalars, and defines each
-pattern variable at its first occurrence instead of its defining occurrence. `CTP` is
-order-dependent and counts ambiguous splits per function, not per argument. This blocks the
-rank-polymorphic `sel`, `rows` and `colsum` of llvm-codegen (S18, S23, S24; see its Q37), and
-the `matmul` and `sumlast` examples. This feature gives type patterns a precise matching
-semantics: which argument tuples match a signature, which value each pattern variable gets,
+The matching semantics of type patterns, segments (`d:shp`) included: which argument tuples match a signature, which value each pattern variable gets,
 which patterns are rejected as ambiguous, and which checks are static and which run time.
 
 ## Questions
@@ -281,8 +276,10 @@ rank         ::= NUM | (ID | '_') ('>' NUM)?
 
 `_:_` is any number of axes (SaC `*`), `_>0:_` at least one (SaC `+`). `d:_` names only the
 rank and `_:shp` only the shape. A bound `>k` is strict and may be written on any occurrence
-of a rank variable; every bound written for a variable applies (Q11). `_>k:s` is an
-anonymous rank of at least `k+1`. A bound on a fixed rank (`3>0:s`) is a syntax error.
+of a rank variable, but it must be written the same way everywhere: `i32[d>0:s] a, i32[d:t] b` is
+rejected. This replaces Q11, under which every bound written for a variable applied. A shape
+variable likewise has one rank everywhere: `i32[d:s] a, i32[e:s] b` is rejected, and only `_:s`,
+which says nothing about the rank, goes with any. `_>k:s` is an anonymous rank of at least `k+1`. A bound on a fixed rank (`3>0:s`) is a syntax error.
 `i32[]` is the same type as `i32` (Q18).
 
 ### Pattern variables and their values
@@ -293,9 +290,8 @@ anonymous rank of at least `k+1`. A bound on a fixed rank (`3>0:s`) is a syntax 
 - A shape variable is always a vector of `usize`, of length equal to its segment's rank, also
   when that rank is 0 or 1.
 - In the body, extent and rank variables have type `usize`. A shape variable has rank 1:
-  `s` in `k:s` has type `usize[k]` (AKS), and `s` in `r:s` or `_:s` has type `usize[_]`
-  (AKD), unless `TC` knows the length statically. Symbolic lengths (`usize[r]`) are out of
-  scope (Q1, TODO.md).
+  `s` in `k:s` has type `usize[k]` (AKS). `s` in `r:s` or `_:s` has type `usize[_]` (AKD), unless
+  type inference can name its length: with `usize[n] sv, i32[n:s] a`, `s` is `usize[n]`.
 - Argument names share the namespace too (Q7). A `usize` argument may appear as an extent or
   a rank; a `usize[k]` argument may appear as a shape. Its value is the variable's value. An
   argument may not occur in its own pattern (`foo(usize[n] n)` is rejected), and an argument
@@ -361,7 +357,7 @@ ambiguous split (`o` and `i` each need the other). Match conditions: `dim(arr) >
 | `[0,1]` | `[2,2]` | 2 | `[2,2]` | 0 | `[]` | yes |
 | `[0,1,0]` | `[2,2]` | 3 | | | | no: `dim(arr) < o` |
 
-`sel([1], [[1,2],[3,4]]) = [3,4]` (the llvm-codegen S18 test).
+`sel([1], [[1,2],[3,4]]) = [3,4]` .
 
 ```imp
 fn f(i32[5, n, n:shp] v)          // n is an extent and a rank
@@ -416,18 +412,18 @@ fails with an error naming the call and, per instance, the first match condition
 At the host boundary the host interface checks the same conditions and returns `Err` when no
 UDF matches.
 
-Precision between instances (which instance is tried first) is not part of this feature
-(Q14). Value occurrences and shared variables make instances overlap in new ways, but `SO`'s
-order stays as it is (TODO.md). Until it is fixed, the order between instances that differ
-only in shared variables or value occurrences (`foo(i32[n] a, i32[n] b)` and
-`foo(i32[n] a, i32[m] b)`) is unspecified, so the more precise one may be unreachable (Q16).
+Instances are tried most precise first, in the order of `typecheck::sort_overloads`. Shared variables
+and value occurrences count: `foo(i32[n] a, i32[n] b)` goes before `foo(i32[n] a, i32[m] b)`. This
+feature left that order open (Q14, Q16), and it was added later. Some ambiguous pairs are still
+accepted (TODO.md).
 
 ### Return patterns
 
 Return patterns are static only (Q6). They may use argument-bound variables, return-only
 variables, `_`, bounds, and argument values (`iota(usize n) -> usize[n]`). No run-time
-check of the result is generated. `TC` compares the body's inferred result type with the
-return pattern and gives a compile error when it proves they differ (Q12); otherwise callers
+check of the result is generated. `typecheck::type_infer` compares the body's inferred result type with
+the return pattern. Constants must be proven, and a pattern variable that the body's type
+contradicts (`i32[m]` for `-> i32[n]`) is a compile error (Q12); otherwise callers
 trust the pattern. An unproven wrong return pattern is a program bug with undefined behaviour
 until run-time post-checks exist (TODO.md).
 
@@ -444,31 +440,24 @@ gives `i32[_,_]`.
   shape variables a comparison of `rank` extents. A value occurrence loads the argument's data
   (one scalar, or `k` elements for a shape argument).
 - The common case is elementwise stdlib instances such as `add(i32[d:shp] a, i32[d:shp] b)`:
-  whenever the shapes are not both AKS, every call pays a rank comparison and up to `rank`
+  whenever the shapes are not both AKS, a call pays a rank comparison and up to `rank`
   extent comparisons, also for a single-instance family (Q9). That is small next to the
-  elementwise loop, but it is new: today such calls are not checked.
+  elementwise loop.
 - Value occurrences make static dispatch need AKV knowledge, which is rarer than AKS, so they
   keep more calls in the dispatch wrapper.
 - Computing pattern variables in the body (the shape prelude) is a few loads and
   subtractions per variable; unused ones are dead code.
 
-<!-- Stage: design. Written with the user. Language-level only: syntax, semantics, typing,
-     examples (with expected results), edge cases, interaction with the host language and with
-     existing features, alternatives considered and why they were rejected. No Rust. -->
+### Expected results
 
-### Expected results for the check stage
-
-- `sel([1], [[1,2],[3,4]]) = [3,4]` with the rank-polymorphic `sel` (llvm-codegen S18).
-- `examples/matmul` runs without the out-of-bounds abort (llvm-codegen Q34).
-- `sumlast` on a `2x2x3` array gives the sum over the last axis (the ignored test
-  `sumlast_on_2x2x3` passes).
+- `sel([1], [[1,2],[3,4]]) = [3,4]` with the rank-polymorphic `sel`.
+- `sumlast` on a `2x2x3` array gives the sum over the last axis.
 - The tables under Examples, as host calls of `f`, `r` and `t` (`Ok` for "yes", `Err` for "no").
 - `fn k(i32[d1:s1, d2:s2] a)` and `fn m(i32[d:s, d:t] a)` give an ambiguous-split error that
   names `d1, d2` and `d`.
 - `same(i32[n] a, i32[n] b)` called from IMP with AKD vectors of lengths 3 and 4 aborts;
   through the host interface it returns `Err`.
-- `fn bnd(i32[d>0:s] a, i32[d:t] b)` does not match a scalar `a` and scalar `b` (the bound on
-  one occurrence applies to `d`).
+- `fn bnd(i32[d>0:s] a, i32[d:t] b)` is rejected: `d` is written with and without its bound.
 - `sel([0,1,0], m)` with `m: i32[2,2]` known statically is a compile error.
 - Rank 0 through the host interface: `e(7)` with `e(i32[_:_] a)` is `Ok`; `p(7)` with
   `p(i32[_>0:_] a)` is `Err`; `sel([], [[1,2],[3,4]]) = [[1,2],[3,4]]`.

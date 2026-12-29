@@ -1,7 +1,9 @@
 # intrinsics
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
@@ -11,8 +13,8 @@ math functions (`sqrt`, `exp`, `log`, `sin`, ...) without the compiler implement
 one as a prf. Intrinsics are scalar-only and pure. Applying one to an array is ordinary IMP
 code: an overload with a tensor comprehension. The small set of prfs (arithmetic, comparison,
 boolean, index and shape operations) stays built in, because the compiler must understand
-those for shape knowledge and specialisation. The original motivation is in
-[../intrinsic.md](../intrinsic.md). This doc replaces it as the source of truth.
+those for shape knowledge and specialisation. Usage is
+described in the [tutorial](../tutorial/intrinsics.md).
 
 ## Questions
 
@@ -90,10 +92,9 @@ intrinsic fn tof64(i32) -> f64 = "sitofp";
 ```
 
 A top-level declaration: the keyword `intrinsic`, a function name, a list of base types
-without names (Q8), one return base type, and a string that names an **LLVM operation**
-*(proposed term)*: either an unmangled LLVM intrinsic name (`"llvm.sqrt"`, Q2) or an LLVM
+without names (Q8), one return base type, and a string that names an **LLVM operation**: either an unmangled LLVM intrinsic name (`"llvm.sqrt"`, Q2) or an LLVM
 instruction (`"sitofp"`, Q6). There is no body. A declaration may appear in any IMP source.
-`intrinsic` becomes a reserved keyword.
+`intrinsic` is a reserved keyword.
 
 The string is exactly one of (Q13):
 
@@ -170,7 +171,7 @@ scalars and that has no other operands. That rule gives this fixed set:
   `bool`);
 - `select` (`(bool, T, T) -> T`).
 
-`freeze` also qualifies, but inkwell 0.11 cannot build it, so it is left out of v1 (Q14).
+`freeze` also qualifies, but inkwell 0.11 cannot build it, so it is not supported (Q14, TODO.md).
 
 `bool` is LLVM `i1`, so it is accepted wherever LLVM accepts `i1` (`and`, `xor`, `zext`
 from `bool`, ...).
@@ -189,9 +190,8 @@ should prefer total operations, such as `llvm.fptosi.sat` over `fptosi`.
 
 ### Type conversions (Q4, Q6)
 
-The prfs `@tof64`, `@tousize`, `@tobool`, ... are removed. The stdlib defines `tof64`,
-`tousize`, `tobool`, ... (no `@`) for every pair of base types, generated from a Jinja table
-(Q10). The user accepted that their semantics may change (Q4). The plan:
+There are no conversion prfs. The stdlib defines `tof64`, `tousize`, `tobool`, ... for every pair of
+base types, generated from a Jinja table (Q10):
 
 | From → to | Definition |
 |---|---|
@@ -205,9 +205,8 @@ The prfs `@tof64`, `@tousize`, `@tobool`, ... are removed. The stdlib defines `t
 | `bool` → int or float | `"zext"` or `"uitofp"` |
 | int or float → `bool` | ordinary IMP: `x != 0` (or `x != 0.0`); the literal takes the argument's type |
 
-`bool` → `bool` is the same-type row. All examples that use a conversion prf change from
-`@tof64(x)` to `tof64(x)`. Until imports exist, each example declares the conversions it uses
-itself, as examples already copy `sel` and `cat` (Q11).
+`bool` → `bool` is the same-type row. Until imports exist, each example declares the conversions it
+uses itself, as it does with `sel` and `cat` (Q11).
 
 ### Floating point
 
@@ -219,8 +218,8 @@ separate future decision.
 
 The host sees nothing new: an intrinsic is called through the host interface like any
 function. LLVM may lower math intrinsics (`llvm.sin`, `llvm.pow`, ...) to calls to libm
-symbols. The Rust host links libm through `std` on the supported platforms, so `imp_core`
-needs no new runtime support.
+symbols. The Rust host links libm through `std` on the supported platforms, so `imp`
+needs no runtime support for them.
 
 ### Typing
 
@@ -272,7 +271,8 @@ intrinsic fn lt(i32, i32) -> bool = "icmp slt";
 | host calls `tou32` with rank-0 arrays `1e20`, then NaN (IMP has no such literals) | `4294967295`, then `0` |
 | `tobool(0i32)`, `tobool(5i32)` | `false`, `true` |
 
-Rejected at compile time, each with an error at the declaration:
+Rejected at compile time by `typecheck::validate_intrinsics` (or by the parser, for a string or type
+that is not of the right form), each with an error at the declaration:
 
 ```imp
 intrinsic fn a(f64) -> f64 = "llvm.nonexistent";     // unknown intrinsic
@@ -290,20 +290,6 @@ An intrinsic that is not `memory(none)`, `willreturn`, and `nounwind` is rejecte
 ```imp
 intrinsic fn r() -> u64 = "llvm.readcyclecounter";    // not memory(none)
 ```
-
-### Notes for refine
-
-- Unmangled names: `Intrinsic::get_declaration` needs the list of overloaded types, which
-  differs per intrinsic (`llvm.sqrt`: `[f64]`; `llvm.fptosi.sat`: `[i32, f64]`; `llvm.powi`:
-  `[f64, i32]`), and inkwell does not expose LLVM's signature matcher. A candidate: the distinct
-  types in return-then-argument order, then compare the declaration's type with the
-  signature. That rule fails where overload slots share a type (`llvm.scmp`: `i32(i32, i32)`
-  needs `[i32, i32]`), and a too-short list makes `get_declaration` read out of bounds. Hard
-  requirement: a wrong type list never reaches LLVM. Find a mechanism that guarantees it.
-- `memory(none)` is read from the `memory` enum attribute of the declaration.
-- [examples/mandelbrot](../../examples/mandelbrot/src/mandelbrot.imp) already uses intrinsic
-  syntax with mangled names, and declares `sqrt` where it means `log2` (`"llvm.log2.f64"`).
-  Fix both when migrating it.
 
 ### Alternatives considered
 

@@ -6,7 +6,7 @@ set -euo pipefail
 # relative to it (see `caller_path`).
 CALLER_PWD="$PWD"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DESIGN="$ROOT/doc/design"
+DESIGN="$ROOT/docs/design"
 SRC="$ROOT/imp_lang/src"
 cd "$ROOT"
 

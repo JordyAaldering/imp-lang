@@ -4,7 +4,7 @@ Small helpers for working on IMP, used by both humans and Claude. Run them from 
 arguments are relative to the current directory. Each script starts with a usage comment. Output
 is kept short because agents read it.
 
-## Design docs (`doc/design/<feature>.md`)
+## Design docs (`docs/design/<feature>.md`)
 
 | Script | Description |
 |---|---|

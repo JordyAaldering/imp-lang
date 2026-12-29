@@ -2,20 +2,16 @@
 
 **Stage:** done
 
-> Note: the `let` syntax changed in the while feature (`doc/design/while.md`, Q13, Q14). A tuple
-> pattern needs parentheses (`let (a, b) = e;`) and a type comes before the name (`let T y = e;`).
-> `let` examples in this historical design may still use the old forms `let a, b = e;` and
-> `let y: T = e;`.
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+> **Finished.** Summary and Design describe IMP as it is now. The other sections are records of
+> their time, and may use old names, paths and syntax: see [_index.md](_index.md).
 
 ## Summary
 
 Closures (`|a, b| expr`) give higher-order constructs a function argument that can use
-variables from the surrounding scope. Today only `fold` takes a function, written as a name
-(`+`) or with the ad-hoc hole syntax `frt(p, q, _, _)` (doc/fold.md). The planned `fixpoint`
-(doc/fixpoint.md) needs a condition and an update function that capture variables too, and
-the hole syntax cannot express either. Closures replace the hole syntax with one general
-notation. Background notes: doc/closure.md.
+variables from the surrounding scope. `fold` and `while`
+([while.md](while.md)) take a function, written as a closure or as a name (`+`). Closures replaced
+the earlier hole syntax of `fold`, `frt(p, q, _, _)`, which could not express the condition and
+update functions of a `while`.
 
 ## Questions
 
@@ -97,10 +93,6 @@ notation. Background notes: doc/closure.md.
 
 ## Design
 
-<!-- Stage: design. Written with the user. Language-level only: syntax, semantics, typing,
-     examples (with expected results), edge cases, interaction with the host language and with
-     existing features, alternatives considered and why they were rejected. No Rust. -->
-
 ### Overview
 
 A **closure** is an anonymous function written at the place where a built-in construct
@@ -111,18 +103,17 @@ fold(neutral, |a, b| frt(p, q, a, b), ps)
 ```
 
 Closures are **second-class** (Q1). A closure may appear only directly as the function
-argument of a built-in construct: `fold` now, and `fixpoint` once it is designed. It cannot be
+argument of a built-in construct: `fold` and `while`. It cannot be
 bound with `let`, passed to a UDF, returned, or stored in an array. Anywhere else it is a
 compile error. So no closure value ever exists at run time: the compiler places the body
-wherever the construct calls its function (inlining). This is the answer to the
-"trampolines?" question in doc/closure.md: none are needed, because there is no function
-pointer and no environment.
+wherever the construct calls its function (inlining). No trampolines are needed, because there is
+no function pointer and no environment.
 
 ### Syntax
 
 ```
 closure ::= '|' param (',' param)* '|' body
-param   ::= [type] name
+param   ::= [type] (name | '_') | tuple_pat    (tuple_pat: see while.md)
 body    ::= expr | block
 block   ::= '{' stmt* expr '}'
 ```
@@ -132,13 +123,11 @@ the construct's argument, because `,` is not an operator. `|a, b| a + b, x` is t
 `|a, b| a + b` followed by the next argument `x`.
 
 A block body works like an `if` branch: statements, then the result expression. The tensor
-comprehension notation is now `[e : iv < n]` (Q6), so `{` after `|...|` always opens a
-block. The lexer has no `|` token since that change, so closures add one back (`||` stays
-`Or`).
+comprehension notation is `[e : iv < n]` (Q6), so `{` after `|...|` always opens a block.
 
 - Parameter types are optional (Q3). Without one, the parameter's type comes from the
   construct. With one, as in `|i32 a, i32 b| a + b`, the annotation is a static assertion with
-  the same rules as a body annotation (`let y: T = e;`): the compiler proves it or reports a
+  the same rules as a body annotation (`let T y = e;`): the compiler proves it or reports a
   compile error, and it never adds a run-time check. An annotation the compiler cannot prove
   (for example `|i32[_] a, i32[_] b|` when the accumulator is `i32[d:shp]`) is an error too.
   The parameter keeps the type that the construct gives it. The order is type then name, as in
@@ -150,7 +139,7 @@ block. The lexer has no `|` token since that change, so closures add one back (`
 - `||` stays the logical-or operator. A closure has at least one parameter, so `||` never
   starts a closure.
 - `|` inside a closure that sits in a tensor comprehension body is not ambiguous: a
-  comprehension no longer uses `|`, and the closure is always inside the parentheses of
+  comprehension does not use `|`, and the closure is always inside the parentheses of
   `fold(...)`.
 
 ### Captures
@@ -180,11 +169,12 @@ fn f(i32[n] a, i32 x) -> i32 {
 A closure body may itself contain a construct with a closure. The inner closure captures the
 outer closure's parameters like any other variable.
 
-Tuple parameters `|(t, v)|` are reserved syntax, designed together with `fixpoint` (Q5).
+A parameter may be a tuple pattern, `|(t, v)|`, which takes apart the state of a `while` (Q5, see
+[while.md](while.md)). In a `fold` it is an error, because a fold value is never a tuple.
 
 ### Fold
 
-`fold(neutral, f, arr)` keeps its semantics (doc/fold.md, design/fold-array.md). `f` is now
+`fold(neutral, f, arr)` has the semantics of [fold-array.md](fold-array.md). `f` is
 either a closure with exactly two parameters or a bare function name (Q4):
 
 - `fold(n, |a, b| e, arr)`: `e` combines two values `a` and `b`, each of the accumulator type
@@ -192,19 +182,20 @@ either a closure with exactly two parameters or a bare function name (Q4):
   type is less precise than the accumulator's is accepted (ast-refactor Q94); the shape check
   before the loop (fold-array Q4) guarantees at run time that it has the accumulator's shape.
 - `fold(n, g, arr)`, where `g` is any function name or operator (Q10), is shorthand for
-  `fold(n, |a, b| g(a, b), arr)`. An operator stands for its overload function
-  (doc/overloading_expressions.md), so `+` means `add`. Overloads are resolved as for any
-  call `g(a, b)`. This includes `||` and `&&`: `fold(false, ||, a)`. `||` is one token, and
-  there is no `|` operator, so a bare `|` cannot occur and `|` always starts a closure.
+  `fold(n, |a, b| g(a, b), arr)`. An operator stands for the function named by its
+  symbol, `fn + (..)`. Overloads are resolved as for any
+  call `g(a, b)`. This includes `||` and `&&`: `fold(false, ||, a)`. `||` is one token.
+  A `|` followed by a comma is the operator, as in `fold(0, |, a)`. Any other `|` in this position
+  starts a closure.
 - If `arr` has no cells (an empty frame), the result is the neutral.
 - How often, and on which values, the fold calls `f` is unspecified (Q12). So whether a
   run-time abort in a closure body (division by zero, out-of-bounds selection on a captured
   array) happens is unspecified too, also for an empty frame.
-- The hole syntax `g(x, _, y, _)` is removed. It is written `|a, b| g(x, a, y, b)`.
+- There is no partial application: `g` with two fixed arguments is `|a, b| g(x, a, y, b)`.
 
 `f` must still be associative and commutative, with `neutral` as its identity, and the order of
-calls is unspecified. A closure makes it easy to break this by accident, so the fold
-documentation must show this pitfall (Q8). A sequential left fold may be added later as a
+calls is unspecified. A closure makes it easy to break this by accident, so the
+[fold chapter](../tutorial/fold.md) shows this pitfall (Q8). A sequential left fold may be added later as a
 separate construct.
 
 ```imp
@@ -224,7 +215,7 @@ fn sum_mod(i32[n] a, i32 m) -> i32 {
 }
 // sum_mod([5, 7, 9], 10) == 1
 
-// fold.md's convex hull helper, without the hole syntax.
+// A convex hull helper that captures `p` and `q`.
 fn farthest(f64[2] p, f64[2] q, f64[n,2] ps) -> f64[2] {
     fold(p, |u, v| frt(p, q, u, v), ps)
 }
@@ -250,7 +241,7 @@ fn sum3(i32[n] a) -> i32 { fold(0i32, |i32 x, i32 y| x + y, a) }
 - A bare name that is not a function or operator, such as a local variable
   (`fold(0, x, a)`).
 - A body whose type is provably different from the accumulator type (as for named
-  functions today).
+  functions).
 
 ### Host interface
 
@@ -270,7 +261,7 @@ captured array. A captured array is one more use of a variable that already exis
   that takes its captures as extra arguments, specialised per call site) still needs no
   trampolines, so this design does not block it.
 - **Keeping the hole syntax** (Q4). Two notations for the same thing, and holes cannot
-  express a body that is more than one call, or a tuple-valued state for `fixpoint`.
+  express a body that is more than one call, or a tuple-valued state for `while`.
 - **Closures only, no bare names** (Q4). `fold(0, |a, b| a + b, x)` is noisier than
   `fold(0, +, x)` for the most common case.
 

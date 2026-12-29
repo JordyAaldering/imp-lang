@@ -13,7 +13,7 @@ a whole: do the steps add up to the Design, and do they fit together? The review
 
 1. Start the `checker` agent with the prompt `Feature: $ARGUMENTS. Review the whole feature.`
    Do not add your own opinions or summaries: they would bias it.
-2. Append its report verbatim under `## Check report` in `doc/design/$ARGUMENTS.md` as
+2. Append its report verbatim under `## Check report` in `docs/design/$ARGUMENTS.md` as
    `### Feature <date>`.
 3. Show the user the verdict and the findings. Give your own view where you disagree with a
    finding.

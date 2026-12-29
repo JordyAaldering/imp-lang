@@ -1,7 +1,10 @@
 # thiserror
 
 **Stage:** done
-<!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
+
+> **Finished, historical.** This doc describes a change to the compiler as it was planned, with the
+> names and paths of that time (see [_index.md](_index.md)). For the current state, see `PatternError` (`typepattern/validate.rs`), `LlvmOpParseError` and `InstrError`
+> (`common/llvm_op.rs`), and `ResolveError` (`codegen/llvm_op.rs`).
 
 ## Summary
 

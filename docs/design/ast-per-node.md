@@ -2,6 +2,9 @@
 
 **Stage:** done
 
+> **Finished, historical.** This doc describes a change to the compiler as it was planned, with the
+> names and paths of that time (see [_index.md](_index.md)). For the current state, see [Architecture](../develop/architecture.md).
+
 ## Summary
 
 A compiler-internal refactor: organise node code by node instead of by concern. Today the
