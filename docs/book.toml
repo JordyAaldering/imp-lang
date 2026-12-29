@@ -15,3 +15,7 @@ create-missing = false
 site-url = "/imp-lang/"
 git-repository-url = "https://github.com/JordyAaldering/imp-lang"
 edit-url-template = "https://github.com/JordyAaldering/imp-lang/edit/main/docs/{path}"
+
+# The Rust snippets need the `imp` crate, so they cannot run on the Rust playground.
+[output.html.playground]
+runnable = false

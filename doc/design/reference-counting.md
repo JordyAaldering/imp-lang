@@ -259,7 +259,7 @@ borrowed `a` along, so there is nothing to release after the call: it borrows `a
 counting. The same holds when two borrowed parameters swap places. `go(3, [1, 2])` is `4`.
 
 A recursive call that is not in tail position does not make a parameter owned. IMP makes no promise
-about stack space: recursion still uses it, as doc/tutorial.md says.
+about stack space: recursion still uses it, as docs/tutorial/function-bodies.md says.
 
 ### Freeing (Q5)
 
@@ -304,7 +304,7 @@ An array is a **descriptor**, which holds the count, the rank, the shape and a p
 
 ### Counters (Q9)
 
-In a debug build of the host (see doc/tutorial.md section 12), each thread counts:
+In a debug build of the host (see docs/tutorial/host-interface.md), each thread counts:
 
 | `imp::stats::get()` | Counts |
 |---|---|

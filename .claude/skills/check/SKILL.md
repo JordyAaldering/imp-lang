@@ -19,7 +19,7 @@ a whole: do the steps add up to the Design, and do they fit together? The review
    finding.
 4. Let the user decide what happens next:
    - **pass**: `scripts/set-stage.sh $ARGUMENTS done`. Offer to write or update a page in
-     `tutorial/`, and to move findings that were deferred into TODO.md.
+     `docs/tutorial/`, and to move findings that were deferred into TODO.md.
    - **changes needed**: with the user's agreement, add fix steps `- [ ] F1: ...` to the
      Plan's Steps, run `scripts/set-stage.sh $ARGUMENTS implement`, then `/clear` and
      `/implement $ARGUMENTS`.

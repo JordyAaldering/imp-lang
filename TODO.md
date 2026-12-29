@@ -57,19 +57,19 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Overloading and dispatch
 
-- [ ] Reject every ambiguous pair of instances (doc/tutorial.md section 10).
+- [ ] Reject every ambiguous pair of instances (docs/tutorial/overloading.md).
       `typecheck::sort_overloads` only reports pairs that tie in shape knowledge. Pairs that it
       compares per parameter are silently accepted, and equal-length vectors match both in:
       - `foo(i32[5] a, i32[n] b)` with `foo(i32[n] a, i32[5] b)` (length 5): picks the first.
       - `same(i32[d:s] a, i32[d:s] b)` with `same(i32[d:s] a, i32[n] b)`: picks the second.
 - [ ] Together with the item above: accept an ambiguous pair when a third instance covers exactly
-      their overlap (decided, see doc/tutorial.md section 10). Such families compile today only
+      their overlap (decided, see docs/tutorial/overloading.md). Such families compile today only
       because the pair is not rejected.
 - [ ] `typecheck::sort_overloads` rejects some families that do have an order, when the axis
       patterns do not line up one to one: `q(usize n, usize k, i32[n:s, k:t] a)` next to
       `q(usize n, usize k, i32[_:_] a)` is reported as having no order, although the first is
       more precise.
-- [x] doc/tutorial.md section 10 ("Not checked yet") is outdated: instances that differ only in
+- [x] docs/tutorial/overloading.md ("Not checked yet") is outdated: instances that differ only in
       shared variables or value occurrences are now ordered, and some ambiguous pairs are
       rejected.
 

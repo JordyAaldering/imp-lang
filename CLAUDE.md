@@ -44,6 +44,8 @@ Read [doc/glossary.md](doc/glossary.md) for terminology. Use its terms exactly.
   `stdlib/`, `examples/`: IMP sources compiled by `build.rs`.
 - `doc/`: language notes. [doc/architecture.md](doc/architecture.md): AST and driver.
   `doc/design/<feature>.md`: one doc per feature, holding all stages.
+- `docs/`: the mdBook, published by `.github/workflows/book.yml`. `docs/tutorial/` is the language
+  tutorial. List every chapter in `docs/SUMMARY.md`. Build with `mdbook build docs`.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
 - [TODO.md](TODO.md): known problems we chose not to fix yet.
 
