@@ -41,7 +41,7 @@ programs, write `.imp` files under `$TMPDIR` only and run them with
 - Semantics: does the code do what the Design says, including its edge cases? Look at rank 0,
   empty arrays, AUD/AKD inputs, overloads, and how a failure reaches the host.
 - Plan: are all of the step's files and "Done when" criteria met? Is anything unplanned changed?
-- `//!` headers and `///` method docs match docs/design/conventions.md and match the code.
+- `//!` headers and `///` method docs match docs/develop/conventions.md and match the code.
 - Comments stand alone: no references to design questions or decisions (`Qn`, `Dn`), to
   `doc/` or `TODO.md`, or to how a choice was reached.
 - Tests cover the edge cases, and would fail if the feature broke.

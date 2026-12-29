@@ -17,9 +17,9 @@
   - [Overloading and dispatch](tutorial/overloading.md)
   - [Intrinsics](tutorial/intrinsics.md)
   - [The host interface](tutorial/host-interface.md)
-- [Design](design/index.md)
-  - [Architecture](design/architecture.md)
-  - [Code conventions](design/conventions.md)
+- [Development](develop/index.md)
+  - [Architecture](develop/architecture.md)
+  - [Code conventions](develop/conventions.md)
 - [Rules](rules/index.md)
 
 ---

@@ -31,7 +31,7 @@ Your prompt gives a feature name and a step id (`S3`, or a fix step such as `F1`
   best guess at the cause. A `fixer` will diagnose it and send you a solution.
 - When you are given a solution recorded in Questions, apply it. Log it under Deviations with
   a reference to the question (`see Qn`).
-- Follow docs/design/conventions.md: a `//!` header on every new phase module, and an update to the
+- Follow docs/develop/conventions.md: a `//!` header on every new phase module, and an update to the
   header of any phase whose behaviour you change. Add `///` docs on overridden `visit_*`,
   `rewrite_stmt` and `rebuild_*` methods. Comments stand alone: no `Qn`/`Dn` or doc references.
   Add unit tests for the step's edge cases.

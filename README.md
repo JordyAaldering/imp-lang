@@ -78,7 +78,7 @@ There are three levels of tests. `scripts/test.sh` runs the unit tests and the g
 1. **Unit tests** live next to the code in `#[cfg(test)] mod tests`. They test internal
    logic and state that the public API cannot show, such as the spans the parser builds. They
    do not parse and check whole code examples. Use `test_util::run_to` (see
-   [Code conventions](docs/design/conventions.md)) when a unit test needs a snippet.
+   [Code conventions](docs/develop/conventions.md)) when a unit test needs a snippet.
 2. **Golden cases** in `imp_lang/tests/<phase>/<pass>/` (below) test code snippets through the
    public API: the `show` text after a pass, or the diagnostics.
 3. **System tests**: `examples/` and `stdlib/` are compiled by `build.rs` and run. They hold

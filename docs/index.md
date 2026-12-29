@@ -19,8 +19,8 @@ This book has three parts:
 
 - The [Tutorial](tutorial/index.md) teaches the language, chapter by chapter. Start here if you
   want to write IMP programs.
-- [Design](design/index.md) describes how the compiler and runtime work inside, and why they are
-  built that way.
+- [Development](develop/index.md) is for people who work on IMP itself. It describes the
+  architecture of the compiler and the coding conventions.
 - [Rules](rules/index.md) defines the language precisely, with grammars and formal semantics.
 
 The [Glossary](glossary.md) defines the terms that all three parts use.

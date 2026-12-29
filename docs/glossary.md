@@ -246,7 +246,7 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
 
 ## Compiler structure
 
-See [Architecture](design/architecture.md) for how these fit together.
+See [Architecture](develop/architecture.md) for how these fit together.
 
 - **Phase**: one module of the pipeline, holding one or more passes (`typecheck`). A variant of
   `Pass` (`phase.rs`), whose payload, for a phase with several passes, is the phase's own pass
