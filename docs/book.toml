@@ -1,0 +1,17 @@
+[book]
+title = "The IMP Book"
+description = "Tutorial, design notes and formal rules of the IMP array language"
+authors = ["Jordy Aaldering"]
+language = "en"
+src = "."
+
+[build]
+# Outside `src`, and already ignored by git.
+build-dir = "../target/book"
+# A chapter in SUMMARY.md without a file is an error, not a new empty file.
+create-missing = false
+
+[output.html]
+site-url = "/imp-lang/"
+git-repository-url = "https://github.com/JordyAaldering/imp-lang"
+edit-url-template = "https://github.com/JordyAaldering/imp-lang/edit/main/docs/{path}"
