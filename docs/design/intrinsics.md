@@ -191,7 +191,8 @@ should prefer total operations, such as `llvm.fptosi.sat` over `fptosi`.
 ### Type conversions (Q4, Q6)
 
 There are no conversion prfs. The stdlib defines `tof64`, `tousize`, `tobool`, ... for every pair of
-base types, generated from a Jinja table (Q10):
+base types, generated from a Jinja table (Q10). The table uses the target pointer width for
+`usize`, as `usize` is pointer-sized in code generation:
 
 | From → to | Definition |
 |---|---|

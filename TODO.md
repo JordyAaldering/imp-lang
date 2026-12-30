@@ -1,15 +1,5 @@
-# TODO
-
-Known problems and work to look at later. The project is not stable, and this list is the
-place for things we noticed but chose not to fix yet. Small items can go through `/quick`, and
-larger ones get a design doc. Each phase's `//!` header also lists its limitations.
-
 ## Memory
 
-- [x] A result can hold the same buffer twice: `fn dup(i32[n] a) -> (i32[n], i32[n]) { (a, a) }`
-      returns one descriptor twice for one reference, so dropping the host's second `ImpArray` is
-      a use after free. With `dup(a.clone())` the host's own `a` can dangle too. Belongs with
-      reference counting. Fixed: `dup` now takes a second reference.
 - [ ] `refcount`: a call whose tuple result is taken apart and rebuilt
       (`let (x, y) = f(i - 1, b); (x, y)`) is not a tail call, so arrays released after it stay
       alive at every level of the recursion. Treat it as a tail call.
@@ -79,9 +69,6 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       patterns do not line up one to one: `q(usize n, usize k, i32[n:s, k:t] a)` next to
       `q(usize n, usize k, i32[_:_] a)` is reported as having no order, although the first is
       more precise.
-- [x] docs/tutorial/overloading.md ("Not checked yet") is outdated: instances that differ only in
-      shared variables or value occurrences are now ordered, and some ambiguous pairs are
-      rejected.
 
 ## Type inference
 
@@ -139,16 +126,3 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       provably smaller because of wraparound.
 - [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
       folds it, so `fold(0i32, +, [arr[iv] : iv < shp])` copies `arr`. Fuse the two loops.
-
-## Language and infrastructure
-
-- [ ] Tuple parameters (`fn f((i32, i32) t)`) are planned but not supported: parameters
-      (`ParseParam.ty`, `Param.ty`) are array types only, so this gives "expected a base type".
-      Needs a design doc (AST change).
-- [ ] Intrinsics: `freeze` is not supported, because inkwell 0.11 has no `build_freeze`. Call
-      `LLVMBuildFreeze` unsafely if it is needed.
-- [ ] Intrinsics: the stdlib conversion table assumes a 64-bit `usize` (`usize`↔`u64` is a
-      `bitcast`, and `usize` is 64 bits wide in the `width` table). Make it target-dependent.
-- [ ] Generate `compile` from `Pass` instead of writing one line per pass by hand. Hard part: the
-      passes have different shapes (in place, by value, emit) and representations, so this needs
-      a typed table or a macro. Is it possible at all without losing the types?
