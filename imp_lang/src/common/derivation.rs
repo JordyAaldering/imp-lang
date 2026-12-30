@@ -5,8 +5,8 @@
 //! `dispatch_plan` (run-time matching), so they cannot disagree. Also gives the names one type
 //! uses (`pattern_uses`), and the ways a type misuses a name (`Misuse`).
 //!
-//! `derive` is generic over the name type `N` of the pattern variables: `Ustr` in the parse
-//! form, `VarId` in the flat form. An argument is its parameter position.
+//! `derive` is generic over the name type `N` of the pattern variables: every pass calls it with
+//! `VarId`, and only the unit tests here use `Ustr`. An argument is its parameter position.
 //!
 //! ## Examples
 //!

@@ -1,0 +1,18 @@
+//! `k` and `d` are both the length of `v`, so `k` replaces `d`, in the return type too. `d` is
+//! otherwise unused in `plain`, and used in a closure and through a copy in `captured`.
+fn plain(usize[k] v, i32[d:v, m] a) -> usize[d] {
+    v
+}
+
+fn captured(usize[k] v, i32[d:v, m] a) -> usize[d] {
+    let c = d;
+    let s = fold(c, |acc, x| @addSxS(acc, d), v);
+    v
+}
+
+fn caller(i32[n, m] a) -> (usize[1], usize[1]) {
+    let v = [n];
+    let p = plain(v, a);
+    let q = captured(v, a);
+    (p, q)
+}

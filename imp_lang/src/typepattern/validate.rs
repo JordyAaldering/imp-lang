@@ -98,7 +98,6 @@
 //! - The phase abbreviation `typepattern::validate` predates the rename from "check" to "validate".
 
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
 
 use thiserror::Error;
 
@@ -116,7 +115,7 @@ pub fn validate(program: &mut Program<Untyped>, _ctx: &Ctx) -> Result<(), Vec<Di
 }
 
 /// A parameter of a signature: its name, its type pattern and its span.
-type Param<'a, N> = (N, &'a Type<N>, Span);
+type Param<'a> = (VarId, &'a Type<VarId>, Span);
 
 /// Why a signature's type patterns are rejected.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -247,7 +246,7 @@ fn validate_fundef(fundef: &Fundef<Untyped>, diags: &mut Vec<Diagnostic>) {
 }
 
 /// Whether `_` is written anywhere in `ty`: as an extent, or as a segment's rank or shape.
-fn has_wildcard<N>(ty: &Type<N>) -> bool {
+fn has_wildcard(ty: &Type<VarId>) -> bool {
     ty.shape.0.iter().any(|axis| match axis {
         AxisPattern::Extent(extent) => matches!(extent, Extent::Any),
         AxisPattern::Segment { rank, shp } => {
@@ -258,10 +257,10 @@ fn has_wildcard<N>(ty: &Type<N>) -> bool {
 
 /// An `AmbiguousSplit` error per parameter that `underived` leaves with a segment of unknown
 /// rank.
-fn ambiguous_splits<N: Copy>(
-    params: &[Param<N>],
-    underived: Underived<N>,
-    show: impl Fn(N) -> Ustr,
+fn ambiguous_splits(
+    params: &[Param],
+    underived: Underived<VarId>,
+    show: impl Fn(VarId) -> Ustr,
     diags: &mut Vec<Diagnostic>,
 ) {
     for (arg, vars) in underived.args {
@@ -278,19 +277,19 @@ fn ambiguous_splits<N: Copy>(
 /// `BoundMismatch` error per rank variable whose segments write different bounds, in the
 /// parameter types and then `ret_types`. The names in `misused` are skipped. `show` gives a
 /// variable's name for the messages; mismatches in `ret_types` are reported at `ret_span`.
-fn rank_mismatches<N: Copy + Eq + Hash>(
-    params: &[Param<N>],
-    ret_types: &[Type<N>],
+fn rank_mismatches(
+    params: &[Param],
+    ret_types: &[Type<VarId>],
     ret_span: Span,
-    misused: HashSet<N>,
-    show: impl Fn(N) -> Ustr,
+    misused: HashSet<VarId>,
+    show: impl Fn(VarId) -> Ustr,
     diags: &mut Vec<Diagnostic>,
 ) {
     let types = (params.iter().map(|&(_, ty, span)| (ty, span)))
         .chain(ret_types.iter().map(|ty| (ty, ret_span)));
     // The first rank of each shape variable, and the first occurrence of each rank variable.
-    let mut ranks: HashMap<N, &Rank<N>> = HashMap::new();
-    let mut bounds: HashMap<N, &Rank<N>> = HashMap::new();
+    let mut ranks: HashMap<VarId, &Rank<VarId>> = HashMap::new();
+    let mut bounds: HashMap<VarId, &Rank<VarId>> = HashMap::new();
     let mut reported = misused;
     for (ty, span) in types {
         for axis in &ty.shape.0 {
@@ -331,7 +330,7 @@ fn rank_mismatches<N: Copy + Eq + Hash>(
 }
 
 /// `rank` as written: `2`, `d`, `d>0`, `_>0`.
-fn show_rank<N: Copy>(rank: &Rank<N>, show: impl Fn(N) -> Ustr) -> String {
+fn show_rank(rank: &Rank<VarId>, show: impl Fn(VarId) -> Ustr) -> String {
     match rank {
         Rank::Const(k) => k.to_string(),
         Rank::Var { name, min } => {
@@ -348,11 +347,11 @@ fn show_rank<N: Copy>(rank: &Rank<N>, show: impl Fn(N) -> Ustr) -> String {
 /// a number and as a shape once the return types are counted, but not in the parameter types
 /// alone (`derive` reports those). In order of first use. Parameter names are skipped: their
 /// use in the return type is checked by `misused_params`.
-fn return_clashes<N: Copy + Eq + Hash>(
-    params: &[Param<N>],
-    ret_types: &[Type<N>],
-    param_names: &HashSet<N>,
-) -> Vec<N> {
+fn return_clashes(
+    params: &[Param],
+    ret_types: &[Type<VarId>],
+    param_names: &HashSet<VarId>,
+) -> Vec<VarId> {
     let (mut number, mut shape) = (HashSet::new(), HashSet::new());
     for (var, used) in params.iter().flat_map(|&(_, ty, _)| pattern_uses(ty)) {
         (if used == Use::Shape {
@@ -362,7 +361,7 @@ fn return_clashes<N: Copy + Eq + Hash>(
         })
         .insert(var);
     }
-    let param_clashes: HashSet<N> = number.intersection(&shape).copied().collect();
+    let param_clashes: HashSet<VarId> = number.intersection(&shape).copied().collect();
     let mut clashes = Vec::new();
     for (var, used) in ret_types.iter().flat_map(pattern_uses) {
         if param_names.contains(&var) {
@@ -387,7 +386,7 @@ fn return_clashes<N: Copy + Eq + Hash>(
 
 /// The span of the first parameter at which `name` has been used both as a number and as a
 /// shape, counting the parameters before it.
-fn clash_span<N: Copy + Eq>(params: &[Param<N>], name: N) -> Span {
+fn clash_span(params: &[Param], name: VarId) -> Span {
     let (mut number, mut shape) = (false, false);
     for &(_, ty, span) in params {
         for (var, used) in pattern_uses(ty) {
@@ -411,8 +410,8 @@ fn clash_span<N: Copy + Eq>(params: &[Param<N>], name: N) -> Span {
 /// rank, a rank-1 `usize` parameter (exactly one extent axis, or exactly one segment of
 /// constant rank 1) as a segment's shape. A wrong rank is reported instead of a wrong base
 /// type.
-fn misused_params<N: Copy + Eq>(ty: &Type<N>, params: &[Param<N>]) -> Vec<(N, Misuse)> {
-    let misuse = |(var, used): (N, Use)| {
+fn misused_params(ty: &Type<VarId>, params: &[Param]) -> Vec<(VarId, Misuse)> {
+    let misuse = |(var, used): (VarId, Use)| {
         let &(_, pty, _) = params.iter().find(|&&(name, ..)| name == var)?;
         let (fits, wrong_rank, wrong_base) = match used {
             Use::Extent => (

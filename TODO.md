@@ -25,6 +25,12 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       in the compiled imp code. Ideally, type patterns are expressive enough to prove in most cases
       that the return type is correct. For performance reasons, we should only check the return
       type in the generated rust wrapper code. This is an idea, not a strict requirement.
+      Suggested by the check of `return-patterns`: let the existing `--checks` flag enable it. To
+      decide: the wrapper sees only calls from the host, so a wrong promise between IMP functions
+      stays undetected unless the compiled code checks it too.
+- [ ] Error messages name a copy by what it copies:
+      `fn m(usize n, i32[m] b) -> i32[o] { let o = n; b }` reports "return type `i32[n]`" while
+      underlining `i32[o]`. Add a note such as "`o` is a copy of `n`".
 - [x] `typecheck::type_infer`: return-type and annotation checks ignore pattern variables:
       `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` is accepted. The same erasure drops minimum
       ranks, so `fn f() -> i32[_>0:_] { 5i32 }` was accepted (a return type may no
@@ -111,6 +117,14 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 
 ## Code generation
 
+- [ ] A dry run can execute undefined behaviour in a correct program: it evaluates the body on
+      placeholder values, and integer division by zero is undefined in the generated code. With
+      `fn g(usize x) -> usize[o] { let r = mk(x); let o = @divSxS(12, x); r }`, the comprehension
+      `[g(@selVxA(iv, a)) : iv < [n]]` over an empty `a` divides by `x = 0` in `g.dry`. This holds
+      for any value used in a dry run, and also for the `let`s of body variables, which are kept
+      even when only the return type uses them. Possible fix: let division by zero yield 0 in dry
+      mode, as selections outside the array do. A call that aborts or recurses on placeholder
+      values needs a separate solution.
 - [ ] A call followed by the `let` of a body variable that reads its result
       (`let r = g(a); let d = @dimA(r); r`) is not a tail call in the generated code, because these
       `let`s are kept. Ownership inference in `refcount` still treats it as one.

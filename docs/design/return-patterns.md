@@ -1,6 +1,6 @@
 # return-patterns
 
-**Stage:** check
+**Stage:** done
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -109,6 +109,8 @@ and a known rank in the return type are now trusted instead of rejected, so a wr
   `-> i32[o]` with `let o = if c { n } else { 1 };`; `shape_in_cell` in `insertion.imp` becomes `i32[2,d:shp]`;
   dry-run and clone cases need `_:_` in their callers, so they use rule 2. (decided by fixer, asked in: implement)
   Approved by the user on 2026-12-30, together with the deviations logged under S7.
+- Q28 [answered] (check of the whole feature, finding 3) Are the deviations logged under F2, S8, S10, F3, S11 and S12
+  approved? Claude recommended yes: they are harmless. (asked in: check) → "Yes, approve the deviations."
 
 ## Design
 
@@ -671,6 +673,17 @@ as one". `typecheck/rules.rs`, in S1: the docs of `contradicts` ("Constant ranks
     variables. Rewrap its first line.
   - S12.3: the glossary entries "Extent pattern" and "Segment pattern" say that a return type may not contain a
     wildcard.
+- [x] F5: Fixes from the check of the whole feature (details in the Check report, "Feature 2026-12-30"). Files:
+  a new golden case in `imp_lang/tests/typecheck/`, `common/derivation.rs` (header), `typepattern/validate.rs`.
+  Done when: every item is applied, `scripts/test.sh` passes, and no existing expected output changes.
+  - Feature.1: a golden case `typecheck/replaced_variable_in_the_return_type`: a function with
+    `usize[k] v, i32[d:v, m] a`, where `k` replaces `d`, that returns `usize[d]` with body `v`, and a caller of it.
+    It shows that `type_infer` accepts the return type after the replacement. `d` is otherwise unused in one
+    function, and used in a closure and through a copy in another.
+  - Feature.2: the header of `common/derivation.rs` no longer says that `derive` runs on `Ustr` in the parse form:
+    every pass calls it with `VarId`, and only its unit tests use `Ustr`. `derive` itself stays generic.
+  - Feature.3: the helpers in `typepattern/validate.rs` that are generic over the name type `N` use `VarId`, their
+    only instance. No change in behaviour.
 
 Rules for rewriting a test in S6 and S7, in order of preference:
 
@@ -999,6 +1012,12 @@ Files: `typepattern/validate.rs` (header), golden cases `typecheck/return_patter
 0 failed.
 Deviations:
 - S12.1 (`CLAUDE.md`) was done in the main session, as the step says.
+
+### F5
+Files: `common/derivation.rs` (header), `typepattern/validate.rs`, golden case
+`typecheck/replaced_variable_in_the_return_type`. Tests: `scripts/test.sh` 588 passed, 0 failed.
+Deviations: none in the step itself. The main session added two items to `TODO.md` from the design
+notes of the "Feature 2026-12-30" check: the `--checks` suggestion and the messages that name a copy.
 
 ## Check report
 
@@ -1421,3 +1440,87 @@ Design-level: nothing new.
 I changed nothing in the repository. My test programs are in /tmp/claude-1000/s/751924731862/scratchpad/f4.
 
 Finding 1 is fixed as suggested (main session, after the check).
+
+### Feature 2026-12-30
+
+Verdict: pass (three small follow-ups, none blocking)
+
+Scope: the working tree has no uncommitted feature code. The whole feature is commit 5780138, so I reviewed `git diff dd966e1 HEAD`. The only uncommitted changes are three files in `.claude/agents/`, which I did not review.
+
+Tests: `scripts/test.sh`: 588 passed, 0 failed. `cargo test --workspace` (stdlib and all examples): 0 failed, 1 ignored. `mdbook build docs` succeeds (built into the scratchpad). No pre-existing failures seen.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/typepattern/analyse/equal_variable_is_replaced.imp: this is the only test I found where `analyse` replaces a pattern variable by an equal one (`d` by `k` in `usize[k] v, i32[d:v, m] a`), and it stops after `typepattern::analyse`. The S10 log also says that no snapshot program has a replaced variable. The point of the replacement, that `type_infer` accepts `-> usize[d] { v }`, is therefore untested, as are the hand-set `usize` type of the unused `d` and later passes. It works today: my variants, with a closure, an `if`, a copy and a caller, pass `refcount` or `codegen::llvm`. Fix: add a golden case for `u` plus a caller, up to `typecheck` or later.
+2. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/common/derivation.rs:8: "`Ustr` in the parse form, `VarId` in the flat form" is stale. Since `lower` moved, every compiler pass calls `derive` with `VarId`; I found `Ustr` only in this file's unit tests. The type parameter `N` in the helpers of `typepattern/validate.rs` (added in S8 for the move) likewise has only one instance now. Fix: correct the sentence, and optionally make those helpers use `VarId`.
+3. [nit] /home/jordy/Documents/imp-lang/docs/design/return-patterns.md, Implementation log: the deviations under F2, S8, S10, F3, S11 and S12 have no matching answered question or recorded approval, except the `CLAUDE.md` one. Q27 covers only S6 and S7. All are harmless (extra comment edits, a helper left for a later step, test helpers), but the log template asks for the user's approval before check. Fix: have the user approve them in one line.
+
+Checked:
+- All 16 rejected Design examples (`a` to `q`) give the intended error at the right place. The accepted examples are in the golden case `typecheck/return_patterns`, some with small substitutes for helpers.
+- Rule 5: my variants of the table rows give the Design's results, including scalars, `i32[0:s]`, a base type mismatch and a tuple element.
+- Rule 3 and copies: rebinding before and after a copy, copies of copies, and a copy of a `usize[_:_]` argument used as a shape (rejected, Q26). `copy(5)` is `usize[5]`, and a vector copied into a shape gives the caller `i32[3,4]`.
+- Undefined names are reported once each, before the errors of the body.
+- Body variables from tuple patterns keep their `Let`s through `constant_fold`, `dead_code_removal` and `refcount`. Overloads, recursion and `while` with body variables compile to LLVM IR or an object. I did not execute my own programs; running code is covered only by the existing tests.
+- State is per fundef, `Substitute` overrides only `visit_use_mut`, and the validator covers `PatternVar` and body variables in `ret`.
+- `//!` headers otherwise match the code. The new comments cite no question or decision numbers. "return-only" occurs only in `docs/design/`.
+
+Design-level (accepted in the Design, no action needed now):
+- Return types are weaker as evidence than they look. `let o = 3;` with a body of another length is accepted, and so is `i32[5]` for an `i32[_:_]` body; a wrong one is undefined behaviour in callers with no run-time check. An optional check of the declared return type under the existing `--checks` flag would catch both without a better type system. Consider adding that to the TODO.md item on proving constants.
+- Messages name a copy by what it copies: `fn m(usize n, i32[m] b) -> i32[o] { let o = n; b }` reports "return type `i32[n]`" while underlining `i32[o]`. This is documented, but will confuse users. A note such as "`o` is a copy of `n`" would help.
+
+I changed nothing in the repository. My test programs are in /tmp/claude-1000/s/617401205432/scratchpad.
+
+### F5 2026-12-30
+
+Verdict: pass
+
+Tests: `scripts/test.sh`: 588 passed, 0 failed. `scripts/check.sh`: ok. No pre-existing failures seen. I did not run the stdlib or example tests.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/TODO.md:28 and :31: two TODO edits (the `--checks` suggestion, and the messages that name a copy) are in the working tree. F5 lists neither the file nor these items, and its log says "Deviations: none". Both follow from the design-level notes of the "Feature 2026-12-30" check, and the message quoted in the second one is accurate (I ran `fn m`). Suggested fix: add a line to the F5 log saying who made these edits, for example the main session.
+
+Checked:
+- **Feature.1 (golden case):** it covers everything the plan asks for.
+  - `plain` leaves `d` otherwise unused. `captured` uses `d` in a closure and through the copy `c`. `caller` gets `(usize[1], usize[1])`.
+  - The program also compiles through `codegen::llvm`; I did not execute it.
+  - The test fails when the feature breaks. In a scratch copy of the repository I made three separate breaks in `typepattern/analyse.rs`: no substitution in `ret`, no substitution in the body, and no `usize` type for the replaced variable. The case failed each time.
+- **Feature.2 (`derivation.rs` header):** the new sentence is correct. All four callers outside the file's unit tests (`validate`, `analyse`, `typecheck/rules.rs`, `dispatch_plan`) use `VarId`, and `Ustr` is the name type only in the unit tests. `derive` is still generic.
+- **Feature.3 (`validate.rs`):** the diff only changes types: `N` becomes `VarId`, and the unused `Hash` import and bounds are gone. No logic or message changed. The bound mismatch, rank mismatch and misused parameter errors still appear at the right places in my own programs. rustfmt reports nothing for either changed source file.
+- **"Done when":** all items are applied, the tests pass, and no existing expected output changed.
+- **Q28** records the approval of the earlier deviations. The new comments cite no questions, decisions or design docs.
+
+Not reviewed: the edits in `.claude/agents/`, which are not part of F5.
+
+Design-level: nothing new.
+
+I changed nothing in the repository. My test programs and the mutated copy are in /tmp/claude-1000/s/815872197027/scratchpad.
+
+### Feature 2026-12-30 (after F5)
+
+Verdict: pass (two nits and one design note, none blocking)
+
+Scope: commit 5780138 plus the working tree, reviewed together as `git diff dd966e1`. I only skimmed the edits in `.claude/agents/`, which are not part of the feature.
+
+Tests: `scripts/test.sh`: 588 passed, 0 failed. `cargo test --workspace` (stdlib and all examples, with a separate target directory): 0 failed, 1 ignored (potts). `mdbook build` succeeds (built from a copy). No pre-existing failures seen.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/TODO.md:31: the new item is 104 columns wide; every other line in the file is at most 100. Fix: rewrap.
+2. [nit] /home/jordy/Documents/imp-lang/docs/design/return-patterns.md, Implementation log, F5: it still says "Deviations: none" and does not mention the two new TODO.md edits. The F5 check already reported this. Fix: add one line saying who made them.
+
+Design note (no change needed for this feature):
+- Q25 keeps the `let` of a body variable, so it now also runs in a dry run, on placeholder values. In my program, `g(usize x) -> usize[o] { let r = mk(x); let o = @divSxS(12, x); r }` is called from a comprehension over `a`. The IR of `g.dry` contains the `udiv`, and for an empty `a` the placeholder `x` is 0.
+- `codegen::llvm` defines integer division by zero as undefined. `dead_code_removal` would delete this `let` if only pattern variables were kept.
+- I read the IR but did not run it, and LLVM's optimiser probably drops an unused division. A body variable computed by a call that aborts or recurses on such values might not be dropped. The same hazard already exists for any value used in a dry run.
+- Suggested: one TODO.md item under "Code generation". The Design names only the tail-call and run-time cost of Q25.
+
+Checked:
+- **Rejected examples:** all 16 (`a` to `q`) give the intended error at the right place.
+- **Rule 5:** scalars, `i32[0:s]`, a wrong base type, tuple elements, leading and trailing constants, and `i32[_>1:_]` declared `i32[5]` all behave as designed.
+- **Rule 3:** errors for `let n = n;`, an indexed `let`, a redefinition through a tuple pattern, and a parameter named only in the return type. Shadowing by closure parameters is accepted.
+- **Copies:** a copy taken before a rebinding stays the argument (`copy(4)` is `usize[4]`), and one taken after it is a body variable. Signature rules see through copies (`let t = s;` with `i32[2:t]` is an error).
+- **Body variables:** misuse is reported once per variable, and callers see `_` or `_>0:_`. `let`s from tuple patterns are still there after `typecheck`; the golden case covers `refcount`.
+- **Replaced variables (D6):** a replaced `d>0` still gives a static mismatch for an empty `v`. The new golden case checks the typed signature and both callees.
+- **Traversals:** `Substitute` overrides only `visit_use_mut`, and state is per fundef. The validator covers `PatternVar` and body variables in `ret`.
+- **Docs:** the headers I read match the code. New comments cite no questions, decisions or design docs. "return-only" occurs only in `docs/design/`.
+- **Deviations:** those logged for S6 and S7 are covered by Q27, and those for F2, S8, S10, F3, S11 and S12 by Q28. F4's only entry is what its step prescribes.
+
+I did not execute my own programs, only compiled them; run-time behaviour is covered by the existing unit, stdlib and example tests. I changed nothing in the repository. My programs are in /tmp/claude-1000/s/348150072195/scratchpad/t (the dry-run case is /tmp/claude-1000/s/348150072195/scratchpad/t/dry.imp).

@@ -1,0 +1,18 @@
+fn plain@0(usize[k] v: usize[k], i32[k:v,m] a: i32[k:v,m]) -> usize[k] {
+
+v
+}
+
+fn captured@1(usize[k] v: usize[k], i32[k:v,m] a: i32[k:v,m]) -> usize[k] {
+
+s: usize = fold(k, |acc: usize, x: usize| {
+_7: usize = @addSxS(acc, k);
+_7
+}, v);
+v
+}
+
+fn caller@2(i32[n,m] a: i32[n,m]) -> (usize[1], usize[1]) {
+
+p: usize[1] = plain@0(v, a);
+q: usize[1] = captured@1(v, a);

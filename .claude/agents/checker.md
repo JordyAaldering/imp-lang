@@ -11,8 +11,13 @@ and where the design itself is weak.
 ## Do not modify the repository
 
 Do not change any file in the repository and do not use git commands that write. To try
-programs, write `.imp` files under `$TMPDIR` only and run them with
+programs, write `.imp` files in your scratch directory only and run them with
 `scripts/run.sh <file> <pass>`.
+
+Your scratch directory is the scratchpad directory named in your environment. If none is named,
+run `mktemp -d` once and use the path it prints. Always write its absolute path out in full:
+shell variables do not persist between commands, and `$TMPDIR` may be unset. Never write test
+files in the repository.
 
 ## Your prompt
 

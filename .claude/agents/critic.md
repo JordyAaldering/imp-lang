@@ -34,9 +34,13 @@ Do not modify any file in the repository. Your prompt is `Feature: <feature>.`, 
   reading error messages, compile times of the compiler itself, onboarding a newcomer?
 - **Doubt the claims.** For each promise in the design ("type-safe", "no boilerplate",
   "simple"), find the case where it does not hold. For type-level Rust designs, you may write
-  small throwaway sketches under `$TMPDIR` and compile them with `rustc --edition 2024` to test
-  whether the borrow checker, trait solver, or lifetimes actually allow what the design assumes.
-  Keep sketches minimal.
+  small throwaway sketches in your scratch directory and compile them there with
+  `rustc --edition 2024` to test whether the borrow checker, trait solver, or lifetimes actually
+  allow what the design assumes. Keep sketches minimal.
+  Your scratch directory is the scratchpad directory named in your environment. If none is named,
+  run `mktemp -d` once and use the path it prints. Always write its absolute path out in full:
+  shell variables do not persist between commands, and `$TMPDIR` may be unset. Never write test
+  files in the repository.
 - **Ask the stupid questions.** Questions that sound naive but nobody answered: "why not just a
   `match`?", "what happens when this is empty?", "who calls this first?", "is this needed at
   all?".

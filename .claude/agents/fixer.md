@@ -24,8 +24,12 @@ Do not modify any file in the repository. Your prompt is
    in the wrong order, a missing step, an assumption about existing code that does not hold),
    or is the design wrong (it cannot work as specified)?
 4. For type-level problems (lifetimes, trait bounds, GATs, borrow-checker conflicts), test
-   candidate solutions as minimal sketches under `$TMPDIR`, compiled with
+   candidate solutions as minimal sketches in your scratch directory, compiled there with
    `rustc --edition 2024`, before you recommend them. Say which sketches compiled.
+   Your scratch directory is the scratchpad directory named in your environment. If none is named,
+   run `mktemp -d` once and use the path it prints. Always write its absolute path out in full:
+   shell variables do not persist between commands, and `$TMPDIR` may be unset. Never write test
+   files in the repository.
 
 ## Decide or escalate
 
