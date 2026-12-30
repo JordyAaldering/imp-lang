@@ -305,13 +305,13 @@ See [Architecture](develop/architecture.md) for how these fit together.
 - **Golden case** *(proposed)*: a file `<case>.imp` in a pass directory
   (`imp_lang/tests/<phase>/<pass>/`) with one expected file, run by `tests/golden.rs`. A case
   directly in a phase directory stops after the phase's last pass. See
-  [Testing](https://github.com/JordyAaldering/imp-lang#testing).
+  [Testing](develop/testing.md).
 - **Expected file** *(proposed)*: the `.out` or `.err` file of a golden case. It holds
   patterns: fragments of the `show` text (`.out`) or the whole diagnostic summary (`.err`).
 - **Fragment** *(proposed)*: a maximal run of non-blank positive lines in an `.out` file.
   Fragments must match in order.
 - **Negative line** *(proposed)*: a line of an `.out` file that starts with `{{!}}`. It
-  passes when its pattern matches no line of the output. See [Testing](https://github.com/JordyAaldering/imp-lang#testing).
+  passes when its pattern matches no line of the output. See [Testing](develop/testing.md).
 - **Directive** *(proposed)*: a line `//@ <key>: <value>` at the top of a golden case's
   `.imp` file that configures how the case is compiled, such as `//@ flags: checks`. See
-  [Testing](https://github.com/JordyAaldering/imp-lang#testing).
+  [Testing](develop/testing.md).

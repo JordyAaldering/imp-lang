@@ -14,7 +14,7 @@ mkdir -p "$dir"
 dir="$(cd "$dir" && pwd)"
 [[ -z "$(ls -A "$dir")" ]] || die "'$dir' is not empty"
 
-if ! out=$(cargo build -q -p imp_lang 2>&1); then
+if ! out=$(cargo build -q --locked -p imp_lang 2>&1); then
     echo "$out" | grep -E -A5 '^error' | head -n 30
     exit 1
 fi

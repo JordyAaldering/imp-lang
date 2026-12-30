@@ -48,6 +48,8 @@ pub struct Ctx {
     /// Count arrays and buffers in `imp::stats`, through `imp_rt_count`, which exists only when
     /// the host has `debug_assertions`.
     pub stats: bool,
+    /// Instrument the native object for AddressSanitizer.
+    pub address_sanitizer: bool,
     /// Run the validators even in a release build of the compiler.
     pub validate: bool,
     pub module_name: String,
@@ -67,6 +69,7 @@ impl Ctx {
             debug_print: false,
             checks: false,
             stats: false,
+            address_sanitizer: false,
             validate: false,
             module_name: module_name.into(),
             file: "<input>".to_owned(),

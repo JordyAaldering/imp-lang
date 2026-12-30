@@ -3,7 +3,7 @@
 //! `build_module` compiles one `.imp` file of a host crate into `OUT_DIR` and tells Cargo to
 //! link it, so a host's `build.rs` is a single call. A host with `debug_assertions` keeps
 //! `debug_print`, the debug checks and the counters of `imp::stats`, also when its profile is not
-//! the dev profile.
+//! the dev profile. A host compiled with AddressSanitizer gets an instrumented object.
 //!
 //! It writes `<module>.ll`, `<module>.o`, `<module>.rs` and `lib<module>.a` (one member,
 //! `<module>.o`), and links `lib<module>.a` statically. Errors panic with the rendered
@@ -28,6 +28,8 @@ pub fn build_module(infile: &str, module_name: &str) {
     ctx.debug_print = debug;
     ctx.checks = debug;
     ctx.stats = debug;
+    ctx.address_sanitizer =
+        env::var("CARGO_CFG_SANITIZE").is_ok_and(|sanitizers| has_address(&sanitizers));
     ctx.file = infile.to_owned();
     ctx.target = Some(env::var("TARGET").unwrap());
 
@@ -42,6 +44,11 @@ pub fn build_module(infile: &str, module_name: &str) {
     println!("cargo:rustc-link-search=native={}", outdir.display());
     println!("cargo:rustc-link-lib=static={module_name}");
     println!("cargo:rerun-if-changed={infile}");
+}
+
+/// Whether the comma-separated list of sanitizers contains `address`.
+fn has_address(list: &str) -> bool {
+    list.split(',').any(|sanitizer| sanitizer == "address")
 }
 
 /// Writes `lib<module_name>.a` to `dir` with `obj` as its only member, `<module_name>.o`.
@@ -69,6 +76,15 @@ mod tests {
         drop(entry);
         assert!(archive.next_entry().is_none(), "more than one member");
         (name, data)
+    }
+
+    #[test]
+    fn has_address_looks_for_the_exact_name() {
+        assert!(has_address("address"));
+        assert!(has_address("address,leak"));
+        assert!(!has_address("leak"));
+        assert!(!has_address("hwaddress"));
+        assert!(!has_address(""));
     }
 
     #[test]

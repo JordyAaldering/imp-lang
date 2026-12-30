@@ -139,3 +139,42 @@ fn test_set_row_of_another_length() {
     let row = ImpArray::vec(vec![1, 2, 3]);
     assert!(set_usize_i32_i32(ImpArray::scalar(0), arr, row).is_err());
 }
+
+/// Without debug checks, an index past the end writes past the data, which ASan reports. This
+/// fails if the object of the stdlib is not instrumented.
+#[cfg(imp_asan)]
+#[test]
+fn asan_reports_an_invalid_write() {
+    if std::env::var_os("IMP_ABORT_CHILD").is_some() {
+        // Marks the child as non-dumpable, so that the system's crash reporter does not report
+        // the expected abort.
+        #[cfg(target_os = "linux")]
+        {
+            unsafe extern "C" {
+                fn prctl(option: i32, ...) -> i32;
+            }
+            const PR_SET_DUMPABLE: i32 = 4;
+            // Best effort: on failure the abort is merely reported.
+            unsafe { prctl(PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) };
+        }
+        let arr = ImpArray::vec(vec![0; 3]);
+        let _ = set_usize_i32_i32(ImpArray::scalar(3usize), arr, ImpArray::scalar(1));
+        return;
+    }
+    // The report ends the process, so the write happens in a child that runs only this test.
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "test_stdlib::asan_reports_an_invalid_write",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("IMP_ABORT_CHILD", "1")
+        .output()
+        .expect("cannot re-run the test binary");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("heap-buffer-overflow"),
+        "no ASan report, is the object instrumented? stderr:\n{stderr}"
+    );
+    assert!(stderr.contains("in IMP_set"), "{stderr}");
+}

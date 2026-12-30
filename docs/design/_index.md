@@ -32,9 +32,9 @@ Historical: each describes a finished change, not the current code.
 |---|---|---|
 | [ast-refactor](ast-refactor.md) | The two forms of the AST, the driver and the traversals | [Architecture](../develop/architecture.md) |
 | [ast-per-node](ast-per-node.md) | One file per node | [Architecture](../develop/architecture.md) |
-| [scp-integration-tests](scp-integration-tests.md) | The golden test format, with `parse` as the pilot | [README](../../README.md#testing) |
-| [integration-tests](integration-tests.md) | Golden cases for the other passes | [README](../../README.md#testing) |
-| [memory-checking](memory-checking.md) | ASan and Valgrind for generated code | in design |
+| [scp-integration-tests](scp-integration-tests.md) | The golden test format, with `parse` as the pilot | [Testing](../develop/testing.md) |
+| [integration-tests](integration-tests.md) | Golden cases for the other passes | [Testing](../develop/testing.md) |
+| [memory-checking](memory-checking.md) | ASan and Valgrind for generated code | [Memory checking](../develop/memory-checking.md) |
 | [thiserror](thiserror.md) | Typed error enums | the enums in the code |
 
 ## Old names
@@ -57,7 +57,7 @@ time:
 | `doc/design/` | `docs/design/` |
 | `doc/tutorial.md`, `doc/glossary.md` | [docs/tutorial/](../tutorial/index.md), [docs/glossary.md](../glossary.md) |
 | `doc/architecture.md`, `doc/conventions.md` | [docs/develop/](../develop/index.md) |
-| `doc/testing.md` | [README](../../README.md#testing), Testing |
+| `doc/testing.md` | [Testing](../develop/testing.md) |
 | foldfix, fixpoint | `while` |
 | `{ e \| iv < ub }` | `[e : iv < ub]` |
 | `let a, b = e;`, `let y: T = e;` | `let (a, b) = e;`, `let T y = e;` |

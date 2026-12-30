@@ -97,7 +97,7 @@ message naming the invariant. The validators panic in the same way.
 
 - Unit tests live next to the code in `#[cfg(test)] mod tests`. Use `rstest` for tables.
   Tests of code snippets are golden cases in `imp_lang/tests/`: see
-  [Testing](https://github.com/JordyAaldering/imp-lang#testing) in the README.
+  [Testing](testing.md).
 - For unit tests, `test_util::run_to(src, pass)` runs an IMP snippet through the pipeline with
   validation on and returns the `-b` text of that pass, or the diagnostics. `test_util::typed(src)`
   and `test_util::counted(src)` return the `Program<Typed>` and `Program<Counted>` instead. Expected

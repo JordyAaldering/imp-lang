@@ -10,5 +10,9 @@ imp = { path = "../imp" }
 imp_lang = { path = "../imp_lang" }
 minijinja = "3"
 
+[lints.rust]
+# Set by `scripts/memory-asan.sh`, together with the sanitizer.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(imp_asan)'] }
+
 [dev-dependencies]
 rstest = "0.29"

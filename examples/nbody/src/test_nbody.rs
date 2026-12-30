@@ -192,6 +192,7 @@ fn test_nbody() {
     vel = offset_momentum(vel, mass.clone()).unwrap();
 
     check_bodies(0, &expected, &pos, &vel, &mass);
+
     for axis in 0..3 {
         let momentum: f64 = vel
             .data()
@@ -206,7 +207,6 @@ fn test_nbody() {
         expected::advance(&mut expected, 0.01);
         (pos, vel) = advance(pos, vel, mass.clone(), 0.01).unwrap();
 
-        // We need sqrt in imp first
         check_bodies(i, &expected, &pos, &vel, &mass);
     }
 

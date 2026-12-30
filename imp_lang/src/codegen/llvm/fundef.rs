@@ -2606,11 +2606,16 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     }
 
     /// Compiles `src` and runs `call`, which returns the descriptor of an array, then releases
-    /// it and frees its data buffer again. glibc aborts on that double free, so the test aborts
-    /// exactly when `release` freed the buffer. The `Jit` stays alive, so that dropping it does
-    /// not disturb the allocator in between.
+    /// it and frees its data buffer again. glibc, or ASan under `imp_asan`, aborts on that double
+    /// free, so the test aborts exactly when `release` freed the buffer. The `Jit` stays alive, so
+    /// that dropping it does not disturb the allocator in between.
     fn assert_data_freed(test: &str, src: &str, call: impl FnOnce(&Jit) -> NonNull<Desc>) {
-        assert_aborts(test, "double free", || unsafe {
+        let report = if cfg!(imp_asan) {
+            "double-free"
+        } else {
+            "double free"
+        };
+        assert_aborts(test, report, || unsafe {
             let j = jit(src);
             let desc = call(&j);
             let data = (*desc.as_ptr()).data;
@@ -2652,6 +2657,20 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         let a = ImpArray::new(vec![2, 3], vec![0; 6]);
         let i = ImpArray::vec(i);
         call!(j, "IMP_sel__usize_d__i32_d0_t"(arr i, arr a) -> i32)
+    }
+
+    /// Without `ctx.checks`, the index `[2, 0]` reads past the data of a `[2, 3]` array, which ASan
+    /// reports. This fails if the JIT code is not instrumented.
+    #[cfg(imp_asan)]
+    #[test]
+    fn asan_reports_an_invalid_read() {
+        assert_aborts(
+            concat!(module_path!(), "::asan_reports_an_invalid_read"),
+            "heap-buffer-overflow",
+            || {
+                sel_at(Ctx::new("IMPtest"), vec![2, 0]);
+            },
+        );
     }
 
     /// With `ctx.checks`, an index outside the shape aborts with the `Let`'s line.
