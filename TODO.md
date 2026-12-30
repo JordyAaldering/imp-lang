@@ -3,10 +3,6 @@
 - [ ] `refcount`: a call whose tuple result is taken apart and rebuilt
       (`let (x, y) = f(i - 1, b); (x, y)`) is not a tail call, so arrays released after it stay
       alive at every level of the recursion. Treat it as a tail call.
-- [ ] Question from Jordy: is it possible to somehow add memory validation
-      like valgrind or ASan to the generated code or directly
-      as a feature to imp/imp_lang? This would be useful for debugging memory
-      issues in the generated code and as extra tests.
 
 ## Type patterns
 

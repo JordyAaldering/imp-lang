@@ -19,6 +19,7 @@
   - [The host interface](tutorial/host-interface.md)
 - [Development](develop/index.md)
   - [Architecture](develop/architecture.md)
+  - [Memory checking](develop/memory-checking.md)
   - [Code conventions](develop/conventions.md)
 - [Rules](rules/index.md)
 
