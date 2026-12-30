@@ -30,6 +30,18 @@ fn / (f64 a, f64 b) -> f64 {
     @divSxS(a, b)
 }
 
+fn - (f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    [a[iv] - b[iv] : iv < shp]
+}
+
+fn * (f64 a, f64[d>0:shp] b) -> f64[d>0:shp] {
+    [a * b[iv] : iv < shp]
+}
+
+fn * (f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
+    [a[iv] * b : iv < shp]
+}
+
 /// Concatenate two vectors
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
     let o = n + m;
@@ -55,69 +67,9 @@ fn pow3(f64 x) -> f64 {
 
 intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
 
-fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
-    [sqrt(@selVxA(iv, arr)) : iv < shp]
-}
-
 //
 // Vector3
 //
-
-fn + (f64 a, f64[3] b) -> f64[3] {
-    [
-        @addSxS(a, @selVxA([0], b)),
-        @addSxS(a, @selVxA([1], b)),
-        @addSxS(a, @selVxA([2], b))
-    ]
-}
-
-fn + (f64[3] a, f64[3] b) -> f64[3] {
-    [
-        @addSxS(@selVxA([0], a), @selVxA([0], b)),
-        @addSxS(@selVxA([1], a), @selVxA([1], b)),
-        @addSxS(@selVxA([2], a), @selVxA([2], b))
-    ]
-}
-
-fn - (f64[3] a, f64[3] b) -> f64[3] {
-    [
-        @subSxS(@selVxA([0], a), @selVxA([0], b)),
-        @subSxS(@selVxA([1], a), @selVxA([1], b)),
-        @subSxS(@selVxA([2], a), @selVxA([2], b))
-    ]
-}
-
-fn * (f64 a, f64[3] b) -> f64[3] {
-    [
-        @mulSxS(a, @selVxA([0], b)),
-        @mulSxS(a, @selVxA([1], b)),
-        @mulSxS(a, @selVxA([2], b))
-    ]
-}
-
-fn * (f64[3] a, f64 b) -> f64[3] {
-    [
-        @mulSxS(@selVxA([0], a), b),
-        @mulSxS(@selVxA([1], a), b),
-        @mulSxS(@selVxA([2], a), b)
-    ]
-}
-
-fn * (f64[3] a, f64[3] b) -> f64[3] {
-    [
-        @mulSxS(@selVxA([0], a), @selVxA([0], b)),
-        @mulSxS(@selVxA([1], a), @selVxA([1], b)),
-        @mulSxS(@selVxA([2], a), @selVxA([2], b))
-    ]
-}
-
-fn * (f64[n,3] a, f64 b) -> f64[n,3] {
-    [a[iv] * b : iv < [n]]
-}
-
-fn * (f64 a, f64[n,3] b) -> f64[n,3] {
-    [a * b[iv] : iv < [n]]
-}
 
 fn norm_sq(f64[3] a) -> f64 {
     let x = @selVxA([0], a);

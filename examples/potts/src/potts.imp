@@ -83,8 +83,7 @@ fn to_uniform(u64 x) -> f64 {
 
 /// Move from x by d - 1, for d ∈ {0, 1, 2}, on a circular axis of extent n
 fn wrap(usize x, usize d, usize n) -> usize {
-    let y = x + d;
-    if y == 0 { n - 1 } else { if y > n { 0 } else { y - 1 } }
+    (x + n + d - 1) % n
 }
 
 /// The cell that owns the k-th neighbour of pixel [i,j], for k < 8

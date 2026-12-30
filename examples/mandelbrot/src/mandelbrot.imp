@@ -99,17 +99,9 @@ fn min(usize a, usize b) -> usize {
 
 intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
 
-fn sqrt(f64[d>0:shp] arr) -> f64[d>0:shp] {
-    [sqrt(arr[iv]) : iv < shp]
-}
-
 intrinsic fn log2(f64) -> f64 = "llvm.log2";
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
-
-fn log2(f64[d>0:shp] arr) -> f64[d>0:shp] {
-    [log2(arr[iv]) : iv < shp]
-}
 
 //
 // Complex
@@ -139,9 +131,7 @@ fn complex_mul(f64[2] a, f64[2] b) -> f64[2] {
 fn norm_sq(f64[2] c) -> f64 {
     let r = real(c);
     let i = imag(c);
-    let x = r * r;
-    let y = i * i;
-    x + y
+    r * r + i * i
 }
 
 fn norm(f64[2] c) -> f64 {

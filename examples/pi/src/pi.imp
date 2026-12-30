@@ -12,6 +12,7 @@ fn <= (f64 a, f64 b) -> bool { @leSxS(a, b) }
 fn sel(usize[2] iv, f64[n,2] arr) -> f64 { @selVxA(iv, arr) }
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
+intrinsic fn tof64(bool) -> f64 = "uitofp";
 
 //
 // Pi estimation
@@ -19,9 +20,11 @@ intrinsic fn tof64(usize) -> f64 = "uitofp";
 
 /// Estimate pi from n > 0 uniform points in the unit square.
 fn estimate_pi(f64[n,2] points) -> f64 {
-    let inside = fold(0, +, [
-        if points[[i,0]] * points[[i,0]] + points[[i,1]] * points[[i,1]] <= 1f64 { 1 } else { 0 }
+    let inside = fold(0f64, +, [
+        let x = points[[i,0]];
+        let y = points[[i,1]];
+        tof64(x * x + y * y <= 1f64)
         : [i] < [n]
     ]);
-    4f64 * tof64(inside) / tof64(n)
+    4f64 * inside / tof64(n)
 }
