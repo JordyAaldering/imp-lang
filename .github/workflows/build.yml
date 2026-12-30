@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 
-# Cancel an older run for the same pull request when a new commit is pushed
+# Cancel an older run for the same pull request when a new commit is pushed.
 concurrency:
   group: build-${{ github.event.pull_request.number }}
   cancel-in-progress: true
