@@ -1,0 +1,37 @@
+name: Build
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# Cancel an older run for the same pull request when a new commit is pushed
+concurrency:
+  group: build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM
+        run: |
+          curl -sSfL https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+
+      - name: Build
+        run: cargo build --locked --workspace
+
+      - name: Check
+        run: cargo check --locked -p imp_lang -p imp
+
+      - name: Test compiler and runtime
+        run: cargo test --locked --no-fail-fast -p imp_lang -p imp --features imp/serde
+
+      - name: Test standard library and examples
+        run: cargo test --locked --workspace --exclude imp_lang --exclude imp
