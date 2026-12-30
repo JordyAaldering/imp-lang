@@ -1,6 +1,6 @@
 # return-patterns
 
-**Stage:** refine
+**Stage:** implement
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -99,6 +99,9 @@ and a known rank in the return type are now trusted instead of rejected, so a wr
 - Q25 [answered] May `optimise::dead_code_removal` remove the `let` of a body variable that only the return type uses?
   Claude recommended yes: keeping it means that in `let r = g(a); let d = @dimA(r); r` the call is no
   longer a tail call. (asked in: refine) → "Keep it, and keep the let alive", also after hearing that cost.
+- Q26 [answered] (plan review, finding 5) Is a copy of an argument whose rank is unknown, such as `let t = x;` with
+  `usize[_:_] x` and `-> i32[d:t]`, rejected like the argument itself, or accepted by rule 4? Claude recommends
+  rejecting it. (asked in: refine) → "Yes, reject the copy."
 
 ## Design
 
@@ -124,8 +127,10 @@ and a known rank in the return type are now trusted instead of rejected, so a wr
    Deeper scopes may shadow any name, and the body may still rebind every other name, such as an
    argument that no type pattern names.
 4. A body variable or a copy must fit its use, as an argument must: `usize`, a scalar as an extent or a rank,
-   and a vector as a shape. Only clear misuse is an error. A variable whose rank is unknown is
-   accepted, and the length of a shape vector is not compared with the segment's rank.
+   and a vector as a shape. For a body variable, only clear misuse is an error: one
+   whose rank is unknown is accepted. A copy is checked like the argument or pattern variable it copies, so a
+   copy of an argument `usize[_:_] x` is an error as a shape, as `x` itself is (Q26). The length of a shape
+   vector is not compared with the segment's rank.
 5. When the body's type has a **known rank**, the return type is checked as today: constants must be
    proven, and arguments and their pattern variables must not be contradicted. When its rank is
    **unknown** (it has a segment of unknown rank, such as `u64[_:_]`), a constant is also trusted
@@ -181,7 +186,7 @@ performance model do not change.
 
 A body variable that only the return type uses is still used: it must not cause an unused-variable
 complaint, and its computation is kept (Q25). This has a small cost at run time. In `wrap` below, `g(a)` is
-not a tail call, because `d` and `s` are computed after it.
+not a tail call in the generated code, because `d` and `s` are computed after it.
 
 Rules that compare the variables of a signature stay, such as "a variable is not both a number and a
 shape" and "a shape variable has one rank". By rule 3 a name in the signature stands for one variable, so
@@ -357,26 +362,34 @@ By the type of the body, when its rank is unknown (`n`, `d` and `shp` come from 
   - `Redefined(Ustr)`, at the binder (`ParseBinder::span`): "`n` has two definitions: a name in a type
     pattern of the signature can only be redefined in a nested block". A name that is already reported as
     `DuplicatePatternName` does not get this error too.
-  - An undefined name in `ret` is the existing `Undefined`, at `ret_span`, once per name. Errors stay in source order,
-    although `ret` is resolved after the body.
-- **D5. `VarKind::PatternVar`.** `lower` creates a variable for every pattern variable that is not a parameter,
-  in order of occurrence, with the parameter's span, but only `typepattern::analyse` adds its `Let`. In between,
-  the validator accepts it: `ValidateInv` gets `const PATTERN_VARS_DEFINED: bool`, false for `Untyped`,
-  where a `PatternVar` is in scope in the whole fundef, and true for `Typed` and `Counted`, which keep
-  today's strict rules. If `typepattern::analyse` forgets one, `typecheck::type_infer` panics on its unknown type.
-  Alternative: a fourth invariant. Rejected, because it adds an `Inv` for two passes.
+  - An undefined name in `ret` is the existing `Undefined`, at `ret_span`, once per name. To keep errors
+    in source order, `lower` remembers `errors.len()` before the body and inserts these there.
+- **D5. `VarKind::PatternVar` means "not defined yet".** `lower` creates such a variable for every pattern variable
+  that is not a parameter, in order of occurrence, with the parameter's span. In
+  `pattern_vars` they come first, then the named parameters, then parameters reached only through a copy (today they
+  are in derivation order). It has no `Let`, and the
+  validator accepts that: a `PatternVar` is in scope in the whole fundef, and a `Let` that defines one breaks
+  `defined at most once`. `typepattern::analyse` makes each one a `Local` when it defines or replaces it (D6), and
+  asserts at its end that no `PatternVar` is left. So from its output on, today's strict rules hold for every
+  variable, in every invariant, and a use of a replaced variable that was missed breaks `use in scope`
+  right after `typepattern::analyse`. Alternative: a fourth invariant. Rejected, because the kind says the same.
+  Merging the two `typepattern` passes does not close the gap, because the output of `lower` is validated too.
 - **D6. `typepattern::analyse` emits flat `Let`s** at the start of the body: `Prelude`'s methods return a `VarId` and push
   `Let`s of fresh `Local` temporaries. A measure equal to an earlier variable's has no `Let`, because the flat form
   has no copies. In `fn u(usize[k] v, i32[d:v, m] a)`, `d` equals `k`, and today's prelude has
-  `let d = k;`, which `lower` turns into one `VarId`. Now `analyse` replaces `d` by `k` in the
-  parameter types, `ret`, `pattern_vars`, the annotations' variables and the body (a `VisitMut` that
-  overrides only `visit_use_mut`). The unused `d` gets the type `usize`, because
-  `typecheck::resolve_dispatch` needs a type for every variable.
+  `let d = k;`, which `lower` turns into one `VarId`. Now `analyse` replaces `d` by `k`. In the body this is a
+  `VisitMut` that overrides only `visit_use_mut`. The parameter types, `ret`, `pattern_vars` and the
+  annotations' variables are rewritten by hand, and since `each_fundef_mut` lends those as `&`,
+  `analyse` loops over `p.fundefs` itself. The unused `d` becomes a `Local` of type `usize`, because
+  `typecheck::resolve_dispatch` needs a type for every variable. Alternative: compute `d` in its own `Let`.
+  Rejected, because the compiler then no longer knows that `d` is `k`, and rejects
+  `fn f(usize[k] v, i32[d:v, m] a) -> usize[d] { v }`, which it accepts today.
 - **D7. `typepattern::validate` checks the rest of rule 1, and all signature rules.** It reports wildcards in `ret`:
   "the return type `i32[_]` contains a wildcard: name every extent and segment", once per fundef, at
   `ret_span`. The existing checks keep their logic with `VarId` as the key, and print the variable's name. A
   copy of a parameter is that parameter, so `let o = x;` with an `i32 x` and `-> i32[o]` is "parameter
-  `x` is used as an extent but is not `usize`".
+  `x` is used as an extent but is not `usize`". This also
+  holds for a parameter of unknown rank: a copy of `usize[_:_] x` used as a shape is an error (Q26).
 - **D8. Rule 4 for body variables is checked in `typecheck::type_infer`**, after the body: for each `VarId` in `ret`
   that is not in `pattern_vars`, once per variable, `rules::body_var_misuse(ty: &ValueType, used: Use) ->
   Option<Misuse>`. A tuple never fits. An extent or a rank does not fit when
@@ -386,7 +399,9 @@ By the type of the body, when its rank is unknown (`n`, `d` and `shp` come from 
   `o` is used as an extent but is not `usize`". `Misuse` moves from `typepattern/validate.rs` to
   `common/derivation.rs`, next to `Use`, and `pattern_uses` moves with it, generic over the name.
 - **D9. `check_return` compares `ret` with body variables erased** (`filter_map_vars`, keeping only `pattern_vars`),
-  because `contradicts` would report `o` against `n`. Messages show the return type with its names.
+  because `contradicts` would report `o` against `n`. Messages show body variables by name. A copy is shown
+  as what it copies, because a variable keeps its first name: for `let o = n;` and `-> i32[o]` the message says
+  `i32[n]`, at source that says `i32[o]`. This is a limitation, also of the messages in D7 and D8.
 - **D10. Rule 5 lives in `rules.rs`.** `check_return` proves a pair `(b, r)` in one of two ways:
   - `b` has a known rank, or `r` has rank 0: `satisfies(b, erased r)`, as today. A scalar is thus still
     proven, which `codegen::llvm` needs to unbox the result.
@@ -404,15 +419,20 @@ By the type of the body, when its rank is unknown (`n`, `d` and `shp` come from 
   `contradicts` also compares constants. In `compare`, an axis of `ret` that is a constant differs
   from another constant, a named extent, an axis of a named segment `2:s`, and a named segment of
   variable rank. It is the same as `_` and as an equal constant, and unknown against an anonymous
-  segment. Everything accepted today stays accepted.
-- **D11. A body variable stays defined to the end** (Q25). `optimise::dead_code_removal` treats the variables in `ret` like
-  `pattern_vars`. So in every invariant the validator can require that a `VarId` in `ret` is in `pattern_vars`, or is
+  segment. When the comparison from both ends has stopped and a constant of `ret` is left over, the unmatched
+  part of `ty` must contain an anonymous segment, a `_` or that constant, else `contradicts` is true: a body
+  `i32[d:s,n,e:t]` cannot be declared `i32[p:q,4,r:u]`. Everything accepted today stays accepted.
+- **D11. A body variable stays defined to the end** (Q25). `FundefMut::signature_vars(&self) -> VarMap<bool>` gives the
+  variables of `pattern_vars` and `ret`, whose `Let`s no pass may delete. `optimise::dead_code_removal` keeps
+  them, and so does `optimise::constant_fold`, which today deletes the `Let` of a projection of a known tuple: with
+  `let (d, s) = (@dimA(r), @shapeA(r));` both would go. It keeps such a `Let` and does not substitute its
+  variable. So in every invariant the validator can require that a `VarId` in `ret` is in `pattern_vars`, or is
   a `VarKind::Local` in scope at the end of the body's top level. Cost: in `let r = g(a);
-  let d = @dimA(r); let s = @shapeA(r); r`, the call to `g` is no longer a tail call, and the shape vector is built.
-- **D12. Order of the steps.** Accept more first (S1 to S3), then rewrite existing code while undefined names and
-  wildcards are still legal (S4 to S6), then move `lower` (S7, S8), and reject last (S9). The move comes
-  after S6 because `lower` erases undefined names in `ret`, so the golden cases of `typepattern::validate` that use
-  them must have body variables first. Until S8 the signature rules go by name and do not see through copies.
+  let d = @dimA(r); let s = @shapeA(r); r`, the call to `g` is no longer a tail call in the generated code, and the shape vector is built.
+- **D12. Order of the steps.** Accept more first (S1 to S4, of which S3 is a refactor), then rewrite existing code while undefined names and
+  wildcards are still legal (S5 to S7), then move `lower` (S8 to S10), and reject last (S11). The move comes
+  after S7 because `lower` erases undefined names in `ret`, so the golden cases of `typepattern::validate` that use
+  them must have body variables first. Until S10 the signature rules go by name and do not see through copies.
 
 No change to the traversal traits, the runtime, the FFI wrapper or the `Inv` slots.
 
@@ -468,38 +488,46 @@ D6.
 Under Limitations: "a repeated return-only variable" becomes "a repeated body variable". Add "a constant in the
 return type is trusted when the body's rank is unknown; if it is wrong, callers have undefined behaviour".
 
+Also: "a message names a copy by what it copies".
+
+`optimise::constant_fold`, Edge cases: "a projection that defines a variable of the return type is kept".
 `optimise::dead_code_removal`, **Establishes**: a `Let` is also live when it "defines a pattern variable or a
 variable of the return type". `refcount`, Limitations: "A call followed by the `let` of a body variable
-that reads its result is not a tail call". `ast/validate.rs`: the rules `pattern variable defined` (D5) and
+that reads its result is not a tail call in the generated code, although ownership inference still treats it
+as one". `typecheck/rules.rs`, in S1: the docs of `contradicts` ("Constant ranks and extents are left to
+`satisfies`") and the comment in `compare` ("`satisfies` proves the constants") change with D10. `ast/validate.rs`: the rules `use in scope` and `pattern variable defined` (D5), and
 `types name only pattern variables` (D11).
 
 ### Test plan
 
 - **S1**, unit tests in `rules.rs`: a table for `may_have_rank` and new `contradicts` rows, with every row
   of the Design's table, `i32[_:_]` against `i32[d:shp,4]`, `i32[n]` and `i32[2:s]`, `i32[d:_]` against
-  `i32[5]`, `i32[_>1:_]` against `i32[5]` (error), `i32[d:shp,_]` against `i32[d:shp,4]`, and
-  `i32[2:s,_:_]` against `i32[3,_,e:t]` (error). Golden `type_infer/return_constant_trusted.imp` (`.out`)
+  `i32[5]`, `i32[_>1:_]` against `i32[5]` (error), `i32[d:shp,_]` against `i32[d:shp,4]`, `i32[2:s,_:_]` against `i32[3,_,e:t]` (error),
+  `i32[d:s,n,e:t]` against `i32[p:q,4,r:u]` with body variables (error), and the same with `_` or `4` for `n`
+  (accepted). Golden `type_infer/return_constant_trusted.imp` (`.out`)
   and `type_infer/return_constant_contradicted.imp` (`.err`), including a tuple element.
   An annotation `let i32[5] y = x;` with `x: i32[_:_]` is still an error.
 - **S2**, golden `lower/signature_name_has_one_definition.imp` (`.err`): the Design's rejected `h`, `i`, `j`, `k`
   and `l`, and a tuple pattern. Golden `lower/signature_name_may_be_shadowed.imp` (`.out`): `deeper` and `step`.
-- **S3**, golden `lower/body_variable_in_the_return_type.imp` (`.out`): a fresh `let`, a tuple pattern element, `copy`,
-  `same`, a copy of a copy, `let o = n; let n = n + 1;` and `let n = n + 1; let o = n;`. Golden
+- **S4**, golden `lower/body_variable_in_the_return_type.imp` (`.out`): a fresh `let`, a tuple pattern element, `copy`,
+  a copy of a copy, `let o = n; let n = n + 1;` and `let n = n + 1; let o = n;`. Golden
   `type_infer/body_variable_misuse.imp` (`.err`): `f64`, a vector as an extent, a scalar as a shape, a
   tuple. Golden `type_infer/caller_sees_body_variables_as_unknown.imp` (`.out`): a `transpose` call with
   `i32[m,n]` is `i32[_,_]`, `i32[e>0:q]` is `i32[_>0:_]`, and `copy(5)` is `usize[5]`. Golden
   `type_infer/copy_is_compared.imp` (`.err`): the Design's `m`. Golden
-  `optimise/dead_code_removal/body_variable_is_kept.imp`. Unit tests in `ast/validate.rs`: `ret` names a
+  `optimise/dead_code_removal/body_variable_is_kept.imp`. Golden `refcount/body_variables_of_a_tuple_pattern.imp`:
+  `let (d, s) = (@dimA(r), @shapeA(r));` with `-> i32[d:s]`, through every optimisation. Unit tests in `ast/validate.rs`: `ret` names a
   variable of a nested block, and one that is not defined.
-- **S8**, unit tests in `ast/validate.rs`: a `PatternVar` without a `Let` passes in `Untyped` and fails in `Typed`. Golden
-  `typepattern/analyse/equal_variable_is_replaced.imp`: `u` from D6, with `d` used in the body, in a
-  closure and in the return type. Golden `typepattern/validate/copies_are_resolved.imp` (`.err`): the
-  Design's `o` and `q`, and `let o = s;` used as an extent.
-- **S9**, golden `typepattern/validate/wildcard_in_the_return_type.imp` (`i32[_]`, `i32[_:_]`, `i32[d:_]`,
+- **S9**, unit tests in `ast/validate.rs`: a used `PatternVar` without a `Let` passes, and one with a `Let` fails.
+- **S10**, golden `typepattern/analyse/equal_variable_is_replaced.imp`: `u` from D6, with `d` used in the body, in
+  a closure and in the return type. Golden `typepattern/validate/copies_are_resolved.imp` (`.err`): the
+  Design's `o` and `q`, `let o = s;` used as an extent, and a copy of `usize[_:_] x` used as a shape. Golden
+  `typepattern/validate/copies_are_accepted.imp` (`.out`): the Design's `same`, and `i32[p:s]` with `let p = d;`.
+- **S11**, golden `typepattern/validate/wildcard_in_the_return_type.imp` (`i32[_]`, `i32[_:_]`, `i32[d:_]`,
   `i32[_>0:s]`, `i32[2:_]`, a tuple element) and `lower/undefined_name_in_the_return_type.imp` (never
   defined, and bound only in an `if` branch, a comprehension or a closure), both `.err`. The accepted Design
   examples in one `typecheck/return_patterns.imp` (`.out`).
-- **System test**: `cargo test` of `stdlib` and all examples, in S1, S3, S4, S8 and S9. `scripts/test.sh`
+- **System test**: `cargo test` of `stdlib` and all examples, in S1, S4, S5, S10 and S11. `scripts/test.sh`
   does not cover them.
 
 ### Steps
@@ -510,42 +538,52 @@ that reads its result is not a tail call". `ast/validate.rs`: the rules `pattern
   changes.
 - [ ] S2: One definition per signature name (rule 3, D4). Files: `lower.rs`, new golden cases. Done when: the
   Design's rejected `h` to `l` give `Redefined` at the second definition, and no existing test changes.
-- [ ] S3: Body variables in `Fundef::ret` (D2, D8, D9, D11). Files: `lower.rs`, `ast/validate.rs`,
-  `common/derivation.rs` and `typepattern/validate.rs` (move `Misuse` and `pattern_uses`),
-  `typecheck/rules.rs`, `typecheck/type_infer.rs`, `optimise/dead_code_removal.rs`, `refcount.rs` (header),
-  new golden cases. An undefined name is still erased. Done when: `-b lower` shows `cat` with
-  `-> usize[o]`, a caller sees `usize[_]`, and `let o = 1.5;` used as an extent is an error.
-- [ ] S4: Rewrite the stdlib and the examples. Files: `stdlib/src/stdlib.imp` (`cat` gets
+- [ ] S3: Refactor: prepare for body variables (D8, D11). Move `Misuse` and `pattern_uses` to
+  `common/derivation.rs`, extract the rank test of `check_bound`, and add `FundefMut::signature_vars`, used by
+  both optimisations. Files: `common/derivation.rs`, `typepattern/validate.rs`, `typecheck/rules.rs`,
+  `ast/node/fundef.rs`, `optimise/{constant_fold,dead_code_removal}.rs`. Done when: the tests pass unchanged.
+- [ ] S4: Body variables in `Fundef::ret` (D2, D8, D9, D11). Files: `lower.rs`, `ast/validate.rs`,
+  `typecheck/rules.rs` (`body_var_misuse`), `typecheck/type_infer.rs`, the headers of
+  `optimise/{constant_fold,dead_code_removal}.rs` and `refcount.rs`, new golden cases. An undefined name is still erased. Done when: `-b lower` shows `cat` with
+  `-> usize[o]`, a caller sees `usize[_]`, `let o = 1.5;` used as an extent is an error, and body variables from a
+  tuple pattern still have their `Let`s after `refcount`.
+- [ ] S5: Rewrite the stdlib and the examples. Files: `stdlib/src/stdlib.imp` (`cat` gets
   `let o = n + m;`), `pathfinding.imp` (`path` is `usize[n]`; `draw_cells` is `u32[h,w]` with
   `let h = rows * size; let w = cols * size;`), `potts.imp` (`init_cells` is `usize[n,n]`), `xoshiro.imp`
   (`seed_arr` is `u64[d:shp,4]`, and its TODO comment goes). Done when: no return type there has a
   wildcard or an undefined name, and the tests of `stdlib` and all examples pass.
-- [ ] S5: Rewrite the snippets in unit tests, by the rules below. Files: `codegen/llvm/clone.rs`,
+- [ ] S6: Rewrite the snippets in unit tests, by the rules below. Files: `codegen/llvm/clone.rs`,
   `codegen/llvm/tensor.rs`, `codegen/llvm/fundef.rs`, `codegen/llvm/dispatch.rs`,
   `typecheck/type_infer.rs`, and the example in the header of `typecheck/resolve_dispatch.rs`. Leave
   `ast/show.rs` and `parse/parser.rs`, which only parse. Done when: the tests pass, and assertions change only in
   return types quoted in messages and where rule 3 below allows it.
-- [ ] S6: Rewrite the golden cases, by the same rules. Files: `imp_lang/tests/{codegen,lower,optimise,
-  refcount,typecheck,typepattern}/`; not `tests/parse/`. In `typepattern/validate/`, only the undefined
-  names get a `let`, so that the errors stay the same. Done when: the tests pass, and an `.out` or `.err`
+- [ ] S7: Rewrite the golden cases, by the same rules. Files: `imp_lang/tests/{codegen,lower,optimise,
+  refcount,typecheck,typepattern}/`; not `tests/parse/`. In `typepattern/validate/`, undefined names get a `let`, and
+  the wildcards in `misused_parameter_in_the_return_type` (`c`, `i32[x:_]`) and `rank_variable_has_one_bound`
+  (`f4`, `i32[d>0:_]`) become names, so that the errors stay the same. Done when: the tests pass, and an `.out` or `.err`
   changes only in return types, positions, added `let`s and variable numbers.
-- [ ] S7: Refactor: `typepattern::validate`'s checks are generic over the name. The helpers
+- [ ] S8: Refactor: `typepattern::validate`'s checks are generic over the name. The helpers
   (`rank_mismatches`, `return_clashes`, `clash_span`, `misused_params`) take the parameters as
   `(name: N, &Type<N>, Span)` and the return types as `&[Type<N>]`, with a function that shows an `N`,
   instead of a `ParseFundef`. Files: `typepattern/validate.rs`. Done when: the tests pass unchanged.
-- [ ] S8: Refactor: `lower` before `typepattern` (D1, D5, D6). This is one step because `lower` needs the prelude until
+- [ ] S9: Refactor: `VarKind::PatternVar` and its validator rule (D5). Nothing creates one yet, so the variant has
+  `#[allow(dead_code)]` until S10. Files: `ast/vars.rs`, `ast/validate.rs`, `refcount/ownership.rs` and
+  `ast/clone.rs` (matches on `VarKind`). Done when: the new unit tests and all existing tests pass.
+- [ ] S10: Refactor: `lower` before `typepattern` (D1, D5, D6). This is one step because `lower` needs the prelude until
   `analyse` works on the flat form; expect more than 200 lines. Files: `lib.rs`, `phase.rs` (order of `Pass`
   and `ALL`), `lower.rs`, `typepattern.rs`, `typepattern/{validate,analyse}.rs`, `ast/vars.rs`,
-  `ast/validate.rs`, `ast/node/fundef.rs` and `ast/show.rs` (`shape_prelude`), `parse.rs`,
-  `parse/parser.rs`, `refcount/ownership.rs` and `ast/clone.rs` (`VarKind`), the test helpers in
-  `typecheck/{rules,sort_overloads}.rs`, the golden cases in `typepattern/analyse/`, and those that print
-  variable numbers. Done when: `scripts/snapshot.sh` before and after differs, from `typepattern::analyse`
-  on, only in variable numbers and what follows from their order, the new cases pass, and
-  `scripts/phases.sh` lists the new order.
-- [ ] S9: Reject undefined names and wildcards in return types (rules 1 and 2). Files: `lower.rs`,
+  `ast/node/fundef.rs` and `ast/show.rs` (`shape_prelude`), `parse.rs`, `parse/parser.rs`, the test helpers
+  in `typecheck/{rules,sort_overloads}.rs`, the golden cases in `typepattern/analyse/`, and those that print
+  variable numbers. Done when: the new cases and all tests pass, `scripts/phases.sh` lists the new order, and two
+  `scripts/snapshot.sh` directories, from before and after, agree after every `_<number>` is replaced by `_N` and every
+  `// pattern vars:` comment is removed in copies of them: the old `lower` with the new `typepattern::analyse`, and each pass from
+  `typecheck::validate_intrinsics` to `refcount` with itself. List every other difference in the Implementation
+  log with its reason; only functions with a replaced variable (D6) may have one. The LLVM IR is not
+  compared, because its slots follow the variable order; the tests cover it.
+- [ ] S11: Reject undefined names and wildcards in return types (rules 1 and 2). Files: `lower.rs`,
   `typepattern/validate.rs`, new golden cases. Done when: every rejected Design example gives its error, the
   accepted ones compile, and the compiler, stdlib and example tests pass.
-- [ ] S10: Documentation. Files: `docs/tutorial/functions.md` ("Function bodies", "Return types"),
+- [ ] S12: Documentation. Files: `docs/tutorial/functions.md` ("Function bodies", "Return types"),
   `docs/tutorial/comprehensions.md` (`cat`), `docs/glossary.md` (remove "return-only variable"; drop
   *(planned)* from "body variable"; "parse form", "flat form", "shape prelude"),
   `docs/develop/architecture.md` (pipeline, forms, `shape_prelude`, what types name), `CLAUDE.md` (Layout: order of the
@@ -553,7 +591,7 @@ that reads its result is not a tail call". `ast/validate.rs`: the rules `pattern
   to prove constants again, a new item for the lost tail call). Done when: `mdbook build docs` succeeds and
   "return-only" occurs only in `docs/design/`.
 
-Rules for rewriting a test in S5 and S6, in order of preference:
+Rules for rewriting a test in S6 and S7, in order of preference:
 
 1. If the result has the shape of an argument and no caller depends on the type being unknown, name the
    argument's wildcard: `fn f(i32[n] a) -> i32[n] { a }`.
@@ -633,6 +671,100 @@ Questions for the user:
 
 - 1, 2: answered in Q22 and Q23, Design updated.
 - 3, 4, 5, 6, 7: agreed, Design updated.
+
+### Critique 2026-12-30 (Plan, focus: S8 and D5)
+
+Most likely to sink it: `ret` now holds live `VarId`s, but the plan only teaches `dead_code_removal` about them. `optimise::constant_fold` deletes the `let` of a legal body variable, so an accepted program panics the validator (finding 1, introduced in S3).
+
+I ran the current compiler on small programs for 1, 3 and 5. No S-step exists in code yet, so what happens after a step is reasoned from the source.
+
+Findings (most damaging first):
+1. [breaks] D11/S3, `constant_fold` is never mentioned. Rule 2 says a name bound by a tuple pattern counts.
+   - Program: `fn wrap(i32[_:_] a) -> i32[d:s] { let r = id(a); let (d, s) = (@dimA(r), @shapeA(r)); r }`.
+   - Today `-b optimise::constant_fold` already deletes both `Proj` lets (`d = _4.0; s = _4.1`), because a projection of a known tuple is substituted.
+   - Under D2 `ret` still names those `VarId`s. `visit_use_mut` does not reach types, and `FundefMut::ret` is `&ValueType`. D11's rule "a `Local` in scope at the end" then panics.
+   - Substituting in `ret` also breaks for `let (o, k) = (n, m)`: `o` becomes a parameter that may not be in `pattern_vars`.
+   - S3's tuple test is a golden in `tests/lower/`, which stops after `lower`. The S9 file stops after `typecheck`. No planned test would see this.
+   Confidence: high.
+2. [claim] D5's safety net is removed by D6. D5 says that if `analyse` forgets a variable, `type_infer` panics on its unknown type.
+   - D6 gives the replaced `d` the type `usize`. If the replacement misses one use of `d` (say in a closure), the `Untyped` validator accepts it, because a `PatternVar` is in scope everywhere. `type_infer` accepts it too, because its type is known.
+   - The first failure is "use in scope" after `resolve_dispatch`, which blames the wrong pass.
+   - A forgotten variable that the body never uses also passes `type_infer`. It only hits the `unreachable!` in `resolve_dispatch`.
+   Confidence: high.
+3. [claim] D9, "Messages show the return type with its names", is false for copies. A copy binds the same `VarId`, and `show_type` prints `VarInfo::name`.
+   - The Design's `m`, `-> i32[o] { let o = n; b }`, will report "contradicts the return type `i32[n]`", pointing at source that says `i32[o]`.
+   - The Design's `q`, written `i32[p:q]`, will get an error about `t`, `d` and `e`, none of which occur at `ret_span`. D7's "parameter `x` is used as an extent" has the same problem.
+   Confidence: high.
+4. [cost] D5 weakens the validator for more than "two passes". `Untyped` runs through `type_infer`, so `PATTERN_VARS_DEFINED = false` also covers `validate_intrinsics`, `validate_overloads`, `sort_overloads` and `type_infer`.
+   - Today "use in scope" and "pattern variable defined" are strict there.
+   - An `analyse` that emits nothing passes its own validation, so `-b typepattern::analyse` succeeds on a broken program. The rejected fourth invariant was judged on the wrong cost.
+   Confidence: high.
+5. [hard] S8's "Done when" cannot be checked as written. It allows differences "only in variable numbers and what follows from their order".
+   - `snapshot.sh` does no normalising and is compared with `diff -r`. Temporaries print as `_N`, so every function with a prelude changes in every flat-form dump.
+   - The LLVM output changes too: `FunGen::new` emits one alloca per entry of `vars`, in `VarId` order.
+   - The criterion is also false for D6's own `u`. The unused `d` is a new `VarInfo`, so it adds an alloca, which is not a renumbering.
+   - A real change in prelude semantics would be hidden in that diff, in the largest step.
+   Confidence: high on the noise, medium on a bug hiding there.
+6. [cost] S8 is a poor unit for review by hand. It lists about 17 source files plus goldens, and mixes a pass reorder, a rewrite of `Prelude`, a new `VarKind`, a validator relaxation and a substitution pass.
+   - The stated reason for one step ("`lower` needs the prelude until `analyse` works on the flat form") covers only the swap. `VarKind::PatternVar` and the validator constant are additive.
+   Confidence: medium.
+7. [hard] D6 cannot use the normal mutation route. It rewrites parameter types, `ret`, `pattern_vars` and annotations, but `each_fundef_mut` hands all four out as `&`. A `VisitMut` with only `visit_use_mut` covers just the body. The other four are hand-written rewrites, and the plan does not say so. A missed type is caught by the "types name only pattern variables" rule; a missed body use is finding 2.
+   Confidence: medium.
+
+Stupid questions:
+- Why must a program with undefined variables exist between passes at all? Only `typepattern::validate` sits in the gap. Why not one pass that validates and then emits the prelude?
+- D6 exists for one case, a measure equal to an earlier variable. What breaks if `d` simply gets its own computed `let`?
+- Which other pass deletes or renames `Let`s, now or as planned (an inliner, unrolling with `clone_block_fresh`)? Who tells its author that `ret` is a root?
+- After S8, what does a user see with one bad pattern and one undefined name in the body? `lower` stops first, so is the pattern error meant to appear only on the second compile?
+
+Files: /home/jordy/Documents/imp-lang/docs/design/return-patterns.md, and under /home/jordy/Documents/imp-lang/imp_lang/src/: optimise/constant_fold.rs, ast/validate.rs, ast/node/fundef.rs, typecheck/type_infer.rs, typecheck/resolve_dispatch.rs, codegen/llvm/fundef.rs. Also /home/jordy/Documents/imp-lang/scripts/snapshot.sh.
+
+**Resolution** (the user agreed to all):
+
+- 1: agreed, reproduced. `constant_fold` keeps these `Let`s too, through `signature_vars` (D11), with a golden case
+  through `refcount`.
+- 2, 4: agreed. `PatternVar` now means "not defined yet", and `typepattern::analyse` leaves none (D5).
+- 3: agreed. D9 corrected, and listed as a limitation.
+- 5: agreed. The comparison is after replacing variable numbers, and leaves out the LLVM IR (S9).
+- 6: partly. `PatternVar` and the validator rule are their own step (S8). The swap stays one step (S9).
+- 7: agreed, but simple: `analyse` loops over `p.fundefs` itself (D6).
+- Questions: merging the passes and giving `d` its own `Let` are answered in D5 and D6. A pattern error now shows
+  only after the undefined names are fixed; today it is the other way round.
+
+### Plan review 2026-12-30
+
+Verdict: revise
+The architecture (D1, D2, D5, D6, D11) holds up against the code. The problems are in step order, one gap in D10, and step scoping.
+
+Findings (most important first):
+1. [inconsistency] Test plan S3 / D12: the golden `lower/body_variable_in_the_return_type.imp` includes the Design's `same`, which cannot compile at S3. Until S9, `typepattern::validate` runs first and goes by name. I ran the current binary with `-b lower` on `same`: "shape variable `s` has rank `d` in one pattern and rank `e` in another". Suggested change: move `same` to S9 (`copies_are_resolved` needs an accepted `.out` counterpart), and keep only the copies used as extents in S3.
+2. [gap] D10, `may_have_rank`, `ret` of unknown rank: the branch "or its minimum rank is at least that of `ret`" accepts an unproven constant when the body shows no `_` or anonymous segment.
+   - Example: `fn g(usize d, i32[d:s,n,e:t] a) -> i32[p:q,4,r:u]`, with body variables `p,q,r,u`. The minimum ranks are both 1. `compare` gives `Unknown` from both ends, so `contradicts` is false and `4` is trusted.
+   - Rule 5 and Q13 trust a constant only where the body shows `_` or `_:_`. Without the `let`s, today's compiler rejects this signature ("cannot prove").
+   - Suggested change: when `compare` stops at `Unknown` with constants of `ret` left over, require an anonymous segment or a `_` in the unmatched part of the body, else fail. Add this row to the S1 table.
+3. [gap] S6/S10: `tests/typepattern/validate/misused_parameter_in_the_return_type.imp` has `fn c(i32[n] x) -> i32[x:_]`. S6 says that only undefined names change in that directory, so the wildcard survives until S10, which then adds a second error to the `.err`. S10 lists only "new golden cases". `rank_variable_has_one_bound.imp` (`f4`, `i32[d>0:_]`) has the same problem. Suggested change: rewrite both in S6, or name them in S10 with the expected `.err` change.
+4. [risk] S3 is too big and mixes refactors with behaviour. It moves `Misuse` and `pattern_uses`, extracts the rank test from `check_bound`, changes both optimisations and the validator, and adds the feature, in about 10 files. Suggested change: put a refactor step before it, with the moves, the extraction, and `signature_vars` used by `constant_fold` and `dead_code_removal`. `ret` then names only `pattern_vars`, so the step should leave output unchanged, except where `constant_fold` could already delete a pattern variable's `Let`.
+5. [ambiguity] D7 / Design rule 4, a copy of a parameter of unknown rank: for `usize[_:_] x`, `let t = x;` and `-> i32[d:t]`, rule 4 says that a copy "whose rank is unknown is accepted". D7 treats `t` as `x`, and `misused_params` rejects any parameter that is not provably a vector. Q20 favours rejecting. State it in D7, correct rule 4, and add a test.
+6. [ambiguity] D5/D2, order of `pattern_vars`: D5 orders only the variables that are not parameters. Today the order is derivation order, then parameters, and `-b` prints it in the `// pattern vars:` comment. For `h(i32[d1:s1,d2:s2] a, usize[d2] b)` it prints `d2, d1, s1, s2`, where occurrence order gives `d1, s1, d2, s2`. S9 allows snapshot differences only for replaced variables. Suggested change: say that parameters come last, and either let `typepattern::analyse` reorder the map to derivation order or allow this difference in S9.
+7. [ambiguity] D4, "Errors stay in source order, although `ret` is resolved after the body": the mechanism is not given. State it, for example: remember `errors.len()` before the body and insert the `ret` errors there.
+8. [nit] Header changes omit `typecheck/rules.rs`. The doc of `contradicts` ("Constant ranks and extents are left to `satisfies`") and the comment in `compare` ("`satisfies` proves the constants") become false in S1.
+9. [nit] D11 and the `refcount` limitation say that the call "is not a tail call". `ownership::tail_calls` finds the `Let` that defines the block's result wherever it stands, so ownership inference still applies the tail-call rule. Say that only the generated code loses the tail call.
+
+Checked by reading the code, no problem found: D3 (`substitute_type`), the VarId-generic `derive`, the lists of wildcard and undefined-name snippets in S4 and S5, and "no existing test changes" for S1 (`return_type_not_proven` has only bodies of known rank). I did not run the test suite.
+
+Questions for the user:
+- Is a copy of a parameter whose rank is unknown, used as a shape or an extent, rejected like the parameter itself (finding 5)?
+
+**Resolution** (the user agreed to all; no second review):
+
+- 1: agreed. `same` is tested in S10, where `lower` moves.
+- 2: agreed. D10 has a rule for constants that are left over, and S1 tests it.
+- 3: agreed. Both cases are rewritten in S7.
+- 4: agreed. The refactoring is its own step, S3. Steps from the old S3 on moved up by one, so the
+  numbers in this review and in the critique above are one lower than in the Plan.
+- 5: a copy is rejected like what it copies (Q26). Design rule 4 and D7 say so.
+- 6: agreed. D5 gives the order, and S10 ignores the comment.
+- 7, 8, 9: agreed, Plan updated.
 
 ## Implementation log
 
