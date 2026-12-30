@@ -34,6 +34,7 @@ Historical: each describes a finished change, not the current code.
 | [ast-per-node](ast-per-node.md) | One file per node | [Architecture](../develop/architecture.md) |
 | [scp-integration-tests](scp-integration-tests.md) | The golden test format, with `parse` as the pilot | [README](../../README.md#testing) |
 | [integration-tests](integration-tests.md) | Golden cases for the other passes | [README](../../README.md#testing) |
+| [memory-checking](memory-checking.md) | ASan and Valgrind for generated code | in design |
 | [thiserror](thiserror.md) | Typed error enums | the enums in the code |
 
 ## Old names
