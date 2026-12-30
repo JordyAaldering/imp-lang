@@ -54,9 +54,7 @@ update functions of a `while`.
   generic, e.g. `|i32[_] a, ...|` with an `i32[d:shp]` neutral) an error or accepted?
   (asked in: design) → "Let's only allow wildcards for the type patterns for now." So no
   extent names (and no new pattern variables). An annotation follows the body annotation
-  rule: what the compiler cannot prove is a compile error. Note from the user: the `_`
-  wildcard will be removed later: an extent wildcard `i32[_]` becomes `i32[.]`, and a segment
-  wildcard `i32[_:_]` becomes `i32[*]`.
+  rule: what the compiler cannot prove is a compile error.
 - Q10 [answered] (design review, finding 6) Which operators may be used bare as a fold
   function, and can `||` be one? (asked in: design) → Any operator or function name is
   allowed bare. "`|` does not exist as a function, so we can distinguish `||` from `|`."
@@ -134,8 +132,7 @@ comprehension notation is `[e : iv < n]` (Q6), so `{` after `|...|` always opens
   function signatures.
 - For now an annotation's type pattern may only contain constants and wildcards (`i32`,
   `i32[_]`, `i32[_:_]`), with no extent names and no new pattern variables (Q9), as for body
-  annotations. *Planned (user):* the `_` wildcard will be removed: an extent wildcard `i32[_]`
-  becomes `i32[.]`, and a segment wildcard `i32[_:_]` becomes `i32[*]`.
+  annotations.
 - `||` stays the logical-or operator. A closure has at least one parameter, so `||` never
   starts a closure.
 - `|` inside a closure that sits in a tensor comprehension body is not ambiguous: a

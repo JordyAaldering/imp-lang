@@ -54,9 +54,6 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
     only `>` exists: `d>k:shp` has at least k+1 axes, so a bounded segment is never a scalar.
     Either name may be `_`: `_:_` is any number of axes, `_>0:_` at least one.
 
-  *Planned:* the `_` wildcard will be removed. An extent wildcard `i32[_]` becomes `i32[.]`,
-  and a segment wildcard `i32[_:_]` becomes `i32[*]`.
-
   Reason for the names: the old code's `Dim` names meant "one axis", but everywhere else `dim` means *rank*
   (`@dimA`, `d`). "Extent" and "segment" avoid that clash.
 - **Pattern variable**: a name introduced by a type pattern, such as `n`, `d`, or `shp`. It
@@ -90,6 +87,12 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
 - **Return-only variable**: a pattern variable that occurs only in return types,
   such as `o` in `cat(usize[n] a, usize[m] b) -> usize[o]`. It has no value and is not in
   scope in the body. A caller sees it as `_` (or `_:_`).
+- **Body variable** *(planned)*: a name bound by a
+  `let` at the top level of a function body and used in its return type, such as `o` in
+  `fn cat(usize[n] a, usize[m] b) -> usize[o] { let o = n + m; ... }`. It has exactly one
+  definition at the top level. A caller sees it as `_` (or `_:_`). A copy of an argument or a pattern
+  variable, `let o = n;`, is not a body variable but another name for `n`. Body variables replace
+  return-only variables.
 - **Ambiguous split**: a signature whose pattern variables the derivation rules
   cannot all derive, such as `foo(int[d1:shp1,d2:shp2] a)` alone, or `foo(int[d:s,d:t] a)`
   (unique, but it needs division). Such a signature is rejected by `typepattern::validate`, which
