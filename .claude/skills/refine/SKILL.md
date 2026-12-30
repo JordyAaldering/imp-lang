@@ -49,8 +49,8 @@ step.
   header of each phase whose behaviour changes.
 - A test plan: unit tests per step, plus `.imp` examples taken from the Design.
 - `### Steps`: `- [ ] S1: <title>. Files: <paths>. Done when: <observable result>.`
-  Each step is a reviewable diff (aim for under ~500 lines), compiles, and passes tests on its
-  own. Put pure refactors in their own steps, before the feature steps.
+  Each step is a reviewable diff (aim for under ~200 lines, but more is acceptable), compiles, and
+  passes tests on its own. Put pure refactors in their own steps, before the feature steps.
 
 The user may run `/critique $ARGUMENTS Plan` at any time. Keep the Plan section up to date
 as you go, so a critique sees the current state.
