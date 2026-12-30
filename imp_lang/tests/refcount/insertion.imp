@@ -3,7 +3,7 @@
 fn set(usize i, i32[n] arr, i32 s) -> i32[n] { @setVxAxS([i], arr, s) }
 fn head(i32[n] a) -> i32 { @selVxA([0], a) }
 fn keep(i32[n] a) -> i32[n] { a }
-fn set_row(bool c, i32[n,2] m, i32[2] row) -> i32[_,_:_] {
+fn set_row(bool c, i32[n,2] m, i32[2] row) -> i32[n,2] {
     [if c { row } else { @selVxA(j, m) } : j < @takeSxV(1usize, @shapeA(m))]
 }
 fn capture_consumed(i32[n] a) -> i32[3] { [head(set(0, a, 9i32)) : [j] < [3]] }
@@ -15,7 +15,7 @@ fn one_of_two(i32[n] a, i32[n] b) -> i32[n] {
     let c = set(0, t.0, 1i32);
     set(0, c, head(t.1))
 }
-fn one_branch(bool c, i32[n] a) -> i32[_] { if c { set(0, a, 1i32) } else { [1i32] } }
+fn one_branch(bool c, i32[n] a) -> i32[o] { let o = if c { n } else { 1 }; if c { set(0, a, 1i32) } else { [1i32] } }
 fn after_branch(bool c, i32[n] a) -> i32 {
     let x = if c { head(keep(a)) } else { 1i32 };
     let i32[2] y = [x, head(a)];
@@ -26,7 +26,7 @@ fn unused(i32[n] a) -> i32 {
     0i32
 }
 fn owned_unused(bool c, i32[n] a) -> i32 { if c { 0i32 } else { owned_unused(true, [1i32]) } }
-fn shape_in_cell(i32[d:shp] a) -> i32[_,_:_] { [a : [j] < [2]] }
+fn shape_in_cell(i32[d:shp] a) -> i32[2,d:shp] { [a : [j] < [2]] }
 fn dead_for_a_while(i32[n] a) -> i32 {
     let b = keep(a);
     let x = head(b);

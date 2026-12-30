@@ -10,16 +10,20 @@
 //!   `VarId`s inside types) indexes the fundef's `Vars`.
 //! - **VarId owned by its fundef**: `Vars::owner` is the fundef's id, and in debug builds every
 //!   `VarId`'s owner is too.
-//! - **defined at most once**: by a parameter, a `Let`, a comprehension's `iv` or a closure
-//!   parameter. A variable without a definition is fine (`optimise::dead_code_removal` deletes
-//!   `Let`s but keeps their `VarInfo`), unless it is used.
+//! - **defined at most once**: by a parameter, a `Let`, a comprehension's `iv`, a closure
+//!   parameter, or by being a `VarKind::PatternVar`, which a `Let` thus may not define. A variable
+//!   without a definition is fine (`optimise::dead_code_removal` deletes `Let`s but keeps their
+//!   `VarInfo`), unless it is used.
 //! - **use in scope**: a use is defined earlier in the same block or an enclosing one; an `iv`
 //!   only inside its comprehension and a closure parameter only inside its closure; a
-//!   parameter everywhere. So every used variable is defined.
+//!   parameter and a `PatternVar` everywhere. So every used variable is defined.
 //! - **pattern variable defined**: every `pattern_vars` entry keeps its definition, as a
-//!   parameter or a `Let` at the body's top level: it is in scope at the end of the body.
-//! - **types name only pattern variables**: every `VarId` in a parameter type, the return type
-//!   or a `VarInfo::ty` is a `pattern_vars` entry. A `VarId` in a type is not a use.
+//!   parameter, a `PatternVar` or a `Let` at the body's top level: it is in scope at the end of
+//!   the body. Every `PatternVar` is a `pattern_vars` entry.
+//! - **types name only pattern variables**: every `VarId` in a parameter type or a
+//!   `VarInfo::ty` is a `pattern_vars` entry. One in the return type is a `pattern_vars` entry or
+//!   a body variable: a local in scope at the end of the body's top level. A `VarId` in a type is
+//!   not a use.
 //! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined.
 //! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
 //!   only for a `CallTarget` that `typecheck::type_infer` has resolved.
@@ -308,8 +312,16 @@ impl<I: ValidateInv> Validator<'_, I> {
             self.visit_def(param.var);
             param.ty.map_vars(|v| self.type_var(*v));
         }
-        ret.map_vars(|v| self.type_var(*v));
-        for (_, info) in vars.iter_enumerated() {
+        for (v, info) in vars.iter_enumerated() {
+            if info.kind == VarKind::PatternVar {
+                self.visit_def(v);
+                if !pattern_vars.values().any(|&p| p == v) {
+                    self.fail(
+                        PATTERN_DEFINED,
+                        format!("the `PatternVar` v{} is not in `pattern_vars`", v.index()),
+                    );
+                }
+            }
             I::map_var_type(&info.ty, |v| {
                 self.type_var(v);
                 v
@@ -319,6 +331,7 @@ impl<I: ValidateInv> Validator<'_, I> {
         self.open();
         body.validate(self);
         body.walk(self);
+        ret.map_vars(|v| self.return_type_var(*v));
         for (name, &v) in pattern_vars {
             self.check_var(v);
             if !self.in_scope[v] {
@@ -362,6 +375,21 @@ impl<I: ValidateInv> Validator<'_, I> {
             self.fail(
                 TYPE_VARS,
                 format!("v{} is not in `pattern_vars`", v.index()),
+            );
+        }
+    }
+
+    /// A `VarId` inside the return type, checked while the body's top level is in scope.
+    fn return_type_var(&self, v: VarId) {
+        self.check_var(v);
+        let is_body_var = matches!(self.f.vars[v].kind, VarKind::Local) && self.in_scope[v];
+        if !is_body_var && !self.f.pattern_vars.values().any(|&p| p == v) {
+            self.fail(
+                TYPE_VARS,
+                format!(
+                    "v{} in the return type is neither in `pattern_vars` nor a body variable",
+                    v.index()
+                ),
             );
         }
     }
@@ -426,7 +454,8 @@ impl<I: ValidateInv> Visit<I> for Validator<'_, I> {
         }
     }
 
-    /// Also used for parameters, which `fundef` defines before the body's scope opens.
+    /// Also used for parameters and `PatternVar`s, which `fundef` defines before the body's scope
+    /// opens.
     fn visit_def(&mut self, v: VarId) {
         self.check_var(v);
         if self.defined[v] {
@@ -601,6 +630,84 @@ mod tests {
         });
         let families = IndexMap::from([((Ustr::from("f"), vec![BaseType::Usize]), vec![id])]);
         validate(&Program { fundefs, families });
+    }
+
+    /// Adds a `PatternVar` `m` to `f@0` in `p`, as an entry of `pattern_vars`.
+    fn pattern_var(p: &mut Program<Untyped>) -> VarId {
+        let f = f0(p);
+        let m_sym = Ustr::from("m");
+        let m = (f.vars).fresh(Some(m_sym), VarKind::PatternVar, Span::default());
+        f.pattern_vars.insert(m_sym, m);
+        m
+    }
+
+    #[test]
+    fn a_used_pattern_var_needs_no_let() {
+        let mut p = sample();
+        let m = pattern_var(&mut p);
+        f0(&mut p).body.ret = m;
+        validate(&p);
+    }
+
+    #[test]
+    fn a_pattern_var_in_the_return_type_and_a_nested_block() {
+        let mut p = sample();
+        let m = pattern_var(&mut p);
+        return_extent(&mut p, m);
+        let stmts = &mut f0(&mut p).body.stmts;
+        let tensor = stmts.iter_mut().find_map(|s| match s {
+            Stmt::Let(Let {
+                rhs: Expr::Tensor(t),
+                ..
+            }) => Some(t),
+            _ => None,
+        });
+        tensor.expect("f@0 has a comprehension").parts[0].body.ret = m;
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "the `PatternVar` v13 is not in `pattern_vars`")]
+    fn pattern_var_outside_pattern_vars() {
+        let mut p = sample();
+        let f = f0(&mut p);
+        f.vars.fresh(None, VarKind::PatternVar, Span::default());
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule `defined at most once` broken in fn f@0: v4")]
+    fn a_let_defines_a_pattern_var() {
+        let mut p = sample();
+        f0(&mut p).vars[var(4)].kind = VarKind::PatternVar;
+        validate(&p);
+    }
+
+    /// Sets the return type of `f@0` in `p` to `usize[v]`.
+    fn return_extent(p: &mut Program<Untyped>, v: VarId) {
+        let extent = AxisPattern::Extent(Extent::Var(v));
+        f0(p).ret = ValueType::Array(Type::new(BaseType::Usize, vec![extent]));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "rule `types name only pattern variables` broken in fn f@0: v8 in the return type"
+    )]
+    fn return_type_names_a_variable_of_a_nested_block() {
+        let mut p = sample();
+        return_extent(&mut p, var(8));
+        validate(&p);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "in the return type is neither in `pattern_vars` nor a body variable"
+    )]
+    fn return_type_names_an_undefined_variable() {
+        let mut p = sample();
+        let m = (f0(&mut p).vars).fresh(None, VarKind::Local, Span::default());
+        return_extent(&mut p, m);
+        validate(&p);
     }
 
     #[test]

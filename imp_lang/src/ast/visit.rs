@@ -155,7 +155,7 @@ pub mod tests {
     #[test]
     fn every_var_field_is_visited_once() {
         let p = sample();
-        // f@0: v=0, prelude 1..=5 (n=4, ub=5), iv=6, x=7, x#2=8, w=9, s=10, t=11, a=12.
+        // f@0: v=0, the first `Let`s 1..=5 (n=4, ub=5), iv=6, x=7, x#2=8, w=9, s=10, t=11, a=12.
         assert_eq!(
             record(&p.fundefs[FundefId::new(0)].body),
             "d1 u1 d2 u0 d3 u2 u3 d4 u4 d5 \

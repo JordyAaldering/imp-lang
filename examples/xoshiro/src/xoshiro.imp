@@ -191,8 +191,7 @@ fn to_row_major(usize[d] iv, usize[d] shp) -> usize {
 
 /// An array of states that are 2^192 steps apart, for use in parallel computations. The first is
 /// `state` itself. O(p log(p)) for p states, but every state is computed independently.
-fn seed_arr(usize[d] shp, u64[4] state) -> u64[_:_] {
-    // TODO: the result is a u64[d:shp,4], but the compiler cannot prove that for an unknown d.
+fn seed_arr(usize[d] shp, u64[4] state) -> u64[d:shp,4] {
     [advance(state, to_row_major(iv, shp)) : iv < shp]
 }
 

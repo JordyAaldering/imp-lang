@@ -627,7 +627,12 @@ mod tests {
         let src = "
             fn f(i32[5] a) -> (i32, i32[5]) { (1i32, a) }
             fn f(i32[n] a) -> (i32[n], i32) { (a, 2i32) }
-            fn g(i32[n] a) -> (i32[d:s], i32[e:t]) { let (x, y) = f(a); (x, y) }";
+            fn g(i32[n] a) -> (i32[d:s], i32[e:t]) {
+                let (x, y) = f(a);
+                let d = @dimA(x); let s = @shapeA(x);
+                let e = @dimA(y); let t = @shapeA(y);
+                (x, y)
+            }";
         assert_g_calls_the_wrapper_of_f(src);
         let j = jit(src);
         let call = |a: ImpArray<i32>| {

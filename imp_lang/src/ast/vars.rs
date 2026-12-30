@@ -14,6 +14,9 @@ pub enum VarKind {
     IndexVar,
     /// A parameter of a closure.
     ClosureParam,
+    /// A pattern variable that is not a parameter and has no definition yet. It is in scope in
+    /// the whole fundef, and no `Let` may define it.
+    PatternVar,
 }
 
 #[derive(Clone, Debug)]

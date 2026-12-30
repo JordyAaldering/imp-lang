@@ -1,2 +1,2 @@
 //! A later partition's bounds are outside every earlier partition's body.
-fn f(usize n) -> usize[_] { [0 : i < [n]; 1 : i <= j < [n]] }
+fn f(usize n) -> usize[n] { [0 : i < [n]; 1 : i <= j < [n]] }

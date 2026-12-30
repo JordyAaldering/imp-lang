@@ -1,0 +1,29 @@
+fn u@0(usize[k] v, i32[k:v,m] a) -> usize[k] {  // pattern vars: k=k, d=k, m=m, v=v
+    _9 = 0;
+    _10 = [_9];
+    _11 = @shapeA(v);
+    k = @selVxA(_10, _11);
+    _12 = [k];
+    _13 = @shapeA(a);
+    m = @selVxA(_12, _13);
+    f = fold(k, |acc, x| {
+        _7 = @addSxS(acc, k);
+        _7
+    }, v);
+    v
+}
+// annotation: k: usize
+
+fn g@1(usize[k] v, i32[k:v,e:t] a) -> (usize[k], i32[k:v,e:t]) {  // pattern vars: k=k, d=k, e=e, t=t, v=v
+    _7 = 0;
+    _8 = [_7];
+    _9 = @shapeA(v);
+    k = @selVxA(_8, _9);
+    _10 = @dimA(a);
+    e = @subSxS(_10, k);
+    _11 = @shapeA(a);
+    _12 = @dropSxV(k, _11);
+    t = @takeSxV(e, _12);
+    _6 = (v, a);
+    _6
+}

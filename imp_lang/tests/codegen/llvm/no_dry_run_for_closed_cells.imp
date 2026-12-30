@@ -1,8 +1,9 @@
 //! Closed cells are allocated up front, so no `dry` block is emitted (the block label, not
 //! the `.dry` clone names).
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = @addSxS(n, m);
     [@selVxA([i], a)             : [0] <= [i] < [n];
-     @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [@addSxS(n, m)]]
+     @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [o]]
 }
 fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
     [@selVxA(cat(idx, iv), arr) : iv < ishp]

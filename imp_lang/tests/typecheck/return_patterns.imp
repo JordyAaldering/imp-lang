@@ -1,0 +1,60 @@
+//! Return types that name arguments, pattern variables, body variables and copies.
+fn add(usize a, usize b) -> usize { @addSxS(a, b) }
+
+fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = add(n, m);
+    [@selVxA([i], a) : [0] <= [i] < [n];
+     @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [o]]
+}
+
+fn reverse(usize[n] shp) -> usize[n] {
+    [@selVxA([@subSxS(@subSxS(n, i), 1)], shp) : [i] < [n]]
+}
+
+fn transpose(i32[d:shp] arr) -> i32[d:shp_t] {
+    let shp_t = reverse(shp);
+    [@selVxA(reverse(iv), arr) : iv < shp_t]
+}
+
+fn seed_arr(usize[d] shp, u64[4] state) -> u64[d:shp,4] {
+    [state : iv < shp]
+}
+
+fn last(usize n) -> usize[o] {
+    let o = add(n, 1);
+    [i : [i] < [o]]
+}
+
+fn copy(usize n) -> usize[o] {
+    let o = n;
+    [i : [i] < [n]]
+}
+
+fn same(i32[d:s] a) -> i32[e:s] {
+    let e = d;
+    a
+}
+
+fn deeper(bool p, i32[n] a) -> i32[n] {
+    if p { let n = 1i32; let a[0] = n; a } else { a }
+}
+
+fn step(f64 x, f64[n] v) -> f64[n] {
+    let x = @addSxS(x, 1.0f64);
+    let v[0] = x;
+    v
+}
+
+fn set(usize[d] idx, i32[d:shp] arr, i32 s) -> i32[d:shp] { @setVxAxS(idx, arr, s) }
+fn set(usize[d] idx, f64[d:shp] arr, f64 s) -> f64[d:shp] { @setVxAxS(idx, arr, s) }
+fn set(usize idx, i32[n] arr, i32 s) -> i32[n] { @setVxAxS([idx], arr, s) }
+fn set(usize idx, f64[n] arr, f64 s) -> f64[n] { @setVxAxS([idx], arr, s) }
+
+fn g(i32[d:s] a) -> i32[d:s] { a }
+
+fn wrap(i32[_:_] a) -> i32[d:s] {
+    let r = g(a);
+    let d = @dimA(r);
+    let s = @shapeA(r);
+    r
+}

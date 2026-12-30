@@ -1,4 +1,4 @@
 //! A call in a dry run goes to a `.dry` clone, and only the clones so reached are requested.
-fn id(i32[d:s] a) -> i32[_:_] { a }
-fn twice(i32[d:s] a) -> i32[_:_] { [a, a] }
-fn f(i32[d:s] a) -> i32[_:_] { [id(twice(a)) : iv < [0]] }
+fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+fn twice(i32[d:s] a) -> i32[e:t] { let r = [a, a]; let e = @dimA(r); let t = @shapeA(r); r }
+fn f(i32[d:s] a) -> i32[0,2,d:s] { [id(twice(a)) : iv < [0]] }

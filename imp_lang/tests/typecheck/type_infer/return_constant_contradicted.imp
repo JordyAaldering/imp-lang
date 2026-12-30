@@ -1,0 +1,12 @@
+//! A constant of the return type is an error where the body's type shows something else, and a
+//! scalar and an annotation must still be proven.
+fn a(i32[2,d:shp] x) -> i32[3,d:shp] { x }
+fn b(i32[n,d:shp] x) -> i32[5,d:shp] { x }
+fn c(i32[d:shp] x) -> i32[5] { x }
+fn e(i32[_>1:_] x) -> i32[5] { x }
+fn f(i32[_:_] x) -> i32 { x }
+fn g(i32[_>0:_] x) -> i32 { x }
+fn h(i32[d:s] x, i32[_:_] y) -> (i32[5], i32[5]) { (y, x) }
+fn i(i32[_:_] x) -> i32 { let i32[5] y = x; 0i32 }
+fn j(i32[_:_] x) -> u32[5] { x }
+fn k(i32[_] x) -> i32[3] { x }

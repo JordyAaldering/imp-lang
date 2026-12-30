@@ -1,7 +1,7 @@
 //! # Type patterns (`typepattern`)
 //!
-//! The passes `validate`, which validates the parsed type patterns, and `analyse`, which defines
-//! their pattern variables in each fundef's shape prelude, on the parse form.
+//! The passes `validate`, which validates the type patterns of the signatures, and `analyse`,
+//! which defines their pattern variables at the start of each body, on `Program<Untyped>`.
 
 mod analyse;
 mod validate;

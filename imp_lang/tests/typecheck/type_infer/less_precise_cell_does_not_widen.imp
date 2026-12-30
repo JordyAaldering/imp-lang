@@ -2,4 +2,4 @@
 //! `foo@1` is the `i32[5]` overload.
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
 fn foo(i32[5] a, i32[5] b) -> i32[5] { a }
-fn f(i32[5] x, i32[m] y) -> i32[_] { fold(x, foo, [y : iv < [3]]) }
+fn f(i32[5] x, i32[m] y) -> i32[5] { fold(x, foo, [y : iv < [3]]) }

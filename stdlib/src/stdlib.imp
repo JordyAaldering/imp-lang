@@ -37,8 +37,9 @@ fn shape({{ typ }}[d:shp] arr) -> usize[d] {
 
 /// Concatenate two vectors
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
     [@selVxA([i], a)   : [0] <= [i] < [n];
-     @selVxA([i-n], b) : [n] <= [i] < [n+m]]
+     @selVxA([i-n], b) : [n] <= [i] < [o]]
 }
 
 {% macro sel(typ) %}

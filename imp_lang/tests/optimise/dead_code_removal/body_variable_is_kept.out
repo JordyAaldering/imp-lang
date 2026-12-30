@@ -1,0 +1,8 @@
+fn f@0(i32[m,n] a: i32[m,n]) -> i32[o,p] {
+
+t: (usize, usize) = (_3, _4);
+o: usize = t.0;
+p: usize = t.1;
+a
+}
+{{!}}unused

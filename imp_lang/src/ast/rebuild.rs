@@ -331,7 +331,8 @@ mod tests {
                 .filter(|c| c.contains('@'))
                 .map(String::as_str)
                 .collect();
-        // f@0: prelude 1..=5, `w` (9) the comprehension, `x` (7) and `x#2` (8) in its body.
+        // f@0: the first `Let`s 1..=5, `w` (9) the comprehension, `x` (7) and `x#2` (8) in its
+        // body.
         assert_eq!(
             expr_hooks.join(" "),
             "rebuild_expr@1 rebuild_const@1 rebuild_expr@2 rebuild_array@2 rebuild_expr@3 \

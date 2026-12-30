@@ -1,5 +1,5 @@
 //! A bound must be a `usize` vector. The index variable of a wrong upper bound is not checked any
 //! further, so each mistake gives one error.
-fn f(i32[2] s) -> i32[_:_] { [let j = @selVxA([1], iv); j : iv < s] }
-fn g(i32 m) -> i32[_] { [i : [i] < [m]] }
-fn h(i32[1] lb) -> usize[_] { [i : lb <= [i] < [4]] }
+fn f(i32[2] s) -> i32[o,o] { let o = 2; [let j = @selVxA([1], iv); j : iv < s] }
+fn g(i32 m) -> i32[o] { let o = 4; [i : [i] < [m]] }
+fn h(i32[1] lb) -> usize[4] { [i : lb <= [i] < [4]] }

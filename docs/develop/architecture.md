@@ -13,8 +13,8 @@ grouped into phases, one module each (`phase.rs`):
 
 ```
 source ─read→ String ─parse→ ParseProgram
-       ─typepattern (validate, analyse)→ ParseProgram
        ─lower→ Program<Untyped>
+       ─typepattern (validate, analyse)→ Program<Untyped>
        ─typecheck (validate_intrinsics, validate_overloads, sort_overloads, type_infer,
                    resolve_dispatch)→ Program<Typed>
        ─optimise (constant_fold, dead_code_removal)→ Program<Typed>
@@ -28,13 +28,14 @@ The AST (`ast.rs`, `ast/`) holds every node in two forms, each with its own rule
 
 | Form | Types | Used by | Rules |
 |---|---|---|---|
-| parse form | `ParseProgram`, `ParseExpr`, ... | `parse`, `typepattern::validate`, `typepattern::analyse` | names are `Ustr`s, nested expressions, types optional; not generic |
-| flat form | `Program<I>`, `Expr<I>`, ... | `typecheck::validate_intrinsics` … `codegen::ffi` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
+| parse form | `ParseProgram`, `ParseExpr`, ... | `parse`, `lower` | names are `Ustr`s, nested expressions, types optional; not generic |
+| flat form | `Program<I>`, `Expr<I>`, ... | `lower` … `codegen::ffi` | flat SSA, variables are `VarId`s, generic over an invariant; checked by types plus a validator |
 
 `lower` (`lower.rs`) is the one translation between them. It resolves names, flattens and
 renames into SSA in a single walk, because control flow in IMP is structured: there are only
-nested regions, no jumps. It also builds the families and turns `typepattern::analyse`'s shape
-prelude into ordinary flat-form statements.
+nested regions, no jumps. It also builds the families, and reports undefined names and a second
+definition of a name that a signature's type pattern uses. The `typepattern` passes then work on
+the flat form: `typepattern::analyse` adds the shape prelude as ordinary `Let`s.
 
 The code generators read `Program<Counted>` directly, in which `refcount` has made reference
 counting explicit. A third **codegen representation** (explicit memory operations, loop nests)
@@ -100,8 +101,7 @@ start at a `Block`. `ast/` holds what spans all nodes:
 
 ```
 ParseProgram { fundefs: Vec<ParseFundef> }
-ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Ustr>, shape_prelude: Vec<ParseLet>,
-              body: ParseBlock, span, .. }
+ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Ustr>, body: ParseBlock, span, .. }
 ParseBlock  { stmts: Vec<ParseStmt>, ret: Box<ParseExpr> }
 ParseStmt   = Let(ParseLet { pat: ParsePattern, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
 ParsePattern = Binder(ParseBinder { name: Ustr, ty: Option<ParseType>, span })
@@ -109,9 +109,8 @@ ParsePattern = Binder(ParseBinder { name: Ustr, ty: Option<ParseType>, span })
 ParseExpr   { kind: ParseExprKind, span }    nested; a tuple is ParseExprKind::Tuple, taken apart by ParseExprKind::Proj
 ```
 
-The parse form is an owned tree with no ids. `typepattern::validate` and `typepattern::analyse` look
-only at signatures (`typepattern::analyse` fills `shape_prelude`), so the parse form has no
-traversal traits.
+The parse form is an owned tree with no ids. Only `parse` builds it and only `lower` reads it, so
+it has no traversal traits.
 
 ## The flat form
 
@@ -134,8 +133,10 @@ Expr<I>   = Cond(Cond) | Call(Call) | Prf(Prf) | Intrinsic(Intrinsic) | Tensor(T
   removed, so side tables keyed by `VarId` stay valid. Identity is the `VarId`.
 - An expression is owned by the `Let` that defines it. Every `Let` defines one variable, which
   may hold a flat tuple.
-- Types in the flat form name only the fundef's `pattern_vars`. The shape prelude is ordinary `Let`s
-  at the start of the body.
+- Types in the flat form name only the fundef's `pattern_vars`, except the return type, which also
+  names body variables. The shape prelude is ordinary `Let`s at the start of the body. Between
+  `lower` and `typepattern::analyse`, a pattern variable that is not a parameter has no `Let` yet
+  (`VarKind::PatternVar`).
 - Collections are ordered (`IndexVec`, `IndexMap`), so output is deterministic.
 
 ### Invariants

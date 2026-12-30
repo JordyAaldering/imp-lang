@@ -1,4 +1,5 @@
-fn g@{{[0-9]+}}(i32[_] x: i32[_]) -> i32[_] {
+fn g@{{[0-9]+}}(i32[n] x: i32[n]) -> i32[n] {
+
     y: i32[_] = foo@wrapper(x);
 
 {{!}} annotation

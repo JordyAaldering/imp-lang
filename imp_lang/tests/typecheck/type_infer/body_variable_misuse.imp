@@ -1,0 +1,42 @@
+//! A body variable must be `usize`: a scalar as an extent or a rank, a vector as a shape.
+fn not_usize(i32[n] x) -> i32[o] {
+    let o = 1.5;
+    x
+}
+
+fn vector_as_extent(i32[n] x) -> i32[o] {
+    let o = [1, 2];
+    x
+}
+
+fn scalar_as_shape(i32[n] x) -> i32[1:s] {
+    let s = 1;
+    x
+}
+
+fn tuple_as_rank(i32[n] x) -> i32[d:s] {
+    let d = (1, 2);
+    let s = [1usize];
+    x
+}
+
+fn reported_once(i32[m, n] x) -> (i32[o, o], i32[o, o]) {
+    let o = 2i32;
+    (x, x)
+}
+
+fn at_least_two(usize[_>1:_] x) -> usize[d>1:s] {
+    let d = @dimA(x);
+    let s = @shapeA(x);
+    x
+}
+
+fn high_rank_as_shape(usize[_>1:_] x, i32[n] y) -> i32[1:s] {
+    let s = at_least_two(x);
+    y
+}
+
+fn not_usize_as_shape(i32[n] x) -> i32[1:s] {
+    let s = [1i32, 2i32];
+    x
+}

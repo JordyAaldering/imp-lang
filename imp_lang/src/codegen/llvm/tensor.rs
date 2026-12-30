@@ -663,9 +663,10 @@ mod tests {
     #[test]
     fn index_vector_through_a_call() {
         let j = jit("
-            fn id(usize[d] v) -> usize[_] { v }
-            fn s(usize n) -> usize[_,_,_] { [id(iv) : iv < [n, 2]] }
-            fn r(usize[d] u) -> usize[_:_] { [id(iv) : iv < u] }
+            fn id(usize[d] v) -> usize[o] { let o = @selVxA([0], @shapeA(v)); v }
+            fn s(usize n) -> usize[n,o,p] { let o = 2; let p = 2; [id(iv) : iv < [n, 2]] }
+            fn r(usize[d] u) -> usize[e:t] { let x = [id(iv) : iv < u];
+                let e = @dimA(x); let t = @shapeA(x); x }
         ");
         let s = |n: usize| parts(call!(j, "IMP_s__usize_0"(n) -> arr usize));
         assert_eq!(s(2), (vec![2, 2, 2], vec![0, 0, 0, 1, 1, 0, 1, 1]));
@@ -681,7 +682,7 @@ mod tests {
     /// A zero extent gives an empty result, in both kinds of loop.
     #[test]
     fn zero_extent() {
-        let j = jit("fn z(usize n) -> usize[_,_] { [1 : iv < [n, 3]] }");
+        let j = jit("fn z(usize n) -> usize[n,3] { [1 : iv < [n, 3]] }");
         let z = |n: usize| parts(call!(j, "IMP_z__usize_0"(n) -> arr usize));
         assert_eq!(z(0), (vec![0, 3], vec![]));
         assert_eq!(z(1), (vec![1, 3], vec![1, 1, 1]));
@@ -697,8 +698,8 @@ mod tests {
     #[test]
     fn partitions_overwrite_in_source_order() {
         let j = jit("
-            fn p() -> usize[_] { [1 : iv < [2]; 2 : [1] <= iv < [4]; 3 : iv < [5]] }
-            fn z() -> bool[_] { [true : [2] <= iv < [4]] }
+            fn p() -> usize[5] { [1 : iv < [2]; 2 : [1] <= iv < [4]; 3 : iv < [5]] }
+            fn z() -> bool[4] { [true : [2] <= iv < [4]] }
         ");
         let p = call!(j, "IMP_p__void"() -> arr usize);
         assert_eq!(parts(p), (vec![5], vec![1, 1, 2, 2, 3]));
@@ -709,7 +710,7 @@ mod tests {
     /// `lb > ub` on an axis runs nothing (the extent does not wrap around).
     #[test]
     fn lower_bound_above_upper_bound() {
-        let j = jit("fn r(usize l) -> usize[_] { [7 : [l] <= iv < [2]] }");
+        let j = jit("fn r(usize l) -> usize[2] { [7 : [l] <= iv < [2]] }");
         let r = |l: usize| parts(call!(j, "IMP_r__usize_0"(l) -> arr usize));
         assert_eq!(r(3), (vec![2], vec![0, 0]));
         assert_eq!(r(1), (vec![2], vec![0, 7]));
@@ -731,8 +732,10 @@ mod tests {
         let j = jit("
             fn set(usize i, usize[n] a, usize s) -> usize[n] { @setVxAxS([i], a, s) }
             fn sel(usize i, usize[n] a) -> usize { @selVxA([i], a) }
-            fn flat(usize[d] u) -> usize[_:_] { [set(0, iv, @addSxS(iv[0], 7)) : iv < u] }
-            fn axes(usize[2] u) -> usize[_:_] { [set(0, iv, @addSxS(iv[0], 7)) : iv < u] }
+            fn flat(usize[d] u) -> usize[e:t] { let x = [set(0, iv, @addSxS(iv[0], 7)) : iv < u];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn axes(usize[2] u) -> usize[e:t] { let x = [set(0, iv, @addSxS(iv[0], 7)) : iv < u];
+                let e = @dimA(x); let t = @shapeA(x); x }
         ");
         let expect = (vec![2, 2, 2], vec![7, 0, 7, 1, 8, 0, 8, 1]);
 
@@ -832,18 +835,21 @@ mod tests {
                 usize::MAX
             ),
             || {
-                let j = jit("fn o(usize n) -> usize[_,_] { [0 : j < [@subSxS(n, 1), 2]] }");
+                let j = jit(
+                    "fn o(usize n) -> usize[m,2] { let m = @subSxS(n, 1); [0 : j < [@subSxS(n, 1), 2]] }",
+                );
                 call!(j, "IMP_o__usize_0"(0usize) -> arr usize);
             },
         );
     }
 
-    /// The stdlib's `cat` and partial `sel` for `i32`. A copy of
-    /// `examples/cells/src/cells.imp`, which is the reference: keep the two in sync.
+    /// The stdlib's `cat` and partial `sel` for `i32`. A copy of those in
+    /// `stdlib/src/stdlib.imp`, which is the reference: keep the two in sync.
     const SEL: &str = "
         fn cat(usize[n] a, usize[m] b) -> usize[o] {
+            let o = @addSxS(n, m);
             [@selVxA([i], a)             : [0] <= [i] < [n];
-             @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [@addSxS(n, m)]]
+             @selVxA([@subSxS(i, n)], b) : [n] <= [i] < [o]]
         }
         fn sel(usize[o] idx, i32[o:oshp,i:ishp] arr) -> i32[i:ishp] {
             [@selVxA(cat(idx, iv), arr) : iv < ishp]
@@ -971,9 +977,11 @@ mod tests {
     /// Cells of type `i32[_:_]` are not closed: the first body that runs allocates the
     /// result from its cell's shape, zero-filled where no partition covers it.
     const LAZY: &str = "
-        fn id(i32[d:s] a) -> i32[_:_] { a }
-        fn twice(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [2]] }
-        fn tail(i32[d:s] a) -> i32[_:_] { [id(a) : [1] <= iv < [3]] }
+        fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+        fn twice(i32[d:s] a) -> i32[e:t] { let x = [id(a) : iv < [2]];
+            let e = @dimA(x); let t = @shapeA(x); x }
+        fn tail(i32[d:s] a) -> i32[e:t] { let x = [id(a) : [1] <= iv < [3]];
+            let e = @dimA(x); let t = @shapeA(x); x }
     ";
 
     #[test]
@@ -999,9 +1007,14 @@ mod tests {
     /// run: `id(a)` over the empty frame `iv < [0]`, and over a frame that no partition covers.
     #[test]
     fn empty_space_without_closed_cell() {
-        let j = jit("fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn none(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
-            fn gap(i32[d:s] a) -> i32[_:_] { [id(a) : [2] <= iv < [1]; id(a) : [3] <= iv < [2]] }");
+        let j = jit(
+            "fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+            fn none(i32[d:s] a) -> i32[e:t] { let x = [id(a) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn gap(i32[d:s] a) -> i32[e:t] {
+                let x = [id(a) : [2] <= iv < [1]; id(a) : [3] <= iv < [2]];
+                let e = @dimA(x); let t = @shapeA(x); x }",
+        );
         let a = ImpArray::new(vec![2], vec![1i32, 2]);
         let r = call!(j, "IMP_none__i32_d0_s"(arr a) -> arr i32);
         assert_eq!(parts(r), (vec![0, 2], vec![]));
@@ -1016,8 +1029,10 @@ mod tests {
     /// pointer; `none` returns a buffer of its own, so the IR check alone covers the clone.
     #[test]
     fn empty_iv_returned_from_a_function() {
-        let src = "fn ivs() -> usize[_:_] { [iv : iv < []] }
-            fn none(usize n) -> usize[_:_] { [ivs() : iv < [n]] }";
+        let src = "fn ivs() -> usize[e:t] { let x = [iv : iv < []];
+                    let e = @dimA(x); let t = @shapeA(x); x }
+            fn none(usize n) -> usize[e:t] { let x = [ivs() : iv < [n]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         let j = jit(src);
         let ivs = call!(j, "IMP_ivs__void"() -> arr usize);
         assert_eq!(parts(ivs), (vec![0], vec![]));
@@ -1040,8 +1055,8 @@ mod tests {
     /// `rep` has a closed cell with a segment (`i32[d:shp]`); `rep0` the same over an empty
     /// frame, whose result shape `[0] ++ shp` is known only because the cell is closed.
     const REP: &str = "
-        fn rep(i32[d:shp] a) -> i32[_:_] { [a : iv < [2]] }
-        fn rep0(i32[d:shp] a) -> i32[_:_] { [a : iv < [0]] }
+        fn rep(i32[d:shp] a) -> i32[2,d:shp] { [a : iv < [2]] }
+        fn rep0(i32[d:shp] a) -> i32[0,d:shp] { [a : iv < [0]] }
     ";
 
     /// A closed cell with a segment: its shape comes from the pattern variables, for a
@@ -1084,7 +1099,7 @@ mod tests {
             || {
                 let j = jit(&format!(
                     "fn mk() -> i32[{m},2] {{ [0i32 : iv < [{m}, 2]] }}
-                    fn o() -> i32[_:_] {{ [mk() : iv < [0]] }}",
+                    fn o() -> i32[0,{m},2] {{ [mk() : iv < [0]] }}",
                     m = usize::MAX
                 ));
                 call!(j, "IMP_o__void"() -> arr i32);
@@ -1093,8 +1108,8 @@ mod tests {
     }
 
     /// With `ctx.checks`, a closed cell is checked too: `bad` claims `i32[k]` but
-    /// returns an `i32[3]`, which the type `i32[_]` of `three()` hides from type inference, so
-    /// `g([1, 2])` builds a cell of shape `[3]` where `[2]` was expected.
+    /// returns an `i32[3]`, which type inference cannot see, because a caller of `three()` sees
+    /// `i32[_]`. So `g([1, 2])` builds a cell of shape `[3]` where `[2]` was expected.
     #[test]
     fn closed_cell_shape_aborts() {
         assert_aborts(
@@ -1102,9 +1117,9 @@ mod tests {
             "<input>:3: cell of shape [3] where shape [2] was expected",
             || {
                 let j = jit_with(
-                    "fn three() -> i32[_] { [1i32, 2i32, 3i32] }
+                    "fn three() -> i32[o] { let o = 3; [1i32, 2i32, 3i32] }
                     fn bad(i32[k] x) -> i32[k] { three() }
-                    fn g(i32[n] a) -> i32[_,_] { [bad(a) : iv < [2]] }",
+                    fn g(i32[n] a) -> i32[2,n] { [bad(a) : iv < [2]] }",
                     checked(),
                 );
                 let a = ImpArray::new(vec![2], vec![1i32, 2]);
@@ -1122,8 +1137,8 @@ mod tests {
             "<input>:3: cell of shape [3] where shape [2] was expected",
             || {
                 let j = jit_with(
-                    "fn g(usize i) -> i32[_] { if @eqSxS(i, 0) { [1i32, 2i32] } else { [1i32, 2i32, 3i32] } }
-                    fn f() -> i32[_,_] {
+                    "fn g(usize i) -> i32[o] { let o = if @eqSxS(i, 0) { 2 } else { 3 }; if @eqSxS(i, 0) { [1i32, 2i32] } else { [1i32, 2i32, 3i32] } }
+                    fn f() -> i32[2,o] { let o = 2;
                         [g(i) : [i] < [2]]
                     }",
                     checked(),
@@ -1151,7 +1166,8 @@ mod tests {
     /// `lb == ub`: one `BoundRank`, and no `BoundLength` of `u` with itself.
     #[test]
     fn same_lb_and_ub_are_checked_once() {
-        let src = "fn s(usize[d:t] u) -> usize[_:_] { [1 : u <= iv < u] }";
+        let src = "fn s(usize[d:t] u) -> usize[e:s] { let x = [1 : u <= iv < u];
+                    let e = @dimA(x); let s = @shapeA(x); x }";
         assert_eq!(fails_in_body(src, "IMP_s__", FailKind::BoundRank), 1);
         assert_eq!(fails_in_body(src, "IMP_s__", FailKind::BoundLength), 0);
     }
@@ -1159,8 +1175,8 @@ mod tests {
     /// A nested comprehension does not re-check a bound that the enclosing one checked.
     #[test]
     fn nested_bound_checked_outside_is_not_rechecked() {
-        let src = "fn n(usize[d:t] u, usize[e:r] v) -> usize[_:_] {
-            [[1 : v <= iv < u] : v <= iv < u] }";
+        let src = "fn n(usize[d:t] u, usize[e:r] v) -> usize[f:s] {
+            let x = [[1 : v <= iv < u] : v <= iv < u]; let f = @dimA(x); let s = @shapeA(x); x }";
         assert_eq!(fails_in_body(src, "IMP_n__", FailKind::BoundRank), 2);
         assert_eq!(fails_in_body(src, "IMP_n__", FailKind::BoundLength), 1);
     }
@@ -1169,9 +1185,9 @@ mod tests {
     /// in the body, in its dry run (the cell of `x` is not closed) and after the loop.
     #[test]
     fn check_inside_a_body_is_forgotten_after_it() {
-        let src = "fn c(usize[d:t] u) -> usize[_:_] {
+        let src = "fn c(usize[d:t] u) -> usize[e:s] {
             let x = [[1 : iv < u] : iv < [2]];
-            [x : iv < u] }";
+            let y = [x : iv < u]; let e = @dimA(y); let s = @shapeA(y); y }";
         assert_eq!(fails_in_body(src, "IMP_c__", FailKind::BoundRank), 3);
     }
 }

@@ -1,4 +1,9 @@
-// prelude
-let n = @selVxA([1], @shapeA(v));
-let shp = @takeSxV(n, @dropSxV(2, @shapeA(v)));
-// body
+fn f@0(i32[5,n,n:shp] v) -> i32 {  // pattern vars: n=n, shp=shp
+    _4 = 1;
+    _5 = [_4];
+    _6 = @shapeA(v);
+    n = @selVxA(_5, _6);
+    _7 = 2;
+    _8 = @shapeA(v);
+    _9 = @dropSxV(_7, _8);
+    shp = @takeSxV(n, _9);

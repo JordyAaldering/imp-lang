@@ -1,0 +1,38 @@
+//! A name in a type pattern of the signature has one definition: a second one is an error, and a
+//! name repeated in one tuple pattern only gives the duplicate error.
+fn h(usize n) -> usize[n] {
+    let n = n + 1;
+    [i : [i] < [n]]
+}
+
+fn i(i32[n] x) -> i32 {
+    let n = 3;
+    1i32
+}
+
+fn j(i32[d:s] a) -> i32[d:s] {
+    let d = @dimA(a);
+    a
+}
+
+fn k(i32 x) -> i32[o] {
+    let o = 1;
+    let o = 2;
+    [x, x]
+}
+
+fn l(i32[2:t] a) -> usize[2:s] {
+    let s = @shapeA(a);
+    let s[0] = 1;
+    [0 : iv < s]
+}
+
+fn tuple(usize n) -> usize[n] {
+    let (a, n) = (1usize, n);
+    [i : [i] < [n]]
+}
+
+fn dup(i32 x) -> usize[o] {
+    let (o, o) = (1, 2);
+    [i : [i] < [o]]
+}

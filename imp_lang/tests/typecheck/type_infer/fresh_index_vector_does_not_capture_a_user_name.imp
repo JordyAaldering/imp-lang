@@ -1,5 +1,5 @@
 //! The fresh index variable of `[i]` cannot clash with a user name: `__parse1` in the cell is
-//! still the `i32` parameter, not the `usize[1]` index vector, so the array is `i32[_]`.
-fn f(usize m, i32 __parse1) -> i32[_] {
+//! still the `i32` parameter, not the `usize[1]` index vector, so the array is `i32[m]`.
+fn f(usize m, i32 __parse1) -> i32[m] {
     [__parse1 : [i] < [m]]
 }

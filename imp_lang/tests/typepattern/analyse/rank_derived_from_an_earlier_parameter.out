@@ -1,6 +1,14 @@
-// prelude
-let d1 = @selVxA([0], @shapeA(b));
-let s1 = @takeSxV(d1, @dropSxV(0, @shapeA(a)));
-let d2 = @subSxS(@dimA(a), d1);
-let s2 = @takeSxV(d2, @dropSxV(d1, @shapeA(a)));
-// body
+fn h@0(i32[d1] b, i32[d1:s1,d2:s2] a) -> i32 {  // pattern vars: d1=d1, s1=s1, d2=d2, s2=s2
+    _7 = 0;
+    _8 = [_7];
+    _9 = @shapeA(b);
+    d1 = @selVxA(_8, _9);
+    _10 = 0;
+    _11 = @shapeA(a);
+    _12 = @dropSxV(_10, _11);
+    s1 = @takeSxV(d1, _12);
+    _13 = @dimA(a);
+    d2 = @subSxS(_13, d1);
+    _14 = @shapeA(a);
+    _15 = @dropSxV(d1, _14);
+    s2 = @takeSxV(d2, _15);

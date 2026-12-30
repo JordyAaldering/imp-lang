@@ -5,7 +5,7 @@ parameter `x` is used as a shape but is not a vector
   at 4:21 `i32[d:x]`
 
 parameter `x` is used as a rank but is not a scalar
-  at 5:19 `i32[x:_]`
+  at 5:19 `i32[x:s]`
 
 parameter `n` is used as an extent but is not `usize`
   at 6:16 `i32[n]`

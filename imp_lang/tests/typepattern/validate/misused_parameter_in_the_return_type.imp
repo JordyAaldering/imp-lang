@@ -2,6 +2,6 @@
 //! type, with a message for the kind of misuse.
 fn a(i32[n] x) -> i32[x] { x }
 fn b(i32[d:s] x) -> i32[d:x] { x }
-fn c(i32[n] x) -> i32[x:_] { x }
+fn c(i32[n] x) -> i32[x:s] { let s = [n]; x }
 fn d(f32 n) -> i32[n] { [1i32] }
 fn e(i32[o] sv, i32[o:s] a) -> i32[o:sv] { a }

@@ -48,6 +48,8 @@
 //! - `@reshapeVxA`, comprehensions and row replacement always build a new array.
 //! - A call whose tuple result is taken apart and rebuilt (`let (x, y) = f(i - 1, b); (x, y)`)
 //!   is not a tail call, so arrays released after it stay alive at every level of the recursion.
+//! - A call followed by the `let` of a body variable that reads its result is not a tail call
+//!   in the generated code, although ownership inference still treats it as one.
 
 mod insert;
 mod ownership;

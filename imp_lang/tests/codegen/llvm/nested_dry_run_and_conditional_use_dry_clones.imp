@@ -1,7 +1,7 @@
 //! A dry run inside a `.dry` clone (`inner`'s), and a conditional in a dry run, whose branch
 //! calls a `.dry` clone too.
-fn id(i32[d:s] a) -> i32[_:_] { a }
-fn inner(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
-fn outer(i32[d:s] a) -> i32[_:_] { [inner(a) : iv < [0]] }
-fn pick(bool c, i32[d:s] a) -> i32[_:_] { if c { id(a) } else { [a, a] } }
-fn g(bool c, i32[d:s] a) -> i32[_:_] { [pick(c, a) : iv < [0]] }
+fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+fn inner(i32[d:s] a) -> i32[e:t] { let r = [id(a) : iv < [0]]; let e = @dimA(r); let t = @shapeA(r); r }
+fn outer(i32[d:s] a) -> i32[0,0,d:s] { [inner(a) : iv < [0]] }
+fn pick(bool c, i32[d:s] a) -> i32[e:t] { let r = if c { id(a) } else { [a, a] }; let e = @dimA(r); let t = @shapeA(r); r }
+fn g(bool c, i32[d:s] a) -> i32[e:t] { let r = [pick(c, a) : iv < [0]]; let e = @dimA(r); let t = @shapeA(r); r }

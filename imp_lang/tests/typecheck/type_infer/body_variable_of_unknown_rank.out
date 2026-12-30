@@ -1,0 +1,11 @@
+fn unknown@0(usize[_:_] x: usize[_:_]) -> usize[d:s] {
+
+    x
+}
+
+fn main@1(usize[_:_] x: usize[_:_], i32[_:_] a: i32[_:_]) -> i32[o,d:s] {
+    o: usize[_:_] = unknown@0(x);
+    d: usize[_:_] = unknown@0(x);
+    s: usize[_:_] = unknown@0(x);
+    a
+}

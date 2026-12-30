@@ -1,5 +1,5 @@
 //! An `init` computed by a call has no pattern variable, so its state is `i32[_]`.
-fn cat(i32[n] a, i32[m] b) -> i32[o] { a }
+fn cat(i32[n] a, i32[m] b) -> i32[o] { let o = @selVxA([0], @shapeA(a)); a }
 fn plus(i32[n] a, i32[n] b) -> i32[n] { [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < [n]] }
-fn f(i32[n] a, bool c) -> i32[_] { while(cat(a, a), |x| c, |x| plus(x, x)) }
-fn g(i32[n] a, bool c) -> i32[_] { while(cat(a, a), |x| c, |x| a) }
+fn f(i32[n] a, bool c) -> i32[n] { while(cat(a, a), |x| c, |x| plus(x, x)) }
+fn g(i32[n] a, bool c) -> i32[n] { while(cat(a, a), |x| c, |x| a) }

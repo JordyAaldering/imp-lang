@@ -1,5 +1,6 @@
 //! A conditional with tuple branches is typed as one tuple, and its projections are typed.
-fn f(bool c, i32[5] x, i32[n] y) -> i32[_] {
+fn f(bool c, i32[5] x, i32[n] y) -> i32[o] {
+    let o = if c { 5 } else { n };
     let (res, b) = if c { (x, y) } else { (y, x) };
     res
 }

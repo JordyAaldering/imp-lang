@@ -1,2 +1,2 @@
 the fold function changes the accumulator's type
-  at 7:5 `fold(x, |a, b| { let z = [a, q]; g(z, q) }, xs)`
+  at 11:5 `fold(x, |a, b| { let z = [a, q]; g(z, q) }, xs)`

@@ -206,7 +206,7 @@ fn step(
 //
 
 /// A block of m x m square cells of size x size pixels, surrounded by `margin` pixels of medium
-fn init_cells(usize m, usize size, usize margin) -> usize[_,_] {
+fn init_cells(usize m, usize size, usize margin) -> usize[n,n] {
     let lb = margin;
     let ub = margin + m * size;
     let n = ub + margin;

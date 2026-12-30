@@ -47,12 +47,14 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
   `i32[d>0:shp]`, `i32[o:oshp,i:ishp]`, or `usize[n]`.
 - **Axis pattern**: one component of a type pattern. There are two kinds:
   - **Extent pattern** *(code: `AxisPattern::Extent`)*: exactly one axis, either a fixed
-    extent (`5`), an extent variable (`n`), or a wildcard (`_`).
+    extent (`5`), an extent variable (`n`), or a wildcard (`_`). Return types may not contain a
+    wildcard.
   - **Segment pattern** *(code: `AxisPattern::Segment`)*: a run of axes `d:shp`,
     where `d` is the segment's rank (fixed, such as `3:shp`, or a variable with an optional
     lower bound, such as `d>0:shp`), and `shp` is the segment's shape. The bound is strict and
     only `>` exists: `d>k:shp` has at least k+1 axes, so a bounded segment is never a scalar.
     Either name may be `_`: `_:_` is any number of axes, `_>0:_` at least one.
+    Return types may not contain a wildcard.
 
   Reason for the names: the old code's `Dim` names meant "one axis", but everywhere else `dim` means *rank*
   (`@dimA`, `d`). "Extent" and "segment" avoid that clash.
@@ -84,15 +86,11 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
   may not occur in its own pattern. Only occurrences in argument patterns affect matching,
   and so dispatch then depends on argument values. In return patterns an argument is static
   information only (`iota(usize n) -> usize[n]`).
-- **Return-only variable**: a pattern variable that occurs only in return types,
-  such as `o` in `cat(usize[n] a, usize[m] b) -> usize[o]`. It has no value and is not in
-  scope in the body. A caller sees it as `_` (or `_:_`).
-- **Body variable** *(planned)*: a name bound by a
-  `let` at the top level of a function body and used in its return type, such as `o` in
-  `fn cat(usize[n] a, usize[m] b) -> usize[o] { let o = n + m; ... }`. It has exactly one
-  definition at the top level. A caller sees it as `_` (or `_:_`). A copy of an argument or a pattern
-  variable, `let o = n;`, is not a body variable but another name for `n`. Body variables replace
-  return-only variables.
+- **Body variable**: a name bound by a `let` at the top level of a function body and used in its
+  return type, such as `o` in `fn cat(usize[n] a, usize[m] b) -> usize[o] { let o = n + m; ... }`.
+  It has exactly one definition at the top level. A caller sees it as unknown, as `_` in
+  `usize[o]`, and as `_:_` in `i32[d:s]` when both are body variables. A copy of an argument or a
+  pattern variable, `let o = n;`, is not a body variable but another name for `n`.
 - **Ambiguous split**: a signature whose pattern variables the derivation rules
   cannot all derive, such as `foo(int[d1:shp1,d2:shp2] a)` alone, or `foo(int[d:s,d:t] a)`
   (unique, but it needs division). Such a signature is rejected by `typepattern::validate`, which
@@ -262,7 +260,7 @@ See [Architecture](develop/architecture.md) for how these fit together.
   form. A pass may run several traversals, or none.
 - **AST**: every node of the program, in both its forms (`ast::`). The **parse form** and the
   **flat form** below are its two stages.
-- **Parse form**: the nodes from parsing up to `typepattern::analyse`: nested operands, names as
+- **Parse form**: the nodes from `parse` to `lower`: nested operands, names as
   `Ustr`s. Its types carry a `Parse` prefix (`ParseExpr`). Not generic.
 - **Flat form**: the nodes from `lower` to codegen: every operand is a `VarId`, SSA, and nested
   regions (comprehension and cond bodies) are blocks. Its types have plain names (`Expr<I>`).
@@ -289,13 +287,12 @@ See [Architecture](develop/architecture.md) for how these fit together.
   `lower`.
 - **SSA**: every variable is defined exactly once. `lower` establishes it, and the validator
   checks it.
-- **Shape prelude** *(code: `ParseFundef::shape_prelude`)*: the assignments that
-  `typepattern::analyse` generates at the start of a function body to compute the values of pattern
-  variables from the arguments, such as `let d = @dimA(a);` or `let n = @selVxA([0], @shapeA(b));`.
-  It is not written by the user. `lower` turns it into ordinary `Let`s at the start of the flat-form
-  body, and `Fundef::pattern_vars` maps each pattern variable to its variable. Each variable is
-  computed from its defining occurrence, in derivation order (see derivation rules). Checking
-  occurrences are not in the prelude, because dispatch checks them.
+- **Shape prelude**: the `Let`s that `typepattern::analyse` adds at the start of a flat-form
+  function body to compute the values of pattern variables from the arguments, such as
+  `let d = @dimA(a);`. It is not written by the user. `Fundef::pattern_vars` maps each pattern
+  variable to its variable. Each one is computed from its defining occurrence, in derivation order
+  (see derivation rules), or is replaced by an equal variable. Checking occurrences are not in the
+  prelude, because dispatch checks them.
 
 ## Process
 

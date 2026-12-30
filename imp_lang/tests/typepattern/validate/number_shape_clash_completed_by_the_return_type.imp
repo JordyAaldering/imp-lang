@@ -1,4 +1,4 @@
 //! A clash that the return type completes is reported once, at the return type.
 fn f(i32[d:s] a) -> i32[d:d] { a }
-fn h(i32[n] a) -> i32[d:d] { a }
+fn h(i32[n] a) -> i32[d:d] { let d = 1; a }
 fn g(i32[_:s] a) -> (i32[s], i32[s, s]) { (a, a) }

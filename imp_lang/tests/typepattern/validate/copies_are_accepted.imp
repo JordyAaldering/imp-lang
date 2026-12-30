@@ -1,0 +1,3 @@
+//! A copy of a rank or shape variable makes the return type that of the arguments.
+fn same(i32[d:s] a) -> i32[e:s] { let e = d; a }
+fn copy(i32[d:s] a) -> i32[p:s] { let p = d; a }

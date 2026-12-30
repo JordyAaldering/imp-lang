@@ -1,5 +1,10 @@
-// prelude
-let s = @takeSxV(d, @dropSxV(0, @shapeA(a)));
-let e = @subSxS(@dimA(a), d);
-let t = @takeSxV(e, @dropSxV(d, @shapeA(a)));
-// body
+fn f@0(usize d, i32[d:s,e:t] a) -> i32 {  // pattern vars: s=s, e=e, t=t, d=d
+    _6 = 0;
+    _7 = @shapeA(a);
+    _8 = @dropSxV(_6, _7);
+    s = @takeSxV(d, _8);
+    _9 = @dimA(a);
+    e = @subSxS(_9, d);
+    _10 = @shapeA(a);
+    _11 = @dropSxV(d, _10);
+    t = @takeSxV(e, _11);

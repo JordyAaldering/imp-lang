@@ -5,7 +5,8 @@
 //!
 //! **Runs:** after `optimise::constant_fold`, before `refcount`. **Input:** `Program<Typed>`.
 //! **Establishes:** every remaining `Let` is live: its variable is used, its rhs contains a
-//! `DebugPrint`, or it defines a pattern variable. Every `DebugPrint` is kept.
+//! `DebugPrint`, or it defines a pattern variable or a variable of the return type. Every
+//! `DebugPrint` is kept.
 //!
 //! ## Examples
 //!
@@ -49,7 +50,7 @@ pub fn dead_code_removal(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diag
         DeadCode {
             used: VarMap::default(),
             has_print: has_print.lets,
-            pattern: f.pattern_vars.values().map(|&v| (v, true)).collect(),
+            signature: f.signature_vars(),
         }
         .visit_block_mut(f.body);
     });
@@ -86,7 +87,7 @@ impl Visit<Typed> for HasPrint {
 struct DeadCode {
     used: VarMap<bool>,
     has_print: VarMap<bool>,
-    pattern: VarMap<bool>,
+    signature: VarMap<bool>,
 }
 
 impl VisitMut<Typed> for DeadCode {
@@ -98,7 +99,7 @@ impl VisitMut<Typed> for DeadCode {
         for mut s in mem::take(&mut b.stmts).into_iter().rev() {
             let live = match &s {
                 Stmt::Let(Let { lhs, .. }) => {
-                    self.used[*lhs] || self.has_print[*lhs] || self.pattern[*lhs]
+                    self.used[*lhs] || self.has_print[*lhs] || self.signature[*lhs]
                 }
                 Stmt::DebugPrint(_) => true,
                 Stmt::RefCount(n) => match *n {},

@@ -25,8 +25,7 @@
 //! Calls are printed by name, also those of operators (`+(a, b)`, not `a + b`, so the nesting is
 //! explicit; this is the one part of the text that does not parse back), constants with their type suffix
 //! except `usize` and `bool` (`0i32`, `0`), annotations in the `let` syntax (`let i32 a = x;`),
-//! a tuple as `(x, y)` and a projection as `t.0`, and a non-empty shape prelude as a
-//! `// prelude` block before a `// body` block. A tuple pattern prints as written
+//! a tuple as `(x, y)` and a projection as `t.0`. A tuple pattern prints as written
 //! (`let (a, i32 b) = e;`). A projection's operand is parenthesised unless it is a name, a call
 //! or a tuple, so the text parses back (`(t.0).1`, not `t.0.1`, which lexes `0.1` as a real). A block without
 //! statements stays on one line. Otherwise the statements are indented and the closing `}` gets its
@@ -342,7 +341,7 @@ pub mod tests {
         }
     }
 
-    /// `f@0` has a prelude defining `n`, a comprehension, a resolved and an unresolved call, a
+    /// `f@0` has `Let`s that define `n`, a comprehension, a resolved and an unresolved call, a
     /// debug print, a tuple and a projection, and an annotation; `sum@1` has a comprehension
     /// with a lower bound, a fold of it through a dispatch wrapper and a conditional; `add@2` is
     /// the UDF of that wrapper's family.
@@ -720,20 +719,10 @@ mod parse_tests {
         ParseType { base, shape }
     }
 
-    /// `fn f(i32[n] v) -> (i32, i32[_])`, with a prelude, a debug print, a
+    /// `fn f(i32[n] v) -> (i32, i32[_])`, with a debug print, a
     /// `let (i32[_] w, b) = g(v);`, a fold, a comprehension with statements, and a tuple result
     /// holding a conditional; plus a second, minimal fundef.
     fn sample() -> ParseProgram {
-        let prelude = let_(
-            "n",
-            None,
-            e(ParseExprKind::Prf(Prf::SelVxA(
-                Box::new(e(ParseExprKind::Array(ParseArray {
-                    elems: vec![e(ParseExprKind::Const(Const::Usize(0)))],
-                }))),
-                Box::new(e(ParseExprKind::Prf(Prf::ShapeA(Box::new(var("v")))))),
-            ))),
-        );
         let tuple_let = ParseStmt::Let(ParseLet {
             pat: ParsePattern::Tuple {
                 elems: vec![
@@ -814,7 +803,6 @@ mod parse_tests {
                 ty(BaseType::I32, vec![Extent::Any]),
             ]),
             ret_span: Span::default(),
-            shape_prelude: vec![prelude],
             body: block(
                 [
                     vec![ParseStmt::DebugPrint(ParseDebugPrint {
@@ -843,7 +831,6 @@ mod parse_tests {
             }],
             ret: ValueType::Array(ty(BaseType::I32, vec![Extent::Any])),
             ret_span: Span::default(),
-            shape_prelude: vec![],
             body: block(vec![], var("a")),
             span: Span::default(),
         };

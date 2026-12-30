@@ -28,7 +28,7 @@ Read [docs/glossary.md](docs/glossary.md) for terminology. Use its terms exactly
 - `imp_lang/src/phase.rs`: `Pass` enum, nested per phase (CLI `-b <pass-or-phase>` to break,
   `-d <pass-or-phase>` to trace, e.g. `-b typecheck`, `-b typecheck::type_infer`).
 - `imp_lang/src/ast.rs` and `ast/`: the AST, every node in both its forms. The **parse form**
-  (`ParseExpr`, ..., parse up to `typepattern::analyse`) is not generic. The **flat form**
+  (`ParseExpr`, ..., `parse` to `lower`) is not generic. The **flat form**
   (`Expr<I>`, ..., flat SSA, `lower` to codegen) is generic over an invariant
   (`Untyped` → `Typed` → `Counted`).
   `ast/node/`: one file per node, holding every form and its per-node operations. `ast/`: the node
@@ -36,8 +36,8 @@ Read [docs/glossary.md](docs/glossary.md) for terminology. Use its terms exactly
 - `imp_lang/src/common/`: leaves shared by both forms (names, spans, types, `IndexVec`).
 - `imp_lang/src/prelude.rs`: the common imports, `use crate::prelude::*;` (see
   [docs/develop/conventions.md](docs/develop/conventions.md)).
-- Phases (one module each, one file per pass): `parse/` scan-parse, `typepattern/` type
-  patterns, `lower.rs` parse form to flat form, `typecheck/` intrinsics + overloads + type
+- Phases (one module each, one file per pass): `parse/` scan-parse, `lower.rs` parse
+  form to flat form, `typepattern/` type patterns, `typecheck/` intrinsics + overloads + type
   inference + dispatch, `optimise/` optimisations, `refcount.rs` reference counting,
   `codegen/` code generation.
 - `imp/`: Rust runtime (`ImpArray`, and `rt` called from the IR) used by generated code.

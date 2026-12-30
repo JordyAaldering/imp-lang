@@ -4,31 +4,31 @@ fn head@{{\d+}}(i32[n] a: i32[n])
 
 fn go@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
 
-_7: i32[n] = bump@{{\d+}}(a);
+_4: i32[n] = bump@{{\d+}}(a);
 release a;
-_8: i32 = go@{{\d+}}(c, _7);
-_8
+_5: i32 = go@{{\d+}}(c, _4);
+_5
 };
 
 fn find@{{\d+}}(bool c: bool, i32[n] a: i32[n])
 
-_6: i32 = head@{{\d+}}(a);
-_6
+_3: i32 = head@{{\d+}}(a);
+_3
 } else {
-_7: i32 = find@{{\d+}}(c, a);
-_7
+_4: i32 = find@{{\d+}}(c, a);
+_4
 };
 
 fn swap@{{\d+}}(bool c: bool, i32[n] a: i32[n], i32[n] b: i32[n])
 
-_8: i32 = swap@{{\d+}}(c, b, a);
-_8
+_5: i32 = swap@{{\d+}}(c, b, a);
+_5
 };
 
 fn pass@{{\d+}}(bool c: bool, own i32[n] a: i32[n])
 
-_7: i32 = fresh@{{\d+}}(c, a);
-_7
+_4: i32 = fresh@{{\d+}}(c, a);
+_4
 };
 
 fn fresh@{{\d+}}(bool c: bool, own i32[n] a: i32[n])

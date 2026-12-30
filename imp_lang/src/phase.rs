@@ -17,9 +17,9 @@ pub enum Pass {
     Read,
     /// Scanning/parsing
     Parse,
-    Typepattern(Typepattern),
     /// Lower the parse form to the flat form
     Lower,
+    Typepattern(Typepattern),
     Typecheck(Typecheck),
     Optimise(Optimise),
     /// Reference counting
@@ -27,12 +27,12 @@ pub enum Pass {
     Codegen(Codegen),
 }
 
-/// The passes of the `typepattern` phase, on the parse form.
+/// The passes of the `typepattern` phase, on `Program<Untyped>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Typepattern {
     /// Validate type patterns
     Validate,
-    /// Analyse type patterns into the shape prelude
+    /// Define the pattern variables at the start of the body
     Analyse,
 }
 
@@ -76,9 +76,9 @@ impl Pass {
     pub const ALL: [Pass; 16] = [
         Pass::Read,
         Pass::Parse,
+        Pass::Lower,
         Pass::Typepattern(Typepattern::Validate),
         Pass::Typepattern(Typepattern::Analyse),
-        Pass::Lower,
         Pass::Typecheck(Typecheck::ValidateIntrinsics),
         Pass::Typecheck(Typecheck::ValidateOverloads),
         Pass::Typecheck(Typecheck::SortOverloads),
@@ -97,8 +97,8 @@ impl Pass {
         match self {
             Self::Read => "read",
             Self::Parse => "parse",
-            Self::Typepattern(_) => "typepattern",
             Self::Lower => "lower",
+            Self::Typepattern(_) => "typepattern",
             Self::Typecheck(_) => "typecheck",
             Self::Optimise(_) => "optimise",
             Self::Refcount => "refcount",
@@ -116,9 +116,9 @@ impl Pass {
         match self {
             Self::Read => "read",
             Self::Parse => "parse",
+            Self::Lower => "lower",
             Self::Typepattern(Tp::Validate) => "typepattern::validate",
             Self::Typepattern(Tp::Analyse) => "typepattern::analyse",
-            Self::Lower => "lower",
             Self::Typecheck(Tc::ValidateIntrinsics) => "typecheck::validate_intrinsics",
             Self::Typecheck(Tc::ValidateOverloads) => "typecheck::validate_overloads",
             Self::Typecheck(Tc::SortOverloads) => "typecheck::sort_overloads",

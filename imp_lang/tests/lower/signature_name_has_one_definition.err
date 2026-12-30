@@ -1,0 +1,14 @@
+`n` has two definitions: a name in a type pattern of the signature can only be redefined in a nested block
+  at 4:9 `n`
+`n` has two definitions: a name in a type pattern of the signature can only be redefined in a nested block
+  at 9:9 `n`
+`d` has two definitions: a name in a type pattern of the signature can only be redefined in a nested block
+  at 14:9 `d`
+`o` has two definitions: a name in a type pattern of the signature can only be redefined in a nested block
+  at 20:9 `o`
+`s` has two definitions: a name in a type pattern of the signature can only be redefined in a nested block
+  at 26:9 `s`
+`n` has two definitions: a name in a type pattern of the signature can only be redefined in a nested block
+  at 31:13 `n`
+duplicate name `o` in a tuple pattern
+  at 36:13 `o`

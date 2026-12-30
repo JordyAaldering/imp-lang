@@ -1,3 +1,5 @@
-// prelude
-let n = @selVxA([0], @shapeA(v));
-// body
+fn f@0(i32[n] v, i32 x) -> i32[n] {  // pattern vars: n=n
+    _3 = 0;
+    _4 = [_3];
+    _5 = @shapeA(v);
+    n = @selVxA(_4, _5);

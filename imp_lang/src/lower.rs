@@ -3,15 +3,15 @@
 //! Translates the parse form into the flat form: resolves names to `VarId`s, flattens nested
 //! expressions so every operand is a variable, and gives every definition its own variable (SSA).
 //! In IMP these are one walk, because there are no loops, only nested regions. Also builds the
-//! overload families, turns the shape prelude into ordinary statements, and records the body
-//! annotations for `typecheck::type_infer` to prove.
+//! overload families, and records the body annotations for `typecheck::type_infer` to prove.
 //!
-//! **Runs:** after `typepattern::analyse`, before `typecheck::validate_intrinsics`. **Input:**
-//! `ast::ParseProgram`.
+//! **Runs:** after `parse`, before `typepattern::validate`. **Input:** `ast::ParseProgram`.
 //! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
 //! **Establishes:** the AST validator's rules; `pattern_vars` holds every pattern variable of
-//! the signature, including the parameters named in it; types name only `pattern_vars`; no
-//! `DebugPrint` without `--debug-print`.
+//! the signature, and every parameter that a signature type names, also through a copy; a
+//! pattern variable that is not a parameter is a `PatternVar` without a definition, which
+//! `typepattern::analyse` adds; types name only `pattern_vars`, and the return type also body
+//! variables; no `DebugPrint` without `--debug-print`.
 //!
 //! ## Examples
 //!
@@ -26,8 +26,15 @@
 //! ## Edge cases
 //!
 //! - A parameter named in a signature type is a pattern variable bound to the parameter's own
-//!   `VarId`: `iota(usize n) -> usize[n]` keeps `n`. A return-only variable becomes `_`
-//!   (or an unknown segment): a flat-form type may name only `pattern_vars`.
+//!   `VarId`: `iota(usize n) -> usize[n]` keeps `n`.
+//! - Every other name in a parameter type gets a `VarKind::PatternVar`, in order of
+//!   occurrence, with the span of the first parameter that names it. In `pattern_vars` these
+//!   come first, then the named parameters, then the parameters reached only through a copy.
+//! - The return type is resolved after the body, in its top-level scope. A name bound by a
+//!   top-level `let` is a body variable: `ret` holds its `VarId`, and it is not in
+//!   `pattern_vars`. A copy `let o = n;` makes `o` another name for `n`. A name bound only in a
+//!   nested block is not defined. A name that is not defined is an error, reported once per name
+//!   at the return type.
 //! - A body annotation that names any variable is an error: pattern variables in annotations
 //!   are not supported yet; locals are never allowed. A name counts as a pattern
 //!   variable only while it still resolves to that pattern variable, so a shadowing local or
@@ -35,6 +42,9 @@
 //!   "not defined" message.
 //! - A copy `let y = x` binds the name, so a variable may have several source names; it keeps the
 //!   first.
+//! - A name in a type pattern of the signature has one definition: a top-level `let` that binds
+//!   it again, also an indexed one, is an error. A nested block may shadow it, and the body may
+//!   rebind a parameter that no type pattern names.
 //! - A `debug_print` of an unbound name is reported even when the print is dropped.
 //! - A closure is its own scope: each parameter is a fresh `ClosureParam` variable, which may
 //!   shadow an outer name and be shadowed by a `let` in the body. Its annotation is
@@ -52,13 +62,15 @@
 //!
 //! ## Implementation
 //!
-//! Per fundef: parameters, then the prelude (filling `pattern_vars`), then the parameters named
-//! in signature types (also into `pattern_vars`), then the signature types, then the body. A
+//! Per fundef: parameters, then the `PatternVar`s of the parameter types (filling
+//! `pattern_vars`), then the parameters named in signature types (also into `pattern_vars`),
+//! then the parameter types, then the body, then the return type (`return_type`). A
 //! stack of `Ustr → VarId` environments follows the nested blocks; the parameters, the
-//! prelude and the body's top level share the outermost one. `lower_expr`
+//! pattern variables and the body's top level share the outermost one. `lower_expr`
 //! returns the `VarId` holding the expression's value, appending `Let`s. Errors are collected
 //! as `LowerError`s with their spans, which `lower` turns into diagnostics; lowering continues
-//! with a fresh variable.
+//! with a fresh variable. The errors of the return type are inserted before those of the body,
+//! to keep source order.
 
 use std::collections::HashSet;
 
@@ -77,6 +89,12 @@ enum LowerError {
     DuplicateParam(Ustr),
     #[error("duplicate name `{0}` in a tuple pattern")]
     DuplicatePatternName(Ustr),
+    /// A second top-level definition of a name in a type pattern of the signature.
+    #[error(
+        "`{0}` has two definitions: a name in a type pattern of the signature can only be \
+         redefined in a nested block"
+    )]
+    Redefined(Ustr),
     /// A local `name` in a type annotation; `what` names the annotation.
     #[error("`{name}` in a {what}: extents must be constants or wildcards")]
     LocalInAnnotation { name: Ustr, what: &'static str },
@@ -121,6 +139,7 @@ fn lower_program(
             vars: Vars::new(id),
             env: Vec::new(),
             pattern_vars: IndexMap::new(),
+            signature: HashSet::new(),
             annotations: Vec::new(),
             debug_print: ctx.debug_print,
             errors: &mut errors,
@@ -142,6 +161,8 @@ struct Lower<'a> {
     /// The names in scope, innermost block last.
     env: Vec<IndexMap<Ustr, VarId>>,
     pattern_vars: IndexMap<Ustr, VarId>,
+    /// The names written in the parameter types and the return type.
+    signature: HashSet<Ustr>,
     annotations: Vec<Annotation>,
     debug_print: bool,
     errors: &'a mut Vec<(LowerError, Span)>,
@@ -163,23 +184,24 @@ impl Lower<'_> {
             })
             .collect();
 
-        let mut stmts = Vec::new();
-        for l in f.shape_prelude {
-            let ast::ParsePattern::Binder(ast::ParseBinder { name, .. }) = &l.pat else {
-                unreachable!("a prelude `let` binds one name")
-            };
-            let name = *name;
-            let v = self.let_(l, &mut stmts);
-            self.pattern_vars.insert(name, v);
+        f.ret.map_vars(|name| self.signature.insert(*name));
+        for p in &f.params {
+            p.ty.map_vars(|name| self.signature.insert(*name));
+        }
+
+        // Every other name in a parameter type is a pattern variable without a definition yet.
+        for p in &f.params {
+            p.ty.map_vars(|&name| {
+                if self.find(name).is_none() {
+                    let v = self.vars.fresh(Some(name), VarKind::PatternVar, p.span);
+                    self.bind(name, v);
+                    self.pattern_vars.insert(name, v);
+                }
+            });
         }
         // A parameter named in a signature type is the pattern variable of that name.
-        let mut named = HashSet::new();
-        f.ret.map_vars(|name| named.insert(*name));
-        for p in &f.params {
-            p.ty.map_vars(|name| named.insert(*name));
-        }
         for (p, &var) in f.params.iter().zip(&param_vars) {
-            if named.contains(&p.name) {
+            if self.signature.contains(&p.name) {
                 self.pattern_vars.insert(p.name, var);
             }
         }
@@ -191,9 +213,10 @@ impl Lower<'_> {
                 span: p.span,
             })
             .collect();
-        let ret = f.ret.map(|ty| self.signature_type(ty));
-
+        let mut stmts = Vec::new();
+        let errors_before_body = self.errors.len();
         let ret_var = self.block_items(f.body, &mut stmts);
+        let ret = self.return_type(&f.ret, f.ret_span, errors_before_body);
         Fundef {
             name: f.name,
             params,
@@ -211,10 +234,41 @@ impl Lower<'_> {
         }
     }
 
-    /// Resolves a signature type: a name in `pattern_vars` becomes its `VarId`, any other name
-    /// becomes `_`, an unknown rank, or an unknown shape.
+    /// Resolves a parameter type: every name in it becomes its `VarId`. Each is in
+    /// `pattern_vars` by now, as a named parameter or as a `PatternVar`.
     fn signature_type(&self, ty: &ast::ParseType) -> Type<VarId> {
-        ty.filter_map_vars(|name| self.pattern_vars.get(name).copied())
+        ty.map_vars(|name| {
+            *(self.pattern_vars.get(name))
+                .expect("a name in a parameter type is a pattern variable")
+        })
+    }
+
+    /// Resolves the return type, after the body, in its top-level scope: a name bound there
+    /// becomes its `VarId`. Any other name is reported at `span`, once, as the error at index
+    /// `at`, and erased so that lowering can continue. A parameter that the return type reaches
+    /// only through a copy becomes a pattern variable.
+    fn return_type(&mut self, ret: &ValueType<Ustr>, span: Span, at: usize) -> ValueType {
+        let mut undefined = Vec::new();
+        let ret = ret.map(|ty| {
+            ty.filter_map_vars(|name| {
+                let var = self.env[0].get(name).copied();
+                if var.is_none() && !undefined.contains(name) {
+                    undefined.push(*name);
+                }
+                var
+            })
+        });
+        let errors = (undefined.into_iter()).map(|name| (LowerError::Undefined(name), span));
+        self.errors.splice(at..at, errors);
+        ret.map_vars(|&v| {
+            if matches!(self.vars[v].kind, VarKind::Param(_))
+                && !self.pattern_vars.values().any(|&p| p == v)
+            {
+                let name = self.vars[v].name.expect("a bound parameter has a name");
+                self.pattern_vars.insert(name, v);
+            }
+        });
+        ret
     }
 
     /// Lowers a nested block in its own scope.
@@ -241,9 +295,7 @@ impl Lower<'_> {
     fn block_items(&mut self, b: ast::ParseBlock, out: &mut Vec<Stmt<Untyped>>) -> VarId {
         for stmt in b.stmts {
             match stmt {
-                ast::ParseStmt::Let(l) => {
-                    self.let_(l, out);
-                }
+                ast::ParseStmt::Let(l) => self.let_(l, out),
                 ast::ParseStmt::DebugPrint(ast::ParseDebugPrint { var, span }) => {
                     let var = self.lookup(var, span);
                     if self.debug_print {
@@ -255,15 +307,13 @@ impl Lower<'_> {
         self.lower_expr(*b.ret, out)
     }
 
-    /// Lowers the rhs, then binds the pattern to its variable (`bind_pattern`), which is
-    /// returned.
-    fn let_(&mut self, a: ast::ParseLet, out: &mut Vec<Stmt<Untyped>>) -> VarId {
+    /// Lowers the rhs, then binds the pattern to its variable (`bind_pattern`).
+    fn let_(&mut self, a: ast::ParseLet, out: &mut Vec<Stmt<Untyped>>) {
         let (var, is_fresh) = match a.rhs.kind {
             ast::ParseExprKind::Var(name) => (self.lookup(name, a.rhs.span), false),
             _ => (self.lower_expr(a.rhs, out), true),
         };
         self.bind_pattern(a.pat, var, is_fresh, a.span, out);
-        var
     }
 
     /// Binds the names of `pat` to the value in `value`, which `span` (the whole `let`) defines.
@@ -272,7 +322,8 @@ impl Lower<'_> {
     /// `Proj(value, i)`, with the span of the name. Annotations are recorded for
     /// `typecheck::type_infer`: a `TupleArity` on `value` for the pattern, and a type for each
     /// typed element. An element `_` emits nothing unless it has a type, which
-    /// `typecheck::type_infer` then checks. Duplicate names in a tuple pattern are reported.
+    /// `typecheck::type_infer` then checks. Duplicate names in a tuple pattern are reported, and
+    /// so is a second definition of a signature name (`check_redefinition`).
     fn bind_pattern(
         &mut self,
         pat: ast::ParsePattern,
@@ -283,6 +334,7 @@ impl Lower<'_> {
     ) {
         match pat {
             ast::ParsePattern::Binder(b) => {
+                self.check_redefinition(b.name, b.span);
                 if is_fresh {
                     self.vars[value].name = var_name(b.name);
                 }
@@ -309,6 +361,8 @@ impl Lower<'_> {
                     if b.name != "_" && !seen.insert(b.name) {
                         let error = LowerError::DuplicatePatternName(b.name);
                         self.errors.push((error, b.span));
+                    } else {
+                        self.check_redefinition(b.name, b.span);
                     }
 
                     let var = self.vars.fresh(var_name(b.name), VarKind::Local, b.span);
@@ -474,6 +528,17 @@ impl Lower<'_> {
         }
     }
 
+    /// Reports `name` at `span` if it is a signature name that the outermost scope, which is the
+    /// innermost one too, already binds.
+    fn check_redefinition(&mut self, name: Ustr, span: Span) {
+        if let [outermost] = self.env.as_slice()
+            && outermost.contains_key(&name)
+            && self.signature.contains(&name)
+        {
+            self.errors.push((LowerError::Redefined(name), span));
+        }
+    }
+
     /// Binds `name` to `v` in the innermost scope. `_` binds nothing.
     fn bind(&mut self, name: Ustr, v: VarId) {
         if name == "_" {
@@ -575,9 +640,7 @@ fn f(usize x) -> usize { x }";
 
         let src = "fn f(i32[m] x) -> i32 { let k = 1; let i32[m] c = x; let i32[k] e = x; \
                    let s = fold(0i32, |a, a| a, [x]); _ }";
-        // `analyse` binds `m` in the prelude, as in the pipeline.
-        let mut ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
-        crate::typepattern::analyse(&mut ast, &Ctx::new("IMPtest")).unwrap();
+        let ast = crate::parse::scanparse(src, &Ctx::new("IMPtest")).unwrap();
         let Err(errors) = super::lower_program(ast, &Ctx::new("IMPtest")) else {
             panic!("lowering succeeds");
         };

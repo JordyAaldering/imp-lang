@@ -105,7 +105,7 @@ fn path_cell(usize rows, usize cols, usize[rows,cols] dist, usize i, usize j, us
 ///
 /// Every element walks back from the end by itself. This takes more steps than a single walk, but
 /// the elements are independent, and there is no array to update in every step.
-fn path(usize[rows,cols] dist, usize ei, usize ej) -> usize[_] {
+fn path(usize[rows,cols] dist, usize ei, usize ej) -> usize[n] {
     let d = dist[[ei,ej]];
     let n = if d == rows * cols { 0 } else { d + 1 };
     [path_cell(rows, cols, dist, ei, ej, k) : [k] < [n]]
@@ -150,8 +150,10 @@ fn heatmap(
 }
 
 /// Draw every cell as a square of size x size pixels, with a line along its top and left edges
-fn draw_cells(u32[rows,cols] colors, usize size, u32 line) -> u32[_,_] {
+fn draw_cells(u32[rows,cols] colors, usize size, u32 line) -> u32[h,w] {
+    let h = rows * size;
+    let w = cols * size;
     [
         if (y % size == 0) || (x % size == 0) { line } else { colors[[y / size, x / size]] }
-    : [y,x] < [rows * size, cols * size]]
+    : [y,x] < [h,w]]
 }

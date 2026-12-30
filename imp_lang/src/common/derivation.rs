@@ -1,8 +1,9 @@
 //! The derivation rules of type patterns: from a signature's parameter
 //! types, which measure of the arguments defines each pattern variable, and the match
 //! conditions a call must pass, as ordered `Test`s. Shared by `typepattern::validate` (errors),
-//! `typepattern::analyse` (prelude), `typecheck::type_infer` (static matching) and `dispatch_plan`
-//! (run-time matching), so they cannot disagree.
+//! `typepattern::analyse` (the `Let`s), `typecheck::type_infer` (static matching) and
+//! `dispatch_plan` (run-time matching), so they cannot disagree. Also gives the names one type
+//! uses (`pattern_uses`), and the ways a type misuses a name (`Misuse`).
 //!
 //! `derive` is generic over the name type `N` of the pattern variables: `Ustr` in the parse
 //! form, `VarId` in the flat form. An argument is its parameter position.
@@ -113,6 +114,7 @@
 use std::{collections::HashMap, hash::Hash};
 
 use indexmap::IndexMap;
+use thiserror::Error;
 use ustr::Ustr;
 
 use super::ty::{AxisPattern, BaseType, Extent, Rank, Type};
@@ -328,6 +330,48 @@ pub enum Use {
     Rank,
     /// A segment's shape.
     Shape,
+}
+
+/// How a type misuses a name. The message completes a sentence such as "parameter `n` is used
+/// as"; it derives `Error` only for its `Display`.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum Misuse {
+    /// As an extent, but the variable is not a scalar.
+    #[error("an extent but is not a scalar")]
+    Extent,
+    /// As a segment's shape, but the variable is not a vector.
+    #[error("a shape but is not a vector")]
+    Shape,
+    /// As a segment's rank, but the variable is not a scalar.
+    #[error("a rank but is not a scalar")]
+    Rank,
+    /// As an extent, but the variable's base type is not `usize`.
+    #[error("an extent but is not `usize`")]
+    ExtentNotUsize,
+    /// As a segment's shape, but the variable's base type is not `usize`.
+    #[error("a shape but is not `usize`")]
+    ShapeNotUsize,
+    /// As a segment's rank, but the variable's base type is not `usize`.
+    #[error("a rank but is not `usize`")]
+    RankNotUsize,
+}
+
+/// The pattern variables a type names, in order, with repeats, each with its use.
+pub fn pattern_uses<N: Copy>(ty: &Type<N>) -> impl Iterator<Item = (N, Use)> + '_ {
+    ty.shape.0.iter().flat_map(|axis| match axis {
+        AxisPattern::Extent(Extent::Var(len)) => vec![(*len, Use::Extent)],
+        AxisPattern::Extent(Extent::Const(_) | Extent::Any) => vec![],
+        AxisPattern::Segment { rank, shp } => {
+            let dim = match rank {
+                Rank::Var { name, .. } => *name,
+                Rank::Const(_) => None,
+            };
+            let dim = dim.map(|d| (d, Use::Rank));
+            dim.into_iter()
+                .chain(shp.map(|s| (s, Use::Shape)))
+                .collect()
+        }
+    })
 }
 
 /// The derivation of a signature with parameters `params` (name and declared type), or why it

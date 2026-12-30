@@ -1,0 +1,12 @@
+fn deeper@0(bool p, i32[n] a) -> i32[n] {  // pattern vars: n=n
+
+_6 = if p {
+n#2 = 1i32;
+
+a#2 = set?(_4, a, n#2);
+
+fn step@1(f64 x, f64[n] v) -> f64[n] {  // pattern vars: n=n
+
+x#2 = +?(x, _3);
+
+v#2 = set?(_5, v, x#2);

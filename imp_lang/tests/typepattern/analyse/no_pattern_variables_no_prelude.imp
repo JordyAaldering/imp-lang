@@ -1,2 +1,0 @@
-//! A signature without pattern variables gets no shape prelude.
-fn f(i32[5] v, i32[_:_] w) -> i32 { 1i32 }

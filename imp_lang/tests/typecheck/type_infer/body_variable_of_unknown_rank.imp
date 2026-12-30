@@ -1,0 +1,14 @@
+//! A body variable of unknown rank is accepted as an extent, a rank and a shape.
+//! The promise is not checked.
+fn unknown(usize[_:_] x) -> usize[d:s] {
+    let d = @dimA(x);
+    let s = @shapeA(x);
+    x
+}
+
+fn main(usize[_:_] x, i32[_:_] a) -> i32[o, d:s] {
+    let o = unknown(x);
+    let d = unknown(x);
+    let s = unknown(x);
+    a
+}

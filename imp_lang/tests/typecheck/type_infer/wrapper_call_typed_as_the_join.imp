@@ -2,4 +2,4 @@
 fn foo(i32[5] a) -> i32[5] { a }
 fn foo(i32[n] a) -> i32[n] { a }
 fn foo(i32[d:s] a) -> i32[d:s] { a }
-fn g(i32[_] x) -> i32[_] { foo(x) }
+fn g(i32[n] x) -> i32[n] { foo(x) }

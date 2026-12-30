@@ -1,0 +1,10 @@
+//! A copy of a pattern variable or a parameter is compared like what it copies.
+fn m(usize n, i32[m] b) -> i32[o] {
+    let o = n;
+    b
+}
+
+fn p(i32[k] a, i32[m] b) -> i32[o] {
+    let o = k;
+    b
+}

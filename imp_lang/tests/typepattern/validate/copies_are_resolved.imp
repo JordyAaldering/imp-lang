@@ -1,0 +1,5 @@
+//! The signature rules see a copy as what it copies.
+fn o(i32 x) -> i32[o] { let o = x; [1i32] }
+fn q(i32[d:s] a, i32[e:t] b) -> i32[p:q] { let p = d; let q = t; b }
+fn r(i32[d:s] a) -> i32[o] { let o = s; a }
+fn w(usize[_:_] x, i32[n] a) -> i32[d:t] { let d = 1; let t = x; a }

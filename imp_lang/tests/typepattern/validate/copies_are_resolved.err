@@ -1,0 +1,11 @@
+parameter `x` is used as an extent but is not `usize`
+  at 2:16 `i32[o]`
+
+shape variable `t` has rank `e` in one pattern and rank `d` in another
+  at 3:33 `i32[p:q]`
+
+`s` is used both as a number (an extent or a rank) and as a shape
+  at 4:21 `i32[o]`
+
+parameter `x` is used as a shape but is not a vector
+  at 5:33 `i32[d:t]`

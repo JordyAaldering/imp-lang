@@ -1,0 +1,23 @@
+//! A body variable is unknown to a caller, and a copy of a parameter is its value.
+fn transpose(i32[d:shp] arr) -> i32[d:shp_t] {
+    let shp_t = @shapeA(arr);
+    arr
+}
+
+fn bounded(i32[m, n] a) -> i32[e>0:q] {
+    let e = 2;
+    let q = @shapeA(a);
+    a
+}
+
+fn copy(usize n) -> usize[o] {
+    let o = n;
+    [i : [i] < [n]]
+}
+
+fn main(i32[m, n] a) -> (i32[m, n], i32[m, n], usize[5]) {
+    let t = transpose(a);
+    let b = bounded(a);
+    let c = copy(5);
+    (t, b, c)
+}

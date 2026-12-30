@@ -1,12 +1,20 @@
-// prelude
-let k = @selVxA([0], @shapeA(shp));
-// body
+fn t@0(usize[k] shp, i32[k:shp,_:_] a) -> i32 {  // pattern vars: k=k, shp=shp
+    _4 = 0;
+    _5 = [_4];
+    _6 = @shapeA(shp);
+    k = @selVxA(_5, _6);
 
-// prelude
-let s = @takeSxV(n, @dropSxV(0, @shapeA(a)));
-// body
+fn r@1(usize n, i32[n:s] a) -> i32 {  // pattern vars: s=s, n=n
+    _4 = 0;
+    _5 = @shapeA(a);
+    _6 = @dropSxV(_4, _5);
+    s = @takeSxV(n, _6);
 
-// prelude
-let k = @selVxA([0], @shapeA(v));
-let m = @selVxA([k], @shapeA(a));
-// body
+fn u@2(usize[k] v, i32[_:v,m] a) -> i32 {  // pattern vars: k=k, m=m, v=v
+    _5 = 0;
+    _6 = [_5];
+    _7 = @shapeA(v);
+    k = @selVxA(_6, _7);
+    _8 = [k];
+    _9 = @shapeA(a);
+    m = @selVxA(_8, _9);

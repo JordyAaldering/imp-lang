@@ -1,0 +1,20 @@
+`o` is not defined
+  at 3:22 `(usize[o], usize[o,n])`
+
+`y` is not defined
+  at 3:55 `y`
+
+`k` is not defined
+  at 4:22 `i32[k]`
+
+`k` is not defined
+  at 5:30 `usize[k]`
+
+`k` is not defined
+  at 6:24 `usize[k]`
+
+`d` is not defined
+  at 7:32 `i32[d:s]`
+
+`s` is not defined
+  at 7:32 `i32[d:s]`

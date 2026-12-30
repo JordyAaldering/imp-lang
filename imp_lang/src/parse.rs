@@ -4,8 +4,8 @@
 //! interns every identifier as a `Ustr`; a recursive-descent parser with operator precedence
 //! builds the `ast::ParseProgram`, giving every expression, statement, parameter and fundef a span.
 //!
-//! **Runs:** after `read`, before `typepattern::validate`. **Input:** the source text.
-//! **Output:** `ast::ParseProgram`, with an empty `shape_prelude` in every fundef.
+//! **Runs:** after `read`, before `lower`. **Input:** the source text.
+//! **Output:** `ast::ParseProgram`.
 //! **Establishes:** every `Tuple` and every tuple return type has at least two elements, and
 //! every tuple pattern has at least two elements. A function that overloads an operator is named
 //! by its symbol (`+`) and has as many parameters as the operator has operands; `a + b` is a

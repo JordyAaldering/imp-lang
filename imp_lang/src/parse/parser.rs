@@ -276,7 +276,6 @@ impl<'src> Parser<'src> {
             params,
             ret,
             ret_span,
-            shape_prelude: Vec::new(),
             body,
             span: span_from.to(span_to),
         })
@@ -357,7 +356,6 @@ impl<'src> Parser<'src> {
             params,
             ret: ValueType::Array(ret),
             ret_span,
-            shape_prelude: Vec::new(),
             body: block(Vec::new(), expr(ParseExprKind::Intrinsic(body), span)),
             span,
         })

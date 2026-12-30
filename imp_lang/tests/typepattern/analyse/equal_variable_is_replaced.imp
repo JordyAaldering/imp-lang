@@ -1,0 +1,14 @@
+//! A variable that equals an earlier one gets no `Let`: `k` replaces `d` in the body, in a
+//! closure, in an annotation and in the return type. `g` has a tuple return type that names a
+//! replaced variable as a rank and reaches another through a copy.
+fn u(usize[k] v, i32[d:v, m] a) -> usize[d] {
+    let usize c = d;
+    let f = fold(c, |acc, x| @addSxS(acc, d), v);
+    v
+}
+
+fn g(usize[k] v, i32[d:v, e:t] a) -> (usize[o], i32[d:v,p:t]) {
+    let o = d;
+    let p = e;
+    (v, a)
+}

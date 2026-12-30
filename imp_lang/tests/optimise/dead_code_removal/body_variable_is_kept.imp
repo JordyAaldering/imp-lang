@@ -1,0 +1,8 @@
+//! A `let` that only the return type uses is kept, also a projection of a known tuple, which
+//! `optimise::constant_fold` otherwise removes. The promise is not checked.
+fn f(i32[m, n] a) -> i32[o, p] {
+    let t = (2, 3);
+    let (o, p) = t;
+    let unused = 4;
+    a
+}

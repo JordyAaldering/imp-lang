@@ -103,7 +103,9 @@ impl Inference<'_> {
     fn param(&self, v: VarId) -> Option<usize> {
         match self.p.fundefs[self.caller].vars[v].kind {
             VarKind::Param(i) => Some(i),
-            VarKind::Local | VarKind::IndexVar | VarKind::ClosureParam => None,
+            VarKind::Local | VarKind::IndexVar | VarKind::ClosureParam | VarKind::PatternVar => {
+                None
+            }
         }
     }
 

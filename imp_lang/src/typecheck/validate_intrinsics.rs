@@ -4,8 +4,8 @@
 //! failing: the LLVM operation exists, agrees with the declared signature, and is pure.
 //! Each declaration is checked on its own, whether or not anything calls it.
 //!
-//! **Runs:** after `lower`, before `typecheck::validate_overloads`. **Input:** `Program<I>`, any
-//! invariant.
+//! **Runs:** after `typepattern::analyse`, before `typecheck::validate_overloads`.
+//! **Input:** `Program<I>`, any invariant.
 //! **Establishes:** for every fundef with `Fundef::intrinsic()`: an instruction satisfies
 //! `Instr::check`; an LLVM intrinsic `resolve`s (exists, unmangled name, signature agrees,
 //! no `immarg`, `memory(none)` + `willreturn` + `nounwind`).

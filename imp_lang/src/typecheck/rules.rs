@@ -12,9 +12,11 @@
 //! - `fold_cells` splits a folded array into cells of the neutral element's rank, typing a cell
 //!   and telling whether the split is proven, for `typecheck::type_infer` and again for
 //!   `codegen::llvm`'s cells.
-//! - `satisfies` proves a body annotation, and a declared return type after
-//!   `erase_pattern_vars`. `contradicts` finds what that erasure hides: a pattern variable or
-//!   minimum rank of the return type that the body's type shows to be something else.
+//! - `satisfies` proves a body annotation, and, after `erase_pattern_vars`, a declared return
+//!   type that is a scalar or whose body has a known rank. For any other body of unknown rank,
+//!   `may_have_rank` only tells whether it can have the return type's rank. `contradicts` finds
+//!   what both leave open: a pattern variable, constant or minimum rank of the return type that
+//!   the body's type shows to be something else.
 //!   `refines` proves a `while`'s `update` keeps its state type.
 //!
 //! ## Binding
@@ -86,7 +88,7 @@ use indexmap::IndexMap;
 
 use super::signatures::{Signature, Signatures};
 use crate::common::{
-    derivation::{AxisRef, Len, Measure, Test, derive},
+    derivation::{AxisRef, Len, Measure, Misuse, Test, Use, derive},
     ty::{Never, TypePattern},
 };
 use crate::prelude::*;
@@ -417,15 +419,41 @@ pub fn iv_type(ub: &Type<VarId>) -> Option<Type<VarId>> {
     ))
 }
 
-/// Checks that the rank of a bound does not provably differ from 1 (a known rank other than 1,
-/// or a minimum rank above 1), and that its base type is `usize`. `name` is `lower` or `upper`.
-fn check_bound(name: &str, bound: &Type<VarId>) -> Result<(), TypeError> {
-    let rank = match bound.rank() {
+/// The rank of `ty`, as written in a message, when it provably differs from 1: a known rank
+/// other than 1, or a minimum rank above 1.
+fn non_vector_rank(ty: &Type<VarId>) -> Option<String> {
+    match ty.rank() {
         Some(r) if r != 1 => Some(format!("{r}")),
-        None if bound.shape.min_rank() > 1 => Some(format!("at least {}", bound.shape.min_rank())),
+        None if ty.shape.min_rank() > 1 => Some(format!("at least {}", ty.shape.min_rank())),
         _ => None,
+    }
+}
+
+/// Why a body variable of type `ty` does not fit the use `used` in the return type. A tuple
+/// never fits, and a rank that is not known does.
+pub fn body_var_misuse(ty: &ValueType, used: Use) -> Option<Misuse> {
+    let (wrong_rank, not_usize) = match used {
+        Use::Extent => (Misuse::Extent, Misuse::ExtentNotUsize),
+        Use::Rank => (Misuse::Rank, Misuse::RankNotUsize),
+        Use::Shape => (Misuse::Shape, Misuse::ShapeNotUsize),
     };
-    if let Some(rank) = rank {
+    let ValueType::Array(ty) = ty else {
+        return Some(wrong_rank);
+    };
+    let fits = match used {
+        Use::Extent | Use::Rank => ty.is_scalar() != Some(false),
+        Use::Shape => non_vector_rank(ty).is_none(),
+    };
+    if !fits {
+        return Some(wrong_rank);
+    }
+    (ty.base != BaseType::Usize).then_some(not_usize)
+}
+
+/// Checks that the rank of a bound does not provably differ from 1 (`non_vector_rank`), and
+/// that its base type is `usize`. `name` is `lower` or `upper`.
+fn check_bound(name: &str, bound: &Type<VarId>) -> Result<(), TypeError> {
+    if let Some(rank) = non_vector_rank(bound) {
         return Err(invalid(format!(
             "the {name} bound must be a vector, but its rank is {rank}"
         )));
@@ -791,8 +819,35 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
     })
 }
 
-/// Whether a body of type `ty` shows something else where the declared return type `ret` names a
-/// pattern variable or a minimum rank:
+/// Whether a body of type `ty`, whose rank is not known, can have the rank of the declared return
+/// type `ret`. A segment of variable rank is named when its rank or shape has a name (`d:s`,
+/// `d:_`, `_:s`), and anonymous otherwise (`_:_`, `_>0:_`).
+///
+/// - `ret` has a known rank: `ty` has no named segment, and its minimum rank is not above it;
+/// - `ret` has an unknown rank: `ty` has an anonymous segment, or its minimum rank is at least
+///   that of `ret` without its bounds.
+///
+/// Base types and extents are not compared.
+pub fn may_have_rank(ty: &Type<VarId>, ret: &Type<VarId>) -> bool {
+    let has_segment = |named: bool| {
+        ty.shape.0.iter().any(|axis| {
+            matches!(
+                axis,
+                AxisPattern::Segment { rank: Rank::Var { name, .. }, shp }
+                    if (name.is_some() || shp.is_some()) == named
+            )
+        })
+    };
+    match ret.rank() {
+        Some(rank) => !has_segment(true) && ty.shape.min_rank() <= rank,
+        None => {
+            has_segment(false) || ty.shape.min_rank() >= erase_pattern_vars(ret).shape.min_rank()
+        }
+    }
+}
+
+/// Whether a body of type `ty` shows something else where the declared return type `ret` has a
+/// pattern variable, a constant or a minimum rank:
 ///
 /// - an axis that `ret` names, as an extent `n` or as an axis of a segment `2:s`, against a
 ///   constant or another name. Segments of constant rank are compared per axis, so `i32[5:s]`
@@ -801,10 +856,13 @@ pub fn satisfies(ty: &Type<VarId>, ann: &Type<Never>) -> bool {
 ///   `i32[d:s,e:t]` is contradicted by `i32[e:t,d:s]`;
 /// - a rank `d` against a known rank, and a shape `s` against several items of which one is an
 ///   axis that is not `_` or a segment with another shape variable;
-/// - a known rank below the minimum rank of `ret`.
+/// - a known rank below the minimum rank of `ret`;
+/// - a constant of `ret` against another constant, a named extent, an axis of a named segment
+///   `2:s`, or a named segment of variable rank. A constant whose place is not known is
+///   contradicted when the unmatched part of `ty` has no `_`, anonymous segment or equal constant.
 ///
 /// What `ty` does not show (`_`, `_:_`, axes whose place is not known) is no contradiction.
-/// Constant ranks and extents are left to `satisfies`.
+/// Constant ranks are left to `satisfies` and `may_have_rank`.
 pub fn contradicts(ty: &Type<VarId>, ret: &Type<VarId>) -> bool {
     if ty.rank().is_some_and(|rank| rank < ret.shape.min_rank()) {
         return true;
@@ -824,6 +882,19 @@ pub fn contradicts(ty: &Type<VarId>, ret: &Type<VarId>) -> bool {
             Place::Unknown => break,
             Place::Same => (shown, want) = (shown_rest, want_rest),
         }
+    }
+    let may_be = |k: usize| {
+        shown.iter().any(|e| match e {
+            RetElem::Axis(e) => *e == Extent::Any || *e == Extent::Const(k),
+            RetElem::Run { rank, shp } => rank.is_none() && shp.is_none(),
+            RetElem::AxisOf(..) => false,
+        })
+    };
+    if want
+        .iter()
+        .any(|w| matches!(w, RetElem::Axis(Extent::Const(k)) if !may_be(*k)))
+    {
+        return true;
     }
     // One segment is left in `ret`: it is all of `shown`. `compare` handled a single segment.
     let [RetElem::Run { rank, shp }] = want else {
@@ -907,11 +978,17 @@ fn compare(shown: &RetElem, want: &RetElem) -> Place {
                 Place::Unknown
             }
         }
+        (_, RetElem::Axis(Extent::Const(k))) => match shown {
+            RetElem::Axis(Extent::Any) => Place::Same,
+            RetElem::Axis(Extent::Const(j)) if j == k => Place::Same,
+            RetElem::Run {
+                rank: None,
+                shp: None,
+            } => Place::Unknown,
+            _ => Place::Differs,
+        },
         (RetElem::Run { .. }, _) | (_, RetElem::Run { .. }) => Place::Unknown,
-        // `satisfies` proves the constants.
-        (_, RetElem::Axis(Extent::Any | Extent::Const(_))) | (RetElem::Axis(Extent::Any), _) => {
-            Place::Same
-        }
+        (_, RetElem::Axis(Extent::Any)) | (RetElem::Axis(Extent::Any), _) => Place::Same,
         _ if shown == want => Place::Same,
         _ => Place::Differs,
     }
@@ -1525,6 +1602,7 @@ fn substitute_type(ty: &Type<VarId>, m: &Match) -> Type<VarId> {
 mod tests {
     use super::*;
     use crate::{common::llvm_op::LlvmOp, lower, typecheck::signatures::signatures, typepattern};
+    use rstest::rstest;
 
     // Hand-built expressions for `type_of`, `join` and `satisfies`.
 
@@ -2395,6 +2473,52 @@ mod tests {
         assert!(contradicts(&one, &two));
     }
 
+    /// A body's type against a declared return type of another rank or with constants.
+    #[rstest]
+    #[case("i32[_:_]", "i32[d:shp,4]", true, false)]
+    #[case("i32[_:_]", "i32[5]", true, false)]
+    #[case("i32[_:_]", "i32[n]", true, false)]
+    #[case("i32[_:_]", "i32[2:s]", true, false)]
+    #[case("i32[_>1:_]", "i32[5]", false, false)]
+    #[case("i32[2,d:shp]", "i32[3,d:shp]", true, true)]
+    #[case("i32[n,d:shp]", "i32[5,d:shp]", true, true)]
+    #[case("i32[d:shp]", "i32[5]", false, true)]
+    #[case("i32[d:shp]", "i32[n]", false, false)]
+    #[case("i32[d:_]", "i32[5]", false, true)]
+    #[case("i32[d:shp,_]", "i32[d:shp,4]", true, false)]
+    #[case("i32[2:s,_:_]", "i32[3,_,_:_]", true, true)]
+    fn return_type_of_a_body_of_unknown_rank(
+        #[case] body: &str,
+        #[case] ret: &str,
+        #[case] rank: bool,
+        #[case] differs: bool,
+    ) {
+        let p = program(&format!("fn f({body} a, {ret} b) -> i32 {{ 0i32 }}"));
+        let params = &fundef(&p, "f").params;
+        let (body, ret) = (&params[0].ty, &params[1].ty);
+        assert_eq!(may_have_rank(body, ret), rank, "may_have_rank");
+        assert_eq!(contradicts(body, ret), differs, "contradicts");
+    }
+
+    /// A constant between two segments of variable rank has no known place. The return type's
+    /// names are body variables, which are erased before the comparison.
+    #[rstest]
+    #[case("i32[d:s,n,e:t]", true)]
+    #[case("i32[d:s,_,e:t]", false)]
+    #[case("i32[d:s,4,e:t]", false)]
+    fn return_constant_without_a_place(#[case] body: &str, #[case] differs: bool) {
+        let lets = "let p = 1; let q = 1; let r = 1; let u = 1;";
+        let src = format!("fn f(usize d, usize e, {body} a) -> i32[p:q,4,r:u] {{ {lets} a }}");
+        let p = program(&src);
+        let f = fundef(&p, "f");
+        let ValueType::Array(ret) = &f.ret else {
+            panic!("an array return type");
+        };
+        let ret = ret.filter_map_vars(|v| f.pattern_vars.values().any(|p| p == v).then_some(*v));
+        assert!(may_have_rank(&f.params[2].ty, &ret));
+        assert_eq!(contradicts(&f.params[2].ty, &ret), differs);
+    }
+
     #[test]
     fn refines_keeps_what_the_state_shows() {
         let arr = |ty: Type<VarId>| ValueType::Array(ty);
@@ -2462,10 +2586,11 @@ mod tests {
 
     fn program(src: &str) -> Program<Untyped> {
         let ctx = Ctx::new("IMPtest");
-        let mut ast = crate::parse::scanparse(src, &ctx).unwrap();
-        typepattern::validate(&mut ast, &ctx).unwrap();
-        typepattern::analyse(&mut ast, &ctx).unwrap();
-        lower::lower(ast, &ctx).unwrap()
+        let ast = crate::parse::scanparse(src, &ctx).unwrap();
+        let mut p = lower::lower(ast, &ctx).unwrap();
+        typepattern::validate(&mut p, &ctx).unwrap();
+        typepattern::analyse(&mut p, &ctx).unwrap();
+        p
     }
 
     fn fundef<'p>(p: &'p Program<Untyped>, name: &str) -> &'p Fundef<Untyped> {

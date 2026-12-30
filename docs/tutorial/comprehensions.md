@@ -73,8 +73,9 @@ range:
 
 ```imp
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
     [@selVxA([i], a)   : [i] < [n];
-     @selVxA([i-n], b) : [n] <= [i] < [n+m]]
+     @selVxA([i-n], b) : [n] <= [i] < [o]]
 }
 ```
 

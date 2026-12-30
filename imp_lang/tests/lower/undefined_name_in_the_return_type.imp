@@ -1,0 +1,7 @@
+//! A name in a return type that the arguments and the top level of the body do not define is
+//! reported once, before the errors of the body.
+fn never(usize n) -> (usize[o], usize[o,n]) { let x = y; [i : [i] < [n]] }
+fn branch(bool c) -> i32[k] { if c { let k = 1; [1i32] } else { [2i32] } }
+fn comprehension(usize n) -> usize[k] { [let k = 2; k : [i] < [n]] }
+fn closure(usize n) -> usize[k] { fold(0, |a, b| { let k = 1; a }, [n]) }
+fn rank_and_shape(i32[n] a) -> i32[d:s] { a }

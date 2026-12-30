@@ -1,0 +1,5 @@
+//! A constant of the return type is trusted where the body's type of unknown rank does not show
+//! the extent, also in one element of a tuple.
+fn seed(usize[d] shp, u64[_:_] a) -> u64[d:shp,4] { a }
+fn vector(i32[_:_] a) -> i32[5] { a }
+fn pair(i32[n] a, i32[_:_] b) -> (i32[n], i32[3]) { (a, b) }

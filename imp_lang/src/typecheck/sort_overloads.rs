@@ -447,10 +447,10 @@ mod tests {
     /// The UDFs of the first family of `src` after sorting, by source index.
     fn sorted(src: &str) -> Vec<usize> {
         let ctx = Ctx::new("IMPtest");
-        let mut ast = crate::parse::scanparse(src, &ctx).unwrap();
-        crate::typepattern::validate(&mut ast, &ctx).unwrap();
-        crate::typepattern::analyse(&mut ast, &ctx).unwrap();
+        let ast = crate::parse::scanparse(src, &ctx).unwrap();
         let mut p = crate::lower::lower(ast, &ctx).unwrap();
+        crate::typepattern::validate(&mut p, &ctx).unwrap();
+        crate::typepattern::analyse(&mut p, &ctx).unwrap();
         sort_overloads(&mut p, &ctx).unwrap();
         p.families[0].iter().map(|f| f.index()).collect()
     }

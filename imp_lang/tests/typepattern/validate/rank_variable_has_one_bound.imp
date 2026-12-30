@@ -3,5 +3,5 @@
 fn f1(i32[d>0:s] a, i32[d:t] b) -> i32 { 0i32 }
 fn f2(i32[d>0:s] a, i32[d>1:s] b, i32[d:s] c) -> i32 { 0i32 }
 fn f3(i32[d>0:s] a) -> i32[d:s] { a }
-fn f4(i32[d:s] a) -> (i32, i32[d>0:_]) { (0i32, a) }
+fn f4(i32[d:s] a) -> (i32, i32[d>0:s]) { (0i32, a) }
 fn ok(i32[d>0:s] a, i32[d>0:t] b, usize[d] c) -> i32[d>0:s] { a }

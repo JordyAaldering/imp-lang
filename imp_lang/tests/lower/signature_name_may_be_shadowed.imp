@@ -1,0 +1,11 @@
+//! `deeper` shadows signature names in a nested block, and `step` rebinds parameters that no type
+//! pattern names.
+fn deeper(bool p, i32[n] a) -> i32[n] {
+    if p { let n = 1i32; let a[0] = n; a } else { a }
+}
+
+fn step(f64 x, f64[n] v) -> f64[n] {
+    let x = x + 1.0f64;
+    let v[0] = x;
+    v
+}

@@ -3,13 +3,13 @@
 //! Rejects signatures whose type patterns cannot be resolved, before `typepattern::analyse`
 //! generates code for them.
 //!
-//! **Runs:** after `parse`, before `typepattern::analyse`. **Input:** `ast::ParseProgram`. Only
+//! **Runs:** after `lower`, before `typepattern::analyse`. **Input:** `Program<Untyped>`. Only
 //! signatures are inspected. **Establishes:** every signature's parameter patterns derive (`derive`
-//! returns `Ok`); no pattern variable is both a number and a shape, in the parameter and return
-//! types together; a shape variable has one rank and a rank variable one bound everywhere, in the
-//! parameter and return types together; a parameter in a pattern is not in its own pattern, and
-//! is named only where its value fits: a rank-0 `usize` parameter as an extent or a segment's
-//! rank, a rank-1 `usize` parameter as a segment's shape.
+//! returns `Ok`); no return type contains a wildcard; no pattern variable is both a number and a
+//! shape, in the parameter and return types together; a shape variable has one rank and a rank
+//! variable one bound everywhere, in the parameter and return types together; a parameter in a
+//! pattern is not in its own pattern, and is named only where its value fits: a rank-0 `usize`
+//! parameter as an extent or a segment's rank, a rank-1 `usize` parameter as a segment's shape.
 //!
 //! ## Examples
 //!
@@ -21,7 +21,8 @@
 //! fn baz(i32[a, n] a) -> i32              // rejected: `a` is in its own pattern
 //! fn h(i32[d1:s1, d2:s2] a, usize[d1] b)  // accepted: `b` defines `d1`, so `a` splits
 //! fn r(usize n, i32[n] a) -> i32          // accepted: a value occurrence of `n`
-//! fn cat(i32[n] a, i32[m] b) -> i32[o]    // accepted: `o` is a return-only variable
+//! fn w(i32[_] a) -> i32[_]                // rejected: a wildcard in the return type
+//! fn cat(i32[n] a, i32[m] b) -> i32[o] { let o = n + m; .. } // accepted: `o` is a body variable
 //! ```
 //!
 //! ## Edge cases
@@ -36,9 +37,9 @@
 //! - A name used both as a number and as a shape is reported once, at the first parameter at
 //!   which both uses have occurred, or at the return type when it takes the return type to
 //!   clash: `fn f(i32[d:s] a) -> i32[d:d]` and `fn h(i32[n] a) -> i32[d:d]`. A
-//!   parameter name in the return type is left to the parameter-name checks below. A parameter name with a
-//!   misuse error gets no clash error: `fn f(usize n, i32[n] a, i32[_:n] b)` reports
-//!   only that `n` is not a vector.
+//!   parameter name in the return type is left to the parameter-name checks below. A
+//!   parameter name with a misuse error gets no clash error:
+//!   `fn f(usize n, i32[n] a, i32[_:n] b)` reports only that `n` is not a vector.
 //! - A clash and an ambiguous split are both reported, whether the clash is among the
 //!   parameters or completed by the return type: `fn f(i32[d1:s1, d2:s2] a, i32[n] b,
 //!   i32[_:n] c)` reports the split of `a` and the clash of `n`.
@@ -49,7 +50,13 @@
 //!   `i32[d:s]` or `i32[d:t]` is rejected. A use as an extent (`usize[d]`) has no bound to compare.
 //! - Both are reported once per variable, at the first parameter that differs from the first
 //!   occurrence, or at the return type. A misused parameter name gets no such error.
-//! - The return type may use return-only variables and `_:_`: it is static information.
+//! - A return type names every extent and segment: `_`, as an extent or as the rank or shape of
+//!   a segment (`_:s`, `d:_`), is rejected, once per fundef, showing the whole return type.
+//!   Argument types may use wildcards.
+//! - Names are resolved, so a copy counts as what it copies: with `i32[d:s] a, i32[e:t] b` and
+//!   `let p = d; let q = t;`, the return type `i32[p:q]` is `i32[d:t]`, and `t` has two ranks.
+//!   A message names a copy by what it copies.
+//! - Whether a body variable's type fits its use is checked by `typecheck::type_infer`.
 //! - A parameter in its own pattern is rejected: `fn f(usize[n] n)`. A parameter named
 //!   in another parameter's pattern is checked like one in the return type (below), and
 //!   reported at the parameter whose type names it, once per name there:
@@ -75,13 +82,14 @@
 //!
 //! Calls `derive` on the parameter types and turns its errors into diagnostics: one per
 //! underived parameter at that parameter, then one per clashing name that is not a misused
-//! parameter at the parameter found by `clash_span`. `return_clashes` adds the names that clash
+//! parameter at the parameter found by `clash_span`. `has_wildcard` checks each return type.
+//! `return_clashes` adds the names that clash
 //! only with the return types counted, reported at the return type. After the misuse checks,
 //! `rank_mismatches` walks the segments of all types once, in order, for both `RankMismatch`
 //! and `BoundMismatch`; its set of reported names starts with the misused ones, so a name gets
 //! one of these errors. The own-pattern and parameter-name checks walk the types by name, and
 //! report a misused parameter name at the parameter whose type names it, or at the return type
-//! (`ParseFundef::ret_span`). Every message is a `PatternError`.
+//! (`Fundef::ret_span`). Every message is a `PatternError`, which shows a variable by name.
 //!
 //! ## Limitations
 //!
@@ -90,25 +98,32 @@
 //! - The phase abbreviation `typepattern::validate` predates the rename from "check" to "validate".
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use thiserror::Error;
 
-use crate::common::derivation::{DeriveError, Underived, Use, derive};
+use crate::common::derivation::{DeriveError, Misuse, Underived, Use, derive, pattern_uses};
 use crate::prelude::*;
 
 /// Not all patterns that can be constructed from the grammar are resolvable. This phase
 /// rejects signatures whose pattern variables cannot be derived at compile time.
-pub fn validate(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
+pub fn validate(program: &mut Program<Untyped>, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
     let mut diags = Vec::new();
-    for fundef in &program.fundefs {
+    for fundef in program.fundefs.iter() {
         validate_fundef(fundef, &mut diags);
     }
     if diags.is_empty() { Ok(()) } else { Err(diags) }
 }
 
+/// A parameter of a signature: its name, its type pattern and its span.
+type Param<'a, N> = (N, &'a Type<N>, Span);
+
 /// Why a signature's type patterns are rejected.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 enum PatternError {
+    /// The whole return type, of which some element contains a wildcard.
+    #[error("the return type `{0}` contains a wildcard: name every extent and segment")]
+    Wildcard(ValueType<Ustr>),
     #[error("parameter `{0}` occurs in its own pattern")]
     OwnPattern(Ustr),
     #[error("parameter `{var}` is used as {misuse}")]
@@ -117,7 +132,7 @@ enum PatternError {
     /// are anonymous.
     #[error("ambiguous split of `{param}`: the rank of {} cannot be derived", underived(.vars))]
     AmbiguousSplit { param: Ustr, vars: Vec<Ustr> },
-    #[error("pattern variable `{0}` is used both as a number (an extent or a rank) and as a shape")]
+    #[error("`{0}` is used both as a number (an extent or a rank) and as a shape")]
     Clash(Ustr),
     /// `first` and `other` are the ranks as written.
     #[error(
@@ -156,51 +171,54 @@ fn underived(vars: &[Ustr]) -> String {
     }
 }
 
-fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
+fn validate_fundef(fundef: &Fundef<Untyped>, diags: &mut Vec<Diagnostic>) {
     phase_log!("validating type patterns of {}", fundef.name);
 
-    let param_names: HashSet<Ustr> = fundef.params.iter().map(|p| p.name).collect();
+    let params: Vec<_> = (fundef.params.iter())
+        .map(|p| (p.var, &p.ty, p.span))
+        .collect();
+    let show = |v: VarId| (fundef.vars[v].name).expect("a signature names only named variables");
+    let param_vars: HashSet<VarId> = params.iter().map(|&(var, ..)| var).collect();
     // The parameter names with an own-pattern or misuse error, in any parameter's type.
     let mut misused = HashSet::new();
     for param in &fundef.params {
         let mut reported = HashSet::new();
-        if pattern_uses(&param.ty).any(|(var, _)| var == param.name) {
-            reported.insert(param.name);
-            diags.push(PatternError::OwnPattern(param.name).at(param.span));
+        if pattern_uses(&param.ty).any(|(var, _)| var == param.var) {
+            reported.insert(param.var);
+            diags.push(PatternError::OwnPattern(show(param.var)).at(param.span));
         }
-        for (var, misuse) in misused_params(&param.ty, fundef) {
+        for (var, misuse) in misused_params(&param.ty, &params) {
             if reported.insert(var) {
+                let var = show(var);
                 diags.push(PatternError::Misused { var, misuse }.at(param.span));
             }
         }
         misused.extend(reported);
     }
 
-    let params: Vec<_> = (fundef.params.iter())
-        .map(|param| (param.name, &param.ty))
-        .collect();
-    match derive(&params) {
+    let typed: Vec<_> = params.iter().map(|&(var, ty, _)| (var, ty)).collect();
+    match derive(&typed) {
         Ok(_) => {}
-        Err(DeriveError::Underived(underived)) => ambiguous_splits(fundef, underived, diags),
+        Err(DeriveError::Underived(underived)) => ambiguous_splits(&params, underived, show, diags),
         // A misused parameter's clash follows from the misuse, so only the misuse is reported.
         // The split first, as with a clash completed by the return type.
         Err(DeriveError::Clash { names, underived }) => {
             if let Some(underived) = underived {
-                ambiguous_splits(fundef, underived, diags);
+                ambiguous_splits(&params, underived, show, diags);
             }
-            for name in names.into_iter().filter(|name| !misused.contains(name)) {
-                diags.push(PatternError::Clash(name).at(clash_span(fundef, name)));
+            for var in names.into_iter().filter(|var| !misused.contains(var)) {
+                diags.push(PatternError::Clash(show(var)).at(clash_span(&params, var)));
             }
         }
         // Reported above, with a message per misuse. The fallback covers a misfit that those
         // checks miss, so that `typepattern::analyse` never sees a signature `derive` rejects.
         Err(DeriveError::Value(names)) => {
             if misused.is_empty() {
-                for name in names {
+                for var in names {
                     let param = (fundef.params.iter())
-                        .find(|p| p.name == name)
+                        .find(|p| p.var == var)
                         .expect("`derive` names misfit parameters");
-                    diags.push(PatternError::Misfit(name).at(param.span));
+                    diags.push(PatternError::Misfit(show(var)).at(param.span));
                 }
             }
         }
@@ -210,46 +228,69 @@ fn validate_fundef(fundef: &ParseFundef, diags: &mut Vec<Diagnostic>) {
         ValueType::Array(ty) => std::slice::from_ref(ty),
         ValueType::Tuple(types) => types.as_slice(),
     };
-    for name in return_clashes(fundef, ret_types, &param_names) {
-        diags.push(PatternError::Clash(name).at(fundef.ret_span));
+    if ret_types.iter().any(has_wildcard) {
+        let ret = fundef.ret.map_vars(|&v| show(v));
+        diags.push(PatternError::Wildcard(ret).at(fundef.ret_span));
+    }
+    for var in return_clashes(&params, ret_types, &param_vars) {
+        diags.push(PatternError::Clash(show(var)).at(fundef.ret_span));
     }
     let mut reported = HashSet::new();
-    for (var, misuse) in ret_types.iter().flat_map(|ty| misused_params(ty, fundef)) {
+    for (var, misuse) in ret_types.iter().flat_map(|ty| misused_params(ty, &params)) {
         if reported.insert(var) {
+            let var = show(var);
             diags.push(PatternError::Misused { var, misuse }.at(fundef.ret_span));
         }
     }
     misused.extend(reported);
-    rank_mismatches(fundef, ret_types, misused, diags);
+    rank_mismatches(&params, ret_types, fundef.ret_span, misused, show, diags);
+}
+
+/// Whether `_` is written anywhere in `ty`: as an extent, or as a segment's rank or shape.
+fn has_wildcard<N>(ty: &Type<N>) -> bool {
+    ty.shape.0.iter().any(|axis| match axis {
+        AxisPattern::Extent(extent) => matches!(extent, Extent::Any),
+        AxisPattern::Segment { rank, shp } => {
+            matches!(rank, Rank::Var { name: None, .. }) || shp.is_none()
+        }
+    })
 }
 
 /// An `AmbiguousSplit` error per parameter that `underived` leaves with a segment of unknown
 /// rank.
-fn ambiguous_splits(fundef: &ParseFundef, underived: Underived<Ustr>, diags: &mut Vec<Diagnostic>) {
+fn ambiguous_splits<N: Copy>(
+    params: &[Param<N>],
+    underived: Underived<N>,
+    show: impl Fn(N) -> Ustr,
+    diags: &mut Vec<Diagnostic>,
+) {
     for (arg, vars) in underived.args {
-        let param = &fundef.params[arg];
+        let (param, _, span) = params[arg];
         let error = PatternError::AmbiguousSplit {
-            param: param.name,
-            vars,
+            param: show(param),
+            vars: vars.into_iter().map(&show).collect(),
         };
-        diags.push(error.at(param.span));
+        diags.push(error.at(span));
     }
 }
 
 /// A `RankMismatch` error per shape variable whose segments write different ranks, and a
 /// `BoundMismatch` error per rank variable whose segments write different bounds, in the
-/// parameter types and then `ret_types`. The names in `misused` are skipped.
-fn rank_mismatches(
-    fundef: &ParseFundef,
-    ret_types: &[ParseType],
-    misused: HashSet<Ustr>,
+/// parameter types and then `ret_types`. The names in `misused` are skipped. `show` gives a
+/// variable's name for the messages; mismatches in `ret_types` are reported at `ret_span`.
+fn rank_mismatches<N: Copy + Eq + Hash>(
+    params: &[Param<N>],
+    ret_types: &[Type<N>],
+    ret_span: Span,
+    misused: HashSet<N>,
+    show: impl Fn(N) -> Ustr,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let types = (fundef.params.iter().map(|p| (&p.ty, p.span)))
-        .chain(ret_types.iter().map(|ty| (ty, fundef.ret_span)));
+    let types = (params.iter().map(|&(_, ty, span)| (ty, span)))
+        .chain(ret_types.iter().map(|ty| (ty, ret_span)));
     // The first rank of each shape variable, and the first occurrence of each rank variable.
-    let mut ranks: HashMap<Ustr, &Rank<Ustr>> = HashMap::new();
-    let mut bounds: HashMap<Ustr, &Rank<Ustr>> = HashMap::new();
+    let mut ranks: HashMap<N, &Rank<N>> = HashMap::new();
+    let mut bounds: HashMap<N, &Rank<N>> = HashMap::new();
     let mut reported = misused;
     for (ty, span) in types {
         for axis in &ty.shape.0 {
@@ -259,10 +300,10 @@ fn rank_mismatches(
             if let Rank::Var { name: Some(d), .. } = rank {
                 let first = *bounds.entry(*d).or_insert(rank);
                 if first != rank && reported.insert(*d) {
-                    let (first, other) = (show_rank(first), show_rank(rank));
+                    let (first, other) = (show_rank(first, &show), show_rank(rank, &show));
                     diags.push(
                         PatternError::BoundMismatch {
-                            var: *d,
+                            var: show(*d),
                             first,
                             other,
                         }
@@ -281,7 +322,8 @@ fn rank_mismatches(
                 _ => first == rank,
             };
             if !same && reported.insert(shp) {
-                let (first, other) = (show_rank(first), show_rank(rank));
+                let (first, other) = (show_rank(first, &show), show_rank(rank, &show));
+                let shp = show(shp);
                 diags.push(PatternError::RankMismatch { shp, first, other }.at(span));
             }
         }
@@ -289,11 +331,11 @@ fn rank_mismatches(
 }
 
 /// `rank` as written: `2`, `d`, `d>0`, `_>0`.
-fn show_rank(rank: &Rank<Ustr>) -> String {
+fn show_rank<N: Copy>(rank: &Rank<N>, show: impl Fn(N) -> Ustr) -> String {
     match rank {
         Rank::Const(k) => k.to_string(),
         Rank::Var { name, min } => {
-            let name = name.as_ref().map_or("_", |d| d.as_str());
+            let name = name.map_or("_", |d| show(d).as_str());
             match min {
                 0 => name.to_owned(),
                 min => format!("{name}>{}", min - 1),
@@ -306,13 +348,13 @@ fn show_rank(rank: &Rank<Ustr>) -> String {
 /// a number and as a shape once the return types are counted, but not in the parameter types
 /// alone (`derive` reports those). In order of first use. Parameter names are skipped: their
 /// use in the return type is checked by `misused_params`.
-fn return_clashes(
-    fundef: &ParseFundef,
-    ret_types: &[ParseType],
-    param_names: &HashSet<Ustr>,
-) -> Vec<Ustr> {
+fn return_clashes<N: Copy + Eq + Hash>(
+    params: &[Param<N>],
+    ret_types: &[Type<N>],
+    param_names: &HashSet<N>,
+) -> Vec<N> {
     let (mut number, mut shape) = (HashSet::new(), HashSet::new());
-    for (var, used) in fundef.params.iter().flat_map(|p| pattern_uses(&p.ty)) {
+    for (var, used) in params.iter().flat_map(|&(_, ty, _)| pattern_uses(ty)) {
         (if used == Use::Shape {
             &mut shape
         } else {
@@ -320,7 +362,7 @@ fn return_clashes(
         })
         .insert(var);
     }
-    let param_clashes: HashSet<Ustr> = number.intersection(&shape).copied().collect();
+    let param_clashes: HashSet<N> = number.intersection(&shape).copied().collect();
     let mut clashes = Vec::new();
     for (var, used) in ret_types.iter().flat_map(pattern_uses) {
         if param_names.contains(&var) {
@@ -345,10 +387,10 @@ fn return_clashes(
 
 /// The span of the first parameter at which `name` has been used both as a number and as a
 /// shape, counting the parameters before it.
-fn clash_span(fundef: &ParseFundef, name: Ustr) -> Span {
+fn clash_span<N: Copy + Eq>(params: &[Param<N>], name: N) -> Span {
     let (mut number, mut shape) = (false, false);
-    for param in &fundef.params {
-        for (var, used) in pattern_uses(&param.ty) {
+    for &(_, ty, span) in params {
+        for (var, used) in pattern_uses(ty) {
             if var == name {
                 *(if used == Use::Shape {
                     &mut shape
@@ -358,34 +400,10 @@ fn clash_span(fundef: &ParseFundef, name: Ustr) -> Span {
             }
         }
         if number && shape {
-            return param.span;
+            return span;
         }
     }
     unreachable!("`derive` reports a clash only for a name used both ways")
-}
-
-/// How a type misuses a parameter name. The message completes "parameter `n` is used as";
-/// it derives `Error` only for its `Display`, and is reported as `PatternError::Misused`.
-#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
-enum Misuse {
-    /// As an extent, but the parameter is not a scalar.
-    #[error("an extent but is not a scalar")]
-    Extent,
-    /// As a segment's shape, but the parameter is not a vector.
-    #[error("a shape but is not a vector")]
-    Shape,
-    /// As a segment's rank, but the parameter is not a scalar.
-    #[error("a rank but is not a scalar")]
-    Rank,
-    /// As an extent, but the parameter's base type is not `usize`.
-    #[error("an extent but is not `usize`")]
-    ExtentNotUsize,
-    /// As a segment's shape, but the parameter's base type is not `usize`.
-    #[error("a shape but is not `usize`")]
-    ShapeNotUsize,
-    /// As a segment's rank, but the parameter's base type is not `usize`.
-    #[error("a rank but is not `usize`")]
-    RankNotUsize,
 }
 
 /// The parameter names that type `ty` uses where their value does not fit,
@@ -393,9 +411,9 @@ enum Misuse {
 /// rank, a rank-1 `usize` parameter (exactly one extent axis, or exactly one segment of
 /// constant rank 1) as a segment's shape. A wrong rank is reported instead of a wrong base
 /// type.
-fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Ustr, Misuse)> {
-    let misuse = |(var, used): (Ustr, Use)| {
-        let pty = &fundef.params.iter().find(|p| p.name == var)?.ty;
+fn misused_params<N: Copy + Eq>(ty: &Type<N>, params: &[Param<N>]) -> Vec<(N, Misuse)> {
+    let misuse = |(var, used): (N, Use)| {
+        let &(_, pty, _) = params.iter().find(|&&(name, ..)| name == var)?;
         let (fits, wrong_rank, wrong_base) = match used {
             Use::Extent => (
                 pty.shape.0.is_empty(),
@@ -418,22 +436,4 @@ fn misused_params(ty: &ParseType, fundef: &ParseFundef) -> Vec<(Ustr, Misuse)> {
         }
     };
     pattern_uses(ty).filter_map(misuse).collect()
-}
-
-/// The pattern variables a type names, in order, with repeats, each with its use.
-fn pattern_uses(ty: &ParseType) -> impl Iterator<Item = (Ustr, Use)> + '_ {
-    ty.shape.0.iter().flat_map(|axis| match axis {
-        AxisPattern::Extent(Extent::Var(len)) => vec![(*len, Use::Extent)],
-        AxisPattern::Extent(Extent::Const(_) | Extent::Any) => vec![],
-        AxisPattern::Segment { rank, shp } => {
-            let dim = match rank {
-                Rank::Var { name, .. } => *name,
-                Rank::Const(_) => None,
-            };
-            let dim = dim.map(|d| (d, Use::Rank));
-            dim.into_iter()
-                .chain(shp.map(|s| (s, Use::Shape)))
-                .collect()
-        }
-    })
 }

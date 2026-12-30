@@ -1,30 +1,31 @@
 //! # Analyse type patterns (`typepattern::analyse`)
 //!
 //! Makes pattern variables usable in function bodies. For each pattern variable in the
-//! parameter types, generates an assignment in the fundef's shape prelude that computes its
-//! value from the parameters, using `common::derivation`.
+//! parameter types, generates `Let`s at the start of the body that compute its value from the
+//! parameters, using `common::derivation`.
 //!
-//! **Runs:** after `typepattern::validate`, before `lower`. **Input:** `ast::ParseProgram`.
+//! **Runs:** after `typepattern::validate`, before `typecheck::validate_intrinsics`. **Input:**
+//! `Program<Untyped>`.
 //! **Requires:** every signature derives (`typepattern::validate`).
-//! **Establishes:** every pattern variable of the parameters that is not itself a parameter is
-//! assigned in `shape_prelude`, in derivation order, from its defining occurrence; a shape
-//! variable has rank 1.
+//! **Establishes:** every `VarKind::PatternVar` has a `Let` at the start of the body, in
+//! derivation order, computed from its defining occurrence, or is replaced by an equal
+//! variable. Both make it a `Local`. A shape variable has rank 1.
 //!
 //! ## Example
 //!
 //! ```imp
 //! fn sel(usize[o] idx, i32[o:oshp, i:ishp] arr) -> i32[i:ishp] { ... }
-//! // shape prelude after typepattern::analyse:
-//! let o = @selVxA([0], @shapeA(idx));
-//! let oshp = @takeSxV(o, @dropSxV(0, @shapeA(arr)));
-//! let i = @subSxS(@dimA(arr), o);
-//! let ishp = @takeSxV(i, @dropSxV(o, @shapeA(arr)));
+//! // the first `Let`s of the body after typepattern::analyse, one per operation:
+//! _4 = 0; _5 = [_4]; _6 = @shapeA(idx); o = @selVxA(_5, _6);
+//! _8 = 0; _9 = @shapeA(arr); _10 = @dropSxV(_8, _9); oshp = @takeSxV(o, _10);
+//! _12 = @dimA(arr); i = @subSxS(_12, o);
+//! _14 = @shapeA(arr); _15 = @dropSxV(o, _14); ishp = @takeSxV(i, _15);
 //! ```
 //!
 //! ## Edge cases
 //!
-//! - Checking occurrences (`i32[n,n]`) are not in the prelude: dispatch checks them before
-//!   the body runs.
+//! - Checking occurrences (`i32[n,n]`) get no `Let`: dispatch checks them before the body
+//!   runs.
 //! - Wildcards (`_`, `_:_`) and constant extents define nothing.
 //! - A parameter used in a pattern (a value occurrence) defines nothing: it is in scope
 //!   already. `t(usize[k] shp, i32[k:shp, _:_] a)` assigns only `k`. A count read from a
@@ -34,9 +35,13 @@
 //!   parameter `v` equals its first extent, so in `u(usize[k] v, i32[_:v, m] a)` the index
 //!   of `m` reads `k`. Likewise, two boundaries cancel in a segment's length when one holds
 //!   `Elems(v)` and the other `Extent(v, Front(0))`.
+//! - A variable whose whole measure equals an earlier one gets no `Let`, because the flat form
+//!   has no copies. In `u(usize[k] v, i32[d:v, m] a)`, `d` equals `k`, so `k` replaces `d` in
+//!   the body, the parameter types, the return type, `pattern_vars` and the annotations. The
+//!   unused `d` stays in `vars` as a `Local` of type `usize`, because every variable needs a
+//!   type.
 //! - A segment spanning the whole argument is `@dimA`/`@shapeA` of it, not a slice.
-//! - The prelude's assignments carry no annotation and have the span of the parameter they
-//!   read.
+//! - The `Let`s carry no annotation and have the span of the parameter they read.
 //!
 //! ## Implementation
 //!
@@ -44,73 +49,120 @@
 //! each reads only earlier ones. `Prelude` turns a measure into an expression: a number
 //! (`@dimA`, an extent of `@shapeA`, or a segment's length) or, for a variable used as a
 //! segment's shape, a slice `@takeSxV(count, @dropSxV(start, @shapeA(a)))`. A `Back(l)`
-//! boundary is `@subSxS(@dimA(a), l)`. Return types are not inspected. Never reports an
-//! error.
+//! boundary is `@subSxS(@dimA(a), l)`. `Substitute` then applies the replaced variables. Never
+//! reports an error.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::common::derivation::{AxisRef, Len, Measure, derive};
 use crate::prelude::*;
 
-pub fn analyse(program: &mut ParseProgram, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
-    for fundef in &mut program.fundefs {
+pub fn analyse(program: &mut Program<Untyped>, _ctx: &Ctx) -> Result<(), Vec<Diagnostic>> {
+    for fundef in program.fundefs.iter_mut() {
         analyse_fundef(fundef);
     }
     Ok(())
 }
 
-/// Replaces `fundef.shape_prelude` with one assignment per pattern variable of the parameters,
-/// in `derive`'s definition order.
-fn analyse_fundef(fundef: &mut ParseFundef) {
+/// Prepends to the body the `Let`s of the pattern variables of the parameters, in `derive`'s
+/// definition order, and replaces the variables that equal an earlier one.
+fn analyse_fundef(fundef: &mut Fundef<Untyped>) {
     phase_log!("analysing type patterns of {}", fundef.name);
 
     let params: Vec<_> = (fundef.params.iter())
-        .map(|param| (param.name, &param.ty))
+        .map(|param| (param.var, &param.ty))
         .collect();
     let d = derive(&params).expect("typepattern::validate rejects underivable signatures");
     let shapes = shape_vars(&fundef.params);
     let mut prelude = Prelude {
         params: &fundef.params,
+        vars: &mut fundef.vars,
         numbers: Vec::new(),
+        lets: Vec::new(),
     };
-    let mut lets = Vec::new();
-    for (&name, m) in &d.defs {
-        let span = prelude.params[arg_of(m)].span;
-        if prelude.params.iter().any(|p| p.name == name) {
+    let mut replaced = HashMap::new();
+    for (&var, m) in &d.defs {
+        let arg = arg_of(m);
+        if prelude.params.iter().any(|p| p.var == var) {
             // A parameter defines nothing, but a measure equal to it reads the parameter.
-            if !shapes.contains(&name) {
-                prelude.numbers.push((name, m.clone()));
+            if !shapes.contains(&var) {
+                prelude.numbers.push((var, m.clone()));
             }
             continue;
         }
-        let rhs = if shapes.contains(&name) {
+        let is_shape = shapes.contains(&var);
+        let term = if is_shape {
             prelude.shape(m)
         } else {
-            let rhs = prelude.num(m);
-            prelude.numbers.push((name, m.clone()));
-            rhs
+            prelude.num(m)
         };
-        lets.push(ParseLet {
-            pat: ParsePattern::Binder(ParseBinder {
-                name,
-                ty: None,
-                span,
-            }),
-            rhs,
-            span,
-        });
+        prelude.vars[var].kind = VarKind::Local;
+        let value = match term {
+            Term::Rhs(rhs) => {
+                prelude.let_(arg, var, rhs);
+                var
+            }
+            Term::Var(equal) => {
+                let usize_scalar = ValueType::Array(Type::scalar(BaseType::Usize));
+                prelude.vars[var].ty = TypeState::Known(usize_scalar);
+                replaced.insert(var, equal);
+                equal
+            }
+        };
+        if !is_shape {
+            prelude.numbers.push((value, m.clone()));
+        }
     }
-    fundef.shape_prelude = lets;
+    let lets = prelude.lets;
+    fundef.body.stmts.splice(0..0, lets);
+    Substitute(replaced).fundef(fundef);
+
+    assert!(
+        (fundef.vars.iter_enumerated()).all(|(_, info)| info.kind != VarKind::PatternVar),
+        "{}: every pattern variable is defined or replaced",
+        fundef.name
+    );
 }
 
-/// The names used as a segment's shape in `params`.
-fn shape_vars(params: &[ParseParam]) -> HashSet<Ustr> {
+/// The variables used as a segment's shape in `params`.
+fn shape_vars(params: &[Param]) -> HashSet<VarId> {
     let items = params.iter().flat_map(|p| p.ty.shape.0.iter());
     (items.filter_map(|item| match item {
         AxisPattern::Segment { shp: Some(s), .. } => Some(*s),
         _ => None,
     }))
     .collect()
+}
+
+/// Replaces each variable in the map by the equal variable it maps to.
+struct Substitute(HashMap<VarId, VarId>);
+
+impl Substitute {
+    fn var(&self, v: VarId) -> VarId {
+        self.0.get(&v).copied().unwrap_or(v)
+    }
+
+    /// Applies the map to the body, and by hand to everything else that names a variable.
+    fn fundef(mut self, f: &mut Fundef<Untyped>) {
+        for param in &mut f.params {
+            param.ty = param.ty.map_vars(|&v| self.var(v));
+        }
+        f.ret = f.ret.map_vars(|&v| self.var(v));
+        for v in f.pattern_vars.values_mut() {
+            *v = self.var(*v);
+        }
+        for annotation in &mut f.annotations {
+            annotation.var = self.var(annotation.var);
+        }
+        self.visit_block_mut(&mut f.body);
+    }
+}
+
+impl VisitMut<Untyped> for Substitute {
+    /// An operand that is a replaced variable becomes the equal variable.
+    fn visit_use_mut(&mut self, v: &mut VarId) {
+        *v = self.var(*v);
+    }
 }
 
 /// The argument that `m` measures.
@@ -133,75 +185,85 @@ fn as_number(m: &Measure) -> Measure {
     }
 }
 
-/// Builds the expressions of the prelude, which refer to the parameters by name.
+/// The value of a measure: a variable that holds it already, or the expression computing it.
+enum Term {
+    Var(VarId),
+    Rhs(Expr<Untyped>),
+}
+
+fn prf(prf: Prf<VarId>) -> Term {
+    Term::Rhs(Expr::Prf(prf))
+}
+
+/// Builds the `Let`s that define the pattern variables. Operands are emitted left to right.
 struct Prelude<'a> {
-    params: &'a [ParseParam],
-    /// The number variables assigned so far, with their definitions: a measure equal to one
+    params: &'a [Param],
+    vars: &'a mut Vars<Untyped>,
+    /// The number variables defined so far, with their definitions: a measure equal to one
     /// of these is read from the variable.
-    numbers: Vec<(Ustr, Measure)>,
+    numbers: Vec<(VarId, Measure)>,
+    /// The `Let`s so far, in order.
+    lets: Vec<Stmt<Untyped>>,
 }
 
 impl Prelude<'_> {
-    /// An expression of `kind` with the span of parameter `arg`.
-    fn e(&self, arg: usize, kind: ParseExprKind) -> ParseExpr {
-        ParseExpr {
-            kind,
-            span: self.params[arg].span,
+    /// Appends `lhs = rhs`, with the span of parameter `arg`.
+    fn let_(&mut self, arg: usize, lhs: VarId, rhs: Expr<Untyped>) {
+        let span = self.params[arg].span;
+        self.lets.push(Stmt::Let(Let { lhs, rhs, span }));
+    }
+
+    /// The variable holding `term`; an expression is assigned to a fresh temporary.
+    fn var(&mut self, arg: usize, term: Term) -> VarId {
+        match term {
+            Term::Var(v) => v,
+            Term::Rhs(rhs) => {
+                let span = self.params[arg].span;
+                let lhs = self.vars.fresh(None, VarKind::Local, span);
+                self.let_(arg, lhs, rhs);
+                lhs
+            }
         }
     }
 
-    fn prf(&self, arg: usize, prf: Prf<Box<ParseExpr>>) -> ParseExpr {
-        self.e(arg, ParseExprKind::Prf(prf))
+    fn usize(&self, k: usize) -> Term {
+        Term::Rhs(Expr::Const(Const::Usize(k)))
     }
 
-    fn usize(&self, arg: usize, k: usize) -> ParseExpr {
-        self.e(arg, ParseExprKind::Const(Const::Usize(k)))
+    fn dim(&self, arg: usize) -> Term {
+        prf(Prf::DimA(self.params[arg].var))
     }
 
-    /// Parameter `arg` itself.
-    fn param(&self, arg: usize) -> ParseExpr {
-        self.e(arg, ParseExprKind::Var(self.params[arg].name))
+    fn shape_of(&self, arg: usize) -> Term {
+        prf(Prf::ShapeA(self.params[arg].var))
     }
 
-    fn dim(&self, arg: usize) -> ParseExpr {
-        self.prf(arg, Prf::DimA(Box::new(self.param(arg))))
-    }
-
-    fn shape_of(&self, arg: usize) -> ParseExpr {
-        self.prf(arg, Prf::ShapeA(Box::new(self.param(arg))))
-    }
-
-    fn sub(&self, arg: usize, x: ParseExpr, y: ParseExpr) -> ParseExpr {
-        self.prf(arg, Prf::SubSxS(Box::new(x), Box::new(y)))
-    }
-
-    /// `m` read as a number: the variable it defines if assigned already, else computed.
-    fn num(&self, m: &Measure) -> ParseExpr {
+    /// `m` read as a number: the variable it defines if defined already, else computed.
+    fn num(&mut self, m: &Measure) -> Term {
         let arg = arg_of(m);
         let key = as_number(m);
-        if let Some((name, _)) = (self.numbers.iter()).find(|(_, def)| as_number(def) == key) {
-            return self.e(arg, ParseExprKind::Var(*name));
+        if let Some(&(var, _)) = (self.numbers.iter()).find(|(_, def)| as_number(def) == key) {
+            return Term::Var(var);
         }
         match m {
             Measure::Rank(a) => self.dim(*a),
             Measure::Extent(a, axis) => {
-                let idx = self.e(
-                    arg,
-                    ParseExprKind::Array(ParseArray {
-                        elems: vec![self.index(*a, axis)],
-                    }),
-                );
-                self.prf(arg, Prf::SelVxA(Box::new(idx), Box::new(self.shape_of(*a))))
+                let index = self.index(*a, axis);
+                let elems = vec![self.var(arg, index)];
+                let idx = self.var(arg, Term::Rhs(Expr::Array(Array { elems })));
+                let shp = self.shape_of(*a);
+                let shp = self.var(arg, shp);
+                prf(Prf::SelVxA(idx, shp))
             }
             Measure::Segment { arg, start, end } => self.length(*arg, start, end),
-            Measure::Value(a) => self.param(*a),
+            Measure::Value(a) => Term::Var(self.params[*a].var),
             // The first extent (`as_number`).
             Measure::Elems(_) => self.num(&key),
         }
     }
 
     /// Segment `m` as a shape: the whole shape, or a slice of it.
-    fn shape(&self, m: &Measure) -> ParseExpr {
+    fn shape(&mut self, m: &Measure) -> Term {
         let Measure::Segment { arg, start, end } = m else {
             unreachable!("a shape variable that is not a parameter is defined by a segment");
         };
@@ -209,40 +271,53 @@ impl Prelude<'_> {
         if start.is_front_zero() && end.is_back_zero() {
             return self.shape_of(arg);
         }
-        let dropped = self.prf(
-            arg,
-            Prf::DropSxV(
-                Box::new(self.index(arg, start)),
-                Box::new(self.shape_of(arg)),
-            ),
-        );
-        self.prf(arg, Prf::TakeSxV(Box::new(self.num(m)), Box::new(dropped)))
+        let count = self.num(m);
+        let count = self.var(arg, count);
+        let start = self.index(arg, start);
+        let start = self.var(arg, start);
+        let shp = self.shape_of(arg);
+        let shp = self.var(arg, shp);
+        let dropped = self.var(arg, prf(Prf::DropSxV(start, shp)));
+        prf(Prf::TakeSxV(count, dropped))
     }
 
     /// The sum of `l`'s constant and its measures read as numbers.
-    fn len(&self, arg: usize, l: &Len) -> ParseExpr {
-        let mut terms: Vec<_> = l.plus.iter().map(|m| self.num(m)).collect();
-        if l.axes > 0 || terms.is_empty() {
-            terms.insert(0, self.usize(arg, l.axes));
+    fn len(&mut self, arg: usize, l: &Len) -> Term {
+        let mut measures = l.plus.iter();
+        let mut sum = match measures.next() {
+            Some(m) if l.axes == 0 => self.num(m),
+            _ => {
+                measures = l.plus.iter();
+                self.usize(l.axes)
+            }
+        };
+        for m in measures {
+            let x = self.var(arg, sum);
+            let y = self.num(m);
+            let y = self.var(arg, y);
+            sum = prf(Prf::AddSxS(x, y));
         }
-        let first = terms.remove(0);
-        (terms.into_iter()).fold(first, |x, y| {
-            self.prf(arg, Prf::AddSxS(Box::new(x), Box::new(y)))
-        })
+        sum
     }
 
     /// The absolute index of boundary `axis` of argument `arg`.
-    fn index(&self, arg: usize, axis: &AxisRef) -> ParseExpr {
+    fn index(&mut self, arg: usize, axis: &AxisRef) -> Term {
         match axis {
             AxisRef::Front(l) => self.len(arg, l),
             AxisRef::Back(_) if axis.is_back_zero() => self.dim(arg),
-            AxisRef::Back(l) => self.sub(arg, self.dim(arg), self.len(arg, l)),
+            AxisRef::Back(l) => {
+                let dim = self.dim(arg);
+                let dim = self.var(arg, dim);
+                let len = self.len(arg, l);
+                let len = self.var(arg, len);
+                prf(Prf::SubSxS(dim, len))
+            }
         }
     }
 
     /// The number of axes between `start` and `end` of argument `arg`, without the common
     /// part of two boundaries on the same side.
-    fn length(&self, arg: usize, start: &AxisRef, end: &AxisRef) -> ParseExpr {
+    fn length(&mut self, arg: usize, start: &AxisRef, end: &AxisRef) -> Term {
         let diff = match (start, end) {
             (AxisRef::Front(s), AxisRef::Front(e)) => minus(e, s),
             (AxisRef::Back(s), AxisRef::Back(e)) => minus(s, e),
@@ -255,7 +330,10 @@ impl Prelude<'_> {
         if start.is_front_zero() {
             return end;
         }
-        self.sub(arg, end, self.index(arg, start))
+        let end = self.var(arg, end);
+        let start = self.index(arg, start);
+        let start = self.var(arg, start);
+        prf(Prf::SubSxS(end, start))
     }
 }
 

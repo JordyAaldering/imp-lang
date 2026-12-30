@@ -1,2 +1,2 @@
 //! A parameter used as a rank in the return type must be a `usize` scalar.
-fn f(i32 d) -> i32[d:s] { 1i32 }
+fn f(i32 d) -> i32[d:s] { let s = [1]; 1i32 }

@@ -1,4 +1,4 @@
 //! A cell that is not closed (`i32[_:_]`) gets the dry run, for a space where no body runs.
-fn id(i32[d:s] a) -> i32[_:_] { a }
-fn twice(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [2]] }
-fn tail(i32[d:s] a) -> i32[_:_] { [id(a) : [1] <= iv < [3]] }
+fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+fn twice(i32[d:s] a) -> i32[2,d:s] { [id(a) : iv < [2]] }
+fn tail(i32[d:s] a) -> i32[3,d:s] { [id(a) : [1] <= iv < [3]] }

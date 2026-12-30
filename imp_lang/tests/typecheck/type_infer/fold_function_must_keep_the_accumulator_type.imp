@@ -1,4 +1,4 @@
 //! `foo@0` fits the first step, but its `i32[6]` result does not fit `foo@0` again.
 fn foo(i32[5] a, i32[5] b) -> i32[6] { [0i32 : iv < [6]] }
 fn foo(i32[n] a, i32[n] b) -> i32[n] { a }
-fn f(i32[5] x) -> i32[_] { fold(x, foo, [x : iv < [3]]) }
+fn f(i32[5] x) -> i32[5] { fold(x, foo, [x : iv < [3]]) }

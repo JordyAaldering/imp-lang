@@ -15,6 +15,9 @@ The examples here assume that the module defines the operators they use; see
 `let` binds a name. A later `let` with the same name shadows the earlier one, as in Rust;
 nothing is ever mutated. Comments start with `//`.
 
+The exception is a name that occurs in a type pattern of the signature. A top-level `let` may not
+bind it again (see [Return types](functions.md#return-types)), but a nested block may shadow it.
+
 Because nothing is mutated, every name has exactly one value. The compiler works on this form
 directly (static single assignment, SSA), which is also the form LLVM works on. A computation
 can be moved, shared or removed without checking whether something changed in between.

@@ -1,2 +1,2 @@
 //! The bodies of a comprehension's partitions must agree in shape and base type.
-fn f(i32[n] x) -> i32[_] { [1i32 : i < [2]; x : j < [2]] }
+fn f(i32[n] x) -> i32[2] { [1i32 : i < [2]; x : j < [2]] }

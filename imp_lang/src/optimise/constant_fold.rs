@@ -22,6 +22,7 @@
 //! - `add`, `sub` and `mul` wrap on overflow, like C's `uint32_t`: `@subSxS(2u32, 3u32)` folds
 //!   to `4294967295u32`.
 //! - An `Intrinsic` is opaque and never folded.
+//! - A projection that defines a variable of the return type is kept.
 //! - A projection's `Let` is deleted, but its `VarInfo` stays in `vars` (never compacted).
 //!
 //! ## Implementation
@@ -39,12 +40,20 @@
 use crate::prelude::*;
 
 pub fn constant_fold(p: &mut Program<Typed>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
-    each_fundef_mut(p, |f| ConstantFold::default().visit_block_mut(f.body));
+    each_fundef_mut(p, |f| {
+        let mut fold = ConstantFold {
+            signature: f.signature_vars(),
+            ..ConstantFold::default()
+        };
+        fold.visit_block_mut(f.body);
+    });
     Ok(())
 }
 
 #[derive(Default)]
 struct ConstantFold {
+    /// Variables that the signature names, whose `Let`s stay.
+    signature: VarMap<bool>,
     /// Variables defined by a constant.
     known: VarMap<Option<Const>>,
     /// Variables defined by a `Tuple`, with its elements.
@@ -55,7 +64,8 @@ struct ConstantFold {
 
 impl VisitMut<Typed> for ConstantFold {
     /// Visits the statement, then records a constant or tuple `Let`. A `Let` of a projection
-    /// of a recorded tuple is deleted, and its variable substituted by the element.
+    /// of a recorded tuple is deleted, and its variable substituted by the element, unless
+    /// the signature names the variable.
     fn rewrite_stmt(&mut self, mut s: Stmt<Typed>, out: &mut Vec<Stmt<Typed>>) {
         self.visit_stmt_mut(&mut s);
         if let Stmt::Let(Let { lhs, rhs, .. }) = &s {
@@ -63,7 +73,9 @@ impl VisitMut<Typed> for ConstantFold {
                 Expr::Const(c) => self.known[*lhs] = Some(*c),
                 Expr::Tuple(Tuple { elems: xs }) => self.tuples[*lhs] = Some(xs.clone()),
                 Expr::Proj(Proj { tuple, index }) => {
-                    if let Some(xs) = &self.tuples[*tuple] {
+                    if let Some(xs) = &self.tuples[*tuple]
+                        && !self.signature[*lhs]
+                    {
                         self.subst[*lhs] = Some(xs[*index]);
                         return;
                     }

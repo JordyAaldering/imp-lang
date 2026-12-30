@@ -1,5 +1,5 @@
 //! A `Let` used only from inside a comprehension body is kept, and dead `Let`s in the body go.
-fn f(u32 x, usize n) -> u32[_] {
+fn f(u32 x, usize n) -> u32[n] {
     let a = @addSxS(x, x);
     [let dead = @subSxS(a, x); a : iv < [n]]
 }

@@ -1,0 +1,6 @@
+fn main@3(i32[m,n] a: i32[m,n]) -> (i32[m,n], i32[m,n], usize[5]) {
+
+t: i32[_,_] = transpose@0(a);
+b: i32[_>0:_] = bounded@1(a);
+
+c: usize[5] = copy@2(_5);

@@ -27,14 +27,18 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
       type in the generated rust wrapper code. This is an idea, not a strict requirement.
 - [x] `typecheck::type_infer`: return-type and annotation checks ignore pattern variables:
       `fn f(i32[n] a, i32[m] b) -> i32[n] { b }` is accepted. The same erasure drops minimum
-      ranks, so `fn f() -> i32[_>0:_] { 5i32 }` is accepted. Fixed: a return type that the
-      body's type contradicts is rejected. Annotations cannot name pattern variables.
+      ranks, so `fn f() -> i32[_>0:_] { 5i32 }` was accepted (a return type may no
+      longer contain `_`). Fixed: a return type that the body's type contradicts is rejected.
+      Annotations cannot name pattern variables.
 - [ ] `typecheck::type_infer`: a return type's pattern variable or minimum rank is trusted where
       the body's type shows no difference, mostly `_` and `_:_`. Requiring a proof there needs
       symbolic segment bindings (below), since most calls on segments return `_:_`: with
       `rules::refines` as the proof, the stdlib and 8 of the 12 examples are rejected. Also
-      accepted: a repeated return-only variable, `fn f() -> i32[o,o]` with a 2x3 literal,
-      because `lower` turns `o` into `_`.
+      accepted: a repeated body variable, `fn f() -> i32[o,o]` with `let o = 2;` and a 2x3 literal,
+      because `typecheck::type_infer` does not compare body variables.
+- [ ] Prove constants in return types again. When the body's rank is unknown,
+      `typecheck::type_infer` trusts a constant extent or a rank (`rules::may_have_rank`), so a
+      wrong one is undefined behaviour in callers. Needs a better type system.
 - [x] `rules::contradicts`: accepted although the body's type shows the difference: segments in
       another order (`i32[b:t,a:s]` for `-> i32[a:s,b:t]`), one segment against several
       (`i32[2:t,3:u]` for `-> i32[5:s]`, or the reverse), and `i32[2:s]` for `-> i32[n,m]`.
@@ -86,8 +90,9 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
         which rejects both.
       - A UDF whose result provably differs from the neutral's type is hidden behind a dispatch
         wrapper, whose type is the join of the selectable UDFs' results: neutral `i32[5]` with
-        `foo(i32[5], i32[5]) -> i32[_]` and `foo(i32[n], i32[5]) -> i32[6]`. The second UDF may
-        never run, so rejecting it could reject valid programs.
+        `foo(i32[5], i32[5]) -> i32[k]`, with a body variable `k`, and
+        `foo(i32[n], i32[5]) -> i32[6]`. The second UDF may never run, so rejecting it could
+        reject valid programs.
 - [x] The number of names in an index vector is not checked against the length of the bounds:
       `[j : [i, j] < [m]]` compiles, and `@selVxA([1], iv)` reads past the one-element `iv`
       without a diagnostic. `typecheck::type_infer` knows `iv: usize[d]` and should require `d`
@@ -99,13 +104,16 @@ larger ones get a design doc. Each phase's `//!` header also lists its limitatio
 - [ ] A comprehension bound such as `[n - 1]` with `n = 0` wraps around to the largest `usize`.
       That bound then fixes the shape, so the result needs a huge allocation. Unspecified for
       now, like any other wraparound.
-- [ ] A comprehension result of unknown rank has no useful return type: with
-      `[1i32 : i < s; 2i32 : i < t]` and `s, t: usize[_]`, the result is typed `i32[_:_]`, so a
-      return type `i32[_]` is not provable. `i32[_:_]` is accepted, but says nothing about the
-      rank. Decide whether results need a rank capture.
+- [ ] A comprehension result of unknown rank cannot prove its return type: with
+      `[1i32 : i < s; 2i32 : i < t]` and `s, t: usize[_]`, the result is typed `i32[_:_]`. A
+      return type such as `i32[n]` is now trusted, but nothing proves it. Decide whether results
+      need a rank capture.
 
 ## Code generation
 
+- [ ] A call followed by the `let` of a body variable that reads its result
+      (`let r = g(a); let d = @dimA(r); r`) is not a tail call in the generated code, because these
+      `let`s are kept. Ownership inference in `refcount` still treats it as one.
 - [ ] `sel` allocates its index and shape vectors on every call, and the rank-polymorphic `sel`
       is not inlined, so `naive_matmul` pays this for every element it reads (`a[[i,k]]`,
       `b[[k,j]]`). Four of matmul's `sel` functions make one `malloc` more than before reference

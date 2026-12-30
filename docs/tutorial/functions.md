@@ -95,34 +95,53 @@ caller a known shape.
 
 ## Return types
 
-A return type may use the argument's pattern variables, and also names that occur only in the
-return type, such as `o` here:
+A return type has no wildcards. Every name in it is defined in the **function scope**, which is
+the arguments and the top level of the body together. Such a name is an argument, a pattern
+variable of an argument, or a **body variable**: a name bound by a `let` at the top level of the
+body, such as `o` here:
 
 ```imp
 fn cat(usize[n] a, usize[m] b) -> usize[o] {
+    let o = n + m;
     [@selVxA([i], a)   : [i] < [n];
-     @selVxA([i-n], b) : [n] <= [i] < [n+m]]
+     @selVxA([i-n], b) : [n] <= [i] < [o]]
 }
 ```
 
-Such a **return-only variable** says "some extent". It has no value and is not in scope in the
-body.
+A name bound only inside an `if` branch, a comprehension or a closure does not count. A body
+variable must fit its use, as an argument must: a `usize` scalar as an extent or a rank, and a
+`usize` vector as a shape. A `let` that only names an argument or a pattern variable, such as
+`let o = n;`, makes no body variable: `o` is another name for `n`.
 
-The compiler rejects a return type that the body's type contradicts. Constants must be proven,
-and a pattern variable must not be shown to be something else:
+A name that occurs in a type pattern of the signature has **one definition**. A top-level `let`
+may not bind a pattern variable again, or an argument that a pattern names, and it may bind a body
+variable only once. This includes the indexed `let s[0] = 1;`. A nested block may still shadow
+the name, and the body may rebind every other name.
+
+A caller does not see the value of a body variable: here the result of `cat` has type
+`usize[_]`. Nothing compares a body variable with the result, so it is a promise by the author.
+
+The compiler checks the rest of the return type against the type of the body. The base type must
+always agree. When the body's rank is known, the rank and the constants must be proven, and a
+pattern variable must not be shown to be something else:
 
 ```imp
 fn f(i32[n] a, i32[m] b) -> i32[n] { b }  // error: `i32[m]` contradicts `i32[n]`
 ```
 
+When the body's rank is unknown, a constant extent or a rank is trusted where the body's type
+shows only `_` or `_:_`: a body `u64[_:_]` may be declared `u64[d:shp,4]`. It is still an error
+where the body's type shows something else, such as a named extent or segment. A scalar result
+must always be proven.
+
 The compiler does not remember that a call checked two extents to be equal. With an
 `i32[n] a`, an `i32[5] b` and a `+` that needs equal lengths, `a + b` has type `i32[5]`, so
 declare that as the return type instead of `i32[n]`.
 
-Where the body's type shows no such difference, the pattern variables of the return type are
-trusted: nothing checks the result at run time. This is common when the body's type is only `_`
-or `_:_`, as after most calls on arrays of unknown rank. They are a promise to the caller, which
-uses them as shape knowledge.
+Where the body's type shows no difference, the return type is trusted: nothing checks the result
+at run time. This is common when the body's type is only `_` or `_:_`, as after most calls on
+arrays of unknown rank. The return type is a promise to the caller, which uses it as shape
+knowledge, so a wrong return type is undefined behaviour.
 
 ## Patterns the compiler cannot split
 

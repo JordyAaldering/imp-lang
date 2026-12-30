@@ -43,10 +43,10 @@ fn typed(d: &mut Driver, src: &str) -> Result<ast::Program<ast::Typed>, Stop> {
     use Pass::*;
     let src = d.run_into(Read, src, |src: &str, _| Ok(src.to_owned()))?;
     d.ctx.line_starts = driver::line_starts(&src);
-    let mut ast = d.run_into(Parse, src.as_str(), parse::scanparse)?;
-    d.run(Typepattern(Tp::Validate), &mut ast, typepattern::validate)?;
-    d.run(Typepattern(Tp::Analyse), &mut ast, typepattern::analyse)?;
+    let ast = d.run_into(Parse, src.as_str(), parse::scanparse)?;
     let mut ir = d.run_into(Lower, ast, lower::lower)?;
+    d.run(Typepattern(Tp::Validate), &mut ir, typepattern::validate)?;
+    d.run(Typepattern(Tp::Analyse), &mut ir, typepattern::analyse)?;
     d.run(Typecheck(Tc::ValidateIntrinsics), &mut ir, typecheck::validate_intrinsics)?;
     d.run(Typecheck(Tc::ValidateOverloads), &mut ir, typecheck::validate_overloads)?;
     d.run(Typecheck(Tc::SortOverloads), &mut ir, typecheck::sort_overloads)?;

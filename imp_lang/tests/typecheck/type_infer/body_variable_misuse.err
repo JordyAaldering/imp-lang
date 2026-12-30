@@ -1,0 +1,14 @@
+body variable `o` is used as an extent but is not `usize`
+  at 2:27 `i32[o]`
+body variable `o` is used as an extent but is not a scalar
+  at 7:34 `i32[o]`
+body variable `s` is used as a shape but is not a vector
+  at 12:33 `i32[1:s]`
+body variable `d` is used as a rank but is not a scalar
+  at 17:31 `i32[d:s]`
+body variable `o` is used as an extent but is not `usize`
+  at 23:34 `(i32[o, o], i32[o, o])`
+body variable `s` is used as a shape but is not a vector
+  at 34:52 `i32[1:s]`
+body variable `s` is used as a shape but is not `usize`
+  at 39:36 `i32[1:s]`

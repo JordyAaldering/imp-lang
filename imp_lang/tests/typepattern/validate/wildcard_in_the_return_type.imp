@@ -1,0 +1,8 @@
+//! A wildcard in a return type is rejected, once per fundef, also in one element of a tuple.
+fn extent(i32[_] a) -> i32[_] { a }
+fn segment(i32[_:_] a) -> i32[_:_] { a }
+fn shape(i32[d:s] a) -> i32[d:_] { a }
+fn bound(i32[_>0:s] a) -> i32[_>0:s] { a }
+fn rank(i32[2:s] a) -> i32[2:_] { a }
+fn element(i32[n] a) -> (i32[n], i32[_]) { (a, a) }
+fn both(i32[_] a) -> (i32[_], i32[_]) { (a, a) }

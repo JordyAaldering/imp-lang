@@ -16,7 +16,7 @@
 //! `fn id(i32 x)` and `fn id(i32[n] x)` in one family:
 //!
 //! ```imp
-//! fn bar(i32[3] a) -> i32[_] {
+//! fn bar(i32[3] a) -> i32[3] {
 //!     let i32[_] y = id(a);  // source
 //!     y
 //! }

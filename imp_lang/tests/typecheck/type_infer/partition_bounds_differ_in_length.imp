@@ -1,2 +1,2 @@
 //! The bounds of a comprehension's partitions must have equal lengths.
-fn f() -> usize[_] { [1 : i < [2]; 2 : j < [2, 2]] }
+fn f() -> usize[2] { [1 : i < [2]; 2 : j < [2, 2]] }

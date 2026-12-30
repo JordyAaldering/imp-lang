@@ -1,0 +1,20 @@
+the return type `i32[_]` contains a wildcard: name every extent and segment
+  at 2:24 `i32[_]`
+
+the return type `i32[_:_]` contains a wildcard: name every extent and segment
+  at 3:27 `i32[_:_]`
+
+the return type `i32[d:_]` contains a wildcard: name every extent and segment
+  at 4:25 `i32[d:_]`
+
+the return type `i32[_>0:s]` contains a wildcard: name every extent and segment
+  at 5:27 `i32[_>0:s]`
+
+the return type `i32[2:_]` contains a wildcard: name every extent and segment
+  at 6:24 `i32[2:_]`
+
+the return type `(i32[n], i32[_])` contains a wildcard: name every extent and segment
+  at 7:25 `(i32[n], i32[_])`
+
+the return type `(i32[_], i32[_])` contains a wildcard: name every extent and segment
+  at 8:22 `(i32[_], i32[_])`

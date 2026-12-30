@@ -7,10 +7,10 @@
 //! the copied types are renamed to match. Variables defined outside the block are renamed by
 //! the starting map `outer`: when inlining, the caller maps the callee's parameters (including
 //! parameters that are pattern variables, `fn f(usize n)`) to its own values for them;
-//! when unrolling, `outer` is empty. A pattern variable defined by a prelude `Let` is a def of
-//! the block and is copied fresh, so it never goes in `outer`; in debug builds a key of `outer`
-//! that is also a def of the block panics. An outer variable not in `outer` is left alone. Body
-//! annotations are off-tree and not copied.
+//! when unrolling, `outer` is empty. A pattern variable defined by a `Let` of
+//! `typepattern::analyse` is a def of the block and is copied fresh, so it never goes in `outer`;
+//! in debug builds a key of `outer` that is also a def of the block panics. An outer variable not
+//! in `outer` is left alone. Body annotations are off-tree and not copied.
 //!
 //! Each node copies itself (`Node::clone_fresh`) through `CloneFresh`, which holds the renaming
 //! state, and `defs` finds nested blocks through `Node::blocks`, so neither names an `Expr`
@@ -44,8 +44,8 @@ fn defs_in_block<'a, I: Inv>(b: &'a Block<I>, map: &mut VarMap<Option<&'a Expr<I
 /// A copy of `src` (from the fundef owning `src_vars`) with fresh variables in `dst`, and the
 /// map from each def of `src` to its copy, merged into `outer`. `outer` maps variables defined
 /// outside `src` to their values in `dst`; those not in it are left alone, in uses and in types.
-/// Only parameters (including parameter pattern variables) belong in `outer`: prelude-defined
-/// pattern variables are defs of `src` and are copied fresh. A def of `src` that is a key of
+/// Only parameters (including parameter pattern variables) belong in `outer`: pattern variables
+/// defined by a `Let` are defs of `src` and are copied fresh. A def of `src` that is a key of
 /// `outer` panics in debug builds.
 pub fn clone_block_fresh<I: Inv>(
     src: &Block<I>,
@@ -154,7 +154,10 @@ mod tests {
         let mut lets = 0;
         for (v, info) in f.vars.iter_enumerated() {
             match info.kind {
-                VarKind::Param(_) | VarKind::IndexVar | VarKind::ClosureParam => {
+                VarKind::Param(_)
+                | VarKind::IndexVar
+                | VarKind::ClosureParam
+                | VarKind::PatternVar => {
                     assert!(map[v].is_none())
                 }
                 VarKind::Local => {
@@ -164,7 +167,7 @@ mod tests {
             }
         }
         assert_eq!(lets, 11);
-        // `n` (prelude), and `x` inside the comprehension body.
+        // `n`, and `x` inside the comprehension body.
         let n = f.pattern_vars[&Ustr::from("n")];
         assert!(matches!(map[n], Some(Expr::Prf(Prf::SelVxA(..)))));
         let var = |i| VarId::new(i, FundefId::new(0));
@@ -485,7 +488,7 @@ mod tests {
         assert_eq!(*w_ty, ValueType::Array(vector(Extent::Var(arg))));
     }
 
-    /// A prelude-defined pattern variable (`n` of `f@0`) is a def of the block: putting it in
+    /// A `Let`-defined pattern variable (`n` of `f@0`) is a def of the block: putting it in
     /// `outer` is a caller bug.
     #[test]
     #[cfg(debug_assertions)]

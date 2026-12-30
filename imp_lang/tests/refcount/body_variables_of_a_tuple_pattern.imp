@@ -1,0 +1,8 @@
+//! Body variables bound by a tuple pattern keep their `let`s through every optimisation.
+fn g(i32[d:s] a) -> i32[d:s] { a }
+
+fn f(i32[_:_] a) -> i32[d:s] {
+    let r = g(a);
+    let (d, s) = (@dimA(r), @shapeA(r));
+    r
+}

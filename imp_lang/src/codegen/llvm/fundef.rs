@@ -2288,7 +2288,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         let j = jit("
             fn pairs(i32 x) -> i32[2,2] { let r = [x, x]; [r, r] }
             fn st(i32[n] a, i32[n] b) -> i32[2,n] { [a, b] }
-            fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }
+            fn m(i32 x, i32[d:s] a) -> i32[2] { [x, a] }
             fn nest() -> i32[2,2] { [[1i32, 2i32], [3i32, 4i32]] }
         ");
         let r = call!(j, "IMP_pairs__i32_0"(5i32) -> arr i32);
@@ -2342,7 +2342,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
             concat!(module_path!(), "::literal_cell_rank_aborts"),
             "<input>:1: cell of shape [1] where shape [] was expected",
             || {
-                let j = jit_with("fn m(i32 x, i32[d:s] a) -> i32[_] { [x, a] }", checked());
+                let j = jit_with("fn m(i32 x, i32[d:s] a) -> i32[2] { [x, a] }", checked());
                 let a = ImpArray::vec(vec![7i32]);
                 call!(j, "IMP_m__i32_0__i32_d0_s"(1i32, arr a) -> arr i32);
             },
@@ -2485,7 +2485,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     /// The data and the shape are new.
     #[test]
     fn reshape() {
-        let j = jit("fn r(usize[2] s, i32[d:t] a) -> i32[_,_] { @reshapeVxA(s, a) }");
+        let j = jit("fn r(usize[2] s, i32[d:t] a) -> i32[2:s] { @reshapeVxA(s, a) }");
         let s = ImpArray::vec(vec![3usize, 2]);
         let a = ImpArray::vec(vec![1, 2, 3, 4, 5, 6]);
         let r = call!(j, "IMP_r__usize_2__i32_d0_t"(arr s, arr a.clone()) -> arr i32);
@@ -2498,8 +2498,8 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     }
 
     const TAKE_DROP: &str = "
-        fn t(usize n, i32[_] v) -> i32[_] { @takeSxV(n, v) }
-        fn d(usize n, f64[_] v) -> f64[_] { @dropSxV(n, v) }
+        fn t(usize n, i32[_] v) -> i32[n] { @takeSxV(n, v) }
+        fn d(usize n, f64[_] v) -> f64[o] { let r = @dropSxV(n, v); let o = @selVxA([0], @shapeA(r)); r }
     ";
 
     /// Calls `t` (`drop` false) or `d` of `TAKE_DROP` on `n` and `v`.
@@ -2678,7 +2678,7 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
         );
     }
 
-    const RESHAPE: &str = "fn r(usize[2] s, i32[d:t] a) -> i32[_,_] { @reshapeVxA(s, a) }";
+    const RESHAPE: &str = "fn r(usize[2] s, i32[d:t] a) -> i32[2:s] { @reshapeVxA(s, a) }";
 
     /// With `ctx.checks`, a reshape that changes the element count aborts.
     #[test]
@@ -2722,14 +2722,15 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
     }
 
     /// An array literal counts one array and one buffer, which the host frees; passing an array
-    /// through counts nothing.
+    /// through counts nothing. The return type of `id` names a body variable, `let o = 2;`,
+    /// because naming the extent of `a` would allocate and change the counts.
     #[test]
     #[cfg(debug_assertions)]
     fn arrays_are_counted() {
         use imp::stats;
         let j = jit("
             fn lit() -> i32[2] { [1i32, 2i32] }
-            fn id(i32[_] a) -> i32[_] { a }
+            fn id(i32[_] a) -> i32[o] { let o = 2; a }
         ");
         let a = ImpArray::vec(vec![1i32, 2]);
         let before = (stats::live(), stats::live_buffers());

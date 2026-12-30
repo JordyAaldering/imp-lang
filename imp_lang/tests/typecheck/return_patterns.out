@@ -1,0 +1,25 @@
+fn cat@1(usize[n] a: usize[n], usize[m] b: usize[m]) -> usize[o] {
+
+o: usize = add@0(n, m);
+
+fn transpose@3(i32[d:shp] arr: i32[d:shp]) -> i32[d:shp_t] {
+
+fn seed_arr@4(usize[d] shp: usize[d], u64[4] state: u64[4]) -> u64[d:shp,4] {
+
+_4: u64[_:_] = [state : (iv: usize[d]) < shp];
+
+fn last@5(usize n: usize) -> usize[o] {
+
+fn copy@6(usize n: usize) -> usize[n] {
+
+fn same@7(i32[d:s] a: i32[d:s]) -> i32[d:s] {
+
+fn deeper@8(bool p: bool, i32[n] a: i32[n]) -> i32[n] {
+
+fn step@9(f64 x: f64, f64[n] v: f64[n]) -> f64[n] {
+
+fn wrap@15(i32[_:_] a: i32[_:_]) -> i32[d:s] {
+
+r: i32[_:_] = g@14(a);
+d: usize = @dimA(r);
+s: usize[_] = @shapeA(r);

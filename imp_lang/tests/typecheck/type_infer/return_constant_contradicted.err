@@ -1,0 +1,29 @@
+the body's type `i32[2,d:shp]` contradicts the return type `i32[3,d:shp]`
+  at 3:25 `i32[3,d:shp]`
+
+the body's type `i32[n,d:shp]` contradicts the return type `i32[5,d:shp]`
+  at 4:25 `i32[5,d:shp]`
+
+cannot prove the return type `i32[5]`: the body has type `i32[d:shp]`
+  at 5:23 `i32[5]`
+
+cannot prove the return type `i32[5]`: the body has type `i32[_>1:_]`
+  at 6:23 `i32[5]`
+
+cannot prove the return type `i32`: the body has type `i32[_:_]`
+  at 7:21 `i32`
+
+cannot prove the return type `i32`: the body has type `i32[_>0:_]`
+  at 8:23 `i32`
+
+cannot prove the return type `i32[5]`: the body has type `i32[d:s]`
+  at 9:33 `(i32[5], i32[5])`
+
+cannot prove the annotation `i32[5]`: the value has type `i32[_:_]`
+  at 10:27 `let i32[5] y = x;`
+
+cannot prove the return type `u32[5]`: the body has type `i32[_:_]`
+  at 11:21 `u32[5]`
+
+cannot prove the return type `i32[3]`: the body has type `i32[_]`
+  at 12:19 `i32[3]`

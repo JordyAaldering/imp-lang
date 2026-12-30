@@ -185,7 +185,7 @@ mod tests {
         ctx
     }
 
-    /// `f(a)` for a `fn f(i32[d:s] a) -> i32[_:_]` in `j`: the result's shape.
+    /// `f(a)` for a `fn f(i32[d:s] a)` in `j` that returns an array of `i32`: the result's shape.
     fn call1(j: &Jit, f: &str, a: ImpArray<i32>) -> Vec<usize> {
         let name = format!("IMP_{f}__i32_d0_s");
         shape_of(call!(j, name(arr a) -> arr i32))
@@ -196,8 +196,9 @@ mod tests {
     #[test]
     fn dry_selection_of_an_empty_array() {
         let src = "
-            fn mk(i32 x) -> i32[_:_] { [x, x] }
-            fn f(i32[n] a) -> i32[_:_] { [mk(@selVxA(iv, a)) : iv < [n]] }";
+            fn mk(i32 x) -> i32[e:t] { let x = [x, x]; let e = @dimA(x); let t = @shapeA(x); x }
+            fn f(i32[n] a) -> i32[e:t] { let x = [mk(@selVxA(iv, a)) : iv < [n]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(src, ctx);
             let a = ImpArray::<i32>::new(vec![0], vec![]);
@@ -211,8 +212,10 @@ mod tests {
     #[test]
     fn dry_set_in_an_empty_array() {
         let src = "
-            fn up(usize[1] i, i32[n] a) -> i32[_:_] { @setVxAxS(i, a, 1i32) }
-            fn f(i32[n] a) -> i32[_:_] { [up(iv, a) : iv < [n]] }";
+            fn up(usize[1] i, i32[n] a) -> i32[e:t] { let x = @setVxAxS(i, a, 1i32);
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn f(i32[n] a) -> i32[e:t] { let x = [up(iv, a) : iv < [n]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         for ctx in [Ctx::new("IMPtest"), checked()] {
             let j = jit_with(src, ctx);
             let a = ImpArray::<i32>::new(vec![0], vec![]);
@@ -227,9 +230,11 @@ mod tests {
     #[test]
     fn clones_only_where_needed() {
         let src = "
-            fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn twice(i32[d:s] a) -> i32[_:_] { [a, a] }
-            fn f(i32[d:s] a) -> i32[_:_] { [id(twice(a)) : iv < [0]] }";
+            fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+            fn twice(i32[d:s] a) -> i32[e:t] { let x = [a, a];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn f(i32[d:s] a) -> i32[e:t] { let x = [id(twice(a)) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         assert_eq!(
             call1(&jit(src), "f", ImpArray::new(vec![3], vec![1, 2, 3])),
             [0, 2, 3]
@@ -242,11 +247,14 @@ mod tests {
     #[test]
     fn dry_run_through_a_wrapper() {
         let src = "
-            fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn mk(i32 x) -> i32[_:_] { [x, x] }
-            fn mk(i32[n] x) -> i32[_:_] { [x, x, x] }
-            fn f(i32[d:s] a) -> i32[_:_] { [mk(a) : iv < [0]] }
-            fn g(i32[d:s] a) -> i32[_:_] { [id(mk(a)) : iv < [0]] }";
+            fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+            fn mk(i32 x) -> i32[e:t] { let x = [x, x]; let e = @dimA(x); let t = @shapeA(x); x }
+            fn mk(i32[n] x) -> i32[e:t] { let x = [x, x, x];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn f(i32[d:s] a) -> i32[e:t] { let x = [mk(a) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn g(i32[d:s] a) -> i32[e:t] { let x = [id(mk(a)) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         let j = jit(src);
         for f in ["f", "g"] {
             assert_eq!(call1(&j, f, ImpArray::new(vec![], vec![7])), [0, 2]);
@@ -260,11 +268,15 @@ mod tests {
     #[test]
     fn nested_dry_run_and_conditional() {
         let src = "
-            fn id(i32[d:s] a) -> i32[_:_] { a }
-            fn inner(i32[d:s] a) -> i32[_:_] { [id(a) : iv < [0]] }
-            fn outer(i32[d:s] a) -> i32[_:_] { [inner(a) : iv < [0]] }
-            fn pick(bool c, i32[d:s] a) -> i32[_:_] { if c { id(a) } else { [a, a] } }
-            fn g(bool c, i32[d:s] a) -> i32[_:_] { [pick(c, a) : iv < [0]] }";
+            fn id(i32[d:s] a) -> i32[e:t] { let e = @dimA(a); let t = @shapeA(a); a }
+            fn inner(i32[d:s] a) -> i32[e:t] { let x = [id(a) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn outer(i32[d:s] a) -> i32[e:t] { let x = [inner(a) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn pick(bool c, i32[d:s] a) -> i32[e:t] { let x = if c { id(a) } else { [a, a] };
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn g(bool c, i32[d:s] a) -> i32[e:t] { let x = [pick(c, a) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         let j = jit(src);
         assert_eq!(
             call1(&j, "outer", ImpArray::new(vec![2], vec![1, 2])),
@@ -289,8 +301,11 @@ mod tests {
                 usize::MAX
             ),
             || {
-                let j = jit("fn f(usize[n] x) -> usize[_:_] {
-                    [[1 : j < [@subSxS(@selVxA(iv, x), 1)]] : iv < [n]]
+                let j = jit("fn f(usize[n] x) -> usize[e:t] {
+                    let r = [[1 : j < [@subSxS(@selVxA(iv, x), 1)]] : iv < [n]];
+                    let e = @dimA(r);
+                    let t = @shapeA(r);
+                    r
                 }");
                 let x = ImpArray::<usize>::vec(vec![]);
                 call!(j, "IMP_f__usize_n"(arr x) -> arr usize);
@@ -303,9 +318,12 @@ mod tests {
     #[test]
     fn dry_run_prints_nothing() {
         let src = "
-            fn show(i32[d:s] a) -> i32[_:_] { debug_print(a); a }
-            fn f(i32[d:s] a) -> i32[_:_] { [show(a) : iv < [0]] }
-            fn g(i32[d:s] a) -> i32[_:_] { [show(a) : iv < [1]] }";
+            fn show(i32[d:s] a) -> i32[e:t] { debug_print(a);
+                let e = @dimA(a); let t = @shapeA(a); a }
+            fn f(i32[d:s] a) -> i32[e:t] { let x = [show(a) : iv < [0]];
+                let e = @dimA(x); let t = @shapeA(x); x }
+            fn g(i32[d:s] a) -> i32[e:t] { let x = [show(a) : iv < [1]];
+                let e = @dimA(x); let t = @shapeA(x); x }";
         let mut ctx = Ctx::new("IMPtest");
         ctx.debug_print = true;
         let stderr = child_stderr(concat!(module_path!(), "::dry_run_prints_nothing"), || {

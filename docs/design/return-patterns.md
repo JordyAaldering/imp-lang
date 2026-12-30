@@ -1,6 +1,6 @@
 # return-patterns
 
-**Stage:** implement
+**Stage:** check
 <!-- One of: design, refine, implement, check, done. Update it when a stage finishes. -->
 
 ## Summary
@@ -102,6 +102,13 @@ and a known rank in the return type are now trusted instead of rejected, so a wr
 - Q26 [answered] (plan review, finding 5) Is a copy of an argument whose rank is unknown, such as `let t = x;` with
   `usize[_:_] x` and `-> i32[d:t]`, rejected like the argument itself, or accepted by rule 4? Claude recommends
   rejecting it. (asked in: refine) → "Yes, reject the copy."
+- Q27 [answered] The rewriting rules of S6 and S7 do not cover a computed shape that constants or parameters can write
+  (`usize[n,3]`), nor a test where naming an extent adds an allocation it counts (`arrays_are_counted`). → Allow both:
+  rules 1 to 3 and S7's "Done when" are amended. In `cell_shape_aborts` the promise must be true, fixed in F2.
+  Hints for S7: `one_branch` in `refcount/{insertion,consuming_uses}.imp` returns `n` or 1 elements, so use
+  `-> i32[o]` with `let o = if c { n } else { 1 };`; `shape_in_cell` in `insertion.imp` becomes `i32[2,d:shp]`;
+  dry-run and clone cases need `_:_` in their callers, so they use rule 2. (decided by fixer, asked in: implement)
+  Approved by the user on 2026-12-30, together with the deviations logged under S7.
 
 ## Design
 
@@ -532,44 +539,82 @@ as one". `typecheck/rules.rs`, in S1: the docs of `contradicts` ("Constant ranks
 
 ### Steps
 
-- [ ] S1: Trust constants for a body of unknown rank (D10). Files: `typecheck/rules.rs`,
+- [x] S1: Trust constants for a body of unknown rank (D10). Files: `typecheck/rules.rs`,
   `typecheck/type_infer.rs` (`check_return`, header), new golden cases. Done when: a `u64[_:_]` body
   may be declared `u64[d:shp,4]`, each row of the Design's table gives its result, and no existing test
   changes.
-- [ ] S2: One definition per signature name (rule 3, D4). Files: `lower.rs`, new golden cases. Done when: the
+- [x] S2: One definition per signature name (rule 3, D4). Files: `lower.rs`, new golden cases. Done when: the
   Design's rejected `h` to `l` give `Redefined` at the second definition, and no existing test changes.
-- [ ] S3: Refactor: prepare for body variables (D8, D11). Move `Misuse` and `pattern_uses` to
+- [x] S3: Refactor: prepare for body variables (D8, D11). Move `Misuse` and `pattern_uses` to
   `common/derivation.rs`, extract the rank test of `check_bound`, and add `FundefMut::signature_vars`, used by
   both optimisations. Files: `common/derivation.rs`, `typepattern/validate.rs`, `typecheck/rules.rs`,
   `ast/node/fundef.rs`, `optimise/{constant_fold,dead_code_removal}.rs`. Done when: the tests pass unchanged.
-- [ ] S4: Body variables in `Fundef::ret` (D2, D8, D9, D11). Files: `lower.rs`, `ast/validate.rs`,
+- [x] S4: Body variables in `Fundef::ret` (D2, D8, D9, D11). Files: `lower.rs`, `ast/validate.rs`,
   `typecheck/rules.rs` (`body_var_misuse`), `typecheck/type_infer.rs`, the headers of
   `optimise/{constant_fold,dead_code_removal}.rs` and `refcount.rs`, new golden cases. An undefined name is still erased. Done when: `-b lower` shows `cat` with
   `-> usize[o]`, a caller sees `usize[_]`, `let o = 1.5;` used as an extent is an error, and body variables from a
   tuple pattern still have their `Let`s after `refcount`.
-- [ ] S5: Rewrite the stdlib and the examples. Files: `stdlib/src/stdlib.imp` (`cat` gets
+- [x] F1: Fixes collected from the checks of S1 to S4 (details in the Check report). Done when: every item is
+  applied and `scripts/test.sh` passes.
+  - S1.1, S1.2: `return_constant_contradicted` also covers `fn a(i32[_:_] x) -> u32[5] { x }` and
+    `fn a(i32[_] x) -> i32[3] { x }`.
+  - S1.3: the header of `type_infer.rs` says that a known rank is trusted too, not only a constant.
+  - S2.1: `signature_name_has_one_definition` also covers
+    `fn dup(i32 x) -> usize[o] { let (o, o) = (1, 2); [i : [i] < [o]] }` (only the duplicate error).
+  - S2.2: `signature_name_has_one_definition` and `signature_name_may_be_shadowed` open with a `//!` description.
+  - S2, plan: S12 also lists `docs/tutorial/function-bodies.md`, which says that a later `let` always shadows.
+  - S3.1: the variant docs of `Misuse` in `common/derivation.rs` say "the variable", not "the parameter", and the
+    header there mentions `pattern_uses` and `Misuse`.
+  - S4.1: a new accepted case uses a body variable of unknown rank (`usize[_:_]`) as an extent, a rank and a shape;
+    `body_variable_misuse` also covers a `usize[_>1:_]` value and an `i32` vector, each used as a shape.
+  - S4.2: rewrap the long header line in `type_infer.rs` (line 121 at the S4 check).
+  - S4.3: `copy_is_compared` also covers a copied pattern variable:
+    `fn p(i32[k] a, i32[m] b) -> i32[o] { let o = k; b }`.
+- [x] S5: Rewrite the stdlib and the examples. Files: `stdlib/src/stdlib.imp` (`cat` gets
   `let o = n + m;`), `pathfinding.imp` (`path` is `usize[n]`; `draw_cells` is `u32[h,w]` with
   `let h = rows * size; let w = cols * size;`), `potts.imp` (`init_cells` is `usize[n,n]`), `xoshiro.imp`
   (`seed_arr` is `u64[d:shp,4]`, and its TODO comment goes). Done when: no return type there has a
   wildcard or an undefined name, and the tests of `stdlib` and all examples pass.
-- [ ] S6: Rewrite the snippets in unit tests, by the rules below. Files: `codegen/llvm/clone.rs`,
+- [x] S6: Rewrite the snippets in unit tests, by the rules below. Files: `codegen/llvm/clone.rs`,
   `codegen/llvm/tensor.rs`, `codegen/llvm/fundef.rs`, `codegen/llvm/dispatch.rs`,
   `typecheck/type_infer.rs`, and the example in the header of `typecheck/resolve_dispatch.rs`. Leave
   `ast/show.rs` and `parse/parser.rs`, which only parse. Done when: the tests pass, and assertions change only in
   return types quoted in messages and where rule 3 below allows it.
-- [ ] S7: Rewrite the golden cases, by the same rules. Files: `imp_lang/tests/{codegen,lower,optimise,
+- [x] S7: Rewrite the golden cases, by the same rules. Files: `imp_lang/tests/{codegen,lower,optimise,
   refcount,typecheck,typepattern}/`; not `tests/parse/`. In `typepattern/validate/`, undefined names get a `let`, and
   the wildcards in `misused_parameter_in_the_return_type` (`c`, `i32[x:_]`) and `rank_variable_has_one_bound`
   (`f4`, `i32[d>0:_]`) become names, so that the errors stay the same. Done when: the tests pass, and an `.out` or `.err`
-  changes only in return types, positions, added `let`s and variable numbers.
-- [ ] S8: Refactor: `typepattern::validate`'s checks are generic over the name. The helpers
+  changes only in return types, positions, added `let`s and variable numbers, and (Q27) in types inside a rewritten
+  function that now name a parameter (`usize[_,3]` to `usize[n,3]`) and in the link name of a function whose argument
+  wildcard is now named (`i32_X` to `i32_n`). In `typecheck/type_infer/`,
+  `body_variable_of_unknown_rank`, `body_variable_misuse` and `return_constant_trusted` must keep the unknown ranks
+  they test (rule 2 below): in the first, the body variables still have type `usize[_:_]` in the `.out`; in the
+  second, the errors stay the same.
+- [x] F2: Fixes collected from the checks of F1 and S5 to S7 (details in the Check report). Files:
+  `typecheck/type_infer.rs`, `codegen/llvm/{clone,tensor,fundef}.rs`, golden cases. Done when: every item is
+  applied, `scripts/test.sh` passes, and no expected output changes except positions.
+  - F1.1: the `type_infer.rs` header bullet "A declared return type is proven when ..." says that a named segment
+    such as `d:s` may not have a known rank, and uses `i32[2,d:s]` against `i32[3,d:s]` for `contradicts`.
+  - S6.2: `g` in `cell_shape_aborts` (`tensor.rs`) makes a true promise:
+    `let o = if @eqSxS(i, 0) { 2 } else { 3 };`, on the same source line (Q27).
+  - S6.3: `cat` in `SEL` (`tensor.rs`) uses `[o]` as its last upper bound, and the comment above `SEL` no longer
+    refers to `examples/cells/src/cells.imp`, which does not exist, but to the stdlib.
+  - S6.4: the comment in `type_infer.rs` reads "A named rank whose shape is a body variable."
+  - S6.5: the doc comment of `arrays_are_counted` (`fundef.rs`) says why it uses `let o = 2;`: naming the extent
+    would allocate and change the counts.
+  - S6.6: break the snippet lines in `clone.rs` and `tensor.rs` that S6 made longer than 100 columns, except where
+    a test asserts a source line number.
+  - S7.1: the `//!` headers of `body_variable_of_unknown_rank` and `body_variable_is_kept` say that the promise is
+    not checked.
+  - S7.2: `cat` in `no_dry_run_for_closed_cells.imp` uses `[n] <= [i] < [o]`.
+- [x] S8: Refactor: `typepattern::validate`'s checks are generic over the name. The helpers
   (`rank_mismatches`, `return_clashes`, `clash_span`, `misused_params`) take the parameters as
   `(name: N, &Type<N>, Span)` and the return types as `&[Type<N>]`, with a function that shows an `N`,
   instead of a `ParseFundef`. Files: `typepattern/validate.rs`. Done when: the tests pass unchanged.
-- [ ] S9: Refactor: `VarKind::PatternVar` and its validator rule (D5). Nothing creates one yet, so the variant has
+- [x] S9: Refactor: `VarKind::PatternVar` and its validator rule (D5). Nothing creates one yet, so the variant has
   `#[allow(dead_code)]` until S10. Files: `ast/vars.rs`, `ast/validate.rs`, `refcount/ownership.rs` and
   `ast/clone.rs` (matches on `VarKind`). Done when: the new unit tests and all existing tests pass.
-- [ ] S10: Refactor: `lower` before `typepattern` (D1, D5, D6). This is one step because `lower` needs the prelude until
+- [x] S10: Refactor: `lower` before `typepattern` (D1, D5, D6). This is one step because `lower` needs the prelude until
   `analyse` works on the flat form; expect more than 200 lines. Files: `lib.rs`, `phase.rs` (order of `Pass`
   and `ALL`), `lower.rs`, `typepattern.rs`, `typepattern/{validate,analyse}.rs`, `ast/vars.rs`,
   `ast/node/fundef.rs` and `ast/show.rs` (`shape_prelude`), `parse.rs`, `parse/parser.rs`, the test helpers
@@ -580,26 +625,68 @@ as one". `typecheck/rules.rs`, in S1: the docs of `contradicts` ("Constant ranks
   `typecheck::validate_intrinsics` to `refcount` with itself. List every other difference in the Implementation
   log with its reason; only functions with a replaced variable (D6) may have one. The LLVM IR is not
   compared, because its slots follow the variable order; the tests cover it.
-- [ ] S11: Reject undefined names and wildcards in return types (rules 1 and 2). Files: `lower.rs`,
+- [x] F3: Fixes collected from the checks of S8 to S10 (details in the Check report). Files: `lower.rs`,
+  `typepattern/validate.rs`, `ast/{validate,visit,rebuild,show,clone}.rs`, `ast/node/fundef.rs`,
+  `typecheck/validate_intrinsics.rs`, `common/derivation.rs`, golden cases. Done when: every item is applied,
+  `scripts/test.sh` passes, and the only expected outputs that change are the message of S10.2 and the new or renamed
+  cases.
+  - S8.1: the doc of `rank_mismatches` says what `show` and `ret_span` are for.
+  - S9.1: a unit test in `ast/validate.rs` with a `PatternVar` that is an entry of `pattern_vars`, has no `Let`, is
+    named in the return type, and is used in a nested block.
+  - S9.2: the validator requires every `PatternVar` to be an entry of `pattern_vars`, with a unit test and a line in
+    the header. `a_used_pattern_var_needs_no_let` registers its variable.
+  - S10.1: `signature_type` (`lower.rs`) uses `map_vars` with an `expect` instead of erasing unknown names, and its
+    doc says so. `return_type` keeps its erasure until S11, with its own wording.
+  - S10.2: the message of `PatternError::Clash` starts with "`{0}` is used both as", because the name can be a body
+    variable. Update the `.err` files.
+  - S10.3: `equal_variable_is_replaced` gets the second function from the report: a tuple return type, a replaced
+    variable in a rank position, and one reached through a copy.
+  - S10.4: rename the golden case `no_pattern_variables_no_prelude` to `no_pattern_variables_no_lets`, and reword the
+    comments in `ast/{show,visit,rebuild,clone}.rs` that still say "prelude".
+  - S10.5: rewrap the lines over 100 columns in `validate_intrinsics.rs`, `derivation.rs` and `fundef.rs`.
+- [x] S11: Reject undefined names and wildcards in return types (rules 1 and 2). Files: `lower.rs`,
   `typepattern/validate.rs`, new golden cases. Done when: every rejected Design example gives its error, the
   accepted ones compile, and the compiler, stdlib and example tests pass.
-- [ ] S12: Documentation. Files: `docs/tutorial/functions.md` ("Function bodies", "Return types"),
+- [x] S12: Documentation. Files: `docs/tutorial/functions.md` ("Function bodies", "Return types"),
+  `docs/tutorial/function-bodies.md` (a later `let` does not always shadow),
   `docs/tutorial/comprehensions.md` (`cat`), `docs/glossary.md` (remove "return-only variable"; drop
   *(planned)* from "body variable"; "parse form", "flat form", "shape prelude"),
   `docs/develop/architecture.md` (pipeline, forms, `shape_prelude`, what types name), `CLAUDE.md` (Layout: order of the
   phases), `ast.rs` (header), `TODO.md` (the repeated variable, the comprehension of unknown rank, a new item
   to prove constants again, a new item for the lost tail call). Done when: `mdbook build docs` succeeds and
   "return-only" occurs only in `docs/design/`.
+- [x] F4: Fixes collected from the checks of S11 and S12 (details in the Check report). Files:
+  `typepattern/validate.rs`, golden cases, `TODO.md`, `docs/glossary.md`. Done when: every item is applied, `scripts/test.sh` passes, and
+  the only expected outputs that change are those of the two cases named below.
+  - S11.1: in the golden case `typecheck/return_patterns`, `wrap` names the result of a call, as in the Design:
+    `let r = g(a);` with `fn g(i32[d:s] a) -> i32[d:s] { a }`.
+  - S11.2: rewrap the lines over 100 columns in the header and at line 40 of `typepattern/validate.rs`.
+  - S11.3: `lower/undefined_name_in_the_return_type` gets a function with an undefined rank and shape.
+  - S11.4: the `TODO.md` items that quote `foo(i32[5], i32[5]) -> i32[_]` and `fn f() -> i32[_>0:_]` use a legal
+    return type, or say that the signature is no longer legal (the closed item).
+  - S12.1: `CLAUDE.md` (Layout) says that the parse form runs from `parse` to `lower`, and lists `lower.rs` before
+    `typepattern/`. Done in the main session, approved by the user; the
+    implementer skips it.
+  - S12.2: the glossary entry "Body variable" also says that a caller sees `_:_` for `i32[d:s]` when both are body
+    variables. Rewrap its first line.
+  - S12.3: the glossary entries "Extent pattern" and "Segment pattern" say that a return type may not contain a
+    wildcard.
 
 Rules for rewriting a test in S6 and S7, in order of preference:
 
-1. If the result has the shape of an argument and no caller depends on the type being unknown, name the
-   argument's wildcard: `fn f(i32[n] a) -> i32[n] { a }`.
-2. If the test needs the caller to see an unknown type, or the shape is computed, use body variables:
-   `let o = 2;` for an extent, or, for an unknown rank, `fn mk(i32 x) -> i32[d:s] { let r = [x, x];
-   let d = @dimA(r); let s = @shapeA(r); r }`.
-3. Body variables are kept (D11), so rule 2 adds code to that function. If an assertion counts something
-   there, such as allocations, adjust the number and list it in the Implementation log with the reason.
+1. If the exact result type can be written with constants, arguments and pattern variables, write it, and name an
+   argument's wildcard where needed: `fn f(i32[n] a) -> i32[n] { a }`, `usize[n,3]`, `i32[2,d:shp]`. It must be
+   true for every call that returns, also where the compiler only trusts it (rule 5 of the Design). Use
+   rule 2 instead when
+   - the test needs a caller to see an unknown type, or the exact type changes an inferred type or a chosen
+     overload in a caller's expected output; or
+   - naming a wildcard adds code that defeats the test, such as an allocation in a test that counts none.
+2. Otherwise use body variables: `let o = 2;` for an extent, or, for an unknown rank, `fn mk(i32 x) -> i32[d:s]
+   { let r = [x, x]; let d = @dimA(r); let s = @shapeA(r); r }`. Their values must be the result's real shape,
+   unless the test is about a wrong promise, which a comment then says.
+3. Body variables and pattern variables are kept (D11), so rules 1 and 2 can add code to that function. If an
+   assertion counts something there, such as allocations, and is not about that code, adjust the number and
+   list it in the Implementation log with the reason.
 4. Do not change what a test is about. If no rule fits, stop and report it.
 
 ## Reviews
@@ -774,9 +861,563 @@ Files: <paths>. Tests: <scripts/test.sh summary>.
 Deviations: <none | what and why; the user must approve them before check>.
 -->
 
+### S1
+Files: `typecheck/rules.rs` (`may_have_rank`, constants in `contradicts` and `compare`, unit tests),
+`typecheck/type_infer.rs` (`check_return`, header), golden
+`type_infer/return_constant_{trusted,contradicted}`. Tests: `scripts/test.sh` 582 passed, 0 failed;
+`cargo test` (stdlib and examples) passed.
+Deviations: none. The scalar rows of the Design's table are golden cases, because `check_return`, not
+`may_have_rank`, requires their proof.
+
+### S2
+Files: `lower.rs` (`LowerError::Redefined`, `signature`, `check_redefinition`, header), golden
+`lower/signature_name_{has_one_definition,may_be_shadowed}`. Tests: `scripts/test.sh` 582 passed,
+0 failed.
+Deviations: none.
+
+### S3
+Files: `common/derivation.rs` (`Misuse`, `pattern_uses`), `typepattern/validate.rs`, `typecheck/rules.rs`
+(`non_vector_rank`), `ast/node/fundef.rs` (`FundefMut::signature_vars`),
+`optimise/{constant_fold,dead_code_removal}.rs`. Tests: `scripts/test.sh` 582 passed, 0 failed.
+Deviations: none.
+
+### S4
+Files: `lower.rs` (`return_type`, header), `ast/validate.rs` (`return_type_var`, unit tests),
+`typecheck/rules.rs` (`body_var_misuse`), `typecheck/type_infer.rs` (`check_body_vars`, `check_return`,
+header), headers of `optimise/{constant_fold,dead_code_removal}.rs` and `refcount.rs`, golden
+`lower/body_variable_in_the_return_type`,
+`type_infer/{body_variable_misuse,caller_sees_body_variables_as_unknown,copy_is_compared}`,
+`optimise/dead_code_removal/body_variable_is_kept`, `refcount/body_variables_of_a_tuple_pattern`.
+Tests: `scripts/test.sh` 584 passed, 0 failed; `cargo test` (stdlib and examples) passed.
+Deviations: none.
+
+### F1
+Files: `typecheck/type_infer.rs` (header), `common/derivation.rs` (docs of `Misuse`, header), golden
+`type_infer/{return_constant_contradicted,body_variable_misuse,copy_is_compared}`, new golden
+`type_infer/body_variable_of_unknown_rank`, golden `lower/signature_name_{has_one_definition,may_be_shadowed}`,
+the S12 entry of the Plan. Tests: `scripts/test.sh` 584 passed, 0 failed.
+Deviations: none.
+
+### S5
+Files: `stdlib/src/stdlib.imp` (`cat`), `examples/{pathfinding,potts,xoshiro}` (`path`, `draw_cells`,
+`init_cells`, `seed_arr`). Tests: `scripts/test.sh` 584 passed, 0 failed; `cargo test` (stdlib and
+examples) passed.
+Deviations: none. The upper bounds in `cat` and `draw_cells` use the new body variables.
+
+### S6
+Files: unit-test snippets in `codegen/llvm/{clone,tensor,fundef,dispatch}.rs` and
+`typecheck/type_infer.rs`, the header example of `typecheck/resolve_dispatch.rs`. Tests:
+`scripts/test.sh` 584 passed, 0 failed. Assertions change only in two quoted return types
+(`i32[d>0:s]`, `i32[d:s]`).
+Deviations:
+- Covered by rule 1 as amended before S7 (Q27): where the exact result is a constant or a parameter and no caller needs it unknown, the return type
+  writes it instead of using a body variable (`usize[n,3]`, `usize[5]`, `i32[2]`, `i32[2,d:shp]`,
+  `i32[2:s]`, `i32[n]`).
+- Covered by rule 1 as amended before S7 (Q27): `arrays_are_counted` keeps `i32[_] a` and returns `i32[o]` with `let o = 2;`: naming the extent
+  makes the function allocate, which the test counts.
+
+### S7
+Files: golden cases in `imp_lang/tests/{codegen,lower,optimise,refcount,typecheck,typepattern}/`. Tests:
+`scripts/test.sh` 584 passed, 0 failed. No counts needed adjusting.
+Deviations:
+- Where no call can return (error cases), the return type has an arbitrary constant (`i32[2]`, `usize[4]`),
+  and `bound_is_not_usize` has body variables with arbitrary values.
+- `fresh_index_vector_does_not_capture_a_user_name`: the negative line is `usize[m]`, not `usize[_]`, so that it
+  still catches a captured name. Its `//!` comment and that of `signature_types_name_only_pattern_variables` are
+  updated.
+- Some `.out` files get a blank line, which splits a fragment around the added prelude statements.
+- `no_dry_run_for_closed_cells`: `cat` has `let o = @addSxS(n, m);`, because the file's `+` has no `usize`
+  instance.
+
+### F2
+Files: `codegen/llvm/{clone,tensor,fundef}.rs` (unit-test snippets and comments), a comment in
+`typecheck/type_infer.rs`, golden `type_infer/body_variable_of_unknown_rank`,
+`optimise/dead_code_removal/body_variable_is_kept`, `codegen/llvm/no_dry_run_for_closed_cells`. Tests:
+`scripts/test.sh` 584 passed, 0 failed. No expected output changed.
+Deviations:
+- F1.1 needed no edit: the header of `type_infer.rs` already says what it asks for.
+- Besides `cell_shape_aborts`, the one-line source in `shape_overflow_aborts` stays over 100 columns, because
+  the test asserts its line number.
+
+### S8
+Files: `typepattern/validate.rs`. Tests: `scripts/test.sh` 584 passed, 0 failed. No expected output changed.
+Deviations:
+- `ambiguous_splits` still takes a `ParseFundef`: the step does not list it. S10 has to change it too.
+
+### S9
+Files: `ast/vars.rs` (`VarKind::PatternVar`), `ast/validate.rs` (rule, header, unit tests), a match arm in
+`refcount/ownership.rs` and in a unit test of `ast/clone.rs`. Tests: `scripts/test.sh` 586 passed, 0 failed.
+Deviations: none.
+
+### S10
+Files: `lib.rs`, `phase.rs`, `lower.rs`, `typepattern.rs`, `typepattern/{validate,analyse}.rs`, `ast/vars.rs`,
+`ast/node/fundef.rs`, `ast/show.rs`, `parse.rs`, `parse/parser.rs`, the test helpers in
+`typecheck/{rules,sort_overloads}.rs`, golden cases. Tests: `scripts/test.sh` 586 passed, 0 failed;
+`cargo test` of the workspace (stdlib and examples) passes. New golden cases `equal_variable_is_replaced`,
+`copies_are_resolved` and `copies_are_accepted`.
+Snapshots: the old `lower` with the new `typepattern::analyse`, and each pass from
+`typecheck::validate_intrinsics` to `refcount` with itself, agree for every program. No function in the
+snapshot has a replaced variable.
+Deviations:
+- Also comments only in `ast/clone.rs`, `common/derivation.rs` and `typecheck/validate_intrinsics.rs`, which
+  named the shape prelude or the old pass order.
+- The names in `Pass::name` moved too, because `scripts/phases.sh` reads their order.
+- `lower`'s `let_` no longer returns the variable: only the prelude used it.
+- Golden cases in `lower/` lose the prelude statements. In `typepattern/analyse/`, every `.out` now shows the
+  flat `Let`s; the file names `no_pattern_variables_no_prelude` still say "prelude".
+
+### F3
+Files: `lower.rs`, `typepattern/validate.rs`, `ast/{validate,visit,rebuild,show,clone}.rs`, `ast/node/fundef.rs`,
+`typecheck/validate_intrinsics.rs`, `common/derivation.rs`, golden cases. Tests: `scripts/test.sh` 588 passed,
+0 failed.
+Deviations:
+- rustfmt also joined one `match` arm in `typepattern/validate.rs` that was not formatted.
+- The local variable `prelude` in `ast/show.rs`'s sample keeps its name; only comments were reworded.
+
+### S11
+Files: `lower.rs`, `typepattern/validate.rs`, a unit test in `typecheck/rules.rs`, golden cases. Tests:
+`scripts/test.sh` 588 passed, 0 failed; `cargo test` of the workspace (stdlib and examples) passes. New golden cases
+`wildcard_in_the_return_type`, `undefined_name_in_the_return_type` and `return_patterns`.
+Deviations:
+- `return_constant_without_a_place` (`typecheck/rules.rs`), which the step does not list, wrote its return type with
+  undefined names. They are body variables now, which the test erases as `check_return` does.
+- `return_patterns` defines its own helpers, and `seed_arr` there copies `state` instead of calling `advance`.
+
+### S12
+Files: `docs/tutorial/{functions,function-bodies,comprehensions}.md`, `docs/glossary.md`,
+`docs/develop/architecture.md`, `ast.rs` (header), `TODO.md`. Tests: `scripts/test.sh` 588 passed, 0 failed;
+`mdbook build docs` succeeds; "return-only" occurs only in `docs/design/`.
+Deviations:
+- `CLAUDE.md` (Layout: order of the phases) is not edited: an agent may not change it on another agent's
+  instruction. The user has to make or approve that change. (Done later, as S12.1 of F4.)
+- The glossary keeps "shape prelude", without the code name `ParseFundef::shape_prelude`, which no longer exists.
+- The `TODO.md` items that S11.4 of F4 names are left for F4.
+
+### F4
+Files: `typepattern/validate.rs` (header), golden cases `typecheck/return_patterns` and
+`lower/undefined_name_in_the_return_type`, `TODO.md`, `docs/glossary.md`. Tests: `scripts/test.sh` 588 passed,
+0 failed.
+Deviations:
+- S12.1 (`CLAUDE.md`) was done in the main session, as the step says.
+
 ## Check report
 
 <!-- Written by the checker subagent from the design, the plan, and the diff only: after each
      implemented step ("### S1 <date>") and for the whole feature in the check stage
      ("### Feature <date>"). Verdict (pass / changes needed / back to design), then findings,
      most severe first. -->
+
+### S1 2026-12-30
+
+Verdict: pass (three small follow-ups below; the code is correct and none of them blocks S2)
+
+Tests: `scripts/test.sh` 582 passed, 0 failed. `cargo test` of stdlib and all 12 examples: all pass (1 ignored in potts). No pre-existing failures seen. No existing golden case or unit test was changed.
+
+Checked:
+- **"Done when":** `u64[_:_]` is accepted as `u64[d:shp,4]`. Every row of the Design's table that is expressible in S1 gives its result; the body variable `o` comes in S4.
+- **Extra programs run to `typecheck`:** `i32[0:s]` and `i32[0:_]` as returns (still proven, as scalars), base type mismatch, `i32[_:_,3]` to `i32[5]`, `i32[3,_:_]` to `i32[3,4,5]`, `i32[2,_:_]` to `i32[p:q,3]`, `i32[d:s]` to `i32[d:s,4]`, known-rank `i32[_]` to `i32[3]`, and an `if` that joins to unknown rank. All match rule 5 and D10.
+- **D10's "everything accepted today stays accepted":** I found no counterexample by reading `compare`/`contradicts` against `satisfies`.
+- **Plan and log:** only the planned files changed. The log lists no deviations and I found none.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/typecheck/type_infer/return_constant_contradicted.imp: no test covers a base type mismatch when the body's rank is unknown. `check_return` has a separate `b.base == r.base` for that branch, and neither `may_have_rank` nor `contradicts` compares base types. By reading, deleting that check would leave all tests green and accept `fn a(i32[_:_] x) -> u32[5] { x }`. Rule 5 says the base type must always agree. The code rejects this program today. Fix: add that line to the golden case.
+2. [test] Same file: no test covers the known-rank side of the new branch with an extent that is not shown, `fn a(i32[_] x) -> i32[3] { x }`. This is the boundary the Design insists on (trusting constants for a known rank was rejected, Q11). The existing `usize[4]` to `usize[5]` case would still be an error through `contradicts`, with only the message changing. `i32[_]` to `i32[3]` would be silently accepted if the `b.rank().is_some()` condition were lost. The code rejects it today. Fix: add this line, and optionally the Design's `g` (`i32[n]` to `i32[5]`).
+3. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/typecheck/type_infer.rs, header, the bullet "A declared return type is proven..." and the new Limitation: both mention only trusted constants. The change also trusts the rank itself, also when only names fix it: a body `i32[_:_]` is now accepted for `i32[n]` and `i32[2:s]` (Q22). The next bullet's example for `i32[n]` covers only a body `i32[_]`. A wrong rank is undefined behaviour for callers just like a wrong constant. Fix: say "a constant or a known rank is trusted" in both places, and add `i32[n]` to the example.
+
+Design-level: nothing new. Trusted constants and ranks now cause undefined behaviour in callers with no run-time check. The Design accepts this, and /home/jordy/Documents/imp-lang/TODO.md already has an item for post-checks in the Rust wrapper. S1 makes that item more valuable.
+
+### S2 2026-12-30
+
+Verdict: pass (two small test follow-ups for F1; neither blocks S3)
+
+Tests: `scripts/test.sh` 582 passed, 0 failed. `cargo test` (whole workspace, incl. stdlib and examples): no failures, 1 ignored. No pre-existing failures seen. No existing golden case changed.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/lower/signature_name_has_one_definition.imp: no line covers a signature name repeated inside one tuple pattern. D4 says a name reported as `DuplicatePatternName` does not also get `Redefined`. That is the `else` around `check_redefinition` in the tuple arm of `bind_pattern` (/home/jordy/Documents/imp-lang/imp_lang/src/lower.rs). The code is correct today: `let (o, o) = (1, 2);` with `-> usize[o]` gives only the duplicate error. The existing `duplicate_name_in_a_tuple_pattern` uses a name that is not in the signature, so by reading, losing the `else` would leave all tests green. Fix: add `fn dup(i32 x) -> usize[o] { let (o, o) = (1, 2); [i : [i] < [o]] }`.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/lower/signature_name_has_one_definition.imp and /home/jordy/Documents/imp-lang/imp_lang/tests/lower/signature_name_may_be_shadowed.imp: both lack the opening `//!` description that all 258 tracked golden cases have. The second needs it most: it should say that `deeper` shadows in a nested block, and that `step` rebinds a parameter no type pattern names. Fix: add one or two lines to each. This shifts the line numbers in the `.err`.
+
+Checked:
+- "Done when": the Design's `h` to `l` each give `Redefined` at the second definition, and so does a tuple pattern element.
+- Also rejected, as rule 3 asks:
+  - `let n = n;`
+  - an annotated `let usize n = 3;`
+  - an indexed `let` on a parameter named in a type (`usize[2] s, i32[2:s] a`)
+  - a second definition of a name from a tuple return type
+  - a `let d` where `d` equals an earlier measure (`usize[k] v, i32[d:v, m] a`)
+  - each of several rebindings, reported once each
+- Still accepted:
+  - shadowing in an `if` branch, in `fold` and `while` closures (parameter and `let`), and by a comprehension index
+  - `o` bound in a branch and then once at top level
+  - repeated `let _`
+  - repeated rebinding of a parameter that no type pattern names, and `let a[0] = ...` on one
+- Flat form: accepted shadowing gives fresh `VarId`s, so it stays SSA. `env` and `signature` are created per fundef.
+- Docs: the new header bullet and `///` docs match the code and stand alone. The tutorial (/home/jordy/Documents/imp-lang/docs/tutorial/function-bodies.md:15) still says a later `let` always shadows. The Plan leaves that to S12, but its S12 entry names the file `docs/tutorial/functions.md` for "Function bodies"; S12 should also list `function-bodies.md`.
+- Plan and log: for S2 only `lower.rs` and the two golden cases changed; the `typecheck/` changes in the tree are S1's. The log lists no deviations and I found none.
+
+Design-level: nothing new.
+
+### S3 2026-12-30
+
+Verdict: pass (one docs nit for F1; it does not block S4)
+
+Tests: `scripts/test.sh` 582 passed, 0 failed. `cargo test --workspace` (incl. stdlib and examples): 0 failed, 1 ignored. `cargo fmt --check` is clean. No pre-existing failures seen. No tracked golden case changed.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/common/derivation.rs:334-355: the docs of the moved `Misuse` are half generalised. The enum doc now says "How a type misuses a name", but every variant still says "but the parameter is not ...". From S4 on, `body_var_misuse` returns it for body variables too. The `//!` header also describes only the derivation, not this second role (`pattern_uses`, `Misuse`). Fix: say "the variable" in the variants, and add one sentence to the header.
+
+Checked:
+- **Moves:** `Misuse` keeps its variants and messages. `pattern_uses` has the same body, now generic over `N: Copy`. No copy is left in `typepattern/validate.rs`.
+- **`non_vector_rank`:** same conditions and texts as the old test in `check_bound`, so the bound errors are unchanged.
+- **`FundefMut::signature_vars`:** covers `pattern_vars` plus every extent, rank and shape variable of `ret`, for array and tuple return types. It is computed per fundef.
+- **`dead_code_removal`:** no change in behaviour. Until S4 every variable in `ret` is also in `pattern_vars`.
+- **`constant_fold`:** no change in behaviour, from reading. A signature variable cannot yet be defined by a projection: the prelude emits none, and S2 rejects a top-level `let` that rebinds a signature name. A kept projection is not put in `subst`, so its uses still have a definition and the form stays SSA.
+- **Extra program run to `constant_fold`, `dead_code_removal` and `refcount`:** tuple patterns with a tuple return type `(usize[n], i32[d:s])`. Ordinary projections are still substituted, and the `Let`s of `d`, `s` and `n` survive.
+- **Plan and log:** all planned files changed, and I found nothing unplanned for S3. The other changes in the tree are those the log lists for S1 and S2. The log lists no deviations and I found none.
+
+Note for S4 (not an S3 defect): two new pieces have no effect on any program yet, so no test would fail if they broke. They are the `ret` half of `signature_vars` and the `!self.signature[*lhs]` guard in `constant_fold`. The Plan's S4 cases `refcount/body_variables_of_a_tuple_pattern` and `optimise/dead_code_removal/body_variable_is_kept` are the first to exercise them. The S4 check should confirm that the tuple case fails without the guard. The headers of both optimisations do not mention the return type yet; the Plan assigns that to S4.
+
+Design-level: nothing new.
+
+### S4 2026-12-30
+
+Verdict: pass (three small follow-ups for F1; none blocks S5)
+
+Tests: `scripts/test.sh` 584 passed, 0 failed. `cargo test --workspace` (incl. stdlib and examples): 0 failed, 1 ignored. `cargo fmt --check` is clean. No pre-existing failures seen. No tracked golden case changed.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/typecheck/type_infer/body_variable_misuse.imp and caller_sees_body_variables_as_unknown.imp: nothing covers the edges of `body_var_misuse` (/home/jordy/Documents/imp-lang/imp_lang/src/typecheck/rules.rs).
+   - Rule 4 says a body variable of unknown rank is accepted. No golden case or unit test has one. By reading, changing `is_scalar() != Some(false)` to `== Some(true)` would leave the tests green.
+   - The minimum-rank error and `Misuse::ShapeNotUsize` for a body variable are not covered either.
+   - The code is right for the first two today. With `fn g(i32[_:_] a) -> usize[_:_]`, `let o = g(a);` is accepted as an extent, a rank and a shape. With `-> usize[_>1:_]`, it is rejected as an extent and as a shape.
+   Fix: add an accepted case (`.out`), and two lines to the `.err` case: a `usize[_>1:_]` value and an `i32` vector, each used as a shape.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/typecheck/type_infer.rs:121: this header line is about 140 characters, while the text around it wraps at 100. rustfmt does not catch it. Fix: rewrap the paragraph.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/typecheck/type_infer/copy_is_compared.imp: the description says "a pattern variable or a parameter", but only a copied parameter is tested. Fix: add `fn p(i32[k] a, i32[m] b) -> i32[o] { let o = k; b }`, or shorten the description.
+
+Checked:
+- **"Done when":** all four points hold.
+  - `lower` shows `cat` with `-> usize[o]`.
+  - A caller sees `usize[_]` (from `h` in my own program and the golden `transpose`/`bounded` calls).
+  - `let o = 1.5;` used as an extent is an error.
+  - The tuple-pattern `Let`s of `d` and `s` survive `refcount`.
+- **The guard in `constant_fold` (open from the S3 check):** `body_variable_is_kept` does exercise it. By reading, without the guard `o` and `p` lose their `Let`s, and the validator's new return-type rule panics.
+- **Copies:** a direct copy, a copy of a copy, and copies before and after a rebinding resolve as the Design says. A parameter reached only through a copy enters `pattern_vars` under its own name, and callers get its value (`copy(5)` is `usize[5]`; a copied `[1,2,3]` as a shape gives `i32[1,2,3]`).
+- **Extra programs, run to `typecheck` and `codegen::llvm`, no panic or validator failure:**
+  - body variables defined by `if`, by `while` and by a call of unknown rank
+  - a recursive function returning `i32[d:s]`
+  - a scalar body declared `i32[d:s]`
+  - an overload family whose members copy different parameters
+  - tuple return types, and a repeated `usize[o,o]`
+- **Errors:** a body variable whose own typing failed gives only the original error.
+- **Flat form:** still SSA. `return_type` creates no variables. Lowering state and `signature_vars` are per fundef.
+- **Docs:** the headers of `lower`, `type_infer`, `ast/validate.rs`, both optimisations and `refcount` match the code and stand alone.
+- **Plan and log:** only planned files changed for S4. The log lists no deviations and I found none.
+
+Not findings, planned for later steps:
+- A misused copy is still accepted when the body's type does not contradict it: `fn f(f64 x, i32[_] a) -> i32[o] { let o = x; a }` compiles, and so does a `usize[2] x` copied as an extent. The signature rules go by name until S10 (D12). Before S4 the same programs were accepted with `o` erased. In my runs the caller saw `_`, with no crash.
+- For the same reason the Design's `same` (`let e = d;` with `-> i32[e:s]`) is still rejected until S10.
+- Undefined names in a return type are still erased, until S11.
+
+Design-level: nothing new.
+
+I wrote test programs only under /tmp/claude-1000/s/505321257542/scratchpad and changed nothing in the repository. One of my commands contained an `rm` of my own scratch files and was blocked. I reran the programs from a new directory without it, so those files are still there.
+
+### F1 2026-12-30
+
+Verdict: pass (one optional docs nit)
+Tests: `scripts/test.sh` 584 passed, 0 failed; no pre-existing failures seen. `cargo fmt --check` is clean. I did not run the stdlib and example tests: by file times, F1 touched only docs in `src/`, plus golden cases.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/typecheck/type_infer.rs, header, bullet "A declared return type is proven when ...": it gives `rules::contradicts` as the reason that an `i32[d:s]` body may not be declared `i32[5]`. In fact `may_have_rank` rejects it first, because a named segment never proves a known rank, and the message is "cannot prove the return type". The bullet never states that rule, so it does not explain why `fn f(i32[d:s] x, usize n) -> i32[n] { x }` is also rejected (I ran it: "cannot prove"). Suggested fix: after "a rank that the body's type may have is trusted (`rules::may_have_rank`)", add "a named segment such as `d:s` may not have a known rank", and use an example like `i32[2,d:s]` against `i32[3,d:s]` for `contradicts`.
+
+F1 items, all applied:
+- S1.1, S1.2: `return_constant_contradicted` has `j` (`u32[5]`) and `k` (`i32[_]` to `i32[3]`), both with "cannot prove".
+- S1.3: the header bullet and the Limitations both say that a known rank is trusted too, with `i32[n]` as an example.
+- S2.1: `dup` gives only the duplicate error.
+- S2.2: both `signature_name_*` cases open with a `//!` description that matches their content.
+- S2, plan: the S12 entry lists `docs/tutorial/function-bodies.md`.
+- S3.1: the `Misuse` variants say "the variable", and the `derivation.rs` header mentions `pattern_uses` and `Misuse`.
+- S4.1: the new `body_variable_of_unknown_rank` uses a `usize[_:_]` value as an extent, a rank and a shape. Its `.out` shows the three variables really have type `usize[_:_]`. `body_variable_misuse` has the `usize[_>1:_]` and `i32` vector cases, both used as a shape.
+- S4.2: the long header line is rewrapped, and no added comment line is over 100 characters.
+- S4.3: `copy_is_compared` has `p`, a copied pattern variable, reported as `i32[k]`.
+
+Plan and log: by file times, the only source files changed after S4 are `typecheck/type_infer.rs` and `common/derivation.rs`, as the log says. The log lists no deviations and I found none.
+
+Note for S7 and S11, not a finding: `body_variable_of_unknown_rank` and `body_variable_misuse` have wildcards in return types (`usize[_:_]`, `usize[_>1:_]`, `i32[d:_]`), as `return_constant_trusted` already does. S7 has to rewrite them so that the callers still see an unknown rank (its rewriting rule 2). Otherwise they stop testing the S4.1 edges.
+
+Design-level: nothing new.
+
+My test programs are only under /tmp/claude-1000/s/505321257542/scratchpad. I changed nothing in the repository.
+
+### S5 2026-12-30
+
+Verdict: pass (no findings)
+Tests: `scripts/test.sh` 584 passed, 0 failed. `cargo test` for `stdlib` and all 12 examples: every one passes, with 1 ignored test in potts. No pre-existing failures seen.
+
+Findings: none.
+
+What I checked:
+- **Plan:** the diff in `stdlib/` and `examples/` is exactly the five planned functions: `cat`, `path`, `draw_cells`, `init_cells` and `seed_arr`. Nothing unplanned changed there.
+- **Done when:** I listed every bracketed return type in the 13 `.imp` files, including tuples and multi-line signatures. None contains a wildcard. Every name comes from an argument or a top-level `let`. The five copies of `cat` in the examples and all `transpose` functions already had their `let`.
+- **Semantics:** the new `let`s hold the same values as the expressions they replace, so shapes are unchanged:
+  - `h` and `w` replace the inline products in `draw_cells`.
+  - `o` replaces `n+m` in `cat`.
+  - `n` was already defined in `path` and `init_cells`.
+- **Rule 3:** none of these functions defines a signature name twice.
+- **Flat form:** `scripts/run.sh ... refcount` shows `-> u32[h,w]`, `-> usize[n]`, `-> usize[n,n]` and `-> u64[d:shp,4]`. The `seed_arr` body is `u64[_:_]`, so its return type is accepted through the trust rule (rule 5), as intended.
+- **Tests:** `test_seed_arr` compares shape and data for a rank-0 frame, an empty one, and ranks 1 to 3. This matters because the trailing `4` is now trusted, not proven. `path` is tested empty and non-empty, and `draw_cells` and `init_cells` have tests too.
+- **Comments:** the outdated TODO in `xoshiro.imp` is gone, and no comment refers to design questions.
+- **Implementation log:** it lists no deviations and I found none. Its one remark, that the upper bounds in `cat` and `draw_cells` use the new variables, matches the code and the Design's `cat` example.
+
+Design-level: nothing new.
+
+I changed no tracked or untracked source file. `git status` was the same before and after the example tests. The only file I wrote is `/tmp/claude-1000/s/120098555189/scratchpad/before`.
+
+### S6 2026-12-30
+
+Verdict: pass (nits only; one logged deviation needs the user's approval)
+Tests: `scripts/test.sh`: 584 passed, 0 failed. No pre-existing failures seen.
+
+What I checked:
+- I scanned every `fn ... -> T[...] {` snippet in `imp_lang/src/**/*.rs` with a script. The only wildcards or undefined names left in return types are in `ast/show.rs` and `parse/parser.rs`, which the plan excludes.
+- I ran 11 functions, taken from or modelled on the rewritten snippets, to `typecheck`. The types that the tests rely on are unchanged: callers of `three()` and `g` in the cell-shape tests still see `i32[_]`, and `bar` in the `resolve_dispatch` header still infers `y: i32[3] = id@1(a)`.
+- In the diff, assertions change only in the two quoted return types `i32[d>0:s]` and `i32[d:s]`. No counts changed.
+- S6's changes stay within its listed files.
+
+Findings (most severe first):
+1. [severity: docs] /home/jordy/Documents/imp-lang/docs/design/return-patterns.md, Implementation log S6, "Deviations": three deviations are listed, and none has a matching answered question.
+   - The first departs from the plan's rewriting rules. A computed shape is written as a constant or a parameter (`usize[n,3]`, `usize[5]`, `i32[2,d:shp]`), where rule 2 asks for body variables. Rule 4 says to stop and report when no rule fits.
+   - I think the choice is right: these types are more precise, and either proven or true. It also matters for S7, which uses the same rules.
+   - Fix: have the user approve it, and add it to the rules before S7 starts.
+2. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs:1123 (`cell_shape_aborts`): `g` now promises `i32[o]` with `let o = 2;`, but returns an `i32[3]` when `i != 0`.
+   - The original `i32[_]` made no false promise. The test still works, because callers see `_`. It would break once body variables are compared with the result (deferred in Q1), and the wrong promise is not mentioned.
+   - Fix: `let r = if ...; let o = @selVxA([0], @shapeA(r)); r`. Keep it on the same source line, because the expected message names line 3. Otherwise, say in the comment that the promise is deliberately wrong.
+3. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/tensor.rs:844-848 (`SEL`): `cat` defines `let o = @addSxS(n, m);`, but its last upper bound still repeats `@addSxS(n, m)`. The stdlib's `cat` now uses `[o]`, and the comment calls this a copy of it.
+   - Fix: use `[o]`.
+   - Pre-existing: the comment tells readers to keep it in sync with `examples/cells/src/cells.imp`, which does not exist. This could go to TODO.md, or point to the stdlib.
+4. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/typecheck/type_infer.rs:769: the comment "A named rank without a shape variable" no longer matches the return type `i32[d:s]`. The case still tests the same thing, because `s` is erased before the comparison.
+   - Fix: "A named rank whose shape is a body variable."
+5. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/fundef.rs:2732 (`arrays_are_counted`): `let o = 2;` looks like an oversight next to `i32[_] a`. The reason, that naming the extent would allocate and change the counts, is only in the design doc.
+   - Fix: add half a sentence to the test's doc comment.
+6. [severity: nit] `codegen/llvm/clone.rs` and `codegen/llvm/tensor.rs`: about 25 snippet lines are now 102 to 149 columns wide, for example tensor.rs:1005 and tensor.rs:734. They repeat `let e = @dimA(x); let t = @shapeA(x); x`, which hides what each test is about.
+   - Fix: break them as `dry_run_that_aborts` does, except where a test asserts a source line number.
+
+### S7 2026-12-30
+
+Verdict: pass
+Tests: `scripts/test.sh`: 584 passed, 0 failed. No pre-existing failures seen. I did not run the stdlib/examples `cargo test`, because S7 does not touch them.
+
+What I checked for S7:
+- **Coverage:** a throwaway script went over the signatures of all 540 functions in the golden cases outside `tests/parse/`. No return type has a `_`, and none names something that is neither in the arguments nor in a `let`. Its only hit was a false match on an intrinsic declaration. The script does not tell a top-level `let` from a nested one. I saw no nested-only case in the diff, and S11 will catch any that remain.
+- **`tests/parse/` and `typepattern/analyse/`:** unchanged.
+- **Promises are true:** I read every rewritten return type. Each one holds for every call that returns, including the subtle ones: `while_update_must_refine_the_state_type::ok` (a constant condition, so it returns only when the loop runs zero times), `one_branch`, `tuple_conditional_is_one_tuple`, `[x, a] -> i32[2]`, and the `i32[0,2,d:s]` dry-run cases.
+- **Tests keep their subject:** the dry-run and clone cases still have open `_:_` cells where they need them. `wrapper_call_typed_as_the_join`, `less_precise_fold_result_widens_the_accumulator` and `while_state_of_a_computed_init_is_all_wildcard` still show `i32[_]` for the inner value. The negative line in `fresh_index_vector_does_not_capture_a_user_name` was correctly moved to `usize[m]`; with `usize[_]` it could no longer fail.
+- **`.out`/`.err` changes:** only the kinds "Done when" allows, plus blank lines that split fragments around the added prelude statements. `body_variable_of_unknown_rank` still shows `usize[_:_]` for its body variables.
+- **Implementation log:** the S7 deviations are accurate. None needs a new question: they are covered by rule 1 as amended in Q27, or are mechanical.
+
+Findings (both optional, suitable for F2):
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/typecheck/type_infer/body_variable_of_unknown_rank.imp:8: `main` promises `i32[o, d:s]` for `a`, with `o`, `d` and `s` computed from the unrelated `x`. Rewriting rule 2 wants a comment when a promise is not the real shape. The file comes from F1, not from the S7 rewrite, but S7 names it. The same holds for `i32[o, p]` = 2, 3 in /home/jordy/Documents/imp-lang/imp_lang/tests/optimise/dead_code_removal/body_variable_is_kept.imp:3. Fix: add "The promise is not checked" to each `//!` header.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/codegen/llvm/no_dry_run_for_closed_cells.imp:4: `cat` defines `o` but still repeats `@addSxS(n, m)` in the upper bound. The stdlib's `cat` uses its body variable there. Fix: write `[n] <= [i] < [o]`.
+
+### F2 2026-12-30
+
+Verdict: pass (one optional docs nit)
+Tests: `scripts/test.sh`: 584 passed, 0 failed. No pre-existing failures seen. `cargo fmt --check` is clean. I did not run the stdlib and example tests, because F2 touches only test snippets, comments and golden inputs.
+
+Findings (most severe first):
+1. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/codegen/llvm/fundef.rs:2725: the new doc comment says "`id` returns a body variable, `let o = 2;`". `id` returns `a`; only the extent in its return type is a body variable. Suggested fix: "The return type of `id` names a body variable, `let o = 2;`, because naming the extent of `a` would allocate and change the counts."
+
+F2 items, all met:
+- **F1.1:** the `type_infer.rs` header bullet says that a named segment never proves a known rank, and uses `i32[2,d:s]` against `i32[3,d:s]` for `contradicts`. I ran its examples:
+  - `i32[2,d:s]` declared `i32[3,d:s]` gives "contradicts the return type".
+  - `i32[d:s]` declared `i32[5]` or `i32[n]` gives "cannot prove the return type".
+  - `i32[_:_]` declared `i32[n]` is accepted.
+- **S6.2:** `g` in `cell_shape_aborts` now makes a true promise, on the same source line, so the asserted `<input>:3` still holds. In my run its caller still sees `i32[_]`, which the test relies on.
+- **S6.3:** `cat` in `SEL` uses `[o]`. The comment points to `stdlib/src/stdlib.imp`, whose `cat` and two `sel` functions have the same structure. No reference to `examples/cells` is left in `imp_lang/`, `stdlib/`, `docs/develop/` or `TODO.md`.
+- **S6.4:** the comment reads as the plan asks.
+- **S6.5:** the reason is there; see finding 1 for its wording.
+- **S6.6:** no line over 100 columns is left in `clone.rs`. Two are left in `tensor.rs` (839 and 1140), both in tests that assert a source line number, which the item allows.
+- **S7.1, S7.2:** both `//!` headers say that the promise is not checked, and `cat` in `no_dry_run_for_closed_cells.imp` uses `[n] <= [i] < [o]`.
+
+Expected outputs: by file times, no tracked `.out` or `.err` file changed after S7.
+
+Plan and log: by file times, F2 changed only its planned files and the design doc. The log lists two deviations, and neither needs an answered question:
+- F1.1 needed no edit. The header does contain what the item asks for. I cannot tell from the working tree when that text was written.
+- The `shape_overflow_aborts` line stays long. This falls under the exception in S6.6.
+
+Design-level: nothing new.
+
+My test programs are only under /tmp/claude-1000/s/120098555189/scratchpad/f2. I changed nothing in the repository.
+
+Finding 1 is fixed with the suggested wording (main session, after the check).
+
+### S8 2026-12-30
+
+Verdict: pass
+Tests: scripts/test.sh: 584 passed, 0 failed. No pre-existing failures.
+
+Scope checked:
+- S8 is a pure refactor, and I found no behaviour change in the diff. The `Misuse` and `pattern_uses` moves in the same diff belong to S3.
+- `rank_mismatches`, `return_clashes`, `clash_span` and `misused_params` take `&[Param<N>]`, i.e. `(N, &Type<N>, Span)`. The first two also take `&[Type<N>]`. Only `rank_mismatches` (with `show_rank`) needs the show function. This matches the plan.
+- By modification time, `validate.rs` is the only source file changed after F2.
+- I ran a 7-function program to `typepattern::validate`. It covered rank and bound mismatches, clashes in the parameters and completed by the return type, misuse in a parameter and in the return type, and a tuple return type. Every message and span was correct.
+
+Findings:
+1. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/typepattern/validate.rs:245 (doc of `rank_mismatches`): it does not mention the new `show` and `ret_span` parameters. Suggested fix: add "`show` gives a variable's name for the messages; mismatches in `ret_types` are reported at `ret_span`."
+
+Notes for S10 (not defects of S8):
+- The log says `ambiguous_splits` still takes a `ParseFundef`. That is within the plan, which does not list it, so it needs no question.
+- `validate_fundef` also still pushes raw names into `PatternError` (`OwnPattern`, `Misused`, `Clash`, `Misfit`, `AmbiguousSplit.vars`). With `VarId` keys, S10 must pass each of these through `show`.
+- The module header names `ParseFundef::ret_span` and `ast::ParseProgram`. Both become stale in S10.
+
+### S9 2026-12-30
+
+Verdict: pass
+Tests: `scripts/test.sh`: 586 passed, 0 failed. `cargo build -p imp_lang` gives no warnings. No pre-existing failures.
+
+S9 meets its plan entry and D5:
+- Only the four planned source files change, and every `match` on `VarKind` is handled.
+- Nothing outside the unit tests creates a `PatternVar`.
+- `Validator::fundef` defines each `PatternVar` before the body's scope opens. It is therefore in scope everywhere, and a `Let`, `iv`, closure parameter or `Param` that also defines it breaks `defined at most once`.
+- By reading, both new tests would fail without the rule. I did not run a mutation, since that means editing the repo.
+- The `//!` header of `validate.rs` matches the code. The log lists no deviations, and I found none.
+
+Findings (all optional, none blocks S10):
+1. [severity: test] /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs:630: `a_used_pattern_var_needs_no_let` only uses an unnamed `PatternVar` as the body's result.
+   - It does not cover the case S10 relies on: an entry of `pattern_vars` that has no `Let`, is named in a parameter type or the return type, and is used in a nested block or closure. The updated `pattern variable defined` rule has no direct test for a `PatternVar`.
+   - Fix: insert the variable in `pattern_vars` and name it in `f.ret`, for example with the existing `return_extent` helper. S10's golden cases will also exercise this.
+2. [severity: design, minor] /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs:316: the validator does not require a `PatternVar` to be an entry of `pattern_vars`, although its doc calls it "a pattern variable". The test in finding 1 relies on that gap.
+   - If S10's `lower` creates one and forgets to register it, only a type that names it would be caught. A plain use would pass.
+   - Fix: check membership in the same loop, or accept it, because `analyse` asserts at its end that no `PatternVar` is left.
+3. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/vars.rs:19: `#[allow(dead_code)]` gives no reason, while the other uses in `ast/` do (`vars.rs` `fresh_typed`, `ast.rs:25`, `fundef.rs:265`). Add one, such as `// no pass creates one yet; the validator's tests do`. S10 must remove the attribute anyway.
+
+Reminder for S10, not a defect here: the validator accepts a `PatternVar` in every invariant, including `Typed` and `Counted`. Only the assertion at the end of `typepattern::analyse` (D5) keeps one from reaching codegen without a value, so S10 must include it.
+
+### S10 2026-12-30
+
+Verdict: pass (one doc fix and a few nits, all suitable for F3)
+Tests: `scripts/test.sh`: 586 passed, 0 failed. `cargo test` passes in `stdlib` and all 12 examples (1 ignored in potts). No pre-existing failures.
+
+What I checked:
+- **Plan and D1, D5, D6:** the pipeline, `Pass::ALL` and `scripts/phases.sh` show the new order. `shape_prelude` and the `allow(dead_code)` on `PatternVar` are gone. `analyse` asserts that no `PatternVar` is left. `Substitute` overrides only `visit_use_mut`, and handles parameter types, `ret`, `pattern_vars` and annotations by hand. State is per fundef, and the output is still SSA.
+- **Snapshots:** no pre-S10 tree exists, so I could not repeat the log's before/after comparison. Instead I built HEAD (before S1) in my scratchpad and compared 1323 outputs on the current programs: old `lower` against new `typepattern::analyse`, and each pass from `typecheck::validate_intrinsics` to `refcount` with itself.
+  - I masked variable numbers, `// pattern vars:` comments and declared return types.
+  - 18 programs still differ. From the first lines of each diff, they look like S1/S4 effects (body variables kept, programs HEAD rejects) or `copies_are_accepted`, which needs S10. I did not read every diff in full.
+- **Own programs:** a replaced variable used in a conditional, `while` closures, a comprehension bound and body, `debug_print`, and tuple return types; replacement of `d>0`; a closure parameter shadowing a replaced variable; copies of copies; a parameter rebound after being copied; clashes, ambiguous splits and own-pattern errors. The accepted programs gave correct output (most run through `codegen::llvm`), and the rejected ones gave the expected message and span.
+- **Log deviations:** all are comment-only or mechanical. None needs a question.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/imp_lang/src/lower.rs:235 (`signature_type`): the doc says "any other name becomes `_`, an unknown rank, or an unknown shape". Since S10 that cannot happen: every name in a parameter type is either a named parameter or a new `PatternVar`, and both are in `pattern_vars`. The silent erasure would also hide a future bug. Fix: use `map_vars` with an `expect`, and reword the doc. `return_type`'s doc says "erased as in `signature_type`", so it needs its own wording until S11 removes the erasure.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/typepattern/validate.rs (`PatternError::Clash`): the message calls a body variable a "pattern variable". `fn g(i32[n] x) -> i32[o:o] { let o = 1; x }` gives "pattern variable `o` is used both as a number ... and as a shape", but the Design and glossary say `o` is a body variable. This predates S10, but the `VarId` keys now make it easy to tell them apart. Fix: say "`o` is used both as ...".
+3. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/typepattern/analyse/equal_variable_is_replaced.imp: it covers the planned uses, but not a replaced variable in a tuple return type, a rank position of the return type (`i32[d:v,m]`), or reached through a copy (`let o = d;` with `-> usize[o]`). `ret` is rewritten by hand, so a second function is worthwhile: `fn g(usize[k] v, i32[d:v, e:t] a) -> (usize[o], i32[d:v,p:t]) { let o = d; let p = e; (v, a) }`. It works today and gives `(usize[k], i32[k:v,e:t])`.
+4. [nit] Golden case `typepattern/analyse/no_pattern_variables_no_prelude`: its name still says "prelude", as the log admits. Rename it, for example to `no_pattern_variables_no_lets`.
+5. [nit] Lines over 100 columns from this step: the **Runs** line in /home/jordy/Documents/imp-lang/imp_lang/src/typecheck/validate_intrinsics.rs:7, the header of `common/derivation.rs` (line 4), and the doc of `ParseFundef::show` in `ast/node/fundef.rs`. Rewrap them.
+
+For S11 and S12, not defects of S10:
+- The header of /home/jordy/Documents/imp-lang/imp_lang/src/ast.rs (lines 3-4) still says `typepattern` extends the parse form. S12 lists that file.
+- `lower` errors now hide `typepattern::validate` errors in the same file; before, it was the other way round. This follows from D1. Once S11 adds errors to `lower`, golden cases that mix both kinds will show only the `lower` ones.
+
+### F3 2026-12-30
+
+Verdict: pass (one optional test nit)
+Tests: `scripts/test.sh`: 588 passed, 0 failed. No pre-existing failures. `cargo fmt --check` is clean. I did not run the stdlib and example tests, because F3 changes only one message, a validator rule, an `expect`, comments and golden cases.
+
+Findings (most severe first):
+1. [severity: nit] /home/jordy/Documents/imp-lang/imp_lang/src/ast/validate.rs, `a_pattern_var_in_the_return_type_and_a_nested_block`: the loop sets the nested block's result with `if let ... Expr::Tensor(t)`. If `sample()` ever loses its top-level comprehension, the test still passes without testing the nested use. By reading, it does match today (`w` in `f@0`). Suggested fix: use `find_map(..).expect("f@0 has a comprehension")`.
+
+F3 items, all met:
+- **S8.1:** the doc of `rank_mismatches` explains `show` and `ret_span`.
+- **S9.1:** the new test has a `PatternVar` that is in `pattern_vars`, has no `Let`, and is used in the return type and a comprehension body.
+- **S9.2:** `Validator::fundef` rejects a `PatternVar` that is not in `pattern_vars`. The header says so and `pattern_var_outside_pattern_vars` tests it. `a_used_pattern_var_needs_no_let` now registers its variable.
+- **S10.1:** `signature_type` uses `map_vars` with an `expect`. By reading, the `expect` cannot fail: every name in a parameter type is either a parameter or gets a `PatternVar`, and both are put in `pattern_vars` first. Erroneous signatures also gave normal errors, not a panic: a duplicate parameter used in its own pattern, a `_` parameter, and a parameter in its own pattern. `return_type` keeps its erasure and has its own wording.
+- **S10.2:** the message reads "`o` is used both as ...", also for a body variable (`fn g(i32[n] x) -> i32[o:o] { let o = 1; x }`). No old wording is left in the `.err` files.
+- **S10.3:** the new function `g` in `equal_variable_is_replaced` covers a tuple return type, a replaced variable as a rank, and one reached through a copy. The output is correct: `(usize[k], i32[k:v,e:t])`. A variant of mine with a copy of a copy, a conditional and a comprehension bound was also correct through `typecheck::type_infer`.
+- **S10.4:** the case is renamed, and no comment in `ast/{show,visit,rebuild,clone}.rs` says "prelude" any more.
+- **S10.5:** the named lines are rewrapped. The long lines left in the F3 files are outside this item.
+
+Scope and log:
+- There is no pre-F3 tree, so I judged scope by file times. They fit the plan: only the planned source files, `equal_variable_is_replaced`, and `.err` files under `typepattern/validate/` changed after S10. The runner appears to have rewritten all of those `.err` files, so the times cannot show which ones changed in content.
+- The log lists two deviations (a rustfmt join, and the local `prelude` in `show.rs` keeping its name). Both are mechanical, and neither needs a question.
+
+Design-level: nothing new.
+
+My test programs are only in /tmp/claude-1000/s/746630005764/scratchpad/f3. I changed nothing in the repository.
+
+Finding 1 is fixed as suggested (main session, after the check): 588 tests pass.
+
+### S11 2026-12-30
+
+Verdict: pass (one test gap and nits, all suitable for F4)
+Tests: `scripts/test.sh`: 588 passed, 0 failed. `cargo test` passes in `stdlib` and all 12 examples (1 test ignored in potts). `cargo fmt --check` is clean. There are no pre-existing failures.
+
+Findings (most severe first):
+1. [test] /home/jordy/Documents/imp-lang/imp_lang/tests/typecheck/return_patterns.imp, `wrap`: it uses `let r = a;`, but the Design's example is `let r = g(a);`. `let r = a;` is a copy, so `r` is the parameter itself. The case therefore does not cover the point of the example, a call result whose shape is unknown up front and is named afterwards. The log lists the `seed_arr` simplification but not this one. The Design's version does compile through `codegen::llvm`. Fix: add `fn g(i32[d:s] a) -> i32[d:s] { a }`, use `let r = g(a);`, and update the `.out`.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/typepattern/validate.rs:8: "no return type contains a wildcard" was inserted without rewrapping, so the header line is 132 columns. Line 40 is also too long (107), but it was in HEAD already. Fix: rewrap both.
+3. [nit] /home/jordy/Documents/imp-lang/imp_lang/tests/lower/undefined_name_in_the_return_type.imp: every undefined name is an extent. An undefined rank and shape (`-> i32[d:s]`) are not covered. By hand they work: one error each for `d` and `s`. Fix: add one such function.
+4. [docs] /home/jordy/Documents/imp-lang/TODO.md, for S12: two items quote signatures that are now illegal and are not in S12's TODO list. They are line 30, `fn f() -> i32[_>0:_] { 5i32 }`, and line 89, `foo(i32[5], i32[5]) -> i32[_]`. Line 30 is a closed item, so rewording line 89 matters more. Fix: use a body variable there.
+
+What I checked:
+- **Rejected Design examples:** `a` to `m` and `o` to `q` each give the intended error at the expected place. In `h`, I replaced `+` with `@addSxS`.
+- **Accepted Design examples:** all compile through `codegen::llvm` in one file, with small local definitions of `+`, `-`, `set`, `reverse`, `advance` and `g`. I compiled them but did not execute them.
+- **The Design's table for bodies of unknown rank:** every row gives its result.
+- **Undefined names:** reported once per name, before the body's errors. Also rejected: a name bound only in a comprehension body, an index variable, and the function's own name. A body variable from a tuple pattern is accepted.
+- **Wildcards:** `has_wildcard` covers the extent, rank and shape positions, including `_>0:s`, `2:_` and tuple elements, with one error per fundef. A wildcard together with a misused parameter (`i32[x:_]`) gives both errors.
+- **Error order across passes:** `usize[o,_]` with an undefined `o` shows only the `lower` error until that is fixed. This follows from D1 and is not a defect.
+- **Remaining wildcards in return types:** in the `.imp` and `.rs` sources I found them only in the new rejection case, one rejected example in a header, and parse-only tests.
+
+Scope and log: the edit to a unit test in `typecheck/rules.rs` is outside the step's file list, but it is logged and necessary, because that test used undefined names. No deviation needs a question. The `lower` and `validate` headers match the code.
+
+Design-level: nothing new. A wrong promise is still undefined behaviour in callers, as the Design accepts.
+
+I changed nothing in the repository. My test programs are in /tmp/claude-1000/s/751924731862/scratchpad/t and /tmp/claude-1000/s/751924731862/scratchpad/r.
+
+### S12 2026-12-30
+
+Verdict: pass for every edited file. One planned item, `CLAUDE.md`, is still open and needs the user.
+Tests: `scripts/test.sh` 588 passed, 0 failed; no pre-existing failures seen. `mdbook build docs` succeeds (built into the scratchpad). "return-only" occurs only in `docs/design/`. I did not run the stdlib and example tests, because S12 changes only docs and one `//!` header.
+
+Findings (most severe first):
+1. [docs] /home/jordy/Documents/imp-lang/CLAUDE.md:31 and :40: a planned S12 file is not updated, and is now wrong. It says the parse form runs "parse up to `typepattern::analyse`", and lists `typepattern/` before `lower.rs`. Every agent reads this file first. The log records the omission as a deviation, but no question covers it and F4 does not list it, so it will get lost while S12 is ticked. Fix: ask the user to make or approve this edit, and track it (a question or an F4 item):
+   - line 31: "(`ParseExpr`, ..., `parse` to `lower`) is not generic"
+   - line 40: "`parse/` scan-parse, `lower.rs` parse form to flat form, `typepattern/` type patterns, `typecheck/` ..."
+2. [nit] /home/jordy/Documents/imp-lang/docs/glossary.md:87-91: the "Body variable" entry says a caller sees it "as `_` in `usize[o]`". The old text also gave `_:_` for a segment, and that is lost. Suggested: "as `_` in `usize[o]`, and as `_:_` in `i32[d:s]` when both are body variables". The first line of the entry is also broken early ("a name bound by a"); rewrap it.
+3. [nit] /home/jordy/Documents/imp-lang/docs/glossary.md:50-58: the "Extent pattern" and "Segment pattern" entries allow `_` without saying that a return type may not contain it. The tutorial says so, but the glossary does not. Suggested: add "Wildcards are not allowed in return types."
+
+Checked against the compiler, with programs in the scratchpad:
+- **Body variables:** the new `cat` compiles, and a call to it has type `usize[_]`. A copy `let o = n;` gives `usize[n]`, and `copy(5)` can be returned as `usize[5]`.
+- **One definition:** rebinding a pattern variable, defining a body variable twice, and an indexed `let` on one are all errors. A name bound only in an `if` branch is "not defined".
+- **Trust and proof:** a known-rank `i32[n]` body declared `i32[5]`, a named extent against a constant, and an unproven scalar are all errors. The `i32[m]` against `i32[n]` example gives the documented error.
+- **TODO.md:** the repeated body variable (`i32[o,o]` for a 2x3 literal) and the comprehension of unknown rank declared `i32[n]` are both accepted, as the items say. In the generated IR for `wrap`, the call is followed by the `dim` and `shape` computations, so the lost tail call is real. The item agrees with the header of `refcount.rs`.
+- **architecture.md and the `ast.rs` header:** the pipeline order matches `lib.rs`, and `shape_prelude` is gone from both the code and the docs.
+- **Other tutorial chapters:** no bracketed return type in them has a wildcard or an undefined name.
+
+Plan and log: apart from `CLAUDE.md`, all S12 files are done and I saw nothing unplanned. Dropping the code name `ParseFundef::shape_prelude` from the glossary is right, since the field no longer exists. The TODO.md items that quote illegal return types are already in F4 (S11.4).
+
+Design-level: nothing new.
+
+My mistake, already cleaned up: `$TMPDIR` is unset here, so a failed `cd` made me write four test programs, `a.imp` to `d.imp`, into the repository root. I confirmed that they were untracked and mine, and moved them to /tmp/claude-1000/s/751924731862/scratchpad/s12. `git status` shows no leftovers, and no existing file was touched. The same unset variable made one `mdbook` call target `/book`, which failed on permissions. The checker prompt tells agents to use `$TMPDIR`, so other checkers can hit this too.
+
+### F4 2026-12-30
+
+Verdict: pass (two wrapping nits, neither blocks)
+Tests: `scripts/test.sh`: 588 passed, 0 failed; no pre-existing failures seen. `cargo fmt --check` is clean. `mdbook build docs` succeeds (built into the scratchpad). I did not run the stdlib and example tests, since the only source edit I found in F4 is a `//!` header.
+
+Findings (most severe first):
+1. [nit] /home/jordy/Documents/imp-lang/TODO.md:93: the edit for S11.4 left this line at 122 columns. HEAD's `TODO.md` has no line over 100. Lines 30-31 (the closed item) are also broken early. Fix: rewrap both items.
+2. [nit] /home/jordy/Documents/imp-lang/imp_lang/src/typepattern/validate.rs, header, "Implementation": the paragraph still breaks early after "adds the names that clash". No line in the file is over 100 columns any more, so S11.2 is met as written. Fix: rewrap the paragraph if the header is edited again.
+
+Checked per item:
+- S11.1: `wrap` in `typecheck/return_patterns` now uses `let r = g(a);`. The `.out` shows a real call with result `i32[_:_]`, with `d` and `s` computed from `r`, so it covers the Design's example.
+- S11.2: done, apart from the nit above.
+- S11.3: `rank_and_shape(i32[n] a) -> i32[d:s]` gives one error each for `d` and `s`, at the return type. My own variants also behave: a tuple return type with a repeated undefined shape, and a bounded undefined rank `q>0:t`, report each name once.
+- S11.4: both `TODO.md` items are correct. `foo(i32[5], i32[5]) -> i32[k]` with a body variable `k` compiles through `typecheck`. The closed item says that a return type may no longer contain `_`, and `i32[_>0:_]` is indeed rejected.
+- S12.1: `CLAUDE.md` has the right range for the parse form and the right phase order, matching D1. The step records that this was done in the main session with the user's approval.
+- S12.2: the glossary claim is right. A call to a function returning `i32[d:s]`, with both as body variables, has type `i32[_:_]`.
+- S12.3: both entries say that return types may not contain a wildcard, which matches the compiler.
+
+Scope and log: by modification time, the only expected outputs changed in F4 are the two named cases (`return_patterns.out` and `undefined_name_in_the_return_type.err`). I saw nothing unplanned. F4 has no separate diff against S12, so this rests on file times and on reading the files. The one logged deviation (S12.1) is what the step itself prescribes, so it needs no question.
+
+Design-level: nothing new.
+
+I changed nothing in the repository. My test programs are in /tmp/claude-1000/s/751924731862/scratchpad/f4.
+
+Finding 1 is fixed as suggested (main session, after the check).
