@@ -3,7 +3,7 @@
 **Stage:** done
 
 > **Finished, historical.** This doc describes a change to the compiler as it was planned, with the
-> names and paths of that time (see [_index.md](_index.md)). For the current state, see [Testing](../../README.md#testing) in the README and [Code conventions](../develop/conventions.md#tests).
+> names and paths of that time (see [_index.md](_index.md)). For the current state, see [Testing](../develop/testing.md) and [Code conventions](../develop/conventions.md#tests).
 
 ## Summary
 

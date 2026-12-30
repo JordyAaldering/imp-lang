@@ -1,8 +1,14 @@
 //! The JIT harness for `codegen::llvm` tests: `jit(src)` runs `src` through the pipeline to
-//! `codegen::llvm`, optimises the IR with O2 as `codegen::object` does, and loads it into an MCJIT
-//! `ExecutionEngine` with the `imp_rt_*` symbols mapped to `imp::rt`. Tests call the thunks through
-//! the host ABI with `call!`, which is the one place that writes it down for thunks that take or
-//! return arrays or tuples; scalar-only thunks may also be called through `Jit::get`.
+//! `codegen::llvm`, optimises the IR with `codegen::object`'s `optimise`, and loads it into an
+//! MCJIT `ExecutionEngine` with the `imp_rt_*` symbols mapped to `imp::rt`. Tests call the thunks
+//! through the host ABI with `call!`, which is the one place that writes it down for thunks that
+//! take or return arrays or tuples; scalar-only thunks may also be called through `Jit::get`.
+//!
+//! Under `--cfg imp_asan` the code is also instrumented for AddressSanitizer, which needs a test
+//! binary that is built with ASan and exports its runtime (`-rdynamic`). MCJIT cannot resolve the
+//! linker symbols that describe instrumented globals, so the harness deletes the module's
+//! constructor and destructor, their only users: heap accesses are checked, globals are not.
+//!
 //! `assert_aborts` runs a test that should abort in a child process, `child_stderr` one whose
 //! stderr a test checks. `jit_program` runs a `Program<Counted>` that a test has changed.
 //!
@@ -19,11 +25,14 @@ use inkwell::{
     context::Context,
     execution_engine::{ExecutionEngine, JitFunction, UnsafeFunctionPointer},
     memory_buffer::MemoryBuffer,
-    passes::PassBuilderOptions,
+    module::Module,
 };
 
 use crate::prelude::*;
-use crate::{codegen::llvm::target_machine, test_util::run_to_with};
+use crate::{
+    codegen::{llvm::target_machine, object::optimise},
+    test_util::run_to_with,
+};
 
 /// A module compiled into memory.
 pub struct Jit {
@@ -98,13 +107,11 @@ fn load(ir: &str, ctx: &Ctx) -> Jit {
     let module = context
         .create_module_from_ir(buffer)
         .unwrap_or_else(|e| panic!("cannot parse the IR: {}\n{ir}", e.to_string()));
-    module
-        .run_passes(
-            "default<O2>",
-            &target_machine(ctx).unwrap_or_else(|d| panic!("{d:?}")),
-            PassBuilderOptions::create(),
-        )
-        .unwrap_or_else(|e| panic!("the O2 pipeline failed: {}", e.to_string()));
+    let machine = target_machine(ctx).unwrap_or_else(|d| panic!("{d:?}"));
+    let mut ctx = ctx.clone();
+    ctx.address_sanitizer = cfg!(imp_asan);
+    optimise(&module, &machine, &ctx);
+    delete_asan_ctor_and_dtor(&module);
     let engine = module
         .create_jit_execution_engine(OptimizationLevel::None)
         .unwrap_or_else(|e| panic!("cannot create the JIT: {}", e.to_string()));
@@ -131,6 +138,23 @@ fn load(ir: &str, ctx: &Ctx) -> Jit {
         engine,
         #[cfg(debug_assertions)]
         live: (imp::stats::live(), imp::stats::live_buffers()),
+    }
+}
+
+/// Deletes the constructor and destructor that the `asan` pass adds to `module`, if present.
+fn delete_asan_ctor_and_dtor(module: &Module) {
+    // The globals refer to the functions, so they go first.
+    for name in ["llvm.used", "llvm.global_ctors", "llvm.global_dtors"] {
+        if let Some(global) = module.get_global(name) {
+            // SAFETY: nothing refers to these globals, and `global` is not used again.
+            unsafe { global.delete() };
+        }
+    }
+    for name in ["asan.module_ctor", "asan.module_dtor"] {
+        if let Some(function) = module.get_function(name) {
+            // SAFETY: only the globals deleted above referred to these functions.
+            unsafe { function.delete() };
+        }
     }
 }
 

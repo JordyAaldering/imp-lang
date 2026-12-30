@@ -30,6 +30,10 @@ syn = { version = "3.0", features = ["full"] }
 thiserror = "2.0"
 ustr = "1.1"
 
+[lints.rust]
+# Set by `scripts/memory-asan.sh`, together with the sanitizer.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(imp_asan)'] }
+
 [dev-dependencies]
 fancy-regex = "0.22.0"
 rstest = "0.29"

@@ -5,7 +5,7 @@ The module does the computation.
 The Rust code in `src/main.rs` is the host: it handles input, output and windows.
 
 | Example | Description |
-| --- | --- |
+|---|---|
 | [`conway`](conway/) | Conway's Game of Life. |
 | [`kmeans`](kmeans/) | K-means clustering of two-dimensional points. |
 | [`mandelbrot`](mandelbrot/) | The Mandelbrot set, coloured by escape time. |

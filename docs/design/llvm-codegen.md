@@ -316,8 +316,8 @@ Errors (debug build, process aborts with one stderr line):
 
 ### Toolchain (checked 2026-12-15)
 
-LLVM 23.1.6 with headers and `llvm-config` is installed; `.cargo/config.toml` sets
-`LLVM_SYS_231_PREFIX`; `imp_lang` already depends on `inkwell 0.11` (`llvm23-1`) and
+LLVM 23.1.6 with headers and `llvm-config` is installed; `llvm-sys` finds it on the `PATH`, or
+through `LLVM_SYS_231_PREFIX`; `imp_lang` already depends on `inkwell 0.11` (`llvm23-1`) and
 `cargo check` passes. Every machine that builds a host needs llvm-devel 23, because `imp_lang`
 is a build-dependency. That replaces the C compiler.
 

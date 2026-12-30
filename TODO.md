@@ -8,7 +8,7 @@
 
 - [ ] Return patterns are trusted, never checked at run time. Add post-checks of results (debug
       builds at least), as in the type-patterns paper. Note from Jordy: we should not do checking
-      in the compiled imp code. Ideally, type patterns are expressive enough to prove in most cases
+      in the compiled IMP code. Ideally, type patterns are expressive enough to prove in most cases
       that the return type is correct. For performance reasons, we should only check the return
       type in the generated rust wrapper code. This is an idea, not a strict requirement.
       Suggested by the check of `return-patterns`: let the existing `--checks` flag enable it. To

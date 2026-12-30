@@ -49,7 +49,7 @@ described in the [tutorial](../tutorial/intrinsics.md).
   only, as in the note.
 - Q9 [answered] Which instructions are supported? (asked in: design) → "Can we not generically
   allow any instruction? ... any instruction could be possible, provided that they use types
-  that are actually representable in imp." Inkwell and the LLVM C API cannot look up an opcode
+  that are actually representable in IMP." Inkwell and the LLVM C API cannot look up an opcode
   by name, so the rule "every instruction whose operands and result are all IMP scalars" is
   implemented as a name table. It covers the whole set, listed in Design.
 - Q10 [answered] How does the stdlib provide conversions? (asked in: design) → `tof64(x)`
@@ -1452,7 +1452,7 @@ Findings (most severe first):
 
 1. [plan] Changes outside the plan and the Implementation log. They look like the user's perlin/nbody work in progress, but nothing records them, so please confirm they are meant to ship with this feature:
    - `examples/nbody/src/nbody.imp`: the identity `sqrt` became `llvm.sqrt`.
-   - `examples/nbody/src/test_nbody.rs`: `check_bodies` is enabled with a 1e-10 tolerance, and the energy assertion is commented out with "imp returns -inf".
+   - `examples/nbody/src/test_nbody.rs`: `check_bodies` is enabled with a 1e-10 tolerance, and the energy assertion is commented out with "IMP returns -inf".
    - `examples/perlin/src/perlin.imp`: `hash` now uses new `shr`/`xor` intrinsics.
    - `examples/perlin/src/test_perlin.rs`: a blank line was added.
    - `stdlib/src/stdlib.imp`: `iota` body rewritten.

@@ -9,6 +9,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DESIGN="$ROOT/docs/design"
 SRC="$ROOT/imp_lang/src"
 cd "$ROOT"
+# Colour codes would stop the scripts' `error` patterns from matching Cargo's output, and CI's Rust
+# toolchain action turns them on.
+export CARGO_TERM_COLOR=never
 
 # A path argument as given by the caller, which is relative to `CALLER_PWD`, made usable from the
 # repository root, where the scripts run: relative to the root when it lies below it (so output
@@ -47,4 +50,99 @@ pass_names() {
 # The leading `//!` block of a file, without the `//! ` prefix.
 header_of() {
     awk '/^\/\/!/ { sub(/^\/\/! ?/, ""); print; seen=1; next } seen { exit }' "$1"
+}
+
+# What the memory checking scripts share. Below `MEMORY_LOGS`, each part of a run has a directory
+# with `results` (created by `memory_reset_logs`, filled by `memory-runner.sh`), `cargo.log`
+# (Cargo's output) and, if Cargo failed, `failed`.
+MEMORY_LOGS="$ROOT/target/memory/logs"
+
+# Sets the array `native` to the packages whose tests run as native code: the stdlib and the
+# examples.
+memory_native_packages() {
+    local manifest
+    native=(stdlib)
+    for manifest in examples/*/Cargo.toml; do
+        native+=("$(basename "$(dirname "$manifest")")")
+    done
+}
+
+# Sets the arrays `packages` and `filters` from the arguments `[-p <package>]... [<filter>]...`.
+memory_args() {
+    packages=() filters=()
+    while (($#)); do
+        case "$1" in
+            -p) (($# > 1)) || die "-p needs a package"
+                packages+=("$2")
+                shift 2 ;;
+            -*) die "unknown option '$1' (usage: [-p <package>]... [<test filter>]...)" ;;
+            '') die "empty argument" ;;
+            *) filters+=("$1")
+                shift ;;
+        esac
+    done
+}
+
+# memory_check_packages <allowed package>...
+# Fails on a package in `packages` that is not allowed. Selects all of them if `packages` is empty.
+memory_check_packages() {
+    local p allowed
+    for p in "${packages[@]}"; do
+        for allowed in "$@"; do
+            [[ "$p" == "$allowed" ]] && continue 2
+        done
+        die "unknown package '$p' (one of: $*)"
+    done
+    ((${#packages[@]})) || packages=("$@")
+}
+
+# memory_reset_logs <part>...
+# Gives each part an empty log directory with an empty `results`, so that the summary counts only
+# the coming run.
+memory_reset_logs() {
+    local part
+    for part in "$@"; do
+        rm -rf "${MEMORY_LOGS:?}/$part"
+        mkdir -p "$MEMORY_LOGS/$part"
+        touch "$MEMORY_LOGS/$part/results"
+    done
+}
+
+# memory_summary <excerpt function> <part>...
+# Prints the number of tests that passed and failed per part, and each failed test with what the
+# excerpt function prints of its log. Sets `rc` to 1 if a test or a part failed, and to 0
+# otherwise. Fails if no test ran.
+memory_summary() {
+    local excerpt="$1" part passed failed status test log dir ran=0
+    shift
+    rc=0
+    for part in "$@"; do
+        dir="$MEMORY_LOGS/$part"
+        passed=$(grep -c '^pass ' "$dir/results" || true)
+        failed=$(grep -c '^fail ' "$dir/results" || true)
+        ran=$((ran + passed + failed))
+        echo "$part: $passed passed, $failed failed"
+        while read -r status _ test log; do
+            [[ "$status" == fail ]] || continue
+            rc=1
+            echo "---- $test (${log#"$ROOT"/})"
+            "$excerpt" "$log"
+        done <"$dir/results"
+        if [[ -e "$dir/failed" ]]; then
+            rc=1
+            # Such as a build error.
+            if ((failed == 0)); then
+                if grep -q '^error' "$dir/cargo.log"; then
+                    # Each `error` line and its location, not the locations of warnings.
+                    awk '/^error/ { print; location = 1 }
+                        /^(warning|$)/ { location = 0 }
+                        location && /^ *--> / { print; location = 0 }' "$dir/cargo.log"
+                else
+                    tail -n 20 "$dir/cargo.log"
+                fi
+            fi
+        fi
+    done
+    # A part that failed has already said why.
+    ((ran || rc)) || die "no test ran"
 }

@@ -8,7 +8,7 @@ file="$(caller_path "${1:?usage: run.sh <file.imp> [<pass-or-phase>]}")"
 [[ -f "$file" ]] || die "no such file: $file"
 pass="${2:-codegen::llvm}"
 # Build separately so that compiler warnings do not drown the output; show errors only.
-if ! out=$(cargo build -q -p imp_lang 2>&1); then
+if ! out=$(cargo build -q --locked -p imp_lang 2>&1); then
     echo "$out" | grep -E -A5 '^error' | head -n 30
     exit 1
 fi
