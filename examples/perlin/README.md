@@ -12,7 +12,8 @@ It is also suitable for parallel evaluation because each output point can be com
 cargo run --release -p perlin
 ```
 
-The program displays a black-and-white noise map in a window, with a panel of sliders below it.
+The program displays the noise as a terrain in a window, with a panel of sliders below it.
+The noise is the height of the terrain, which is colored as water, sand, grass, forest, rock or snow.
 Drag the map to move it, and use the scale slider to zoom in and out around its center.
 Press `R` to go back to the initial options, and `Escape` to close the window.
 

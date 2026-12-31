@@ -1,6 +1,7 @@
 mod options;
 mod panel;
 mod record;
+mod terrain;
 #[cfg(test)]
 mod test_perlin;
 
@@ -51,11 +52,10 @@ enum Drag {
     Nothing,
 }
 
-/// Convert noise from -1 through 1 into shades of gray.
-fn grayscale(noise: &ImpArray<f64>, buffer: &mut [u32]) {
-    for (pixel, noise) in buffer.iter_mut().zip(noise.data()) {
-        let gray = ((noise + 1.0) * 127.5).round().clamp(0.0, 255.0) as u32;
-        *pixel = (gray << 16) | (gray << 8) | gray;
+/// Convert noise into the colors of a terrain.
+fn colorize(noise: &ImpArray<f64>, palette: &[u32], buffer: &mut [u32]) {
+    for (pixel, &noise) in buffer.iter_mut().zip(noise.data()) {
+        *pixel = palette[terrain::color_index(noise)];
     }
 }
 
@@ -64,6 +64,7 @@ fn render(
     width: usize,
     height: usize,
     options: &Options,
+    palette: &[u32],
     buffer: &mut [u32],
 ) -> Result<(), ImpError> {
     let coords = coordinates(
@@ -80,7 +81,7 @@ fn render(
         options.lacunarity,
         options.seed,
     )?;
-    grayscale(&noise, buffer);
+    colorize(&noise, palette, buffer);
     Ok(())
 }
 
@@ -107,6 +108,7 @@ fn run_window(
     let mut window = Window::new("Perlin noise", width, window_height, window_options)?;
     window.set_target_fps(60);
 
+    let palette = terrain::palette();
     let mut options = initial;
     let mut rendered = None;
     let mut drag = None;
@@ -140,7 +142,7 @@ fn run_window(
 
         let (map, controls) = framebuffer.split_at_mut(width * height);
         if rendered != Some(options) {
-            render(width, height, &options, map)?;
+            render(width, height, &options, &palette, map)?;
             rendered = Some(options);
         }
         let active = match drag {
@@ -161,12 +163,13 @@ fn record(
     height: usize,
     mut options: Options,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut recorder = Recorder::new(path, width, height)?;
+    let palette = terrain::palette();
+    let mut recorder = Recorder::new(path, width, height, &palette)?;
     let mut framebuffer = vec![0u32; width * height];
     let (dx, dy) = RECORD_STEP;
 
     for _ in 0..frames {
-        render(width, height, &options, &mut framebuffer)?;
+        render(width, height, &options, &palette, &mut framebuffer)?;
         recorder.record_frame(&framebuffer)?;
         options.pan(dx, dy);
     }

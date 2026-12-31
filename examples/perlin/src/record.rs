@@ -1,19 +1,17 @@
-use std::{fs::File, path::Path};
+use std::{collections::HashMap, fs::File, path::Path};
 
 use gif::{Encoder, Frame, Repeat};
-
-/// Number of shades of gray. Every pixel changes in every frame, so the size of the file mostly
-/// depends on how well a single frame compresses, which is better with fewer shades.
-const SHADES: usize = 64;
 
 /// Time each frame is shown, in hundredths of a second
 const FRAME_DELAY: u16 = 5;
 
-/// Writes grayscale frames to a GIF
+/// Writes frames to a GIF
 pub struct Recorder {
     encoder: Encoder<File>,
     width: u16,
     height: u16,
+    /// The position in the palette of every color
+    indices: HashMap<u32, u8>,
 }
 
 impl Recorder {
@@ -21,12 +19,15 @@ impl Recorder {
         path: impl AsRef<Path>,
         width: usize,
         height: usize,
+        colors: &[u32],
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let width = width.try_into()?;
         let height = height.try_into()?;
-        let palette = (0..SHADES)
-            .flat_map(|shade| [(shade * 255 / (SHADES - 1)) as u8; 3])
+        let palette = colors
+            .iter()
+            .flat_map(|&color| [(color >> 16) as u8, (color >> 8) as u8, color as u8])
             .collect::<Vec<_>>();
+        let indices = colors.iter().copied().zip(0..=u8::MAX).collect();
         let mut encoder = Encoder::new(File::create(path)?, width, height, &palette)?;
         encoder.set_repeat(Repeat::Infinite)?;
 
@@ -34,6 +35,7 @@ impl Recorder {
             encoder,
             width,
             height,
+            indices,
         })
     }
 
@@ -42,12 +44,12 @@ impl Recorder {
             return Err("frame dimensions do not match the recorder dimensions".into());
         }
 
-        // The channels of a gray pixel are equal, so the lowest one is its brightness.
-        let shades = pixels
+        let indexed = pixels
             .iter()
-            .map(|&pixel| ((pixel & 0xFF) as usize * SHADES / 256) as u8)
-            .collect::<Vec<_>>();
-        let mut frame = Frame::from_indexed_pixels(self.width, self.height, shades, None);
+            .map(|pixel| self.indices.get(pixel).copied())
+            .collect::<Option<Vec<_>>>()
+            .ok_or("the frame contains a color that is not in the palette")?;
+        let mut frame = Frame::from_indexed_pixels(self.width, self.height, indexed, None);
         frame.delay = FRAME_DELAY;
         self.encoder.write_frame(&frame)?;
 

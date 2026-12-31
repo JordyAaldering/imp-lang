@@ -242,3 +242,19 @@ fn test_sliders() {
         }
     }
 }
+
+/// Every band of the terrain is visible, from deep water through snow.
+#[test]
+fn test_terrain() {
+    let palette = terrain::palette();
+    let color = |noise| palette[terrain::color_index(noise)];
+
+    assert_eq!(0x0B2A55, color(-1.0));
+    assert_eq!(0xFFFFFF, color(1.0));
+
+    let heights = [-0.4, -0.1, 0.0, 0.1, 0.2, 0.3, 0.5];
+    let colors = heights.map(color);
+    for (i, color) in colors.iter().enumerate() {
+        assert!(!colors[..i].contains(color), "{colors:06X?}");
+    }
+}
