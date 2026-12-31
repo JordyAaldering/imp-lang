@@ -221,7 +221,7 @@ fn outline_detects_internal_color_transitions_in_both_directions() {
     };
 
     let pixels = outline(&image).unwrap();
-    let red = |pixel: u32| pixel >> 16;
+    let red = |pixel: u32| (pixel >> 16) & 0xFF;
     assert_eq!(red(pixels[6]), 0);
     assert!(red(pixels[7]) > 0);
     assert!(red(pixels[9]) > 0);

@@ -1,6 +1,6 @@
 use std::{fs::File, path::Path};
 
-use gif::{Encoder, Frame, Repeat};
+use gif::{DisposalMethod, Encoder, Frame, Repeat};
 
 /// Time each frame is shown, in hundredths of a second
 const FRAME_DELAY: u16 = 100;
@@ -34,12 +34,18 @@ impl Recorder {
             return Err("frame dimensions do not match the recorder dimensions".into());
         }
 
-        let rgb = pixels
+        // GIF pixels are either fully transparent or fully opaque
+        let mut rgba = pixels
             .iter()
-            .flat_map(|&color| [(color >> 16) as u8, (color >> 8) as u8, color as u8])
+            .flat_map(|&color| {
+                let alpha = if color >> 24 < 128 { 0 } else { 255 };
+                [(color >> 16) as u8, (color >> 8) as u8, color as u8, alpha]
+            })
             .collect::<Vec<_>>();
-        let mut frame = Frame::from_rgb(self.width, self.height, &rgb);
+        let mut frame = Frame::from_rgba(self.width, self.height, &mut rgba);
         frame.delay = FRAME_DELAY;
+        // Otherwise the previous frame shows through the transparent pixels
+        frame.dispose = DisposalMethod::Background;
         self.encoder.write_frame(&frame)?;
 
         Ok(())

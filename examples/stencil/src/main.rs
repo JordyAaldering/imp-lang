@@ -138,33 +138,40 @@ fn read_png(path: &Path) -> Result<Image, Box<dyn Error>> {
     })
 }
 
+/// Alpha of the original image, which every operation preserves
+fn alpha(image: &Image, i: usize) -> u32 {
+    match image.color_type {
+        png::ColorType::GrayscaleAlpha => image.channels[1].data()[i] as u32,
+        png::ColorType::Rgba => image.channels[3].data()[i] as u32,
+        _ => 255,
+    }
+}
+
+/// Blends an ARGB pixel over an opaque RGB color
+fn blend(pixel: u32, under: u32) -> u32 {
+    let alpha = pixel >> 24;
+    [16, 8, 0].into_iter().fold(0, |color, shift| {
+        let over = (pixel >> shift) & 0xFF;
+        let under = (under >> shift) & 0xFF;
+        color | ((over * alpha + under * (255 - alpha)) / 255) << shift
+    })
+}
+
+/// Converts filtered color channels to ARGB pixels
 fn channels_to_pixels(image: &Image, channels: &[ImpArray<f64>]) -> Vec<u32> {
     let mut pixels = Vec::with_capacity(image.width * image.height);
 
     for i in 0..image.width * image.height {
         let sample = |channel: usize| channels[channel].data()[i].round().clamp(0.0, 255.0) as u32;
         let (r, g, b) = match image.color_type {
-            png::ColorType::Grayscale => {
+            png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => {
                 let gray = sample(0);
                 (gray, gray, gray)
             }
-            png::ColorType::GrayscaleAlpha => {
-                let gray = sample(0);
-                let alpha = sample(1);
-                (gray * alpha / 255, gray * alpha / 255, gray * alpha / 255)
-            }
-            png::ColorType::Rgb => (sample(0), sample(1), sample(2)),
-            png::ColorType::Rgba => {
-                let alpha = sample(3);
-                (
-                    sample(0) * alpha / 255,
-                    sample(1) * alpha / 255,
-                    sample(2) * alpha / 255,
-                )
-            }
+            png::ColorType::Rgb | png::ColorType::Rgba => (sample(0), sample(1), sample(2)),
             png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
         };
-        pixels.push((r << 16) | (g << 8) | b);
+        pixels.push((alpha(image, i) << 24) | (r << 16) | (g << 8) | b);
     }
 
     pixels
@@ -249,9 +256,10 @@ fn outline(image: &Image) -> Result<Vec<u32>, ImpError> {
 
     Ok(magnitudes
         .into_iter()
-        .map(|magnitude| {
+        .enumerate()
+        .map(|(i, magnitude)| {
             let value = magnitude.round().clamp(0.0, 255.0) as u32;
-            (value << 16) | (value << 8) | value
+            (alpha(image, i) << 24) | (value << 16) | (value << 8) | value
         })
         .collect())
 }
@@ -313,7 +321,7 @@ fn draw_image(
         for x in 0..display_width {
             let source_x = ((x as f64 + 0.5) / scale).floor() as usize;
             framebuffer[offset_x + x + (offset_y + y) * window_width] =
-                pixels[source_x + source_y * image_width];
+                blend(pixels[source_x + source_y * image_width], BACKGROUND);
         }
     }
 }
@@ -492,8 +500,9 @@ fn record(image: Image, output: &Path) -> Result<(), Box<dyn Error>> {
     for operation in Operation::ALL {
         let mut frame = process(&image, operation, DEFAULT_RADIUS)?;
         let label_width = operation.name().len() * 8 + 8;
-        draw_rect(&mut frame, image.width, 0, 0, label_width, 16, BACKGROUND);
-        draw_text(&mut frame, image.width, 4, 4, operation.name(), TEXT);
+        let (background, text) = (0xFF00_0000 | BACKGROUND, 0xFF00_0000 | TEXT);
+        draw_rect(&mut frame, image.width, 0, 0, label_width, 16, background);
+        draw_text(&mut frame, image.width, 4, 4, operation.name(), text);
         recorder.record_frame(&frame)?;
     }
 

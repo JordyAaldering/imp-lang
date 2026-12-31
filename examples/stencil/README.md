@@ -9,7 +9,7 @@ Stencil computations are a common pattern in image processing, scientific simula
 They are useful for expressing operations that repeatedly combine local data across a grid.
 
 ```sh
-cargo run --release -p stencil -- path/to/image.png
+cargo run --release -p stencil -- assets/netherrack.png
 ```
 
 The image is displayed in a window. Use the operation dropdown to choose Gaussian blur, box blur, motion blur, sharpening, outline finding, embossing, or the original image.
