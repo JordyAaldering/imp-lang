@@ -41,6 +41,7 @@ jobs:
         run: scripts/test-stdlib.sh
 
   asan:
+    needs: build
     runs-on: ubuntu-latest
     env:
       ASAN_SYMBOLIZER_PATH: /usr/lib/llvm-23/bin/llvm-symbolizer
@@ -74,6 +75,7 @@ jobs:
           path: target/memory/logs
 
   valgrind:
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
