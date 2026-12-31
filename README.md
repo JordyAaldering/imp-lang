@@ -1,5 +1,8 @@
 # IMP
 
+[![Build](https://github.com/JordyAaldering/imp-lang/actions/workflows/build.yml/badge.svg)](https://github.com/JordyAaldering/imp-lang/actions/workflows/build.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
 IMP is a small, purely functional array language designed to be embedded in Rust applications.
 It provides a focused language for array computations while leaving application logic, state, IO, and other side effects to Rust; the host language.
 
