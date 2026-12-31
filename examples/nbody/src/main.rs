@@ -41,7 +41,7 @@ struct Args {
     #[clap(short('t'), long, default_value_t = 0.05)]
     delta_time: f64,
 
-    /// Record the simulation directly to a looping GIF
+    /// Record the simulation directly to a GIF
     #[clap(long)]
     record: Option<PathBuf>,
 

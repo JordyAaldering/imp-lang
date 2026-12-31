@@ -1,3 +1,4 @@
+mod record;
 #[cfg(test)]
 mod test_stencil;
 
@@ -15,6 +16,8 @@ use font8x8::{BASIC_FONTS, UnicodeFonts};
 use imp::*;
 use minifb::{Key, MouseButton, MouseMode, Scale, Window, WindowOptions};
 
+use crate::record::Recorder;
+
 const UI_HEIGHT: usize = 52;
 const DROPDOWN_WIDTH: usize = 190;
 const DROPDOWN_ROW_HEIGHT: usize = 20;
@@ -22,6 +25,7 @@ const CONTROL_HEIGHT: usize = 24;
 const MIN_WINDOW_WIDTH: usize = 640;
 const MAX_WINDOW_WIDTH: usize = 1200;
 const MAX_WINDOW_HEIGHT: usize = 900;
+const DEFAULT_RADIUS: usize = 2;
 const BACKGROUND: u32 = 0x20242B;
 const PANEL: u32 = 0x303640;
 const PANEL_HOVER: u32 = 0x454D59;
@@ -32,6 +36,10 @@ const TEXT: u32 = 0xF2F5F8;
 struct Args {
     /// Path to the PNG image to process
     path: PathBuf,
+
+    /// Record every operation as a frame of a GIF
+    #[arg(long)]
+    record: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -403,7 +411,7 @@ fn run_window(image: Image) -> Result<(), Box<dyn Error>> {
     window.set_target_fps(30);
 
     let mut operation = Operation::Original;
-    let mut radius = 2;
+    let mut radius = DEFAULT_RADIUS;
     let mut dropdown_open = false;
     let mut processed = process(&image, operation, radius)?;
     let mut framebuffer = vec![BACKGROUND; window_width * window_height];
@@ -478,7 +486,29 @@ fn run_window(image: Image) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn record(image: Image, output: &Path) -> Result<(), Box<dyn Error>> {
+    let mut recorder = Recorder::new(output, image.width, image.height)?;
+
+    for operation in Operation::ALL {
+        let mut frame = process(&image, operation, DEFAULT_RADIUS)?;
+        let label_width = operation.name().len() * 8 + 8;
+        draw_rect(&mut frame, image.width, 0, 0, label_width, 16, BACKGROUND);
+        draw_text(&mut frame, image.width, 4, 4, operation.name(), TEXT);
+        recorder.record_frame(&frame)?;
+    }
+
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let args = Args::parse();
-    run_window(read_png(&args.path)?)
+    let Args {
+        path,
+        record: output,
+    } = Args::parse();
+    let image = read_png(&path)?;
+
+    match output {
+        Some(output) => record(image, &output),
+        None => run_window(image),
+    }
 }

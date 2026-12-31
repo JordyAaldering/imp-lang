@@ -28,7 +28,7 @@ struct Args {
     #[clap(long)]
     seed: Option<u64>,
 
-    /// Record the simulation directly to a looping GIF
+    /// Record the simulation directly to a GIF
     #[clap(long, requires = "frames")]
     record: Option<PathBuf>,
 

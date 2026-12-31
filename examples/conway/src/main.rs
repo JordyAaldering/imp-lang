@@ -30,7 +30,7 @@ struct Args {
     #[clap(short('s'), long, default_value_t = 50)]
     sleep_ms: u64,
 
-    /// Record the simulation directly to a looping GIF
+    /// Record the simulation directly to a GIF
     #[clap(long)]
     record: Option<PathBuf>,
 

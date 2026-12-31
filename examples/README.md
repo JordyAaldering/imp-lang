@@ -15,6 +15,6 @@ The Rust code in `src/main.rs` is the host: it handles input, output and windows
 | [`perlin`](perlin/) | Two-dimensional Perlin noise. |
 | [`pi`](pi/) | Monte Carlo estimation of pi using random points. |
 | [`potts`](potts/) | Cell sorting with the Cellular Potts Model. |
-| [`stencil`](stencil/) | Image blurring with a 5×5 binomial kernel. |
+| [`stencil`](stencil/) | Image processing with various filters. |
 | [`voronoi`](voronoi/) | A Voronoi diagram of moving points. |
 | [`xoshiro`](xoshiro/) | Random point generation with xoshiro256+. |

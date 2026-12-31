@@ -34,7 +34,7 @@ struct Args {
     #[arg(long, default_value_t = 1.5, value_parser = parse_zoom_speed)]
     zoom_speed: f64,
 
-    /// Record the automatic zoom directly to a looping GIF
+    /// Record the automatic zoom directly to a GIF
     #[arg(long, requires = "zoom")]
     record: Option<PathBuf>,
 
