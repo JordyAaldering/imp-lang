@@ -13,9 +13,9 @@ cargo run --release -p perlin
 ```
 
 The program displays the noise as a terrain in a window, with a panel of sliders below it.
-The noise is the height of the terrain, which is colored as water, sand, grass, forest, rock or snow.
-Drag the map to move it, and use the scale slider to zoom in and out around its center.
-Press `R` to go back to the initial options, and `Escape` to close the window.
+The noise is the height of the terrain, which is coloured as water, sand, grass, forest, rock or snow.
+Drag the map to move it, and use the scale slider to zoom in and out around its centre.
+Press `R` to reset the options back to their defaults.
 
 Each option can also be given on the command line:
 
