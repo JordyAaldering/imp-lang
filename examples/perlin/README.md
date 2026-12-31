@@ -12,6 +12,22 @@ It is also suitable for parallel evaluation because each output point can be com
 cargo run --release -p perlin
 ```
 
-The program displays a black-and-white noise map in a window.
-The width and height can be passed with `--width` and `--height`.
-Drag the slider along the bottom of the window to adjust the noise scale.
+The program displays a black-and-white noise map in a window, with a panel of sliders below it.
+Drag the map to move it, and use the scale slider to zoom in and out around its center.
+Press `R` to go back to the initial options, and `Escape` to close the window.
+
+Each option can also be given on the command line:
+
+| Option | Description |
+|---|---|
+| `--scale` | Distance in noise space between two pixels. Smaller values zoom in. |
+| `--offset-x`, `--offset-y` | Position in noise space of the top left corner. |
+| `--octaves` | Number of layers of noise that are added together. |
+| `--persistence` | Amplitude of each layer relative to the previous one. |
+| `--lacunarity` | Frequency of each layer relative to the previous one. |
+| `--seed` | Selects a different noise map. |
+| `--width`, `--height` | Size of the noise map in pixels. |
+
+```sh
+cargo run --release -p perlin -- --scale 0.02 --octaves 6 --seed 42
+```

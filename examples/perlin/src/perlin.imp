@@ -8,8 +8,9 @@ fn * (usize a, usize b) -> usize { @mulSxS(a, b) }
 fn / (usize a, usize b) -> usize { @divSxS(a, b) }
 fn % (usize a, usize b) -> usize { @modSxS(a, b) }
 fn == (usize a, usize b) -> bool { @eqSxS(a, b) }
+fn < (usize a, usize b) -> bool { @ltSxS(a, b) }
 
-fn + (usize[d>0:shp] a, usize b) -> usize[d>0:shp] {
+fn + (usize[2:shp] a, usize b) -> usize[2:shp] {
     [@addSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
@@ -18,43 +19,37 @@ fn - (f64 a, f64 b) -> f64 { @subSxS(a, b) }
 fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 fn / (f64 a, f64 b) -> f64 { @divSxS(a, b) }
 
-fn + (f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+fn + (f64[2:shp] a, f64[2:shp] b) -> f64[2:shp] {
     [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
-fn - (f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
+fn - (f64[2:shp] a, f64 b) -> f64[2:shp] {
     [@subSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
-fn - (f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+fn - (f64[2:shp] a, f64[2:shp] b) -> f64[2:shp] {
     [@subSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
-fn * (f64[d>0:shp] a, f64[d>0:shp] b) -> f64[d>0:shp] {
+fn * (f64[2:shp] a, f64[2:shp] b) -> f64[2:shp] {
     [@mulSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
 }
 
-/// Concatenate two vectors
-fn cat(usize[n] a, usize[m] b) -> usize[o] {
-    let o = n + m;
-    [@selVxA([i], a)   : [0] <= [i] < [n];
-     @selVxA([i-n], b) : [n] <= [i] < [o]]
+fn * (f64[d>0:shp] a, f64 b) -> f64[d>0:shp] {
+    [@mulSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
-fn sel(usize[o] idx, usize[o:oshp,i:ishp] arr) -> usize[i:ishp] {
-    [@selVxA(cat(idx, iv), arr) : iv < ishp]
+fn / (f64[2:shp] a, f64 b) -> f64[2:shp] {
+    [@divSxS(@selVxA(iv, a), b) : iv < shp]
 }
 
-fn sel(usize idx, usize[n,i:ishp] arr) -> usize[i:ishp] {
-    [@selVxA(cat([idx], iv), arr) : iv < ishp]
-}
+// Every selection has its own overload, as a rank-polymorphic one allocates its index vectors.
+fn sel(usize i, f64[n] arr) -> f64 { @selVxA([i], arr) }
+fn sel(usize[2] iv, usize[2:shp] arr) -> usize { @selVxA(iv, arr) }
+fn sel(usize[2] iv, f64[2:shp] arr) -> f64 { @selVxA(iv, arr) }
 
-fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
-    [@selVxA(cat(idx, iv), arr) : iv < ishp]
-}
-
-fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
-    [@selVxA(cat([idx], iv), arr) : iv < ishp]
+fn sel(usize k, f64[n,h,w] arr) -> f64[h,w] {
+    [@selVxA([k,i,j], arr) : [i,j] < [h,w]]
 }
 
 //
@@ -64,18 +59,19 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 intrinsic fn >> (usize, usize) -> usize = "lshr";
 intrinsic fn ^ (usize, usize) -> usize = "xor";
 
-fn hash(usize x, usize y) -> usize {
-    let h = x * 374761393 + y * 668265263;
+fn hash(usize x, usize y, usize seed) -> usize {
+    let h = x * 374761393 + y * 668265263 + seed * 2246822519;
     let h = (h ^ (h >> 13)) * 1274126177;
     h ^ (h >> 16)
 }
 
-fn hash(usize[2:shp] x, usize[2:shp] y) -> usize[2:shp] {
-    [hash(x[iv], y[iv]) : iv < shp]
+fn hash(usize[2:shp] x, usize[2:shp] y, usize seed) -> usize[2:shp] {
+    [hash(x[iv], y[iv], seed) : iv < shp]
 }
 
-fn gradient_x(usize h) -> f64 {
-    let gradients = [
+/// The x and y components of the gradient that each hash selects, out of eight directions
+fn gradient(usize[2:shp] hs) -> f64[2,2:shp] {
+    let xs = [
           1f64,
          -1f64,
           0f64,
@@ -85,11 +81,7 @@ fn gradient_x(usize h) -> f64 {
          0.70710678118f64,
         -0.70710678118f64
     ];
-    gradients[h % 8]
-}
-
-fn gradient_y(usize h) -> f64 {
-    let gradients = [
+    let ys = [
          0f64,
          0f64,
          1f64,
@@ -99,26 +91,26 @@ fn gradient_y(usize h) -> f64 {
         -0.70710678118f64,
         -0.70710678118f64
     ];
-    gradients[h % 8]
-}
-
-fn gradient(usize[2:shp] hs) -> f64[2,2:shp] {
-    let gx = [gradient_x(hs[iv]) : iv < shp];
-    let gy = [gradient_y(hs[iv]) : iv < shp];
+    let gx = [xs[hs[iv] % 8] : iv < shp];
+    let gy = [ys[hs[iv] % 8] : iv < shp];
     [gx, gy]
 }
 
-intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+intrinsic fn floor(f64) -> f64 = "llvm.floor";
 
-fn floor(f64[d:shp] a) -> usize[d:shp] {
-    [tousize(@selVxA(iv, a)) : iv < shp]
+fn floor(f64[2:shp] a) -> f64[2:shp] {
+    [floor(@selVxA(iv, a)) : iv < shp]
+}
+
+intrinsic fn toi64(f64) -> i64 = "llvm.fptosi.sat";
+intrinsic fn tousize(i64) -> usize = "bitcast";
+
+/// Lattice coordinates as wrapping integers, so that -1 + 1 is 0
+fn tolattice(f64[2:shp] a) -> usize[2:shp] {
+    [tousize(toi64(@selVxA(iv, a))) : iv < shp]
 }
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
-
-fn tof64(usize[d>0:shp] a) -> f64[d>0:shp] {
-    [tof64(@selVxA(iv, a)) : iv < shp]
-}
 
 fn fade(f64 t) -> f64 {
     t * t * t * (t * (t * 6f64 - 15f64) + 10f64)
@@ -136,36 +128,39 @@ fn lerp(f64[2:shp] a, f64[2:shp] b, f64[2:shp] t) -> f64[2:shp] {
     [lerp(a[iv], b[iv], t[iv]) : iv < shp]
 }
 
-/// Coordinates in noise space.
-fn coordinates(usize w, usize h, f64 scale) -> f64[2,h,w] {
-    let xs = [tof64(x) * scale : [y,x] < [h,w]];
-    let ys = [tof64(y) * scale : [y,x] < [h,w]];
+/// Coordinates in noise space. `scale` is the distance between two pixels, and the offset is the
+/// position of the top left pixel.
+fn coordinates(usize w, usize h, f64 scale, f64 offset_x, f64 offset_y) -> f64[2,h,w] {
+    let xs = [offset_x + tof64(x) * scale : [y,x] < [h,w]];
+    let ys = [offset_y + tof64(y) * scale : [y,x] < [h,w]];
     [xs, ys]
 }
 
-fn perlin_map(f64[2,2:shp] coords) -> f64[2:shp] {
+fn perlin_map(f64[2,2:shp] coords, usize seed) -> f64[2:shp] {
     let xs = coords[0];
     let ys = coords[1];
 
     // Integer lattice coordinates
-    let x0 = floor(xs);
-    let y0 = floor(ys);
+    let fx = floor(xs);
+    let fy = floor(ys);
+    let x0 = tolattice(fx);
+    let y0 = tolattice(fy);
     let x1 = x0 + 1;
     let y1 = y0 + 1;
 
     // Fractional coordinates within each lattice cell
-    let dx = xs - tof64(x0);
-    let dy = ys - tof64(y0);
+    let dx = xs - fx;
+    let dy = ys - fy;
 
     // Interpolation weights
     let u = fade(dx);
     let v = fade(dy);
 
     // Hash each of the four lattice corners
-    let h00 = hash(x0, y0);
-    let h10 = hash(x1, y0);
-    let h01 = hash(x0, y1);
-    let h11 = hash(x1, y1);
+    let h00 = hash(x0, y0, seed);
+    let h10 = hash(x1, y0, seed);
+    let h01 = hash(x0, y1, seed);
+    let h11 = hash(x1, y1, seed);
 
     // Gradient components at each corner
     let g00 = gradient(h00);
@@ -184,4 +179,27 @@ fn perlin_map(f64[2,2:shp] coords) -> f64[2:shp] {
     let nx1 = lerp(n01, n11, u);
 
     lerp(nx0, nx1, v)
+}
+
+/// Sums `octaves` layers of noise, scaled back to the range of a single layer. Every next layer
+/// has `lacunarity` times the frequency and `persistence` times the amplitude of the previous one.
+fn fractal_map(
+    f64[2,2:shp] coords, usize octaves, f64 persistence, f64 lacunarity, usize seed
+) -> f64[2:shp] {
+    let zeros = [0f64 : iv < shp];
+    let (_, _, _, range, sum) = while(
+        (0, 1f64, 1f64, 0f64, zeros),
+        |(i, _, _, _, _)| i < octaves,
+        |(i, frequency, amplitude, range, sum)| {
+            let noise = perlin_map(coords * frequency, seed + i);
+            (
+                i + 1,
+                frequency * lacunarity,
+                amplitude * persistence,
+                range + amplitude,
+                sum + noise * amplitude
+            )
+        }
+    );
+    sum / range
 }

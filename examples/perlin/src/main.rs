@@ -1,3 +1,5 @@
+mod options;
+mod panel;
 #[cfg(test)]
 mod test_perlin;
 
@@ -5,109 +7,153 @@ include!(concat!(env!("OUT_DIR"), "/perlin.rs"));
 
 use clap::Parser;
 use imp::*;
-use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
 
-const MIN_SCALE: f64 = 0.001;
-const MAX_SCALE: f64 = 0.2;
-const DEFAULT_SCALE: f64 = 0.05;
-const SLIDER_HEIGHT: usize = 24;
+use crate::options::{Options, Setting};
 
 #[derive(Parser)]
 struct Args {
-    /// Width of the image in pixels
+    /// Width of the noise map in pixels
     #[arg(short('w'), long, default_value_t = 320)]
     width: usize,
 
-    /// Height of the image in pixels
+    /// Height of the noise map in pixels
     #[arg(short('H'), long, default_value_t = 240)]
     height: usize,
+
+    #[command(flatten)]
+    options: Options,
 }
 
-fn grayscale(values: &ImpArray<f64>) -> Vec<u32> {
-    values
-        .data()
-        .iter()
-        .map(|noise| {
-            let gray = (((noise + 1.0) * 127.5).round()).clamp(0.0, 255.0) as u32;
-            (gray << 16) | (gray << 8) | gray
-        })
-        .collect()
+/// What the left mouse button is holding
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    /// The map, with the last position of the mouse
+    Map(f32, f32),
+    /// A slider, with the setting it controls
+    Slider(Setting),
+    /// A part of the window that does not respond to dragging
+    Nothing,
 }
 
-fn render(width: usize, height: usize, scale: f64) -> Result<Vec<u32>, ImpError> {
-    let coords = coordinates(width, height, scale)?;
-    let noise = perlin_map(coords)?;
-    Ok(grayscale(&noise))
-}
-
-fn slider_bounds(width: usize) -> (usize, usize) {
-    (12.min(width / 2), width.saturating_sub(13))
-}
-
-fn draw_slider(buffer: &mut [u32], width: usize, height: usize, scale: f64) {
-    let slider_y = height.saturating_sub(SLIDER_HEIGHT);
-    for pixel in &mut buffer[slider_y * width..] {
-        *pixel = 0x181818;
-    }
-
-    let (start, end) = slider_bounds(width);
-    if start > end {
-        return;
-    }
-
-    let track_y = slider_y + SLIDER_HEIGHT / 2;
-    for x in start..=end {
-        for y in track_y.saturating_sub(1)..=track_y.saturating_add(1).min(height - 1) {
-            buffer[y * width + x] = 0xAAAAAA;
-        }
-    }
-
-    let ratio = (scale / MIN_SCALE).log10() / (MAX_SCALE / MIN_SCALE).log10();
-    let knob_x = start + (ratio * (end - start) as f64).round() as usize;
-    let radius = 5.min(height.saturating_sub(slider_y) / 2);
-    for x in knob_x.saturating_sub(radius)..=knob_x.saturating_add(radius).min(width - 1) {
-        for y in track_y.saturating_sub(radius)..=track_y.saturating_add(radius).min(height - 1) {
-            buffer[y * width + x] = 0xFFFFFF;
-        }
+/// Convert noise from -1 through 1 into shades of gray.
+fn grayscale(noise: &ImpArray<f64>, buffer: &mut [u32]) {
+    for (pixel, noise) in buffer.iter_mut().zip(noise.data()) {
+        let gray = ((noise + 1.0) * 127.5).round().clamp(0.0, 255.0) as u32;
+        *pixel = (gray << 16) | (gray << 8) | gray;
     }
 }
 
-fn scale_from_x(x: f32, width: usize) -> f64 {
-    let (start, end) = slider_bounds(width);
-    if start >= end {
-        return DEFAULT_SCALE;
-    }
-
-    let ratio = ((x as f64 - start as f64) / (end - start) as f64).clamp(0.0, 1.0);
-    MIN_SCALE * (MAX_SCALE / MIN_SCALE).powf(ratio)
+/// Render the noise map.
+fn render(
+    width: usize,
+    height: usize,
+    options: &Options,
+    buffer: &mut [u32],
+) -> Result<(), ImpError> {
+    let coords = coordinates(
+        width,
+        height,
+        options.scale,
+        options.offset_x,
+        options.offset_y,
+    )?;
+    let noise = fractal_map(
+        coords,
+        options.octaves,
+        options.persistence,
+        options.lacunarity,
+        options.seed,
+    )?;
+    grayscale(&noise, buffer);
+    Ok(())
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let Args { width, height } = Args::parse();
+/// Start dragging whatever is at a position in the window.
+fn grab(x: f32, y: f32, width: usize, height: usize) -> Drag {
+    let (w, h) = (width as f32, height as f32);
+    if (0.0..w).contains(&x) && (0.0..h).contains(&y) {
+        Drag::Map(x, y)
+    } else {
+        panel::slider_at(x, y - h, width).map_or(Drag::Nothing, Drag::Slider)
+    }
+}
 
-    let mut scale = DEFAULT_SCALE;
-    let mut framebuffer = render(width, height, scale)?;
-    let mut window = Window::new("Perlin noise", width, height, WindowOptions::default())?;
-    let mut dragging = false;
+fn run_window(
+    width: usize,
+    height: usize,
+    initial: Options,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let window_height = height + panel::HEIGHT;
+    let window_options = WindowOptions {
+        scale: Scale::X1,
+        ..WindowOptions::default()
+    };
+    let mut window = Window::new("Perlin noise", width, window_height, window_options)?;
+    window.set_target_fps(60);
+
+    let mut options = initial;
+    let mut rendered = None;
+    let mut drag = None;
+    let mut framebuffer = vec![0u32; width * window_height];
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
-        let mouse_down = window.get_mouse_down(MouseButton::Left);
-        if mouse_down {
-            if let Some((x, y)) = window.get_mouse_pos(MouseMode::Clamp) {
-                let slider_y = height.saturating_sub(SLIDER_HEIGHT);
-                dragging |= y >= slider_y as f32;
-                if dragging {
-                    scale = scale_from_x(x, width);
-                    framebuffer = render(width, height, scale)?;
+        // Positions outside the window let a drag continue there.
+        let mouse = window.get_mouse_pos(MouseMode::Pass);
+
+        if !window.get_mouse_down(MouseButton::Left) {
+            drag = None;
+        } else if let Some((x, y)) = mouse {
+            let held = drag.unwrap_or_else(|| grab(x, y, width, height));
+            drag = Some(match held {
+                Drag::Map(last_x, last_y) => {
+                    options.pan(f64::from(x - last_x), f64::from(y - last_y));
+                    Drag::Map(x, y)
                 }
-            }
-        } else {
-            dragging = false;
+                Drag::Slider(setting) => {
+                    let ratio = panel::slider_ratio(x, width);
+                    setting.set_ratio(&mut options, ratio, (width, height));
+                    held
+                }
+                Drag::Nothing => held,
+            });
         }
 
-        draw_slider(&mut framebuffer, width, height, scale);
-        window.update_with_buffer(&framebuffer, width, height)?;
+        if window.is_key_pressed(Key::R, KeyRepeat::No) {
+            options = initial;
+        }
+
+        let (map, controls) = framebuffer.split_at_mut(width * height);
+        if rendered != Some(options) {
+            render(width, height, &options, map)?;
+            rendered = Some(options);
+        }
+        let active = match drag {
+            Some(Drag::Slider(setting)) => Some(setting),
+            _ => None,
+        };
+        panel::draw(controls, width, &options, active);
+        window.update_with_buffer(&framebuffer, width, window_height)?;
     }
 
     Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args {
+        width,
+        height,
+        options,
+    } = Args::parse();
+
+    if width < panel::MIN_WIDTH || height == 0 {
+        return Err(format!(
+            "the width must be at least {}, and the height at least 1",
+            panel::MIN_WIDTH
+        )
+        .into());
+    }
+    options.validate()?;
+
+    run_window(width, height, options)
 }
