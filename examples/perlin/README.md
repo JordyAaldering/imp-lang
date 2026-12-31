@@ -1,6 +1,6 @@
 # Perlin noise
 
-![]()
+![Perlin noise](perlin.gif)
 
 This example generates a two-dimensional field of Perlin noise.
 It combines smoothly interpolated gradients on a regular lattice to produce random values that vary gradually instead of changing independently at every point.
@@ -30,4 +30,10 @@ Each option can also be given on the command line:
 
 ```sh
 cargo run --release -p perlin -- --scale 0.02 --octaves 6 --seed 42
+```
+
+Record a GIF of a moving map, without opening a window:
+
+```sh
+cargo run --release -p perlin -- --record perlin.gif --frames 100
 ```

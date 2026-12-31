@@ -1,15 +1,22 @@
 mod options;
 mod panel;
+mod record;
 #[cfg(test)]
 mod test_perlin;
 
 include!(concat!(env!("OUT_DIR"), "/perlin.rs"));
+
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use imp::*;
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
 
 use crate::options::{Options, Setting};
+use crate::record::Recorder;
+
+/// Number of pixels the map moves between two recorded frames
+const RECORD_STEP: (f64, f64) = (2.0, -1.0);
 
 #[derive(Parser)]
 struct Args {
@@ -23,6 +30,14 @@ struct Args {
 
     #[command(flatten)]
     options: Options,
+
+    /// Record a moving map directly to a GIF
+    #[arg(long)]
+    record: Option<PathBuf>,
+
+    /// Number of frames to record
+    #[arg(long, default_value_t = 100)]
+    frames: usize,
 }
 
 /// What the left mouse button is holding
@@ -139,11 +154,33 @@ fn run_window(
     Ok(())
 }
 
+fn record(
+    path: &Path,
+    frames: usize,
+    width: usize,
+    height: usize,
+    mut options: Options,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut recorder = Recorder::new(path, width, height)?;
+    let mut framebuffer = vec![0u32; width * height];
+    let (dx, dy) = RECORD_STEP;
+
+    for _ in 0..frames {
+        render(width, height, &options, &mut framebuffer)?;
+        recorder.record_frame(&framebuffer)?;
+        options.pan(dx, dy);
+    }
+
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Args {
         width,
         height,
         options,
+        record: path,
+        frames,
     } = Args::parse();
 
     if width < panel::MIN_WIDTH || height == 0 {
@@ -155,5 +192,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     options.validate()?;
 
-    run_window(width, height, options)
+    match path {
+        Some(path) => record(&path, frames, width, height, options),
+        None => run_window(width, height, options),
+    }
 }
