@@ -189,3 +189,40 @@ fn test_wrapping_stencil(#[case] rows: usize, #[case] cols: usize, #[case] size:
     assert_eq!(expected.shape(), actual.shape());
     assert_eq!(expected.as_slice().unwrap(), actual.data());
 }
+
+#[test]
+fn blur_kernels_are_normalized() {
+    for operation in [
+        Operation::GaussianBlur,
+        Operation::BoxBlur,
+        Operation::MotionBlur,
+    ] {
+        let kernel = operation_kernel(operation, 2).unwrap();
+        assert!((kernel.data().iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn fixed_kernels_have_expected_shapes() {
+    for operation in [Operation::Sharpen, Operation::Emboss] {
+        assert_eq!(operation_kernel(operation, 1).unwrap().shape(), vec![3, 3]);
+    }
+}
+
+#[test]
+fn outline_detects_internal_color_transitions_in_both_directions() {
+    let row = [0.0, 0.0, 255.0, 255.0, 0.0, 0.0];
+    let data = row.repeat(3).to_vec();
+    let image = Image {
+        channels: vec![ImpArray::new(vec![3, 6], data)],
+        color_type: png::ColorType::Grayscale,
+        width: 6,
+        height: 3,
+    };
+
+    let pixels = outline(&image).unwrap();
+    let red = |pixel: u32| pixel >> 16;
+    assert_eq!(red(pixels[6]), 0);
+    assert!(red(pixels[7]) > 0);
+    assert!(red(pixels[9]) > 0);
+}
