@@ -39,7 +39,8 @@ metric, and is designed so that others can be added.
 - **Benchmark:** one call of one IMP function from a host, with fixed arguments.
 - **Base:** the target branch of the pull request, normally `main`, without the pull request.
   **Head:** the same branch with the pull request merged into it.
-- **Metric:** a number measured for a benchmark. For now only `instructions`.
+- **Metric:** a number measured for a benchmark: `instructions`, `estimated cycles`, `allocations` or
+  `allocated bytes`. At first only `instructions`; see "Other metrics".
 - **Regression:** an increase of a metric from base to head above the limit of that metric.
 
 ### What is compared
@@ -184,15 +185,28 @@ regresses that was not reported before, or its increase is more than 1 percentag
 one last reported. The comparison then needs the earlier threads as input. A comment at the place
 where the text of the review comment is made must mention this option.
 
-### Other metrics later
+### Other metrics
 
 Measuring and comparing are separate. Measuring gives records of benchmark, metric and value; the
 comparison knows only these and a limit per metric. A new metric is a new source of records and a
 limit.
 
+Added after the first version, each with a limit of 1%. The tool turns them on with options of
+Gungraun, not in the benchmarks, so that a base from before this change also has them:
+
+| Metric | Source |
+|---|---|
+| `estimated cycles` | Callgrind's cache simulation: L1 hits + 5 * last-level hits + 35 * memory accesses. The cache sizes are fixed by Gungraun |
+| `allocations`, `allocated bytes` | DHAT; works without `imp::stats`, which needs `debug_assertions` |
+
+Left out: cache misses, as many benchmarks have only a few, so that one more is a large percentage,
+and the estimated cycles include them; and the peak memory use, as DHAT takes it at the peak of the
+whole program, and gives 0 for a benchmark if that is in its `setup`.
+
+Possible later:
+
 | Metric | Possible source |
 |---|---|
-| Allocations, bytes allocated | DHAT, through Gungraun; works without `imp::stats`, which needs `debug_assertions` |
 | LLVM instructions, AST nodes | the compiler's output for the `.imp` file, without running it |
 | Runtime | another tool; needs repeated, alternating runs and a limit above the noise |
 
@@ -204,8 +218,8 @@ would still measure both sides; a new toolchain is then a step in the graph, not
 
 ### Limitations
 
-- Instruction counts do not show most effects of caches, memory bandwidth and instruction latency.
-  Fewer instructions can be slower.
+- The counts do not show most effects of memory bandwidth and instruction latency, and those of caches
+  only in a simple model. Lower counts can be slower.
 - Only functions and sizes with a benchmark are seen.
 - Small increases below the limit, one pull request after another, are never reported.
 - Both sides use the same installed Rust and LLVM. A pull request that moves to another major version
@@ -247,7 +261,9 @@ with Gungraun 0.20.2 and Valgrind 3.28.1; what is stated as a fact below was obs
 - **Gungraun 0.20.2**, a dev-dependency of each example with benchmarks. `gungraun-runner` must have
   exactly the version in `Cargo.lock`.
 - **The counts can be compared across directories.** The same sources built in two directories with
-  paths of different length gave the same four counts, so an unchanged program shows +0.00%.
+  paths of different length gave the same four counts, so an unchanged program shows +0.00%. With all
+  examples and metrics, allocations are still equal, but `estimated cycles` differs by up to 0.07%, and
+  `instructions` of `perlin` by up to 0.04%. Both are far below the limit.
 - **The result is not in the count:** returning it or passing it to `mem::forget` differs by at most
   2 instructions. So a benchmark returns it, and needs no teardown.
 - **Benchmark source:** the generated wrapper is included in a module `module` with
@@ -268,7 +284,8 @@ with Gungraun 0.20.2 and Valgrind 3.28.1; what is stated as a fact below was obs
 - **Each package is built on its own,** as `cargo bench` has no `--keep-going`. If one of base does
   not build, all its benchmarks in head are `base failed`, as their names in base are unknown.
   Building and listing all packages of base share `BUILD_TIMEOUT`, 8 minutes.
-- **The value** is `profiles[] | select(.tool == "Callgrind")`, `.data.total.metrics.Ir.values.new` in
+- **The value** of `instructions` is `profiles[] | select(.tool == "Callgrind")`,
+  `.data.total.metrics.Ir.values.new`, and likewise for the other metrics (`METRICS` in `measure.rs`), in
   the output of `--output-format=json`. `values.old` is a previous run and is never read; the tool
   also uses a new temporary `--home`. Exit status 0 with no or several lines of output is a failure:
   a filter that matches nothing also exits with 0.
