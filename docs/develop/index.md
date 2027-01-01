@@ -9,6 +9,8 @@ program means, rather than how it is implemented, see the [Rules](../rules/index
 - [Architecture](architecture.md): the pipeline, the two forms of the AST, and the phase driver.
 - [Testing](testing.md): the unit, golden and system test layers, and the golden-case format.
 - [Memory checking](memory-checking.md): running the tests under AddressSanitizer and Valgrind.
+- [Performance benchmarks](performance.md): instruction counts, and how pull requests are checked for
+  regressions.
 - [Code conventions](conventions.md): how the compiler's source code is documented, structured and
   tested.
 
