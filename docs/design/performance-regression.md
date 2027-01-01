@@ -91,21 +91,23 @@ binary crates, so a benchmark cannot import from `main.rs`: it includes the gene
 
 One table for all benchmarks, in this order: regressions, other benchmarks with a count on both
 sides, and the rest. Within the first two, from the largest increase to the largest decrease, with
-`n/a` first; within the last, by name. Example, with invented numbers:
+`n/a` first; within the last, by name. Counts that changed by less than 0.1% are left out, and a
+sentence below the table says how many; if that is all of them, there is no table. This is above the
+differences that building in another directory gives. Example, with invented numbers:
 
-| Benchmark | Metric | Base | Head | Change | |
-|---|---|---:|---:|---:|---|
-| `matmul/naive_matmul/u30_v30_w30` | instructions | 100,000,000 | 103,000,000 | +3.00% | regression |
-| `stencil/stencil/arr64x64_w3x3` | instructions | 50,000,000 | 50,200,000 | +0.40% | |
-| `matmul/transpose_matmul/u30_v30_w30` | instructions | 100,000,000 | 80,000,000 | -20.00% | |
-| `stencil/wrapping_stencil/arr64x64_w3x3` | instructions | | 60,000,000 | | new |
+| Benchmark | Metric | Base | Head | Change |
+|---|---|---:|---:|---:|
+| `matmul/naive_matmul/u30_v30_w30` | instructions | 100,000,000 | 103,000,000 | +3.00% |
+| `stencil/stencil/arr64x64_w3x3` | instructions | 50,000,000 | 50,200,000 | +0.40% |
+| `matmul/transpose_matmul/u30_v30_w30` | instructions | 100,000,000 | 80,000,000 | -20.00% |
+| `stencil/wrapping_stencil/arr64x64_w3x3` | instructions | | 60,000,000 | |
 
 | Situation | Result |
 |---|---|
 | Increase of exactly 1% | no regression: the limit is "more than", tested on the exact counts. So 1.004% is a regression, although it is shown as +1.00% |
-| Benchmark only in head, or only in base | `new` or `removed`; never a regression |
+| Benchmark only in head, or only in base | the count of the other side is empty; never a regression |
 | Base count is 0 | change shown as `n/a`; a regression if head is not 0 |
-| One benchmark of base does not build, crashes, hangs, or gives a result that cannot be read | that row is marked `base failed`, never `new`, and is not a regression; the others are compared; the job succeeds |
+| One benchmark of base does not build, crashes, hangs, or gives a result that cannot be read | the count of base is shown as `failed`, so that it does not look new, and it is not a regression; the others are compared; the job succeeds |
 | Nothing of base can be built or read | report without a base, saying why; the job succeeds |
 | Base and head use different versions of Gungraun | report without a base, saying why: only the runner for head is installed |
 | Head does not build, a benchmark of it crashes or hangs, or its results cannot be read | the job fails: this is an error, not a regression. The normal comment then says so, instead of showing an old table |
@@ -114,18 +116,18 @@ sides, and the rest. Within the first two, from the largest increase to the larg
 A hang is stopped. The run of one benchmark may take 5 minutes, and building and listing the
 benchmarks of base may take 8 minutes for all packages together. This leaves head its report within
 the 20 minutes of the step. Packages of base that are not built and listed in that time are
-`base failed`, also those that come after the one that hung.
+`failed`, also those that come after the one that hung.
 
 These limits assume that head takes under 7 minutes, that no more benchmarks of base hang than there
 are CPUs, and that a normal build of base takes under 8 minutes. They are checked against the first CI
 run that has a base, and then adjusted.
 
-The first pull request, which adds the benchmarks, has no base: all its benchmarks are `new`.
+The first pull request, which adds the benchmarks, has no base: all its benchmarks are new.
 
 ### Where it is reported
 
-- **Job summary:** always the full table.
-- **Normal comment:** one per pull request with the full table, updated on every push, also if
+- **Job summary:** always the table.
+- **Normal comment:** one per pull request with the table, updated on every push, also if
   something regressed. It names the commit it is about, and the limit.
 - **Review comment:** only for a regression. It states the limit and lists the regressions. It must belong to a file, so
   it is a file-level comment on the first changed file. Resolving it is the acknowledgement. Every
@@ -282,7 +284,7 @@ with Gungraun 0.20.2 and Valgrind 3.28.1; what is stated as a fact below was obs
   SIGHUP under `nohup`, stays ignored. `TMPDIR` of a run is its `--home`, so that what a killed run
   leaves is removed with it.
 - **Each package is built on its own,** as `cargo bench` has no `--keep-going`. If one of base does
-  not build, all its benchmarks in head are `base failed`, as their names in base are unknown.
+  not build, all its benchmarks in head are `failed` in base, as their names in base are unknown.
   Building and listing all packages of base share `BUILD_TIMEOUT`, 8 minutes.
 - **The value** of `instructions` is `profiles[] | select(.tool == "Callgrind")`,
   `.data.total.metrics.Ir.values.new`, and likewise for the other metrics (`METRICS` in `measure.rs`), in
@@ -323,8 +325,8 @@ valid package name is an error (status 2), as the names end up in Markdown.
 
 - **Regression:** `(head - base) * 100 > limit * base`, in integers. This also gives the right answer for
   a base of 0. The percentage is rounded only for display.
-- **Status:** `regression`, `new`, `removed`, `base failed` or empty. A benchmark that failed in base
-  and is not in head is `removed`.
+- **Status:** not a column. Regressions come first, and a count of base that failed is shown as
+  `failed`.
 - **Calling Cargo:** building, listing and running all go through `cargo bench --locked -p <package>`, with
   the side as working directory and the same environment, in which `CARGO_TARGET_DIR` is set to
   `<side>/target`. `GUNGRAUN_RUNNER`, if set, is passed on to all of them, as Gungraun reads it while

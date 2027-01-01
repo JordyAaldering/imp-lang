@@ -114,24 +114,25 @@ summary of the job.
 
 ## Reading the report
 
-| Benchmark | Metric | Base | Head | Change | |
-|---|---|---:|---:|---:|---|
-| `matmul/naive_matmul/u30_v30_w30` | instructions | 100,000,000 | 103,000,000 | +3.00% | regression |
-| `stencil/stencil/arr64x64_w3x3` | instructions | 50,000,000 | 50,200,000 | +0.40% | |
-| `stencil/wrapping_stencil/arr64x64_w3x3` | instructions | | 60,000,000 | | new |
+| Benchmark | Metric | Base | Head | Change |
+|---|---|---:|---:|---:|
+| `matmul/naive_matmul/u30_v30_w30` | instructions | 100,000,000 | 103,000,000 | +3.00% |
+| `stencil/stencil/arr64x64_w3x3` | instructions | 50,000,000 | 50,200,000 | +0.40% |
+| `matmul/transpose_matmul/u30_v30_w30` | instructions | 100,000,000 | 80,000,000 | -20.00% |
+| `stencil/wrapping_stencil/arr64x64_w3x3` | instructions | | 60,000,000 | |
 
-Regressions come first. The last column can be:
+Not shown, as they changed by less than 0.1%: 12 of 16 counts.
 
-| Status | Meaning |
-|---|---|
-| `regression` | An increase of more than 1% in the metric of that row. This is tested on the exact counts, so a change shown as `+1.00%` can be a regression. |
-| `new` | The benchmark is only in head. |
-| `removed` | The benchmark is only in base. |
-| `base failed` | The benchmark could not be built or run in base, so there is nothing to compare with. |
-| empty | No regression, or nothing was compared (see below). |
+Regressions come first. A regression is an increase of more than 1% in the metric of that row. This is
+tested on the exact counts, so a change shown as `+1.00%` can be a regression.
 
-Unchanged code can show a small change in `estimated cycles`, and sometimes in `instructions`, as base
-and head are built in different directories. The largest seen was 0.07%.
+A row without a count of base is a new benchmark, and one without a count of head is a removed one.
+If base says `failed`, the benchmark could not be built or run there, so there is nothing to compare
+with.
+
+Counts that changed by less than 0.1% are not shown, only how many there are. Unchanged code can show
+such a change in `estimated cycles`, and sometimes in `instructions`, as base and head are built in
+different directories. The largest seen was 0.07%.
 
 A change of `n/a` means that the count of base is 0. If nothing in base can be compared, for example
 because head uses another version of Gungraun, the report says why and shows only the counts of head.
