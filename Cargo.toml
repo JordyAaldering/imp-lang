@@ -16,6 +16,7 @@ members = [
     "examples/stencil",
     "examples/voronoi",
     "examples/xoshiro",
+    "tools/performance",
 ]
 
 # Keep builds small: `imp_lang` is linked into every build script, so its size counts many times.
