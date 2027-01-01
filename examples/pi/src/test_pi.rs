@@ -1,5 +1,8 @@
 use super::*;
 
+// Only the benchmarks use gungraun, this silences the unused dependency warning.
+use gungraun as _;
+
 fn encoded(shape: Vec<usize>, data: Vec<f64>) -> Vec<u8> {
     postcard::to_stdvec(&ImpArray::new(shape, data)).unwrap()
 }

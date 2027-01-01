@@ -1,5 +1,8 @@
 use super::*;
 
+// Only the benchmarks use gungraun, this silences the unused dependency warning.
+use gungraun as _;
+
 use std::{fs::File, path::Path};
 
 use ca_formats::rle::Rle;
