@@ -16,12 +16,6 @@ const LIMITS: &[(&str, u64)] = &[
 /// The first line of a report, by which the comment of an earlier run is found.
 const MARKER: &str = "<!-- imp-performance -->";
 
-/// The status of a row, as the table shows it. Other rows have an empty one.
-const REGRESSION: &str = "regression";
-const NEW: &str = "new";
-const REMOVED: &str = "removed";
-const BASE_FAILED: &str = "base failed";
-
 /// One line of the table. A count is `None` if that side has none.
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -29,7 +23,8 @@ pub struct Row {
     metric: &'static str,
     base: Option<u64>,
     head: Option<u64>,
-    status: &'static str,
+    /// The benchmark could not be built or run in base, so it is not known to be new.
+    base_failed: bool,
 }
 
 impl Row {
@@ -39,12 +34,35 @@ impl Row {
         (base != 0).then(|| (i128::from(head) - i128::from(base)) as f64 * 100.0 / base as f64)
     }
 
+    /// In integers, so that the limit is exact. This also holds for a base of 0.
+    fn is_regression(&self) -> bool {
+        let (Some(base), Some(head)) = (self.base, self.head) else {
+            return false;
+        };
+        let (_, limit) = LIMITS
+            .iter()
+            .find(|(name, _)| *name == self.metric)
+            .unwrap();
+        (i128::from(head) - i128::from(base)) * 100 > i128::from(*limit) * i128::from(base)
+    }
+
+    /// Whether the counts differ by less than 0.1%. Building the same sources in another directory
+    /// already changes some counts by up to 0.07%.
+    fn is_unchanged(&self) -> bool {
+        let (Some(base), Some(head)) = (self.base, self.head) else {
+            return false;
+        };
+        base == head || u128::from(base.abs_diff(head)) * 1000 < u128::from(base)
+    }
+
     /// Regressions come first, then other rows with two counts, then the rest.
     fn group(&self) -> u8 {
-        match (self.base, self.head, self.status) {
-            (None, _, _) | (_, None, _) => 2,
-            (_, _, REGRESSION) => 0,
-            _ => 1,
+        if self.base.is_none() || self.head.is_none() {
+            2
+        } else if self.is_regression() {
+            0
+        } else {
+            1
         }
     }
 }
@@ -66,29 +84,18 @@ pub fn compare(base: Option<&Measured>, head: &[Record]) -> Vec<Row> {
             let (benchmark, metric) = key.clone();
             let before = old.get(key).copied().flatten();
             let after = new.get(key).copied().flatten();
-            let status = match (base, before, after) {
-                (None, _, _) => "",
-                (Some(_), _, None) => REMOVED,
-                (Some(base), None, Some(_)) => {
+            let base_failed = before.is_none()
+                && base.is_some_and(|base| {
                     let package = benchmark.split('/').next().unwrap();
                     let failed = base.failed_packages.iter().any(|failed| failed == package);
-                    if failed || old.contains_key(key) {
-                        BASE_FAILED
-                    } else {
-                        NEW
-                    }
-                }
-                (Some(_), Some(before), Some(after)) if is_regression(metric, before, after) => {
-                    REGRESSION
-                }
-                _ => "",
-            };
+                    failed || old.contains_key(key)
+                });
             Row {
                 benchmark,
                 metric,
                 base: before,
                 head: after,
-                status,
+                base_failed,
             }
         })
         .collect();
@@ -103,18 +110,23 @@ pub fn compare(base: Option<&Measured>, head: &[Record]) -> Vec<Row> {
     rows
 }
 
-/// In integers, so that the limit is exact. This also holds for a base of 0.
-fn is_regression(metric: &str, base: u64, head: u64) -> bool {
-    let (_, limit) = LIMITS.iter().find(|(name, _)| *name == metric).unwrap();
-    (i128::from(head) - i128::from(base)) * 100 > i128::from(*limit) * i128::from(base)
-}
-
-/// The rows as a Markdown table.
+/// The rows as a Markdown table, without the unchanged ones, and a sentence that counts those.
 pub fn table(rows: &[Row]) -> String {
-    let mut table = "| Benchmark | Metric | Base | Head | Change | |\n\
-                     |---|---|---:|---:|---:|---|\n"
+    let shown: Vec<_> = rows.iter().filter(|row| !row.is_unchanged()).collect();
+    let hidden = match rows.len() - shown.len() {
+        0 => String::new(),
+        count => format!(
+            "Not shown, as they changed by less than 0.1%: {count} of {} counts.\n",
+            rows.len()
+        ),
+    };
+    if shown.is_empty() {
+        return hidden;
+    }
+    let mut table = "| Benchmark | Metric | Base | Head | Change |\n\
+                     |---|---|---:|---:|---:|\n"
         .to_string();
-    for row in rows {
+    for row in shown {
         let change = match row.change().map(|change| format!("{change:+.2}%")) {
             // A decrease that rounds to zero.
             Some(change) if change == "-0.00%" => "+0.00%".to_string(),
@@ -123,12 +135,19 @@ pub fn table(rows: &[Row]) -> String {
             None => String::new(),
         };
         let benchmark = format!("`{}`", row.benchmark);
-        let [base, head] = [row.base, row.head].map(|count| count.map_or(String::new(), thousands));
-        for cell in [&benchmark, row.metric, &base, &head, &change, row.status] {
+        let [mut base, head] =
+            [row.base, row.head].map(|count| count.map_or(String::new(), thousands));
+        if row.base_failed {
+            base = "failed".to_string();
+        }
+        for cell in [&benchmark, row.metric, &base, &head, &change] {
             let space = if cell.is_empty() { "" } else { " " };
             write!(table, "|{space}{cell} ").unwrap();
         }
         table.push_str("|\n");
+    }
+    if !hidden.is_empty() {
+        write!(table, "\n{hidden}").unwrap();
     }
     table
 }
@@ -181,7 +200,7 @@ pub fn failed_report(failed: &[String], commit: Option<&str>) -> String {
 /// nuisance: give one only if a benchmark regressed that was not reported before, or if its increase is
 /// more than 1 percentage point above the one last reported. This needs the earlier comments as input.
 pub fn regression(rows: &[Row], commit: Option<&str>) -> Option<String> {
-    let regressed = rows.iter().filter(|row| row.status == REGRESSION);
+    let regressed = rows.iter().filter(|row| row.is_regression());
     let regressed: Vec<_> = regressed.cloned().collect();
     if regressed.is_empty() {
         return None;
