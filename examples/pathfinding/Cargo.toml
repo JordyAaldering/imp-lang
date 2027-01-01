@@ -3,6 +3,14 @@ name = "pathfinding"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "pathfinding"
+bench = false
+
+[[bench]]
+name = "pathfinding"
+harness = false
+
 [dependencies]
 imp = { path = "../../imp" }
 minifb = "0.29"
@@ -11,4 +19,5 @@ minifb = "0.29"
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 rstest = "0.29"

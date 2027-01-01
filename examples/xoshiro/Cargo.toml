@@ -3,6 +3,14 @@ name = "xoshiro"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "xoshiro"
+bench = false
+
+[[bench]]
+name = "xoshiro"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 imp = { path = "../../imp", features = ["serde"] }
@@ -12,4 +20,5 @@ postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 rstest = "0.29"

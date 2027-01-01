@@ -3,6 +3,14 @@ name = "potts"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "potts"
+bench = false
+
+[[bench]]
+name = "potts"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 gif = "0.14"
@@ -15,4 +23,5 @@ toml = "1.2"
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 rstest = "0.29"
