@@ -43,15 +43,11 @@ struct Args {
 }
 
 /// Render one frame.
-fn render(time: f64) -> Result<ImpArray<u32>, ImpError> {
+fn render_frame(time: f64) -> Result<ImpArray<u32>, ImpError> {
     let minimum = ImpArray::vec(MIN.to_vec());
     let maximum = ImpArray::vec(MAX.to_vec());
-
-    let coordinates = gen_coordinates(WIDTH, HEIGHT, minimum, maximum)?;
-    let sites = generate_sites(SITE_COUNT, time)?;
-    let indices = voronoi_map(coordinates, sites)?;
-
-    colorize(indices, ImpArray::vec(COLORS.to_vec()))
+    let palette = ImpArray::vec(COLORS.to_vec());
+    render(WIDTH, HEIGHT, minimum, maximum, time, palette)
 }
 
 fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
@@ -61,7 +57,7 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     let mut time = 0.0;
 
     while window.is_open() && !window.is_key_down(minifb::Key::Escape) {
-        let framebuffer = render(time)?;
+        let framebuffer = render_frame(time)?;
 
         window.update_with_buffer(framebuffer.data(), WIDTH, HEIGHT)?;
 
@@ -77,7 +73,7 @@ fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn s
     let mut recorder = Recorder::new(path, WIDTH, HEIGHT, COLORS)?;
 
     for frame_index in 0..frames {
-        let framebuffer = render(time)?;
+        let framebuffer = render_frame(time)?;
         recorder.record_frame(framebuffer.data())?;
 
         if frame_index + 1 < frames {

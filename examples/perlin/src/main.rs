@@ -53,27 +53,26 @@ enum Drag {
 }
 
 /// Render the noise map.
-fn render(
+fn render_map(
     width: usize,
     height: usize,
     options: &Options,
     palette: &ImpArray<u32>,
 ) -> Result<ImpArray<u32>, ImpError> {
-    let coords = coordinates(
+    render(
         width,
         height,
         options.scale,
         options.offset_x,
         options.offset_y,
-    )?;
-    let noise = fractal_map(
-        coords,
         options.octaves,
         options.persistence,
         options.lacunarity,
         options.seed,
-    )?;
-    terrain::colorize(noise, palette)
+        terrain::MIN_HEIGHT,
+        terrain::MAX_HEIGHT,
+        palette.clone(),
+    )
 }
 
 /// Start dragging whatever is at a position in the window.
@@ -133,7 +132,7 @@ fn run_window(
 
         let (map, controls) = framebuffer.split_at_mut(width * height);
         if rendered != Some(options) {
-            map.copy_from_slice(render(width, height, &options, &palette)?.data());
+            map.copy_from_slice(render_map(width, height, &options, &palette)?.data());
             rendered = Some(options);
         }
         let active = match drag {
@@ -159,7 +158,7 @@ fn record(
     let (dx, dy) = RECORD_STEP;
 
     for _ in 0..frames {
-        let framebuffer = render(width, height, &options, &palette)?;
+        let framebuffer = render_map(width, height, &options, &palette)?;
         recorder.record_frame(framebuffer.data())?;
         options.pan(dx, dy);
     }

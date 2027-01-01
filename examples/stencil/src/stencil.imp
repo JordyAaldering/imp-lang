@@ -112,6 +112,11 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
     arr / sum(arr)
 }
 
+/// Weights that approximate a Gaussian
+fn gaussian_kernel(usize n) -> f64[n,n] {
+    normalize(outer_product(binomial_weights(n)))
+}
+
 /// Equal weights for every pixel in the block
 fn box_kernel(usize n) -> f64[n,n] {
     [1f64 / tof64(n * n) : _ < [n,n]]
@@ -226,4 +231,35 @@ fn scale_image(u32[2:shp] pixels, usize h, usize w, f64 scale, u32 background) -
         let j = tousize((tof64(x) + 0.5f64) / scale);
         blend(@selVxA([i,j], pixels), background)
     : [y,x] < [h,w]]
+}
+
+//
+// Operations
+//
+// The alpha channel `a` is not filtered.
+//
+
+/// Apply a kernel to a grayscale image
+fn filter_gray(f64[2:shp] a, f64[2:shp] gray, f64[n,n] w) -> u32[2:shp] {
+    let gray = stencil(gray, w);
+    pack_argb(a, gray, gray, gray)
+}
+
+/// Apply a kernel to every colour of an image
+fn filter_rgb(
+    f64[2:shp] a, f64[2:shp] r, f64[2:shp] g, f64[2:shp] b, f64[n,n] w
+) -> u32[2:shp] {
+    pack_argb(a, stencil(r, w), stencil(g, w), stencil(b, w))
+}
+
+/// The outlines of a grayscale image
+fn outline_gray(f64[2:shp] a, f64[2:shp] gray) -> u32[2:shp] {
+    let magnitude = sobel(gray);
+    pack_argb(a, magnitude, magnitude, magnitude)
+}
+
+/// The outlines of an image, in gray, from the colour with the strongest gradient
+fn outline_rgb(f64[2:shp] a, f64[2:shp] r, f64[2:shp] g, f64[2:shp] b) -> u32[2:shp] {
+    let magnitude = maximum(maximum(sobel(r), sobel(g)), sobel(b));
+    pack_argb(a, magnitude, magnitude, magnitude)
 }

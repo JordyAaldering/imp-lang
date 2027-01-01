@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.samples > isize::MAX as usize / (2 * size_of::<f64>()) {
         return Err("the requested point array is too large".into());
     }
-    let points = uniform_points(args.samples, srand256(seed)?)?;
+    let points = seeded_points(args.samples, seed)?;
     let writer = BufWriter::new(File::create(args.output)?);
     let mut writer = postcard::to_io(&points, writer)?;
     writer.flush()?;

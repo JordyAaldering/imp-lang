@@ -16,12 +16,6 @@ struct Args {
     w: usize,
 }
 
-fn matrix(rows: usize, cols: usize) -> Result<ImpArray<f64>, ImpError> {
-    let shp = ImpArray::vec(vec![rows, cols]);
-    let data = iota(rows * cols)?;
-    reshape(shp.clone(), data)
-}
-
 fn main() -> Result<(), ImpError> {
     let Args { u, v, w } = Args::parse();
 

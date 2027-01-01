@@ -55,10 +55,13 @@ fn trail_colors() -> Result<ImpArray<u32>, ImpError> {
     darken(ImpArray::vec(COLORS.to_vec()))
 }
 
-fn render(pos: &ImpArray<f64>, trails: &mut [u32], frame: &mut [u32]) -> Result<(), ImpError> {
-    let trail_colors = trail_colors()?;
-    let visible = visible(pos.clone(), VIEW_RADIUS)?;
-    let pixels = project(pos.clone(), VIEW_RADIUS, SIZE)?;
+fn render(
+    pixels: &ImpArray<usize>,
+    visible: &ImpArray<bool>,
+    trail_colors: &ImpArray<u32>,
+    trails: &mut [u32],
+    frame: &mut [u32],
+) {
     let bodies = || {
         pixels
             .data()
@@ -84,8 +87,6 @@ fn render(pos: &ImpArray<f64>, trails: &mut [u32], frame: &mut [u32]) -> Result<
             }
         }
     }
-
-    Ok(())
 }
 
 fn initial_state()
@@ -130,12 +131,14 @@ fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn s
     let (mut pos, mut vel, mass) = initial_state()?;
     let mut trails = vec![BACKGROUND; SIZE * SIZE];
     let mut frame = trails.clone();
-    render(&pos, &mut trails, &mut frame)?;
+    let trail_colors = trail_colors()?;
+    let (mut pixels, mut visible) = project(pos.clone(), VIEW_RADIUS, SIZE)?;
+    render(&pixels, &visible, &trail_colors, &mut trails, &mut frame);
 
     let colors = [BACKGROUND]
         .into_iter()
         .chain(COLORS)
-        .chain(trail_colors()?.data().iter().copied())
+        .chain(trail_colors.data().iter().copied())
         .collect::<Vec<_>>();
     let mut recorder = Recorder::new(path, SIZE, SIZE, colors)?;
 
@@ -143,8 +146,9 @@ fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn s
         recorder.record_frame(&frame)?;
 
         if frame_index + 1 < frames {
-            (pos, vel) = advance(pos, vel, mass.clone(), delta_time)?;
-            render(&pos, &mut trails, &mut frame)?;
+            (pos, vel, pixels, visible) =
+                advance_and_project(pos, vel, mass.clone(), delta_time, VIEW_RADIUS, SIZE)?;
+            render(&pixels, &visible, &trail_colors, &mut trails, &mut frame);
         }
     }
 
@@ -157,13 +161,16 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     window.set_target_fps(30);
     let mut trails = vec![BACKGROUND; SIZE * SIZE];
     let mut frame = trails.clone();
-    render(&pos, &mut trails, &mut frame)?;
+    let trail_colors = trail_colors()?;
+    let (mut pixels, mut visible) = project(pos.clone(), VIEW_RADIUS, SIZE)?;
+    render(&pixels, &visible, &trail_colors, &mut trails, &mut frame);
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
         window.update_with_buffer(&frame, SIZE, SIZE)?;
         if window.is_open() && !window.is_key_down(Key::Escape) {
-            (pos, vel) = advance(pos, vel, mass.clone(), delta_time)?;
-            render(&pos, &mut trails, &mut frame)?;
+            (pos, vel, pixels, visible) =
+                advance_and_project(pos, vel, mass.clone(), delta_time, VIEW_RADIUS, SIZE)?;
+            render(&pixels, &visible, &trail_colors, &mut trails, &mut frame);
         }
     }
 

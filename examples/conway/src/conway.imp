@@ -96,3 +96,20 @@ fn update_ages(bool[2:shp] cells, usize[2:shp] ages, usize oldest) -> usize[2:sh
 fn colorize(usize[2:shp] ages, u32[n] palette) -> u32[2:shp] {
     [@selVxA([@selVxA(iv, ages)], palette) : iv < shp]
 }
+
+/// Update the ages of the cells, and draw a frame. The last colour is for the oldest cells.
+fn render(
+    bool[2:shp] cells, usize[2:shp] ages, u32[n] palette
+) -> (usize[2:shp], u32[2:shp]) {
+    let ages = update_ages(cells, ages, n - 1);
+    (ages, colorize(ages, palette))
+}
+
+/// Advance the cells by one step, and draw a frame
+fn step_and_render(
+    bool[2:shp] cells, usize[2:shp] ages, u32[n] palette
+) -> (bool[2:shp], usize[2:shp], u32[2:shp]) {
+    let cells = step(cells);
+    let (ages, frame) = render(cells, ages, palette);
+    (cells, ages, frame)
+}

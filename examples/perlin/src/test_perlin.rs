@@ -287,7 +287,14 @@ fn test_terrain() {
 
     let color = |noise| {
         let noise = ImpArray::new(vec![1, 1], vec![noise]);
-        terrain::colorize(noise, &palette).unwrap().data()[0]
+        colorize(
+            noise,
+            terrain::MIN_HEIGHT,
+            terrain::MAX_HEIGHT,
+            palette.clone(),
+        )
+        .unwrap()
+        .data()[0]
     };
 
     assert_eq!(0x0B2A55, color(-1.0));

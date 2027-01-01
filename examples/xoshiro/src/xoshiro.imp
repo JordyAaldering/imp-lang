@@ -224,6 +224,11 @@ fn uniform_points(usize n, u64[4] state) -> f64[n,2] {
     points
 }
 
+/// Draw n pairs from U(0, 1), with the generator that is seeded with `seed`.
+fn seeded_points(usize n, u64 seed) -> f64[n,2] {
+    uniform_points(n, srand256(seed))
+}
+
 /// Convert two random numbers to two independent samples of N(mean, stddev), using the Box-Muller
 /// transform
 fn to_normal(u64 x1, u64 x2, f64 mean, f64 stddev) -> (f64, f64) {

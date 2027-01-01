@@ -39,14 +39,8 @@ struct Args {
     frames: usize,
 }
 
-/// Update the ages of the cells, and draw a frame.
-fn render(
-    cells: &ImpArray<bool>,
-    ages: ImpArray<usize>,
-) -> Result<(ImpArray<usize>, ImpArray<u32>), ImpError> {
-    let ages = update_ages(cells.clone(), ages, PALETTE.len() - 1)?;
-    let frame = colorize(ages.clone(), ImpArray::vec(PALETTE.to_vec()))?;
-    Ok((ages, frame))
+fn palette() -> ImpArray<u32> {
+    ImpArray::vec(PALETTE.to_vec())
 }
 
 fn initial_state(
@@ -73,7 +67,7 @@ fn initial_state(
 fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Error>> {
     let (mut arr, xres, yres) = initial_state(path)?;
     let ages = ImpArray::new(vec![yres, xres], vec![0; yres * xres]);
-    let (mut ages, mut frame) = render(&arr, ages)?;
+    let (mut ages, mut frame) = render(arr.clone(), ages, palette())?;
 
     let options = WindowOptions {
         scale: Scale::X8,
@@ -87,8 +81,7 @@ fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Er
     while window.is_open() && !window.is_key_down(Key::Escape) {
         window.update_with_buffer(frame.data(), xres, yres)?;
         if window.is_open() && !window.is_key_down(Key::Escape) && last_step.elapsed() >= delay {
-            arr = step(arr)?;
-            (ages, frame) = render(&arr, ages)?;
+            (arr, ages, frame) = step_and_render(arr, ages, palette())?;
             last_step = Instant::now();
         }
     }
@@ -99,7 +92,7 @@ fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Er
 fn record(path: PathBuf, output: PathBuf, frames: usize) -> Result<(), Box<dyn std::error::Error>> {
     let (mut arr, xres, yres) = initial_state(path)?;
     let ages = ImpArray::new(vec![yres, xres], vec![0; yres * xres]);
-    let (mut ages, mut frame) = render(&arr, ages)?;
+    let (mut ages, mut frame) = render(arr.clone(), ages, palette())?;
 
     let mut recorder = Recorder::new(output, xres, yres, PALETTE)?;
 
@@ -107,8 +100,7 @@ fn record(path: PathBuf, output: PathBuf, frames: usize) -> Result<(), Box<dyn s
         recorder.record_frame(frame.data())?;
 
         if frame_index + 1 < frames {
-            arr = step(arr)?;
-            (ages, frame) = render(&arr, ages)?;
+            (arr, ages, frame) = step_and_render(arr, ages, palette())?;
         }
     }
 

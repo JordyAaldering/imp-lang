@@ -104,12 +104,18 @@ impl Grid {
             });
         };
 
-        let dist = distances(self.walls(), si, sj)?;
-        let path = match self.end {
-            Some((ei, ej)) => path(dist.clone(), ei, ej)?.data().to_vec(),
-            None => Vec::new(),
+        let Some((ei, ej)) = self.end else {
+            return Ok(Solution {
+                dist: distances(self.walls(), si, sj)?,
+                path: Vec::new(),
+            });
         };
-        Ok(Solution { dist, path })
+
+        let (dist, path) = solve(self.walls(), si, sj, ei, ej)?;
+        Ok(Solution {
+            dist,
+            path: path.data().to_vec(),
+        })
     }
 
     fn draw(&self, solution: &Solution, cell_size: usize) -> Result<ImpArray<u32>, ImpError> {

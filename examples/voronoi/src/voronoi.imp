@@ -156,3 +156,17 @@ fn voronoi_map(
 fn colorize(usize[2:shp] indices, u32[n] palette) -> u32[2:shp] {
     [@selVxA([@selVxA(iv, indices) % n], palette) : iv < shp]
 }
+
+/// Render the diagram of n moving sites, one for every colour in the palette.
+fn render(
+    usize width,
+    usize height,
+    f64[2] minimum,
+    f64[2] maximum,
+    f64 time,
+    u32[n] palette
+) -> u32[height,width] {
+    let coordinates = gen_coordinates(width, height, minimum, maximum);
+    let sites = generate_sites(n, time);
+    colorize(voronoi_map(coordinates, sites), palette)
+}
