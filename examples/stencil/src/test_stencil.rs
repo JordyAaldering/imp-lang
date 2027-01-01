@@ -1,5 +1,8 @@
 use super::*;
 
+// Only the benchmarks use gungraun, this silences the unused dependency warning.
+use gungraun as _;
+
 use rstest::*;
 
 mod expected {

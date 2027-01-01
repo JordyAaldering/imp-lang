@@ -58,6 +58,13 @@ harness = false
 gungraun = "0.20"
 ```
 
+It also needs this in its test module. Otherwise `cargo test`, which does not build the benchmarks,
+warns that the dependency is unused:
+
+```rust
+use gungraun as _;
+```
+
 Follow these rules in the benchmark:
 
 - **Include the generated wrapper** from `OUT_DIR` in a module, as the example is a binary crate
