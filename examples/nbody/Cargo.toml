@@ -3,6 +3,14 @@ name = "nbody"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "nbody"
+bench = false
+
+[[bench]]
+name = "nbody"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 gif = "0.14"
@@ -11,3 +19,6 @@ minifb = "0.29"
 
 [build-dependencies]
 imp_lang = { path = "../../imp_lang" }
+
+[dev-dependencies]
+gungraun = "0.20"

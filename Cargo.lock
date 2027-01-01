@@ -278,6 +278,7 @@ dependencies = [
  "ca-formats",
  "clap",
  "gif",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -759,6 +760,7 @@ name = "kmeans"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -864,6 +866,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "gif",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -959,6 +962,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "gif",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -1074,6 +1078,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 name = "pathfinding"
 version = "0.1.0"
 dependencies = [
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -1099,6 +1104,7 @@ dependencies = [
  "clap",
  "font8x8",
  "gif",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -1110,6 +1116,7 @@ name = "pi"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gungraun",
  "imp",
  "imp_lang",
  "postcard",
@@ -1179,6 +1186,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "gif",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -1787,6 +1795,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "gif",
+ "gungraun",
  "imp",
  "imp_lang",
  "minifb",
@@ -2039,6 +2048,7 @@ name = "xoshiro"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gungraun",
  "imp",
  "imp_lang",
  "postcard",

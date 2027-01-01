@@ -3,6 +3,14 @@ name = "conway"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "conway"
+bench = false
+
+[[bench]]
+name = "conway"
+harness = false
+
 [dependencies]
 ca-formats = "0.3"
 clap = { version = "4.6", features = ["derive"] }
@@ -14,4 +22,5 @@ minifb = "0.29"
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 rstest = "0.29"

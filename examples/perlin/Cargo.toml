@@ -3,6 +3,14 @@ name = "perlin"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "perlin"
+bench = false
+
+[[bench]]
+name = "perlin"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 font8x8 = "0.3"
@@ -14,4 +22,5 @@ minifb = "0.29"
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 rstest = "0.29"

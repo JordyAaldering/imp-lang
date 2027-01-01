@@ -3,6 +3,14 @@ name = "pi"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "pi"
+bench = false
+
+[[bench]]
+name = "pi"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 imp = { path = "../../imp", features = ["serde"] }
@@ -10,3 +18,6 @@ postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 
 [build-dependencies]
 imp_lang = { path = "../../imp_lang" }
+
+[dev-dependencies]
+gungraun = "0.20"
