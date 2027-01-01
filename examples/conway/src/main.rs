@@ -39,11 +39,14 @@ struct Args {
     frames: usize,
 }
 
-fn render(cells: &ImpArray<bool>, ages: &mut [u8], frame: &mut [u32]) {
-    for ((pixel, age), &alive) in frame.iter_mut().zip(ages).zip(cells.data()) {
-        *age = if alive { (*age + 1).min(4) } else { 0 };
-        *pixel = PALETTE[*age as usize];
-    }
+/// Update the ages of the cells, and draw a frame.
+fn render(
+    cells: &ImpArray<bool>,
+    ages: ImpArray<usize>,
+) -> Result<(ImpArray<usize>, ImpArray<u32>), ImpError> {
+    let ages = update_ages(cells.clone(), ages, PALETTE.len() - 1)?;
+    let frame = colorize(ages.clone(), ImpArray::vec(PALETTE.to_vec()))?;
+    Ok((ages, frame))
 }
 
 fn initial_state(
@@ -69,9 +72,8 @@ fn initial_state(
 
 fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Error>> {
     let (mut arr, xres, yres) = initial_state(path)?;
-    let mut frame = vec![0; xres * yres];
-    let mut ages = vec![0; xres * yres];
-    render(&arr, &mut ages, &mut frame);
+    let ages = ImpArray::new(vec![yres, xres], vec![0; yres * xres]);
+    let (mut ages, mut frame) = render(&arr, ages)?;
 
     let options = WindowOptions {
         scale: Scale::X8,
@@ -83,10 +85,10 @@ fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Er
     let delay = Duration::from_millis(sleep_ms);
     let mut last_step = Instant::now();
     while window.is_open() && !window.is_key_down(Key::Escape) {
-        window.update_with_buffer(&frame, xres, yres)?;
+        window.update_with_buffer(frame.data(), xres, yres)?;
         if window.is_open() && !window.is_key_down(Key::Escape) && last_step.elapsed() >= delay {
             arr = step(arr)?;
-            render(&arr, &mut ages, &mut frame);
+            (ages, frame) = render(&arr, ages)?;
             last_step = Instant::now();
         }
     }
@@ -96,18 +98,17 @@ fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Er
 
 fn record(path: PathBuf, output: PathBuf, frames: usize) -> Result<(), Box<dyn std::error::Error>> {
     let (mut arr, xres, yres) = initial_state(path)?;
-    let mut frame = vec![0; xres * yres];
-    let mut ages = vec![0; xres * yres];
-    render(&arr, &mut ages, &mut frame);
+    let ages = ImpArray::new(vec![yres, xres], vec![0; yres * xres]);
+    let (mut ages, mut frame) = render(&arr, ages)?;
 
     let mut recorder = Recorder::new(output, xres, yres, PALETTE)?;
 
     for frame_index in 0..frames {
-        recorder.record_frame(&frame)?;
+        recorder.record_frame(frame.data())?;
 
         if frame_index + 1 < frames {
             arr = step(arr)?;
-            render(&arr, &mut ages, &mut frame);
+            (ages, frame) = render(&arr, ages)?;
         }
     }
 

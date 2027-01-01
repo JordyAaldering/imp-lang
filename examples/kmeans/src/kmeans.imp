@@ -3,6 +3,7 @@
 //
 
 fn + (usize a, usize b) -> usize { @addSxS(a, b) }
+fn - (usize a, usize b) -> usize { @subSxS(a, b) }
 fn == (usize a, usize b) -> bool { @eqSxS(a, b) }
 fn != (usize a, usize b) -> bool { @neSxS(a, b) }
 fn < (usize a, usize b) -> bool { @ltSxS(a, b) }
@@ -19,6 +20,8 @@ fn sel(usize i, usize[n] arr) -> usize { @selVxA([i], arr) }
 fn sel(usize[2] iv, f64[n,2] arr) -> f64 { @selVxA(iv, arr) }
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
+intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+intrinsic fn round(f64) -> f64 = "llvm.round";
 
 //
 // K-means clustering
@@ -89,4 +92,18 @@ fn kmeans(f64[n,2] points, f64[k,2] initial, usize max_iterations) -> (usize[n],
         }
     );
     (labels, centroids, converged)
+}
+
+//
+// Visualisation
+//
+
+/// The column and row of the pixel at every point in the unit square. Row 0 is at the top.
+fn project(f64[n,2] points, usize resolution) -> usize[n,2] {
+    let last = resolution - 1;
+    [
+        let x = tousize(round(points[[i,0]] * tof64(last)));
+        let y = tousize(round(points[[i,1]] * tof64(last)));
+        [x, last - y]
+    : [i] < [n]]
 }

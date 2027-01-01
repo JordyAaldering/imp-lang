@@ -26,6 +26,10 @@ fn - (usize a, usize b) -> usize {
     @subSxS(a, b)
 }
 
+fn % (usize a, usize b) -> usize {
+    @modSxS(a, b)
+}
+
 fn < (usize a, usize b) -> bool {
     @ltSxS(a, b)
 }
@@ -61,6 +65,9 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
 
+intrinsic fn sin(f64) -> f64 = "llvm.sin";
+intrinsic fn cos(f64) -> f64 = "llvm.cos";
+
 //
 // Voronoi
 //
@@ -84,6 +91,22 @@ fn gen_coordinates(
         ]
         : [y,x] < [height,width]
     ]
+}
+
+/// Generate n moving sites.
+///
+/// Each site follows an elliptical trajectory with its own frequency, phase and radius.
+fn generate_sites(usize n, f64 time) -> f64[n,2] {
+    let tau = 6.283185307179586f64;
+    [
+        let phase = tof64(i) * tau / tof64(n);
+        let frequency = 0.35f64 + tof64(i % 4) * 0.12f64;
+        let radius_x = 0.35f64 + tof64(i % 3) * 0.12f64;
+        let radius_y = 0.3f64 + tof64(i % 4) * 0.08f64;
+
+        let angle = phase + time * frequency;
+        [radius_x * cos(angle), radius_y * sin(angle * 1.3f64)]
+    : [i] < [n]]
 }
 
 /// Find the index of the closest site to a point.
@@ -127,4 +150,9 @@ fn voronoi_map(
         nearest_site(coordinates[iv], sites)
         : iv < shp
     ]
+}
+
+/// Colour every pixel by the index of its closest site.
+fn colorize(usize[2:shp] indices, u32[n] palette) -> u32[2:shp] {
+    [@selVxA([@selVxA(iv, indices) % n], palette) : iv < shp]
 }

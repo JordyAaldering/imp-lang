@@ -28,6 +28,10 @@ fn == (usize a, usize b) -> bool {
     @eqSxS(a, b)
 }
 
+fn < (usize a, usize b) -> bool {
+    @ltSxS(a, b)
+}
+
 fn || (bool a, bool b) -> bool {
     @orSxS(a, b)
 }
@@ -70,4 +74,25 @@ fn step(bool[2:shp] cells) -> bool[2:shp] {
         false
             : iv < shp
     ]
+}
+
+//
+// Visualisation
+//
+
+/// The number of steps that every cell has been alive, up to `oldest`. Dead cells have age 0.
+fn update_ages(bool[2:shp] cells, usize[2:shp] ages, usize oldest) -> usize[2:shp] {
+    [
+        let age = @selVxA(iv, ages);
+        if cells[iv] {
+            if age < oldest { age + 1 } else { oldest }
+        } else {
+            0
+        }
+    : iv < shp]
+}
+
+/// Colour every cell by its age, which must be less than n
+fn colorize(usize[2:shp] ages, u32[n] palette) -> u32[2:shp] {
+    [@selVxA([@selVxA(iv, ages)], palette) : iv < shp]
 }

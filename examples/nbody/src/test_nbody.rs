@@ -222,3 +222,29 @@ fn test_nbody() {
         e
     );
 }
+
+#[test]
+fn test_project() {
+    #[rustfmt::skip]
+    let pos = ImpArray::new(vec![4, 3], vec![
+        -5.0, 5.0, 99.0,
+        5.0, -5.0, 0.0,
+        1.2, 0.0, 0.0,
+        0.0, 5.1, 0.0,
+    ]);
+
+    assert_eq!(
+        &[true, true, true, false],
+        visible(pos.clone(), 5.0).unwrap().data()
+    );
+
+    let pixels = project(pos, 5.0, 11).unwrap();
+    assert_eq!(vec![4, 2], pixels.shape());
+    assert_eq!(&[0, 0, 10, 10, 6, 5], &pixels.data()[..6]);
+}
+
+#[test]
+fn test_darken() {
+    let colors = darken(ImpArray::vec(vec![0xFFFFFF, 0x0408FF, 0x030303])).unwrap();
+    assert_eq!(&[0x3F3F3F, 0x01023F, 0x000000], colors.data());
+}

@@ -52,21 +52,13 @@ enum Drag {
     Nothing,
 }
 
-/// Convert noise into the colors of a terrain.
-fn colorize(noise: &ImpArray<f64>, palette: &[u32], buffer: &mut [u32]) {
-    for (pixel, &noise) in buffer.iter_mut().zip(noise.data()) {
-        *pixel = palette[terrain::color_index(noise)];
-    }
-}
-
 /// Render the noise map.
 fn render(
     width: usize,
     height: usize,
     options: &Options,
-    palette: &[u32],
-    buffer: &mut [u32],
-) -> Result<(), ImpError> {
+    palette: &ImpArray<u32>,
+) -> Result<ImpArray<u32>, ImpError> {
     let coords = coordinates(
         width,
         height,
@@ -81,8 +73,7 @@ fn render(
         options.lacunarity,
         options.seed,
     )?;
-    colorize(&noise, palette, buffer);
-    Ok(())
+    terrain::colorize(noise, palette)
 }
 
 /// Start dragging whatever is at a position in the window.
@@ -108,7 +99,7 @@ fn run_window(
     let mut window = Window::new("Perlin noise", width, window_height, window_options)?;
     window.set_target_fps(60);
 
-    let palette = terrain::palette();
+    let palette = terrain::palette()?;
     let mut options = initial;
     let mut rendered = None;
     let mut drag = None;
@@ -142,7 +133,7 @@ fn run_window(
 
         let (map, controls) = framebuffer.split_at_mut(width * height);
         if rendered != Some(options) {
-            render(width, height, &options, &palette, map)?;
+            map.copy_from_slice(render(width, height, &options, &palette)?.data());
             rendered = Some(options);
         }
         let active = match drag {
@@ -163,14 +154,13 @@ fn record(
     height: usize,
     mut options: Options,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let palette = terrain::palette();
-    let mut recorder = Recorder::new(path, width, height, &palette)?;
-    let mut framebuffer = vec![0u32; width * height];
+    let palette = terrain::palette()?;
+    let mut recorder = Recorder::new(path, width, height, palette.data())?;
     let (dx, dy) = RECORD_STEP;
 
     for _ in 0..frames {
-        render(width, height, &options, &palette, &mut framebuffer)?;
-        recorder.record_frame(&framebuffer)?;
+        let framebuffer = render(width, height, &options, &palette)?;
+        recorder.record_frame(framebuffer.data())?;
         options.pan(dx, dy);
     }
 

@@ -4,7 +4,7 @@ mod test_voronoi;
 
 include!(concat!(env!("OUT_DIR"), "/voronoi.rs"));
 
-use std::{f64::consts::TAU, path::PathBuf, thread, time::Duration};
+use std::{path::PathBuf, thread, time::Duration};
 
 use clap::Parser;
 use imp::*;
@@ -42,53 +42,16 @@ struct Args {
     frames: usize,
 }
 
-/// Generate moving Voronoi sites.
-///
-/// Each site follows an elliptical trajectory with its own
-/// frequency, phase and radius.
-fn generate_sites(time: f64) -> Vec<f64> {
-    let mut sites = Vec::with_capacity(SITE_COUNT * 2);
-
-    for i in 0..SITE_COUNT {
-        let phase = i as f64 * TAU / SITE_COUNT as f64;
-
-        let frequency = 0.35 + (i % 4) as f64 * 0.12;
-        let radius_x = 0.35 + (i % 3) as f64 * 0.12;
-        let radius_y = 0.30 + (i % 4) as f64 * 0.08;
-
-        let angle = phase + time * frequency;
-
-        let x = radius_x * angle.cos();
-        let y = radius_y * (angle * 1.3).sin();
-
-        sites.push(x);
-        sites.push(y);
-    }
-
-    sites
-}
-
-/// Convert the site indices into RGB framebuffer pixels.
-fn colorize(indices: &ImpArray<usize>, buffer: &mut [u32]) {
-    for (i, &index) in indices.data().iter().enumerate() {
-        buffer[i] = COLORS[index as usize % SITE_COUNT];
-    }
-}
-
 /// Render one frame.
-fn render(time: f64, buffer: &mut [u32]) -> Result<(), Box<dyn std::error::Error>> {
+fn render(time: f64) -> Result<ImpArray<u32>, ImpError> {
     let minimum = ImpArray::vec(MIN.to_vec());
     let maximum = ImpArray::vec(MAX.to_vec());
 
     let coordinates = gen_coordinates(WIDTH, HEIGHT, minimum, maximum)?;
-
-    let sites = ImpArray::new(vec![SITE_COUNT, 2], generate_sites(time));
-
+    let sites = generate_sites(SITE_COUNT, time)?;
     let indices = voronoi_map(coordinates, sites)?;
 
-    colorize(&indices, buffer);
-
-    Ok(())
+    colorize(indices, ImpArray::vec(COLORS.to_vec()))
 }
 
 fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
@@ -96,12 +59,11 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     window.set_target_fps(30);
 
     let mut time = 0.0;
-    let mut framebuffer = vec![0u32; WIDTH * HEIGHT];
 
     while window.is_open() && !window.is_key_down(minifb::Key::Escape) {
-        render(time, &mut framebuffer)?;
+        let framebuffer = render(time)?;
 
-        window.update_with_buffer(&framebuffer, WIDTH, HEIGHT)?;
+        window.update_with_buffer(framebuffer.data(), WIDTH, HEIGHT)?;
 
         thread::sleep(Duration::from_millis(100));
         time += delta_time;
@@ -112,12 +74,11 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
 
 fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     let mut time = 0.0;
-    let mut framebuffer = vec![0u32; WIDTH * HEIGHT];
     let mut recorder = Recorder::new(path, WIDTH, HEIGHT, COLORS)?;
 
     for frame_index in 0..frames {
-        render(time, &mut framebuffer)?;
-        recorder.record_frame(&framebuffer)?;
+        let framebuffer = render(time)?;
+        recorder.record_frame(framebuffer.data())?;
 
         if frame_index + 1 < frames {
             time += delta_time;

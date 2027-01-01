@@ -108,3 +108,16 @@ fn test_mandelbrot(#[case] width: usize, #[case] height: usize, #[case] depth: u
     assert_eq!(vec![width, height], actual.shape());
     assert_eq!(expected.as_slice(), actual.data());
 }
+
+#[test]
+fn test_pack_rgb() {
+    #[rustfmt::skip]
+    let colors = ImpArray::new(vec![2, 2, 3], vec![
+        0, 0, 0,        255, 255, 255,
+        0x12, 0x34, 0x56,  255, 0, 1,
+    ]);
+    let actual = pack_rgb(colors).unwrap();
+
+    assert_eq!(vec![2, 2], actual.shape());
+    assert_eq!(&[0x000000, 0xFFFFFF, 0x123456, 0xFF0001], actual.data());
+}
