@@ -1,9 +1,18 @@
 # Performance benchmarks
 
 Every pull request that changes code is checked for performance regressions. A benchmark is one call
-of one IMP function from a host, with fixed arguments. What is measured is the number of instructions
-it executes, not its runtime, which is too noisy on shared machines. The count comes from Valgrind's
-Callgrind tool, through [Gungraun](https://crates.io/crates/gungraun).
+of one IMP function from a host, with fixed arguments. Its runtime is not measured, as that is too
+noisy on shared machines. These metrics are, which are the same in every run of the same binary:
+
+| Metric | Meaning |
+|---|---|
+| `instructions` | The number of instructions executed. |
+| `estimated cycles` | The reads, writes and instruction fetches, weighted by where a simulated cache finds them: 1 for the first level, 5 for the last level, 35 for memory. |
+| `allocations` | The number of heap allocations, also of memory that is freed again. |
+| `allocated bytes` | The total size of these allocations, not the peak memory use. |
+
+The first two come from Valgrind's Callgrind tool and the last two from its DHAT tool, through
+[Gungraun](https://crates.io/crates/gungraun).
 
 ## Running the benchmarks
 
@@ -19,7 +28,12 @@ Building and testing IMP needs neither. To run the benchmarks of one example:
 cargo bench -p matmul
 ```
 
-This prints the counts, and compares them with those of the previous run.
+This prints the counts of Callgrind, and compares them with those of the previous run. To also count
+the allocations:
+
+```sh
+cargo bench -p matmul -- --tools=dhat
+```
 
 To compare two versions of the sources, as CI does, give their directories to the tool in
 `tools/performance/`. From the root of the repository, this compares your working tree with `main`:
@@ -110,11 +124,14 @@ Regressions come first. The last column can be:
 
 | Status | Meaning |
 |---|---|
-| `regression` | More than 1% more instructions. This is tested on the exact counts, so a change shown as `+1.00%` can be a regression. |
+| `regression` | An increase of more than 1% in the metric of that row. This is tested on the exact counts, so a change shown as `+1.00%` can be a regression. |
 | `new` | The benchmark is only in head. |
 | `removed` | The benchmark is only in base. |
 | `base failed` | The benchmark could not be built or run in base, so there is nothing to compare with. |
 | empty | No regression, or nothing was compared (see below). |
+
+Unchanged code can show a small change in `estimated cycles`, and sometimes in `instructions`, as base
+and head are built in different directories. The largest seen was 0.07%.
 
 A change of `n/a` means that the count of base is 0. If nothing in base can be compared, for example
 because head uses another version of Gungraun, the report says why and shows only the counts of head.
@@ -126,13 +143,15 @@ measuring failed if the job stopped before the tool was done. The log of the job
 A run of one benchmark is stopped after 5 minutes. Building and listing the benchmarks of base, for
 all examples together, is stopped after 8 minutes. The whole comparison has 20 minutes.
 
-## What the count does not show
+## What the counts do not show
 
-- Most effects of caches, memory bandwidth and instruction latency. Fewer instructions can be slower,
-  so measure the runtime when that is what matters.
+- Most effects of memory bandwidth and instruction latency. `estimated cycles` only shows the effect
+  of caches, in a simple model with a fixed cache size, and is not a runtime. Lower counts can be
+  slower, so measure the runtime when that is what matters.
+- The peak memory use. DHAT only gives it for the whole program, including `setup`.
 - Functions and sizes without a benchmark.
 - Small increases, each below the limit, that add up over several pull requests.
-- Which part of the code caused a change. The count includes the generated code, the `imp` runtime,
+- Which part of the code caused a change. The counts include the generated code, the `imp` runtime,
   the dependencies and the memory allocator. A new version of a dependency counts like a change in
   the compiler. If a pull request changes both the compiler and an example, the report shows their
   combined effect.

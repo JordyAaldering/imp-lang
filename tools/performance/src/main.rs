@@ -1,5 +1,5 @@
-//! Compares the instruction counts of the benchmarks of two source directories, base and head, and
-//! writes the results as Markdown.
+//! Compares the instructions, estimated cycles and allocations of the benchmarks of two source
+//! directories, base and head, and writes the results as Markdown.
 //!
 //! Needs `valgrind`, and `gungraun-runner` in the version of head's `Cargo.lock`, found on the `PATH`
 //! or in `GUNGRAUN_RUNNER`, which must not be a relative path. Exit status: 0 if head was measured,
@@ -25,7 +25,7 @@ use crate::measure::{Measured, measure, packages};
 /// that a compiler that hangs there leaves head its report.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(8 * 60);
 
-/// Compares the instruction counts of the benchmarks of two source directories, and prints a table.
+/// Compares the metrics of the benchmarks of two source directories, and prints a table.
 #[derive(Parser)]
 struct Args {
     #[arg(value_parser = directory)]
@@ -80,6 +80,8 @@ fn performance(args: &Args) -> io::Result<ExitCode> {
     let mut failed = head.failed_packages;
     let without_value = head.records.iter().filter(|record| record.value.is_none());
     failed.extend(without_value.map(|record| record.benchmark.clone()));
+    // A failed benchmark has a record without a value for each metric.
+    failed.dedup();
 
     let (status, text, regressed) = if !failed.is_empty() || head.records.is_empty() {
         let text = failed_report(&failed, commit);

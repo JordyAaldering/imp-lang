@@ -6,7 +6,12 @@ use std::fmt::Write;
 use crate::measure::{Measured, Record};
 
 /// The increase in percent above which a metric counts as a regression.
-const LIMITS: &[(&str, u64)] = &[("instructions", 1)];
+const LIMITS: &[(&str, u64)] = &[
+    ("instructions", 1),
+    ("estimated cycles", 1),
+    ("allocations", 1),
+    ("allocated bytes", 1),
+];
 
 /// The first line of a report, by which the comment of an earlier run is found.
 const MARKER: &str = "<!-- imp-performance -->";

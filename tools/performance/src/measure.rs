@@ -13,6 +13,17 @@ use crate::processes::run;
 /// instead of using up the time of the job.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// The metrics: the name, and the Valgrind tool and its metric that Gungraun reports it as.
+///
+/// The peak memory use is not one of them. DHAT takes it at the peak of the whole program, which can
+/// be in the `setup` of a benchmark, and is then 0.
+const METRICS: &[(&str, &str, &str)] = &[
+    ("instructions", "Callgrind", "Ir"),
+    ("estimated cycles", "Callgrind", "EstimatedCycles"),
+    ("allocations", "DHAT", "TotalBlocks"),
+    ("allocated bytes", "DHAT", "TotalBytes"),
+];
+
 /// One measured value of a benchmark.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -107,21 +118,28 @@ pub fn measure(cargo: &str, side: &Path, build_timeout: Duration) -> io::Result<
     let run_one = |benchmark: &Benchmark| {
         let mut command = bench(&benchmark.package);
         command
-            .args(["--", "--output-format=json"])
+            .args(["--", "--output-format=json", "--tools=dhat"])
+            // The estimated cycles need the cache simulation.
+            .arg("--callgrind-args=--cache-sim=yes")
+            // An allocation counts if the benchmark is on its call stack, which Valgrind cuts off
+            // after 12 calls by default. This is the maximum.
+            .arg("--dhat-args=--num-callers=500")
             .arg(format!("--home={}", home.path().display()))
             .arg(&benchmark.path)
             .env("TMPDIR", home.path());
         capture(&mut command);
         let finished = run(&mut command, TIMEOUT)?;
-        let value = output_of(&finished).and_then(|output| read_value(&output));
-        if let Err(error) = &value {
+        let values = output_of(&finished).and_then(|output| read_values(&output));
+        if let Err(error) = &values {
             eprintln!("{}: {error}", benchmark.name);
         }
-        io::Result::Ok(Record {
+        let values = values.ok();
+        let record = |(i, (metric, _, _)): (usize, &(&'static str, _, _))| Record {
             benchmark: benchmark.name.clone(),
-            metric: "instructions",
-            value: value.ok(),
-        })
+            metric,
+            value: values.as_ref().map(|values| values[i]),
+        };
+        io::Result::Ok(METRICS.iter().enumerate().map(record).collect::<Vec<_>>())
     };
 
     // Other processes do not change the counts, so the benchmarks can run in parallel.
@@ -132,7 +150,7 @@ pub fn measure(cargo: &str, side: &Path, build_timeout: Duration) -> io::Result<
             let Some(benchmark) = queue.lock().unwrap().next() else {
                 return io::Result::Ok(records);
             };
-            records.push(run_one(benchmark)?);
+            records.extend(run_one(benchmark)?);
         }
     };
     let records: Vec<_> = thread::scope(|scope| {
@@ -205,8 +223,9 @@ fn read_list(package: &str, output: &str) -> Result<Vec<Benchmark>, String> {
     Ok(benchmarks)
 }
 
-/// The instruction count in the output of one benchmark run with `--output-format=json`.
-fn read_value(output: &str) -> Result<u64, String> {
+/// The values of `METRICS`, in that order, in the output of one benchmark run with
+/// `--output-format=json`.
+fn read_values(output: &str) -> Result<Vec<u64>, String> {
     // A filter that matches nothing gives no line, and also succeeds.
     let lines: Vec<_> = output.lines().collect();
     let [line] = lines[..] else {
@@ -214,14 +233,15 @@ fn read_value(output: &str) -> Result<u64, String> {
     };
     let result: serde_json::Value =
         serde_json::from_str(line).map_err(|error| format!("cannot read the result: {error}"))?;
-    let profiles = result["profiles"].as_array().into_iter().flatten();
-    let callgrind: Vec<_> = profiles
-        .filter(|profile| profile["tool"] == "Callgrind")
-        .collect();
-    let [profile] = callgrind[..] else {
-        return Err("expected one Callgrind profile in the result".to_string());
+    let read = |&(metric, tool, key): &(&str, &str, &str)| {
+        let profiles = result["profiles"].as_array().into_iter().flatten();
+        let profiles: Vec<_> = profiles.filter(|profile| profile["tool"] == tool).collect();
+        let [profile] = profiles[..] else {
+            return Err(format!("expected one {tool} profile in the result"));
+        };
+        profile["data"]["total"]["metrics"][key]["values"]["new"]
+            .as_u64()
+            .ok_or_else(|| format!("the result has no {metric}"))
     };
-    profile["data"]["total"]["metrics"]["Ir"]["values"]["new"]
-        .as_u64()
-        .ok_or_else(|| "the result has no instruction count".to_string())
+    METRICS.iter().map(read).collect()
 }

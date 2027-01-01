@@ -48,8 +48,8 @@ Read [docs/glossary.md](docs/glossary.md) for terminology. Use its terms exactly
   `docs/design/<feature>.md`: one doc per feature, holding all stages. These are not chapters; see
   `docs/design/_index.md`. List every chapter in `docs/SUMMARY.md`. Build with `mdbook build docs`.
 - `scripts/`: helpers, listed in [scripts/README.md](scripts/README.md).
-- `tools/`: development tools in Rust. `tools/performance/` compares the instruction counts of the
-  benchmarks, see [docs/develop/performance.md](docs/develop/performance.md).
+- `tools/`: development tools in Rust. `tools/performance/` compares the instructions, estimated
+  cycles and allocations of the benchmarks, see [docs/develop/performance.md](docs/develop/performance.md).
 - [TODO.md](TODO.md): known problems we chose not to fix yet.
 
 ## Workflow stages

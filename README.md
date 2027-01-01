@@ -75,6 +75,6 @@ The workspace is organised around three core crates, with the remaining code pro
 | [`imp_lang/`](imp_lang/) | IMP compiler and command-line interface. It compiles IMP modules to native code and generates their Rust FFI wrappers. |
 | [`stdlib/`](stdlib/) | IMP standard library. Its build script compiles the IMP functions during the Rust build. |
 | [`examples/`](examples/) | Rust applications that use IMP for their computations. They also serve as system tests and demonstrations of host integration. |
-| [`tools/`](tools/) | Development tools written in Rust. [`performance`](tools/performance/) compares the instruction counts of the benchmarks between two versions of the sources. |
+| [`tools/`](tools/) | Development tools written in Rust. [`performance`](tools/performance/) compares performance counters of the benchmarks between two versions of the sources. |
 | [`scripts/`](scripts/) | Helpers for building, testing, running individual compiler passes, inspecting documentation, and checking memory use. |
 | [`docs/`](docs/) | The IMP book: language tutorial, formal rules, compiler development documentation, and feature design documents. |
