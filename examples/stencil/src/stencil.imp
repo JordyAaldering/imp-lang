@@ -14,6 +14,10 @@ fn + (f64 a, f64 b) -> f64 {
     @addSxS(a, b)
 }
 
+fn - (f64 a, f64 b) -> f64 {
+    @subSxS(a, b)
+}
+
 fn - (usize a, usize b) -> usize {
     @subSxS(a, b)
 }
@@ -48,6 +52,14 @@ fn % (usize a, usize b) -> usize {
 
 fn % (usize[d>0:shp] a, usize[d>0:shp] b) -> usize[d>0:shp] {
     [@modSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
+}
+
+fn < (f64 a, f64 b) -> bool {
+    @ltSxS(a, b)
+}
+
+fn == (usize a, usize b) -> bool {
+    @eqSxS(a, b)
 }
 
 fn <= (usize a, usize b) -> bool {
@@ -100,6 +112,16 @@ fn normalize(f64[d:shp] arr) -> f64[d:shp] {
     arr / sum(arr)
 }
 
+/// Equal weights for every pixel in the block
+fn box_kernel(usize n) -> f64[n,n] {
+    [1f64 / tof64(n * n) : _ < [n,n]]
+}
+
+/// Equal weights for every pixel in the middle row
+fn motion_kernel(usize n) -> f64[n,n] {
+    [if i == n / 2 { 1f64 / tof64(n) } else { 0f64 } : [i,j] < [n,n]]
+}
+
 //
 // Stencil code
 //
@@ -130,4 +152,78 @@ fn stencil(f64[2:shp] arr, f64[n,n] w) -> f64[2:shp] {
         arr[iv]
             : iv < shp
     ]
+}
+
+/// The magnitude of the gradient, from a horizontal and a vertical Sobel kernel
+fn sobel(f64[2:shp] arr) -> f64[2:shp] {
+    let dx = stencil(arr, [
+        [-1f64, 0f64, 1f64],
+        [-2f64, 0f64, 2f64],
+        [-1f64, 0f64, 1f64]
+    ]);
+    let dy = stencil(arr, [
+        [-1f64, -2f64, -1f64],
+        [ 0f64,  0f64,  0f64],
+        [ 1f64,  2f64,  1f64]
+    ]);
+    [sqrt(dx[iv] * dx[iv] + dy[iv] * dy[iv]) : iv < shp]
+}
+
+/// The largest of every two elements
+fn maximum(f64[2:shp] a, f64[2:shp] b) -> f64[2:shp] {
+    [if a[iv] < b[iv] { b[iv] } else { a[iv] } : iv < shp]
+}
+
+//
+// Pixels
+//
+
+intrinsic fn >> (u32, u32) -> u32 = "lshr";
+intrinsic fn << (u32, u32) -> u32 = "shl";
+intrinsic fn & (u32, u32) -> u32 = "and";
+intrinsic fn | (u32, u32) -> u32 = "or";
+
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+intrinsic fn round(f64) -> f64 = "llvm.round";
+intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
+intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+
+/// Round to an 8-bit channel. Values outside of its range get the nearest value inside.
+fn tochannel(f64 x) -> u32 {
+    // The conversion turns negative values into 0
+    if 255f64 < x { 255u32 } else { tou32(round(x)) }
+}
+
+/// Pack four channels into 0xAARRGGBB pixels
+fn pack_argb(f64[2:shp] a, f64[2:shp] r, f64[2:shp] g, f64[2:shp] b) -> u32[2:shp] {
+    [
+        (tochannel(a[iv]) << 24u32)
+            | (tochannel(r[iv]) << 16u32)
+            | (tochannel(g[iv]) << 8u32)
+            | tochannel(b[iv])
+    : iv < shp]
+}
+
+/// Blend the 8-bit channel at bit `shift`
+fn blend_channel(u32 pixel, u32 under, u32 alpha, u32 shift) -> u32 {
+    let over = (pixel >> shift) & 255u32;
+    let under = (under >> shift) & 255u32;
+    @divSxS(@addSxS(@mulSxS(over, alpha), @mulSxS(under, @subSxS(255u32, alpha))), 255u32) << shift
+}
+
+/// Blend an ARGB pixel over an opaque RGB colour
+fn blend(u32 pixel, u32 under) -> u32 {
+    let alpha = pixel >> 24u32;
+    blend_channel(pixel, under, alpha, 16u32)
+        | blend_channel(pixel, under, alpha, 8u32)
+        | blend_channel(pixel, under, alpha, 0u32)
+}
+
+/// Scale an image to h x w pixels, `scale` times its size, and blend it over a background colour
+fn scale_image(u32[2:shp] pixels, usize h, usize w, f64 scale, u32 background) -> u32[h,w] {
+    [
+        let i = tousize((tof64(y) + 0.5f64) / scale);
+        let j = tousize((tof64(x) + 0.5f64) / scale);
+        blend(@selVxA([i,j], pixels), background)
+    : [y,x] < [h,w]]
 }

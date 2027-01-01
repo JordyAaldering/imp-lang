@@ -139,42 +139,33 @@ fn read_png(path: &Path) -> Result<Image, Box<dyn Error>> {
 }
 
 /// Alpha of the original image, which every operation preserves
-fn alpha(image: &Image, i: usize) -> u32 {
+fn alpha(image: &Image) -> ImpArray<f64> {
     match image.color_type {
-        png::ColorType::GrayscaleAlpha => image.channels[1].data()[i] as u32,
-        png::ColorType::Rgba => image.channels[3].data()[i] as u32,
-        _ => 255,
+        png::ColorType::GrayscaleAlpha => image.channels[1].clone(),
+        png::ColorType::Rgba => image.channels[3].clone(),
+        _ => ImpArray::new(
+            vec![image.height, image.width],
+            vec![255.0; image.height * image.width],
+        ),
     }
-}
-
-/// Blends an ARGB pixel over an opaque RGB color
-fn blend(pixel: u32, under: u32) -> u32 {
-    let alpha = pixel >> 24;
-    [16, 8, 0].into_iter().fold(0, |color, shift| {
-        let over = (pixel >> shift) & 0xFF;
-        let under = (under >> shift) & 0xFF;
-        color | ((over * alpha + under * (255 - alpha)) / 255) << shift
-    })
 }
 
 /// Converts filtered color channels to ARGB pixels
-fn channels_to_pixels(image: &Image, channels: &[ImpArray<f64>]) -> Vec<u32> {
-    let mut pixels = Vec::with_capacity(image.width * image.height);
-
-    for i in 0..image.width * image.height {
-        let sample = |channel: usize| channels[channel].data()[i].round().clamp(0.0, 255.0) as u32;
-        let (r, g, b) = match image.color_type {
-            png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => {
-                let gray = sample(0);
-                (gray, gray, gray)
-            }
-            png::ColorType::Rgb | png::ColorType::Rgba => (sample(0), sample(1), sample(2)),
-            png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
-        };
-        pixels.push((alpha(image, i) << 24) | (r << 16) | (g << 8) | b);
-    }
-
-    pixels
+fn channels_to_pixels(
+    image: &Image,
+    channels: &[ImpArray<f64>],
+) -> Result<ImpArray<u32>, ImpError> {
+    let (r, g, b) = match image.color_type {
+        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => (0, 0, 0),
+        png::ColorType::Rgb | png::ColorType::Rgba => (0, 1, 2),
+        png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
+    };
+    pack_argb(
+        alpha(image),
+        channels[r].clone(),
+        channels[g].clone(),
+        channels[b].clone(),
+    )
 }
 
 fn kernel(values: &[&[f64]]) -> ImpArray<f64> {
@@ -193,17 +184,8 @@ fn operation_kernel(operation: Operation, radius: usize) -> Result<ImpArray<f64>
             let weights = binomial_weights(radius * 2 + 1)?;
             normalize(outer_product(weights)?)
         }
-        Operation::BoxBlur => {
-            let size = radius * 2 + 1;
-            let weight = 1.0 / (size * size) as f64;
-            Ok(ImpArray::new(vec![size, size], vec![weight; size * size]))
-        }
-        Operation::MotionBlur => {
-            let size = radius * 2 + 1;
-            let mut values = vec![0.0; size * size];
-            values[radius * size..(radius + 1) * size].fill(1.0 / size as f64);
-            Ok(ImpArray::new(vec![size, size], values))
-        }
+        Operation::BoxBlur => box_kernel(radius * 2 + 1),
+        Operation::MotionBlur => motion_kernel(radius * 2 + 1),
         Operation::Sharpen => Ok(kernel(&[
             &[0.0, -1.0, 0.0],
             &[-1.0, 5.0, -1.0],
@@ -218,9 +200,9 @@ fn operation_kernel(operation: Operation, radius: usize) -> Result<ImpArray<f64>
     }
 }
 
-fn process(image: &Image, operation: Operation, radius: usize) -> Result<Vec<u32>, ImpError> {
+fn process(image: &Image, operation: Operation, radius: usize) -> Result<ImpArray<u32>, ImpError> {
     if operation == Operation::Original {
-        return Ok(channels_to_pixels(image, &image.channels));
+        return channels_to_pixels(image, &image.channels);
     }
     if operation == Operation::Outline {
         return outline(image);
@@ -233,35 +215,27 @@ fn process(image: &Image, operation: Operation, radius: usize) -> Result<Vec<u32
         .cloned()
         .map(|channel| stencil(channel, kernel.clone()))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(channels_to_pixels(image, &channels))
+    channels_to_pixels(image, &channels)
 }
 
-fn outline(image: &Image) -> Result<Vec<u32>, ImpError> {
-    let horizontal = kernel(&[&[-1.0, 0.0, 1.0], &[-2.0, 0.0, 2.0], &[-1.0, 0.0, 1.0]]);
-    let vertical = kernel(&[&[-1.0, -2.0, -1.0], &[0.0, 0.0, 0.0], &[1.0, 2.0, 1.0]]);
+fn outline(image: &Image) -> Result<ImpArray<u32>, ImpError> {
     let color_channels = match image.color_type {
         png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => 1,
         png::ColorType::Rgb | png::ColorType::Rgba => 3,
         png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
     };
-    let mut magnitudes = vec![0.0_f64; image.width * image.height];
 
-    for channel in &image.channels[..color_channels] {
-        let dx = stencil(channel.clone(), horizontal.clone())?;
-        let dy = stencil(channel.clone(), vertical.clone())?;
-        for (magnitude, (&dx, &dy)) in magnitudes.iter_mut().zip(dx.data().iter().zip(dy.data())) {
-            *magnitude = (*magnitude).max(dx.hypot(dy));
-        }
+    let mut magnitudes = sobel(image.channels[0].clone())?;
+    for channel in &image.channels[1..color_channels] {
+        magnitudes = maximum(magnitudes, sobel(channel.clone())?)?;
     }
 
-    Ok(magnitudes
-        .into_iter()
-        .enumerate()
-        .map(|(i, magnitude)| {
-            let value = magnitude.round().clamp(0.0, 255.0) as u32;
-            (alpha(image, i) << 24) | (value << 16) | (value << 8) | value
-        })
-        .collect())
+    pack_argb(
+        alpha(image),
+        magnitudes.clone(),
+        magnitudes.clone(),
+        magnitudes,
+    )
 }
 
 fn draw_rect(buffer: &mut [u32], width: usize, x: usize, y: usize, w: usize, h: usize, color: u32) {
@@ -304,10 +278,9 @@ fn draw_image(
     framebuffer: &mut [u32],
     window_width: usize,
     window_height: usize,
-    image_width: usize,
-    image_height: usize,
-    pixels: &[u32],
-) {
+    pixels: &ImpArray<u32>,
+) -> Result<(), ImpError> {
+    let (image_height, image_width) = (pixels.extent(0), pixels.extent(1));
     let available_height = window_height - UI_HEIGHT;
     let scale = (window_width as f64 / image_width as f64)
         .min(available_height as f64 / image_height as f64);
@@ -316,14 +289,20 @@ fn draw_image(
     let offset_x = (window_width - display_width) / 2;
     let offset_y = UI_HEIGHT + (available_height - display_height) / 2;
 
+    let image = scale_image(
+        pixels.clone(),
+        display_height,
+        display_width,
+        scale,
+        BACKGROUND,
+    )?;
     for y in 0..display_height {
-        let source_y = ((y as f64 + 0.5) / scale).floor() as usize;
-        for x in 0..display_width {
-            let source_x = ((x as f64 + 0.5) / scale).floor() as usize;
-            framebuffer[offset_x + x + (offset_y + y) * window_width] =
-                blend(pixels[source_x + source_y * image_width], BACKGROUND);
-        }
+        let start = offset_x + (offset_y + y) * window_width;
+        framebuffer[start..start + display_width]
+            .copy_from_slice(&image.data()[y * display_width..(y + 1) * display_width]);
     }
+
+    Ok(())
 }
 
 fn draw_controls(
@@ -472,14 +451,7 @@ fn run_window(image: Image) -> Result<(), Box<dyn Error>> {
         }
 
         framebuffer.fill(BACKGROUND);
-        draw_image(
-            &mut framebuffer,
-            window_width,
-            window_height,
-            image.width,
-            image.height,
-            &processed,
-        );
+        draw_image(&mut framebuffer, window_width, window_height, &processed)?;
         draw_controls(
             &mut framebuffer,
             window_width,
@@ -498,7 +470,7 @@ fn record(image: Image, output: &Path) -> Result<(), Box<dyn Error>> {
     let mut recorder = Recorder::new(output, image.width, image.height)?;
 
     for operation in Operation::ALL {
-        let mut frame = process(&image, operation, DEFAULT_RADIUS)?;
+        let mut frame = process(&image, operation, DEFAULT_RADIUS)?.data().to_vec();
         let label_width = operation.name().len() * 8 + 8;
         let (background, text) = (0xFF00_0000 | BACKGROUND, 0xFF00_0000 | TEXT);
         draw_rect(&mut frame, image.width, 0, 0, label_width, 16, background);

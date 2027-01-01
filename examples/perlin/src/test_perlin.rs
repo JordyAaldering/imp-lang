@@ -6,6 +6,39 @@ use gungraun as _;
 use rstest::*;
 
 mod expected {
+    use crate::terrain::{BANDS, COLORS, MAX_HEIGHT, MIN_HEIGHT};
+
+    /// Mix two colors, from `a` at 0 through `b` at 1.
+    fn mix(a: u32, b: u32, t: f64) -> u32 {
+        [16, 8, 0].into_iter().fold(0, |color, shift| {
+            let (a, b) = (
+                f64::from((a >> shift) & 0xFF),
+                f64::from((b >> shift) & 0xFF),
+            );
+            color | ((a + (b - a) * t).round() as u32) << shift
+        })
+    }
+
+    pub fn palette() -> Vec<u32> {
+        (0..COLORS)
+            .map(|i| {
+                let ratio = i as f64 / (COLORS - 1) as f64;
+                let height = MIN_HEIGHT + ratio * (MAX_HEIGHT - MIN_HEIGHT);
+                let band = BANDS
+                    .iter()
+                    .position(|&(top, ..)| height < top)
+                    .unwrap_or(BANDS.len() - 1);
+                let (top, low, high) = BANDS[band];
+                let bottom = if band == 0 {
+                    MIN_HEIGHT
+                } else {
+                    BANDS[band - 1].0
+                };
+                mix(low, high, ((height - bottom) / (top - bottom)).min(1.0))
+            })
+            .collect()
+    }
+
     const S: f64 = 0.70710678118;
     const GRADIENT_X: [f64; 8] = [1.0, -1.0, 0.0, 0.0, S, -S, S, -S];
     const GRADIENT_Y: [f64; 8] = [0.0, 0.0, 1.0, -1.0, S, S, -S, -S];
@@ -249,8 +282,13 @@ fn test_sliders() {
 /// Every band of the terrain is visible, from deep water through snow.
 #[test]
 fn test_terrain() {
-    let palette = terrain::palette();
-    let color = |noise| palette[terrain::color_index(noise)];
+    let palette = terrain::palette().unwrap();
+    assert_eq!(expected::palette().as_slice(), palette.data());
+
+    let color = |noise| {
+        let noise = ImpArray::new(vec![1, 1], vec![noise]);
+        terrain::colorize(noise, &palette).unwrap().data()[0]
+    };
 
     assert_eq!(0x0B2A55, color(-1.0));
     assert_eq!(0xFFFFFF, color(1.0));

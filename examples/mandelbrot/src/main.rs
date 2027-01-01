@@ -65,24 +65,20 @@ fn parse_zoom_speed(value: &str) -> Result<f64, String> {
     Ok(speed)
 }
 
-fn render(width: usize, height: usize, depth: usize, view: &View, buffer: &mut [u32]) {
+fn render(
+    width: usize,
+    height: usize,
+    depth: usize,
+    view: &View,
+) -> Result<ImpArray<u32>, ImpError> {
     let cmin = ImpArray::vec(vec![view.xmin, view.ymin]);
     let cmax = ImpArray::vec(vec![view.xmax, view.ymax]);
 
-    let arr = gen_complex_array(width, height, cmin, cmax).unwrap();
-    let (ts, _vs) = escape_time_and_value(arr, depth).unwrap();
-    // let vs = normalize_values(ts, vs).unwrap();
+    let arr = gen_complex_array(width, height, cmin, cmax)?;
+    let (ts, _vs) = escape_time_and_value(arr, depth)?;
+    // let vs = normalize_values(ts, vs)?;
 
-    let colors = gradient(ts, depth).unwrap();
-
-    // Colors is a 2D array of RGB (usize,usize,usize) values.
-    // Convert to a 1D array of u32 values for the framebuffer.
-    for (i, rgb) in colors.data().chunks(3).enumerate() {
-        let r = rgb[0] as u32;
-        let g = rgb[1] as u32;
-        let b = rgb[2] as u32;
-        buffer[i] = (r << 16) | (g << 8) | b;
-    }
+    pack_rgb(gradient(ts, depth)?)
 }
 
 fn selection_end(start: (f32, f32), cursor: (f32, f32)) -> (f32, f32) {
@@ -142,10 +138,8 @@ fn run_window(
     let mut view = INITIAL_VIEW;
     let mut history: Vec<View> = Vec::new();
 
-    let mut framebuffer = vec![0u32; width * height];
+    let mut framebuffer = render(width, height, depth, &view)?;
     let mut display_buffer = vec![0u32; width * height];
-
-    render(width, height, depth, &view, &mut framebuffer);
 
     let mut dragging = false;
     let mut drag_start = (0f32, 0f32);
@@ -193,7 +187,7 @@ fn run_window(
                     history.push(view);
                     view = view.zoom_to_selection(width, height, drag_start, drag_end);
 
-                    render(width, height, depth, &view, &mut framebuffer);
+                    framebuffer = render(width, height, depth, &view)?;
                 }
             }
 
@@ -201,7 +195,7 @@ fn run_window(
             if right_pressed {
                 if let Some(previous_view) = history.pop() {
                     view = previous_view;
-                    render(width, height, depth, &view, &mut framebuffer);
+                    framebuffer = render(width, height, depth, &view)?;
                 }
             }
         } else if let Some(target) = zoom {
@@ -211,7 +205,7 @@ fn run_window(
                 last_zoom = now;
                 if let Some(next_view) = view.zoom_toward(target, scale) {
                     view = next_view;
-                    render(width, height, depth, &view, &mut framebuffer);
+                    framebuffer = render(width, height, depth, &view)?;
                 } else {
                     eprintln!("Automatic zoom stopped: floating-point precision exhausted.");
                     zoom = None;
@@ -220,7 +214,7 @@ fn run_window(
         }
 
         // Start with the unmodified Mandelbrot image.
-        display_buffer.copy_from_slice(&framebuffer);
+        display_buffer.copy_from_slice(framebuffer.data());
 
         // Draw the selection rectangle on top of the image.
         if dragging {
@@ -243,13 +237,12 @@ fn record(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let height = (width as f64 * 0.75) as usize;
     let mut view = INITIAL_VIEW;
-    let mut framebuffer = vec![0u32; width * height];
     let mut recorder = Recorder::new(path, width, height)?;
     let scale = zoom_speed.powf(-1.0 / FPS);
 
     for frame_index in 0..frames {
-        render(width, height, depth, &view, &mut framebuffer);
-        recorder.record_frame(&framebuffer)?;
+        let framebuffer = render(width, height, depth, &view)?;
+        recorder.record_frame(framebuffer.data())?;
 
         if frame_index + 1 < frames {
             let Some(next_view) = view.zoom_toward(target, scale) else {

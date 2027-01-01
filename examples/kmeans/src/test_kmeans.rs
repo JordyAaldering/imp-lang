@@ -123,10 +123,11 @@ fn test_nearest_outside_unit_square() {
 #[case::top_right(0.999, 0.999)]
 fn test_marker_is_clipped_at_edges(#[case] x: f64, #[case] y: f64) {
     let point = array(&[x, y]);
-    let buffer = render(&point, &ImpArray::vec(vec![0]), &point);
+    let buffer = render(&point, &ImpArray::vec(vec![0]), &point).unwrap();
 
     // Everything that is drawn stays close to the centroid, so nothing wraps around.
-    let (cx, cy) = pixel(x, y);
+    let pixel = project(point, RESOLUTION).unwrap();
+    let (cx, cy) = (pixel.data()[0], pixel.data()[1]);
     for (index, _) in buffer.iter().enumerate().filter(|&(_, &c)| c != 0xFFFFFF) {
         assert!((index % RESOLUTION).abs_diff(cx) <= 7);
         assert!((index / RESOLUTION).abs_diff(cy) <= 7);
@@ -176,4 +177,13 @@ fn test_read_points() {
     ] {
         assert!(read_points(&invalid).is_err());
     }
+}
+
+#[test]
+fn test_project() {
+    let points = array(&[0.0, 0.0, 1.0, 1.0, 0.26, 0.74]);
+    let pixels = project(points, 11).unwrap();
+
+    assert_eq!(pixels.shape(), vec![3, 2]);
+    assert_eq!(pixels.data(), &[0, 10, 10, 0, 3, 3]);
 }

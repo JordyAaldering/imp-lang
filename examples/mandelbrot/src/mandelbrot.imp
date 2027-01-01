@@ -3,6 +3,10 @@
 //
 
 intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+intrinsic fn tou32(usize) -> u32 = "trunc";
+
+intrinsic fn << (u32, u32) -> u32 = "shl";
+intrinsic fn | (u32, u32) -> u32 = "or";
 
 fn + (usize a, usize b) -> usize {
     @addSxS(a, b)
@@ -204,4 +208,14 @@ fn gradient(usize[2:shp] ts, usize depth) -> usize[2:shp,3] {
             [min(r, 255), min(g, 255), min(b, 255)]
         }
     : iv < shp]
+}
+
+/// Pack red, green and blue values, which must be below 256, into 0xRRGGBB pixels
+fn pack_rgb(usize[h,w,3] colors) -> u32[h,w] {
+    [
+        let r = tou32(@selVxA([y,x,0], colors));
+        let g = tou32(@selVxA([y,x,1], colors));
+        let b = tou32(@selVxA([y,x,2], colors));
+        (r << 16u32) | (g << 8u32) | b
+    : [y,x] < [h,w]]
 }

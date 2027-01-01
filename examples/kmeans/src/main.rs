@@ -47,28 +47,27 @@ fn read_points(bytes: &[u8]) -> Result<ImpArray<f64>, Box<dyn std::error::Error>
     Ok(points)
 }
 
-fn pixel(x: f64, y: f64) -> (usize, usize) {
-    let x = (x * (RESOLUTION - 1) as f64).round() as usize;
-    let y = RESOLUTION - 1 - (y * (RESOLUTION - 1) as f64).round() as usize;
-    (x, y)
-}
-
-fn render(points: &ImpArray<f64>, labels: &ImpArray<usize>, centroids: &ImpArray<f64>) -> Vec<u32> {
+fn render(
+    points: &ImpArray<f64>,
+    labels: &ImpArray<usize>,
+    centroids: &ImpArray<f64>,
+) -> Result<Vec<u32>, ImpError> {
+    let point_pixels = project(points.clone(), RESOLUTION)?;
+    let centroid_pixels = project(centroids.clone(), RESOLUTION)?;
     let mut buffer = vec![0xFFFFFF; RESOLUTION * RESOLUTION];
     let mut occupied = vec![false; centroids.shape()[0]];
 
-    for (point, &label) in points.data().chunks_exact(2).zip(labels.data()) {
-        let (x, y) = pixel(point[0], point[1]);
-        buffer[x + y * RESOLUTION] = COLORS[label];
+    for (pixel, &label) in point_pixels.data().chunks_exact(2).zip(labels.data()) {
+        buffer[pixel[0] + pixel[1] * RESOLUTION] = COLORS[label];
         occupied[label] = true;
     }
 
-    for (cluster, centroid) in centroids.data().chunks_exact(2).enumerate() {
+    for (cluster, pixel) in centroid_pixels.data().chunks_exact(2).enumerate() {
         if !occupied[cluster] {
             continue;
         }
 
-        let (x, y) = pixel(centroid[0], centroid[1]);
+        let (x, y) = (pixel[0], pixel[1]);
         for dy in -7isize..=7 {
             for dx in -7isize..=7 {
                 if (dx.abs() <= 2 && dy.abs() <= 7) || (dy.abs() <= 2 && dx.abs() <= 7) {
@@ -90,7 +89,8 @@ fn render(points: &ImpArray<f64>, labels: &ImpArray<usize>, centroids: &ImpArray
             }
         }
     }
-    buffer
+
+    Ok(buffer)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -113,7 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let buffer = render(&points, &labels, &centroids);
+    let buffer = render(&points, &labels, &centroids)?;
     let mut window = Window::new("K-means", RESOLUTION, RESOLUTION, WindowOptions::default())?;
     window.set_target_fps(30);
     while window.is_open() && !window.is_key_down(Key::Escape) {

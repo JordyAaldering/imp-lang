@@ -50,38 +50,42 @@ struct Args {
     frames: usize,
 }
 
-fn project(x: f64, y: f64) -> Option<(usize, usize)> {
-    if !(-VIEW_RADIUS..=VIEW_RADIUS).contains(&x) || !(-VIEW_RADIUS..=VIEW_RADIUS).contains(&y) {
-        return None;
-    }
-
-    let scale = (SIZE - 1) as f64 / (2.0 * VIEW_RADIUS);
-    Some((
-        ((x + VIEW_RADIUS) * scale).round() as usize,
-        ((VIEW_RADIUS - y) * scale).round() as usize,
-    ))
+/// The colors of the trails that the bodies leave behind
+fn trail_colors() -> Result<ImpArray<u32>, ImpError> {
+    darken(ImpArray::vec(COLORS.to_vec()))
 }
 
-fn render(pos: &ImpArray<f64>, trails: &mut [u32], frame: &mut [u32]) {
-    for (body, &color) in pos.data().chunks_exact(3).zip(&COLORS) {
-        if let Some((x, y)) = project(body[0], body[1]) {
-            trails[x + y * SIZE] = (color >> 2) & 0x3F3F3F;
-        }
+fn render(pos: &ImpArray<f64>, trails: &mut [u32], frame: &mut [u32]) -> Result<(), ImpError> {
+    let trail_colors = trail_colors()?;
+    let visible = visible(pos.clone(), VIEW_RADIUS)?;
+    let pixels = project(pos.clone(), VIEW_RADIUS, SIZE)?;
+    let bodies = || {
+        pixels
+            .data()
+            .chunks_exact(2)
+            .map(|pixel| (pixel[0], pixel[1]))
+            .zip(visible.data())
+            .enumerate()
+            .filter_map(|(i, (pixel, &visible))| visible.then_some((i, pixel)))
+    };
+
+    for (i, (x, y)) in bodies() {
+        trails[x + y * SIZE] = trail_colors.data()[i];
     }
 
     frame.copy_from_slice(trails);
 
-    for (body, &color) in pos.data().chunks_exact(3).zip(&COLORS) {
-        if let Some((x, y)) = project(body[0], body[1]) {
-            for py in y.saturating_sub(3)..=(y + 3).min(SIZE - 1) {
-                for px in x.saturating_sub(3)..=(x + 3).min(SIZE - 1) {
-                    if px.abs_diff(x).pow(2) + py.abs_diff(y).pow(2) <= 9 {
-                        frame[px + py * SIZE] = color;
-                    }
+    for (i, (x, y)) in bodies() {
+        for py in y.saturating_sub(3)..=(y + 3).min(SIZE - 1) {
+            for px in x.saturating_sub(3)..=(x + 3).min(SIZE - 1) {
+                if px.abs_diff(x).pow(2) + py.abs_diff(y).pow(2) <= 9 {
+                    frame[px + py * SIZE] = COLORS[i];
                 }
             }
         }
     }
+
+    Ok(())
 }
 
 fn initial_state()
@@ -126,12 +130,12 @@ fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn s
     let (mut pos, mut vel, mass) = initial_state()?;
     let mut trails = vec![BACKGROUND; SIZE * SIZE];
     let mut frame = trails.clone();
-    render(&pos, &mut trails, &mut frame);
+    render(&pos, &mut trails, &mut frame)?;
 
     let colors = [BACKGROUND]
         .into_iter()
         .chain(COLORS)
-        .chain(COLORS.map(|color| (color >> 2) & 0x3F3F3F))
+        .chain(trail_colors()?.data().iter().copied())
         .collect::<Vec<_>>();
     let mut recorder = Recorder::new(path, SIZE, SIZE, colors)?;
 
@@ -140,7 +144,7 @@ fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn s
 
         if frame_index + 1 < frames {
             (pos, vel) = advance(pos, vel, mass.clone(), delta_time)?;
-            render(&pos, &mut trails, &mut frame);
+            render(&pos, &mut trails, &mut frame)?;
         }
     }
 
@@ -153,13 +157,13 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     window.set_target_fps(30);
     let mut trails = vec![BACKGROUND; SIZE * SIZE];
     let mut frame = trails.clone();
-    render(&pos, &mut trails, &mut frame);
+    render(&pos, &mut trails, &mut frame)?;
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
         window.update_with_buffer(&frame, SIZE, SIZE)?;
         if window.is_open() && !window.is_key_down(Key::Escape) {
             (pos, vel) = advance(pos, vel, mass.clone(), delta_time)?;
-            render(&pos, &mut trails, &mut frame);
+            render(&pos, &mut trails, &mut frame)?;
         }
     }
 

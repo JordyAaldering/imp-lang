@@ -224,8 +224,45 @@ fn outline_detects_internal_color_transitions_in_both_directions() {
     };
 
     let pixels = outline(&image).unwrap();
+    let pixels = pixels.data();
     let red = |pixel: u32| (pixel >> 16) & 0xFF;
     assert_eq!(red(pixels[6]), 0);
     assert!(red(pixels[7]) > 0);
     assert!(red(pixels[9]) > 0);
+}
+
+#[test]
+fn channels_are_rounded_and_clamped() {
+    let channel = |value| ImpArray::new(vec![1, 1], vec![value]);
+    let pixels = pack_argb(channel(128.0), channel(-3.0), channel(18.5), channel(300.0)).unwrap();
+
+    assert_eq!(pixels.shape(), vec![1, 1]);
+    assert_eq!(pixels.data(), &[0x800013FF]);
+}
+
+#[test]
+fn outline_uses_the_strongest_channel() {
+    let flat = ImpArray::new(vec![3, 3], vec![7.0; 9]);
+    let edge = ImpArray::new(vec![3, 3], [0.0, 3.0, 10.0].repeat(3));
+    let alpha = ImpArray::new(vec![3, 3], vec![9.0; 9]);
+    let image = Image {
+        channels: vec![flat.clone(), edge, flat, alpha],
+        color_type: png::ColorType::Rgba,
+        width: 3,
+        height: 3,
+    };
+
+    // The horizontal Sobel kernel gives 4 * (10 - 0)
+    assert_eq!(outline(&image).unwrap().data()[4], 0x09282828);
+}
+
+#[test]
+fn scaled_images_are_blended_over_the_background() {
+    let pixels = ImpArray::new(vec![1, 2], vec![0xFF123456, 0x80FF0000]);
+    let scaled = scale_image(pixels, 2, 4, 2.0, 0x0000FF).unwrap();
+
+    // (0xFF * 128) / 255 = 0x80 and (0xFF * 127) / 255 = 0x7F
+    let row = [0x123456, 0x123456, 0x80007F, 0x80007F];
+    assert_eq!(scaled.shape(), vec![2, 4]);
+    assert_eq!(scaled.data(), row.repeat(2));
 }

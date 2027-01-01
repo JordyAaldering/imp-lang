@@ -6,6 +6,21 @@ use gungraun as _;
 use rstest::*;
 
 mod expected {
+    use std::f64::consts::TAU;
+
+    pub fn generate_sites(n: usize, time: f64) -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|i| {
+                let phase = i as f64 * TAU / n as f64;
+                let frequency = 0.35 + (i % 4) as f64 * 0.12;
+                let radius_x = 0.35 + (i % 3) as f64 * 0.12;
+                let radius_y = 0.30 + (i % 4) as f64 * 0.08;
+                let angle = phase + time * frequency;
+                [radius_x * angle.cos(), radius_y * (angle * 1.3).sin()]
+            })
+            .collect()
+    }
+
     /// Row-major [height, width, 2] grid of coordinates.
     pub fn gen_coordinates(
         width: usize,
@@ -55,10 +70,6 @@ mod expected {
     }
 }
 
-fn pairs(values: &[f64]) -> Vec<[f64; 2]> {
-    values.chunks_exact(2).map(|c| [c[0], c[1]]).collect()
-}
-
 #[rstest]
 #[case::empty(0, 0, 0.0)]
 #[case::single_row(7, 1, 0.0)]
@@ -79,9 +90,10 @@ fn test_voronoi(#[case] width: usize, #[case] height: usize, #[case] time: f64) 
     assert_eq!(vec![height, width, 2], coordinates.shape());
     assert_eq!(expected_values.as_slice(), coordinates.data());
 
-    let site_values = generate_sites(time);
-    let expected_sites = pairs(&site_values);
-    let sites = ImpArray::new(vec![SITE_COUNT, 2], site_values);
+    let expected_sites = expected::generate_sites(SITE_COUNT, time);
+    let sites = generate_sites(SITE_COUNT, time).unwrap();
+    assert_eq!(vec![SITE_COUNT, 2], sites.shape());
+    assert_eq!(expected_sites.as_flattened(), sites.data());
 
     let expected = expected::voronoi_map(&expected_coordinates, &expected_sites);
     let actual = voronoi_map(coordinates, sites).unwrap();
@@ -114,4 +126,13 @@ fn test_voronoi_quadrants() {
 
     assert_eq!(vec![4, 4], actual.shape());
     assert_eq!(expected.as_slice(), actual.data());
+}
+
+#[test]
+fn test_colorize() {
+    let indices = ImpArray::new(vec![2, 3], vec![0, 1, 2, 2, 1, 3]);
+    let actual = colorize(indices, ImpArray::vec(vec![10, 20, 30])).unwrap();
+
+    assert_eq!(vec![2, 3], actual.shape());
+    assert_eq!(&[10, 20, 30, 30, 20, 10], actual.data());
 }

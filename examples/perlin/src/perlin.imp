@@ -18,6 +18,8 @@ fn + (f64 a, f64 b) -> f64 { @addSxS(a, b) }
 fn - (f64 a, f64 b) -> f64 { @subSxS(a, b) }
 fn * (f64 a, f64 b) -> f64 { @mulSxS(a, b) }
 fn / (f64 a, f64 b) -> f64 { @divSxS(a, b) }
+fn < (f64 a, f64 b) -> bool { @ltSxS(a, b) }
+fn >= (f64 a, f64 b) -> bool { @geSxS(a, b) }
 
 fn + (f64[2:shp] a, f64[2:shp] b) -> f64[2:shp] {
     [@addSxS(@selVxA(iv, a), @selVxA(iv, b)) : iv < shp]
@@ -45,6 +47,7 @@ fn / (f64[2:shp] a, f64 b) -> f64[2:shp] {
 
 // Every selection has its own overload, as a rank-polymorphic one allocates its index vectors.
 fn sel(usize i, f64[n] arr) -> f64 { @selVxA([i], arr) }
+fn sel(usize i, u32[n] arr) -> u32 { @selVxA([i], arr) }
 fn sel(usize[2] iv, usize[2:shp] arr) -> usize { @selVxA(iv, arr) }
 fn sel(usize[2] iv, f64[2:shp] arr) -> f64 { @selVxA(iv, arr) }
 
@@ -202,4 +205,65 @@ fn fractal_map(
         }
     );
     sum / range
+}
+
+//
+// Visualisation
+//
+
+intrinsic fn >> (u32, u32) -> u32 = "lshr";
+intrinsic fn << (u32, u32) -> u32 = "shl";
+intrinsic fn & (u32, u32) -> u32 = "and";
+intrinsic fn | (u32, u32) -> u32 = "or";
+
+intrinsic fn round(f64) -> f64 = "llvm.round";
+intrinsic fn tof64(u32) -> f64 = "uitofp";
+intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
+intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+
+/// Limit x to the range from 0 through 1
+fn clamp01(f64 x) -> f64 {
+    if x < 0f64 { 0f64 } else { if 1f64 < x { 1f64 } else { x } }
+}
+
+/// Mix the 8-bit channel at bit `shift` of two colours
+fn mix_channel(u32 a, u32 b, f64 t, u32 shift) -> u32 {
+    let a = tof64((a >> shift) & 255u32);
+    let b = tof64((b >> shift) & 255u32);
+    tou32(round(lerp(a, b, t))) << shift
+}
+
+/// Mix two 0xRRGGBB colours, from `a` at 0 through `b` at 1
+fn mix(u32 a, u32 b, f64 t) -> u32 {
+    mix_channel(a, b, t, 16u32) | mix_channel(a, b, t, 8u32) | mix_channel(a, b, t, 0u32)
+}
+
+/// The colours of n > 1 evenly spaced heights, from `lo` through `hi`.
+///
+/// Band b reaches up to height `tops[b]`, and goes from colour `bottom_colors[b]` at its bottom to
+/// `top_colors[b]` at its top. There must be at least one band, and `tops` must be increasing.
+fn terrain_palette(
+    usize n, f64 lo, f64 hi, f64[bands] tops, u32[bands] bottom_colors, u32[bands] top_colors
+) -> u32[n] {
+    [
+        let height = lo + tof64(i) / tof64(n - 1) * (hi - lo);
+        // The first band that reaches above this height, or else the last band
+        let b = while(
+            0,
+            |b| if b + 1 < bands { height >= tops[b] } else { false },
+            |b| b + 1
+        );
+        let bottom = if b == 0 { lo } else { tops[b - 1] };
+        let t = clamp01((height - bottom) / (tops[b] - bottom));
+        mix(bottom_colors[b], top_colors[b], t)
+    : [i] < [n]]
+}
+
+/// Colour every height, with the palette spread evenly from `lo` through `hi`. Heights outside of
+/// this range get the first or the last colour.
+fn colorize(f64[2:shp] heights, f64 lo, f64 hi, u32[n] palette) -> u32[2:shp] {
+    [
+        let ratio = clamp01((heights[iv] - lo) / (hi - lo));
+        palette[tousize(round(ratio * tof64(n - 1)))]
+    : iv < shp]
 }

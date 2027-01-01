@@ -79,3 +79,18 @@ fn test_conway(#[case] filename: &str) {
         assert_eq!(expected.as_slice(), actual.data());
     }
 }
+
+#[test]
+fn test_render() {
+    let cells = ImpArray::new(vec![2, 2], vec![true, true, false, true]);
+    let ages = ImpArray::new(vec![2, 2], vec![0, 3, 2, 4]);
+    let (ages, frame) = render(&cells, ages).unwrap();
+
+    assert_eq!(vec![2, 2], ages.shape());
+    assert_eq!(&[1, 4, 0, 4], ages.data());
+    assert_eq!(vec![2, 2], frame.shape());
+    assert_eq!(
+        &[PALETTE[1], PALETTE[4], PALETTE[0], PALETTE[4]],
+        frame.data()
+    );
+}

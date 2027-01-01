@@ -140,3 +140,46 @@ fn energy(
         )
     : [i] < [n]])
 }
+
+//
+// Visualisation
+//
+
+fn <= (f64 a, f64 b) -> bool {
+    @leSxS(a, b)
+}
+
+fn && (bool a, bool b) -> bool {
+    @andSxS(a, b)
+}
+
+intrinsic fn >> (u32, u32) -> u32 = "lshr";
+intrinsic fn & (u32, u32) -> u32 = "and";
+
+intrinsic fn abs(f64) -> f64 = "llvm.fabs";
+intrinsic fn round(f64) -> f64 = "llvm.round";
+intrinsic fn tof64(usize) -> f64 = "uitofp";
+intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+
+/// Whether every body is in view: at most `radius` from the origin along the x and y axes
+fn visible(f64[n,3] pos, f64 radius) -> bool[n] {
+    [(abs(pos[[i,0]]) <= radius) && (abs(pos[[i,1]]) <= radius) : [i] < [n]]
+}
+
+/// The column and row of the pixel at every visible body, in a view of size x size pixels. Row 0 is
+/// at the top.
+fn project(f64[n,3] pos, f64 radius, usize size) -> usize[n,2] {
+    let scale = tof64(size - 1) / (2f64 * radius);
+    [
+        [
+            tousize(round((pos[[i,0]] + radius) * scale)),
+            tousize(round((radius - pos[[i,1]]) * scale))
+        ]
+    : [i] < [n]]
+}
+
+/// A quarter of the brightness of every 0xRRGGBB colour
+fn darken(u32[n] colors) -> u32[n] {
+    // The mask removes the bits that were shifted out of the channel to the left
+    [(@selVxA([i], colors) >> 2u32) & 4144959u32 : [i] < [n]] // 0x3F3F3F
+}
