@@ -214,16 +214,8 @@ fn fixed_kernels_have_expected_shapes() {
 
 #[test]
 fn outline_detects_internal_color_transitions_in_both_directions() {
-    let row = [0.0, 0.0, 255.0, 255.0, 0.0, 0.0];
-    let data = row.repeat(3).to_vec();
-    let image = Image {
-        channels: vec![ImpArray::new(vec![3, 6], data)],
-        color_type: png::ColorType::Grayscale,
-        width: 6,
-        height: 3,
-    };
-
-    let pixels = outline(&image).unwrap();
+    let image = ImpArray::new(vec![3, 6, 1], [0, 0, 255, 255, 0, 0].repeat(3));
+    let pixels = outline(image).unwrap();
     let pixels = pixels.data();
     let red = |pixel: u32| (pixel >> 16) & 0xFF;
     assert_eq!(red(pixels[6]), 0);
@@ -242,18 +234,12 @@ fn channels_are_rounded_and_clamped() {
 
 #[test]
 fn outline_uses_the_strongest_channel() {
-    let flat = ImpArray::new(vec![3, 3], vec![7.0; 9]);
-    let edge = ImpArray::new(vec![3, 3], [0.0, 3.0, 10.0].repeat(3));
-    let alpha = ImpArray::new(vec![3, 3], vec![9.0; 9]);
-    let image = Image {
-        channels: vec![flat.clone(), edge, flat, alpha],
-        color_type: png::ColorType::Rgba,
-        width: 3,
-        height: 3,
-    };
+    // Only green has an edge
+    let row = [[7, 0, 7, 9], [7, 3, 7, 9], [7, 10, 7, 9]];
+    let image = ImpArray::new(vec![3, 3, 4], row.as_flattened().repeat(3));
 
     // The horizontal Sobel kernel gives 4 * (10 - 0)
-    assert_eq!(outline(&image).unwrap().data()[4], 0x09282828);
+    assert_eq!(outline(image).unwrap().data()[4], 0x09282828);
 }
 
 #[test]
@@ -265,4 +251,29 @@ fn scaled_images_are_blended_over_the_background() {
     let row = [0x123456, 0x123456, 0x80007F, 0x80007F];
     assert_eq!(scaled.shape(), vec![2, 4]);
     assert_eq!(scaled.data(), row.repeat(2));
+}
+
+/// An image is gray, gray with alpha, RGB or RGBA, which its number of channels tells.
+#[rstest]
+#[case::gray(vec![1, 2], [0xFF010101, 0xFF020202])]
+#[case::gray_alpha(vec![1, 2, 3, 4], [0x02010101, 0x04030303])]
+#[case::rgb(vec![1, 2, 3, 4, 5, 6], [0xFF010203, 0xFF040506])]
+#[case::rgba(vec![1, 2, 3, 4, 5, 6, 7, 8], [0x04010203, 0x08050607])]
+fn channels_are_split(#[case] bytes: Vec<u8>, #[case] expected: [u32; 2]) {
+    let image = ImpArray::new(vec![1, 2, bytes.len() / 2], bytes);
+    let identity = ImpArray::new(vec![1, 1], vec![1.0]);
+
+    let pixels = original(image.clone()).unwrap();
+    assert_eq!(pixels.shape(), vec![1, 2]);
+    assert_eq!(pixels.data(), expected);
+    assert_eq!(filter(image, identity).unwrap().data(), expected);
+}
+
+#[test]
+fn unpacked_pixels_are_transparent_or_opaque() {
+    let pixels = ImpArray::new(vec![1, 2], vec![0x7F123456, 0x80FF0001]);
+    let rgba = unpack_rgba(pixels).unwrap();
+
+    assert_eq!(rgba.shape(), vec![1, 2, 4]);
+    assert_eq!(rgba.data(), &[0x12, 0x34, 0x56, 0, 0xFF, 0, 1, 255]);
 }

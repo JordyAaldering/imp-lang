@@ -43,7 +43,7 @@ fn escape_time_and_value(
 
 #[library_benchmark]
 #[bench::x64_y48_d64(args = (64, 48, 64), setup = escape_times)]
-fn gradient((ts, depth): (ImpArray<usize>, usize)) -> ImpArray<usize> {
+fn gradient((ts, depth): (ImpArray<usize>, usize)) -> ImpArray<u8> {
     module::gradient(ts, depth).unwrap()
 }
 

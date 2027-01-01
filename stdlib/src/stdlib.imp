@@ -1,5 +1,5 @@
-{% set unsigned = ["usize", "u32", "u64"] %}
-{% set signed = ["i32", "i64"] %}
+{% set unsigned = ["usize", "u8", "u16", "u32", "u64"] %}
+{% set signed = ["i8", "i16", "i32", "i64"] %}
 {% set int = unsigned + signed %}
 {% set real = ["f32", "f64"] %}
 {% set num = int + real %}
@@ -157,8 +157,8 @@ fn {{ name }} ({{ typ }}[d>0:shp] a, {{ typ }}[d>0:shp] b) -> bool[d>0:shp] {
 // `to<T>(x)` converts a scalar to base type `T`, for every pair of base types. Conversions
 // are scalar-only. The float to int rows are saturating (NaN gives 0), so they never
 // produce poison. `usize` has the target's pointer width.
-{% set width = {"bool": 1, "u32": 32, "i32": 32, "f32": 32, "usize": usize_width, "u64": 64, "i64": 64, "f64": 64} %}
-{% set zero = {"bool": "false", "u32": "0u32", "i32": "0i32", "f32": "0f32", "usize": "0usize", "u64": "0u64", "i64": "0i64", "f64": "0f64"} %}
+{% set width = {"bool": 1, "u8": 8, "i8": 8, "u16": 16, "i16": 16, "u32": 32, "i32": 32, "f32": 32, "usize": usize_width, "u64": 64, "i64": 64, "f64": 64} %}
+{% set zero = {"bool": "false", "u8": "0u8", "i8": "0i8", "u16": "0u16", "i16": "0i16", "u32": "0u32", "i32": "0i32", "f32": "0f32", "usize": "0usize", "u64": "0u64", "i64": "0i64", "f64": "0f64"} %}
 
 {% macro convert(from, to) %}
 {% if from == to %}

@@ -1,6 +1,9 @@
 use std::{fs::File, path::Path};
 
 use gif::{Encoder, Frame, Repeat};
+use imp::*;
+
+use crate::unpack_rgb;
 
 pub struct Recorder {
     encoder: Encoder<File>,
@@ -25,11 +28,8 @@ impl Recorder {
         }
 
         let transparent = colors.len() as u8;
-        let palette = colors
-            .iter()
-            .flat_map(|&color| [(color >> 16) as u8, (color >> 8) as u8, color as u8])
-            .chain([0, 0, 0])
-            .collect::<Vec<_>>();
+        let rgb = unpack_rgb(ImpArray::vec(colors.clone()))?;
+        let palette = [rgb.data(), &[0, 0, 0]].concat();
 
         let mut encoder = Encoder::new(
             File::create(path)?,

@@ -77,6 +77,8 @@ fn ticked(names: &[&str]) -> String {
 pub fn llvm_type<'ctx>(ctx: ContextRef<'ctx>, t: ScalarTy) -> BasicTypeEnum<'ctx> {
     match t {
         ScalarTy::I1 => ctx.bool_type().into(),
+        ScalarTy::I8 => ctx.i8_type().into(),
+        ScalarTy::I16 => ctx.i16_type().into(),
         ScalarTy::I32 => ctx.i32_type().into(),
         ScalarTy::I64 => ctx.i64_type().into(),
         ScalarTy::F32 => ctx.f32_type().into(),

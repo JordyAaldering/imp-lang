@@ -65,14 +65,21 @@ fn parse_zoom_speed(value: &str) -> Result<f64, String> {
     Ok(speed)
 }
 
+/// Two opposite corners of a view
+fn corners(view: &View) -> (ImpArray<f64>, ImpArray<f64>) {
+    (
+        ImpArray::vec(vec![view.xmin, view.ymin]),
+        ImpArray::vec(vec![view.xmax, view.ymax]),
+    )
+}
+
 fn render_view(
     width: usize,
     height: usize,
     depth: usize,
     view: &View,
 ) -> Result<ImpArray<u32>, ImpError> {
-    let cmin = ImpArray::vec(vec![view.xmin, view.ymin]);
-    let cmax = ImpArray::vec(vec![view.xmax, view.ymax]);
+    let (cmin, cmax) = corners(view);
     render(width, height, cmin, cmax, depth)
 }
 
@@ -236,8 +243,8 @@ fn record(
     let scale = zoom_speed.powf(-1.0 / FPS);
 
     for frame_index in 0..frames {
-        let framebuffer = render_view(width, height, depth, &view)?;
-        recorder.record_frame(framebuffer.data())?;
+        let (cmin, cmax) = corners(&view);
+        recorder.record_frame(render_rgb(width, height, cmin, cmax, depth)?)?;
 
         if frame_index + 1 < frames {
             let Some(next_view) = view.zoom_toward(target, scale) else {

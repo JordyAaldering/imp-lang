@@ -39,7 +39,7 @@ fn drawing(blocks: usize) -> (ImpArray<usize>, ImpArray<usize>, ImpArray<u32>) {
     (
         cells,
         kinds,
-        ImpArray::vec(vec![0xF1FAEE, 0x1D3557, 0xE9C46A]),
+        ImpArray::vec(vec![0xF1FAEE, 0x1D3557, 0xE9C46A, 0x6C757D]),
     )
 }
 
@@ -60,8 +60,8 @@ fn step(
 #[bench::cells48x48_n37(args = (6), setup = drawing)]
 fn render(
     (cells, kinds, palette): (ImpArray<usize>, ImpArray<usize>, ImpArray<u32>),
-) -> ImpArray<u32> {
-    module::render(cells, kinds, palette, 0x6C757D).unwrap()
+) -> (ImpArray<u8>, ImpArray<u32>) {
+    module::render(cells, kinds, palette).unwrap()
 }
 
 library_benchmark_group!(name = benches, benchmarks = [step, render]);

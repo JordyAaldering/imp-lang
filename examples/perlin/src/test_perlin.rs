@@ -287,14 +287,9 @@ fn test_terrain() {
 
     let color = |noise| {
         let noise = ImpArray::new(vec![1, 1], vec![noise]);
-        colorize(
-            noise,
-            terrain::MIN_HEIGHT,
-            terrain::MAX_HEIGHT,
-            palette.clone(),
-        )
-        .unwrap()
-        .data()[0]
+        let (lo, hi) = (terrain::MIN_HEIGHT, terrain::MAX_HEIGHT);
+        let indices = color_indices(noise, lo, hi, terrain::COLORS).unwrap();
+        colorize(indices, palette.clone()).unwrap().data()[0]
     };
 
     assert_eq!(0x0B2A55, color(-1.0));
@@ -305,4 +300,12 @@ fn test_terrain() {
     for (i, color) in colors.iter().enumerate() {
         assert!(!colors[..i].contains(color), "{colors:06X?}");
     }
+}
+
+#[test]
+fn test_unpack_rgb() {
+    let actual = unpack_rgb(ImpArray::vec(vec![0x123456, 0xFF0001])).unwrap();
+
+    assert_eq!(vec![2, 3], actual.shape());
+    assert_eq!(&[0x12, 0x34, 0x56, 0xFF, 0x00, 0x01], actual.data());
 }

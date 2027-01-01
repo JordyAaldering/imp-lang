@@ -29,16 +29,21 @@ fn sel(usize i, usize[n] arr) -> usize { @selVxA([i], arr) }
 fn sel(usize i, f64[n] arr) -> f64 { @selVxA([i], arr) }
 fn sel(usize i, u32[n] arr) -> u32 { @selVxA([i], arr) }
 fn sel(usize[2] iv, usize[2:shp] arr) -> usize { @selVxA(iv, arr) }
+fn sel(usize[2] iv, u8[2:shp] arr) -> u8 { @selVxA(iv, arr) }
 fn sel(usize[2] iv, f64[2:shp] arr) -> f64 { @selVxA(iv, arr) }
 
 intrinsic fn tou64(usize) -> u64 = "bitcast";
 intrinsic fn tousize(u64) -> usize = "bitcast";
+intrinsic fn tousize(u8) -> usize = "zext";
+intrinsic fn tou8(usize) -> u8 = "trunc";
+intrinsic fn tou8(u32) -> u8 = "trunc";
 intrinsic fn tof64(usize) -> f64 = "uitofp";
 intrinsic fn tof64(u64) -> f64 = "uitofp";
 
 intrinsic fn exp(f64) -> f64 = "llvm.exp";
 
 intrinsic fn >> (u64, u64) -> u64 = "lshr";
+intrinsic fn >> (u32, u32) -> u32 = "lshr";
 intrinsic fn ^ (u64, u64) -> u64 = "xor";
 
 //
@@ -226,15 +231,30 @@ fn init_kinds(usize n, usize k, u64 seed) -> usize[n] {
 //
 // Visualisation
 //
+// Every kind has a colour, and the last colour of the palette is for the borders between cells. There
+// are at most 256 colours.
+//
 
-/// Colour every pixel by the kind of its cell, and draw the borders between cells
-fn render(usize[rows,cols] cells, usize[n] kinds, u32[k] palette, u32 border) -> u32[rows,cols] {
+/// The index of the colour of every pixel: the kind of its cell, or `border` between two cells
+fn color_indices(usize[rows,cols] cells, usize[n] kinds, u8 border) -> u8[rows,cols] {
     [
         let c = cells[[i,j]];
         let right = cells[[i, wrap(j, 2, cols)]];
         let below = cells[[wrap(i, 2, rows), j]];
-        if (c != right) || (c != below) { border } else { palette[kinds[c]] }
+        if (c != right) || (c != below) { border } else { tou8(kinds[c]) }
     : [i,j] < [rows,cols]]
+}
+
+fn colorize(u8[2:shp] indices, u32[n] palette) -> u32[2:shp] {
+    [palette[tousize(indices[iv])] : iv < shp]
+}
+
+/// Draw a frame, as colour indices and as colours
+fn render(
+    usize[rows,cols] cells, usize[n] kinds, u32[colors] palette
+) -> (u8[rows,cols], u32[rows,cols]) {
+    let indices = color_indices(cells, kinds, tou8(colors - 1));
+    (indices, colorize(indices, palette))
 }
 
 /// Run `steps` Monte Carlo steps, and draw a frame. `time` is the number of steps before these.
@@ -242,10 +262,19 @@ fn simulate(
     usize[rows,cols] cells, usize[n] kinds,
     f64[k,k] adhesion, f64[k] lambda, f64[k] target,
     f64 temperature, u64 seed, usize time, usize steps,
-    u32[k] palette, u32 border
-) -> (usize[rows,cols], u32[rows,cols]) {
+    u32[colors] palette
+) -> (usize[rows,cols], u8[rows,cols], u32[rows,cols]) {
     let (_, cells) = while((0, cells), |(s, _)| s < steps, |(s, cells)| {
         (s + 1, step(cells, kinds, adhesion, lambda, target, temperature, seed, time + s))
     });
-    (cells, render(cells, kinds, palette, border))
+    let (indices, frame) = render(cells, kinds, palette);
+    (cells, indices, frame)
+}
+
+/// The red, green and blue bytes of every 0xRRGGBB colour
+fn unpack_rgb(u32[n] colors) -> u8[n,3] {
+    [
+        let c = @selVxA([i], colors);
+        [tou8(c >> 16u32), tou8(c >> 8u32), tou8(c)]
+    : [i] < [n]]
 }

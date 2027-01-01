@@ -16,10 +16,73 @@ fn conversions_use_target_usize_width() {
         ("u64", "usize", integer_cast(64, usize::BITS)),
         ("usize", "u32", integer_cast(usize::BITS, 32)),
         ("u32", "usize", integer_cast(32, usize::BITS)),
+        ("usize", "u8", integer_cast(usize::BITS, 8)),
+        ("u8", "usize", integer_cast(8, usize::BITS)),
     ] {
         let declaration = format!("intrinsic fn to{to}({from}) -> {to} = \"{operation}\";");
         assert!(source.contains(&declaration), "{declaration}");
     }
+}
+
+/// Conversions from and to the small integers agree with Rust's `as`.
+#[test]
+fn small_integer_conversions() {
+    for x in [
+        i32::MIN,
+        -129,
+        -128,
+        -1,
+        0,
+        127,
+        128,
+        255,
+        256,
+        65535,
+        65536,
+    ] {
+        assert_eq!(tou8_i32(x).unwrap(), x as u8, "{x}");
+        assert_eq!(toi8_i32(x).unwrap(), x as i8, "{x}");
+        assert_eq!(tou16_i32(x).unwrap(), x as u16, "{x}");
+        assert_eq!(toi16_i32(x).unwrap(), x as i16, "{x}");
+    }
+    for x in [i8::MIN, -1, 0, i8::MAX] {
+        assert_eq!(toi32_i8(x).unwrap(), i32::from(x));
+        assert_eq!(tou16_i8(x).unwrap(), x as u16);
+        assert_eq!(tou8_i8(x).unwrap(), x as u8);
+        assert_eq!(tof64_i8(x).unwrap(), f64::from(x));
+        assert_eq!(tobool_i8(x).unwrap(), x != 0);
+    }
+    assert_eq!(toi32_u8(255).unwrap(), 255);
+    assert_eq!(tou8_bool(true).unwrap(), 1);
+    for x in [f64::NAN, f64::NEG_INFINITY, -1.5, 2.9, 127.5, 300.0, 1e9] {
+        assert_eq!(tou8_f64(x).unwrap(), x as u8, "{x}");
+        assert_eq!(toi8_f64(x).unwrap(), x as i8, "{x}");
+        assert_eq!(tou16_f64(x).unwrap(), x as u16, "{x}");
+        assert_eq!(toi16_f64(x).unwrap(), x as i16, "{x}");
+    }
+}
+
+/// Arithmetic wraps at the width of the type, and signedness picks the comparison and division.
+#[test]
+fn small_integer_operators() {
+    let a = ImpArray::vec(vec![200u8, 7]);
+    let b = ImpArray::vec(vec![100u8, 2]);
+    assert_eq!(add_u8_u8(a.clone(), b.clone()).unwrap().data(), [44, 9]);
+    assert_eq!(div_u8_u8(a.clone(), b.clone()).unwrap().data(), [2, 3]);
+    assert_eq!(lt_u8_u8(b, a).unwrap().data(), [true, true]);
+
+    let a = ImpArray::vec(vec![-7i16, i16::MAX]);
+    let b = ImpArray::vec(vec![2i16, 1]);
+    assert_eq!(
+        add_i16_i16(a.clone(), b.clone()).unwrap().data(),
+        [-5, i16::MIN]
+    );
+    assert_eq!(
+        div_i16_i16(a.clone(), b.clone()).unwrap().data(),
+        [-3, i16::MAX]
+    );
+    assert_eq!(mod_i16_i16(a.clone(), b.clone()).unwrap().data(), [-1, 0]);
+    assert_eq!(lt_i16_i16(a, b).unwrap().data(), [true, false]);
 }
 
 #[rstest]

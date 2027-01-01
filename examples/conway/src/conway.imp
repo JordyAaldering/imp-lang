@@ -3,6 +3,11 @@
 //
 
 intrinsic fn tousize(bool) -> usize = "zext";
+intrinsic fn tousize(u8) -> usize = "zext";
+intrinsic fn tou8(usize) -> u8 = "trunc";
+intrinsic fn tou8(u32) -> u8 = "trunc";
+
+intrinsic fn >> (u32, u32) -> u32 = "lshr";
 
 fn + (bool a, bool b) -> usize {
     @addSxS(tousize(a), tousize(b))
@@ -13,6 +18,10 @@ fn + (usize a, bool b) -> usize {
 }
 
 fn + (usize a, usize b) -> usize {
+    @addSxS(a, b)
+}
+
+fn + (u8 a, u8 b) -> u8 {
     @addSxS(a, b)
 }
 
@@ -29,6 +38,10 @@ fn == (usize a, usize b) -> bool {
 }
 
 fn < (usize a, usize b) -> bool {
+    @ltSxS(a, b)
+}
+
+fn < (u8 a, u8 b) -> bool {
     @ltSxS(a, b)
 }
 
@@ -81,35 +94,44 @@ fn step(bool[2:shp] cells) -> bool[2:shp] {
 //
 
 /// The number of steps that every cell has been alive, up to `oldest`. Dead cells have age 0.
-fn update_ages(bool[2:shp] cells, usize[2:shp] ages, usize oldest) -> usize[2:shp] {
+fn update_ages(bool[2:shp] cells, u8[2:shp] ages, u8 oldest) -> u8[2:shp] {
     [
         let age = @selVxA(iv, ages);
         if cells[iv] {
-            if age < oldest { age + 1 } else { oldest }
+            if age < oldest { age + 1u8 } else { oldest }
         } else {
-            0
+            0u8
         }
     : iv < shp]
 }
 
 /// Colour every cell by its age, which must be less than n
-fn colorize(usize[2:shp] ages, u32[n] palette) -> u32[2:shp] {
-    [@selVxA([@selVxA(iv, ages)], palette) : iv < shp]
+fn colorize(u8[2:shp] ages, u32[n] palette) -> u32[2:shp] {
+    [@selVxA([tousize(@selVxA(iv, ages))], palette) : iv < shp]
 }
 
-/// Update the ages of the cells, and draw a frame. The last colour is for the oldest cells.
+/// Update the ages of the cells, and draw a frame. The last colour is for the oldest cells. There are
+/// at most 256 colours.
 fn render(
-    bool[2:shp] cells, usize[2:shp] ages, u32[n] palette
-) -> (usize[2:shp], u32[2:shp]) {
-    let ages = update_ages(cells, ages, n - 1);
+    bool[2:shp] cells, u8[2:shp] ages, u32[n] palette
+) -> (u8[2:shp], u32[2:shp]) {
+    let ages = update_ages(cells, ages, tou8(n - 1));
     (ages, colorize(ages, palette))
 }
 
 /// Advance the cells by one step, and draw a frame
 fn step_and_render(
-    bool[2:shp] cells, usize[2:shp] ages, u32[n] palette
-) -> (bool[2:shp], usize[2:shp], u32[2:shp]) {
+    bool[2:shp] cells, u8[2:shp] ages, u32[n] palette
+) -> (bool[2:shp], u8[2:shp], u32[2:shp]) {
     let cells = step(cells);
     let (ages, frame) = render(cells, ages, palette);
     (cells, ages, frame)
+}
+
+/// The red, green and blue bytes of every 0xRRGGBB colour
+fn unpack_rgb(u32[n] colors) -> u8[n,3] {
+    [
+        let c = @selVxA([i], colors);
+        [tou8(c >> 16u32), tou8(c >> 8u32), tou8(c)]
+    : [i] < [n]]
 }

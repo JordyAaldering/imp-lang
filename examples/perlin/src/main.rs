@@ -52,13 +52,13 @@ enum Drag {
     Nothing,
 }
 
-/// Render the noise map.
+/// Render the noise map, as color indices and as colors.
 fn render_map(
     width: usize,
     height: usize,
     options: &Options,
     palette: &ImpArray<u32>,
-) -> Result<ImpArray<u32>, ImpError> {
+) -> Result<(ImpArray<u8>, ImpArray<u32>), ImpError> {
     render(
         width,
         height,
@@ -132,7 +132,8 @@ fn run_window(
 
         let (map, controls) = framebuffer.split_at_mut(width * height);
         if rendered != Some(options) {
-            map.copy_from_slice(render_map(width, height, &options, &palette)?.data());
+            let (_, colors) = render_map(width, height, &options, &palette)?;
+            map.copy_from_slice(colors.data());
             rendered = Some(options);
         }
         let active = match drag {
@@ -154,12 +155,12 @@ fn record(
     mut options: Options,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let palette = terrain::palette()?;
-    let mut recorder = Recorder::new(path, width, height, palette.data())?;
+    let mut recorder = Recorder::new(path, width, height, unpack_rgb(palette.clone())?.data())?;
     let (dx, dy) = RECORD_STEP;
 
     for _ in 0..frames {
-        let framebuffer = render_map(width, height, &options, &palette)?;
-        recorder.record_frame(framebuffer.data())?;
+        let (indices, _) = render_map(width, height, &options, &palette)?;
+        recorder.record_frame(indices.data())?;
         options.pan(dx, dy);
     }
 

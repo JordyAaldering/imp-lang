@@ -2,8 +2,8 @@
 // Mini-stdlib
 //
 
-intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
-intrinsic fn tou32(usize) -> u32 = "trunc";
+intrinsic fn tou8(f64) -> u8 = "llvm.fptoui.sat";
+intrinsic fn tou32(u8) -> u32 = "zext";
 
 intrinsic fn << (u32, u32) -> u32 = "shl";
 intrinsic fn | (u32, u32) -> u32 = "or";
@@ -60,6 +60,10 @@ fn >= (usize a, usize b) -> bool {
     @geSxS(a, b)
 }
 
+fn == (u8 a, u8 b) -> bool {
+    @eqSxS(a, b)
+}
+
 fn <= (f64 a, f64 b) -> bool {
     @leSxS(a, b)
 }
@@ -87,14 +91,6 @@ fn sel(usize[o] idx, f64[o:oshp,i:ishp] arr) -> f64[i:ishp] {
 
 fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
     [@selVxA(cat([idx], iv), arr) : iv < ishp]
-}
-
-fn min(usize a, usize b) -> usize {
-    if @ltSxS(a, b) {
-        a
-    } else {
-        b
-    }
 }
 
 //
@@ -193,25 +189,26 @@ fn normalize_values(
     : iv < shp]
 }
 
-fn gradient(usize[2:shp] ts, usize depth) -> usize[2:shp,3] {
+/// The red, green and blue bytes of every pixel
+fn gradient(usize[2:shp] ts, usize depth) -> u8[2:shp,3] {
     [
         let t = ts[iv];
         if t >= depth {
-            [0usize, 0usize, 0usize]
+            [0u8, 0u8, 0u8]
         } else {
             let tn = tof64(t) / tof64(depth);
 
-            let r = tousize((9f64 * (1f64 - tn) * tn * tn * tn * 255f64));
-            let g = tousize((15f64 * (1f64 - tn) * (1f64 - tn) * tn * tn * 255f64));
-            let b = tousize((8.5f64 * (1f64 - tn) * (1f64 - tn) * (1f64 - tn) * tn * 255f64));
-
-            [min(r, 255), min(g, 255), min(b, 255)]
+            // The conversion turns values above 255 into 255
+            let r = tou8(9f64 * (1f64 - tn) * tn * tn * tn * 255f64);
+            let g = tou8(15f64 * (1f64 - tn) * (1f64 - tn) * tn * tn * 255f64);
+            let b = tou8(8.5f64 * (1f64 - tn) * (1f64 - tn) * (1f64 - tn) * tn * 255f64);
+            [r, g, b]
         }
     : iv < shp]
 }
 
-/// Pack red, green and blue values, which must be below 256, into 0xRRGGBB pixels
-fn pack_rgb(usize[h,w,3] colors) -> u32[h,w] {
+/// Pack red, green and blue bytes into 0xRRGGBB pixels
+fn pack_rgb(u8[h,w,3] colors) -> u32[h,w] {
     [
         let r = tou32(@selVxA([y,x,0], colors));
         let g = tou32(@selVxA([y,x,1], colors));
@@ -220,9 +217,32 @@ fn pack_rgb(usize[h,w,3] colors) -> u32[h,w] {
     : [y,x] < [h,w]]
 }
 
-/// Render the part of the complex plane between two opposite corners as 0xRRGGBB pixels
-fn render(usize xres, usize yres, f64[2] cmin, f64[2] cmax, usize depth) -> u32[yres,xres] {
+/// Render the part of the complex plane between two opposite corners as red, green and blue bytes
+fn render_rgb(usize xres, usize yres, f64[2] cmin, f64[2] cmax, usize depth) -> u8[yres,xres,3] {
     let arr = gen_complex_array(xres, yres, cmin, cmax);
     let (ts, _) = escape_time_and_value(arr, depth);
-    pack_rgb(gradient(ts, depth))
+    gradient(ts, depth)
+}
+
+/// Render the part of the complex plane between two opposite corners as 0xRRGGBB pixels
+fn render(usize xres, usize yres, f64[2] cmin, f64[2] cmax, usize depth) -> u32[yres,xres] {
+    pack_rgb(render_rgb(xres, yres, cmin, cmax, depth))
+}
+
+/// The red, green, blue and alpha bytes of the h x w pixels from row `top` and column `left`.
+/// Pixels that are the same in `previous` are transparent black, the others are opaque.
+fn delta_rgba(
+    u8[rows,cols,3] colors, u8[rows,cols,3] previous, usize top, usize left, usize h, usize w
+) -> u8[h,w,4] {
+    [
+        let i = top + y;
+        let j = left + x;
+        let r = @selVxA([i,j,0], colors);
+        let g = @selVxA([i,j,1], colors);
+        let b = @selVxA([i,j,2], colors);
+        let same = (r == @selVxA([i,j,0], previous))
+            && (g == @selVxA([i,j,1], previous))
+            && (b == @selVxA([i,j,2], previous));
+        if same { [0u8, 0u8, 0u8, 0u8] } else { [r, g, b, 255u8] }
+    : [y,x] < [h,w]]
 }

@@ -10,9 +10,10 @@ of rank 0 with shape `[]`.
 | 1 | `[1, 2, 3]` | `[3]` |
 | 2 | a 2×3 matrix | `[2, 3]` |
 
-The base types are `bool`, `usize`, `u32`, `u64`, `i32`, `i64`, `f32` and `f64`.
+The base types are `bool`, `usize`, `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `f32` and
+`f64`.
 
-A literal's suffix gives its type: `3i32`, `2.5f64`, `7u64`. Without a suffix, an integer
+A literal's suffix gives its type: `3i32`, `2.5f64`, `255u8`. Without a suffix, an integer
 literal is a `usize` and a real literal is an `f32`. A `usize` literal cannot be negative, so
 write `-1i32`. A real literal has a fraction, an exponent, or both: `1.5`, `1e5`, `2.5E-3f64`.
 Booleans are `true` and `false`.

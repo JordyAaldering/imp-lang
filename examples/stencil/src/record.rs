@@ -29,20 +29,14 @@ impl Recorder {
         })
     }
 
-    pub fn record_frame(&mut self, pixels: &[u32]) -> Result<(), Box<dyn std::error::Error>> {
-        if pixels.len() != usize::from(self.width) * usize::from(self.height) {
+    /// Adds a frame of red, green, blue and alpha bytes. GIF pixels are either fully transparent or
+    /// fully opaque, so alpha must be 0 or 255.
+    pub fn record_frame(&mut self, rgba: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+        if rgba.len() != 4 * usize::from(self.width) * usize::from(self.height) {
             return Err("frame dimensions do not match the recorder dimensions".into());
         }
 
-        // GIF pixels are either fully transparent or fully opaque
-        let mut rgba = pixels
-            .iter()
-            .flat_map(|&color| {
-                let alpha = if color >> 24 < 128 { 0 } else { 255 };
-                [(color >> 16) as u8, (color >> 8) as u8, color as u8, alpha]
-            })
-            .collect::<Vec<_>>();
-        let mut frame = Frame::from_rgba(self.width, self.height, &mut rgba);
+        let mut frame = Frame::from_rgba(self.width, self.height, &mut rgba.to_vec());
         frame.delay = FRAME_DELAY;
         // Otherwise the previous frame shows through the transparent pixels
         frame.dispose = DisposalMethod::Background;

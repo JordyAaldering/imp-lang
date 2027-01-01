@@ -130,9 +130,19 @@ fn test_voronoi_quadrants() {
 
 #[test]
 fn test_colorize() {
-    let indices = ImpArray::new(vec![2, 3], vec![0, 1, 2, 2, 1, 3]);
+    let sites = ImpArray::new(vec![2, 3], vec![0, 1, 2, 2, 1, 3]);
+    let indices = color_indices(sites, 3).unwrap();
+    assert_eq!(&[0, 1, 2, 2, 1, 0], indices.data());
     let actual = colorize(indices, ImpArray::vec(vec![10, 20, 30])).unwrap();
 
     assert_eq!(vec![2, 3], actual.shape());
     assert_eq!(&[10, 20, 30, 30, 20, 10], actual.data());
+}
+
+#[test]
+fn test_unpack_rgb() {
+    let actual = unpack_rgb(ImpArray::vec(vec![0x123456, 0xFF0001])).unwrap();
+
+    assert_eq!(vec![2, 3], actual.shape());
+    assert_eq!(&[0x12, 0x34, 0x56, 0xFF, 0x00, 0x01], actual.data());
 }

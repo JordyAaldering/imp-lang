@@ -92,15 +92,16 @@ fn run_window(path: PathBuf, sleep_ms: u64) -> Result<(), Box<dyn std::error::Er
 fn record(path: PathBuf, output: PathBuf, frames: usize) -> Result<(), Box<dyn std::error::Error>> {
     let (mut arr, xres, yres) = initial_state(path)?;
     let ages = ImpArray::new(vec![yres, xres], vec![0; yres * xres]);
-    let (mut ages, mut frame) = render(arr.clone(), ages, palette())?;
+    let (mut ages, _) = render(arr.clone(), ages, palette())?;
 
-    let mut recorder = Recorder::new(output, xres, yres, PALETTE)?;
+    let mut recorder = Recorder::new(output, xres, yres, unpack_rgb(palette())?.data())?;
 
     for frame_index in 0..frames {
-        recorder.record_frame(frame.data())?;
+        // The age of a cell is the index of its colour.
+        recorder.record_frame(ages.data())?;
 
         if frame_index + 1 < frames {
-            (arr, ages, frame) = step_and_render(arr, ages, palette())?;
+            (arr, ages, _) = step_and_render(arr, ages, palette())?;
         }
     }
 
