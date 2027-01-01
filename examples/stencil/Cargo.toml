@@ -3,6 +3,14 @@ name = "stencil"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "stencil"
+bench = false
+
+[[bench]]
+name = "stencil"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 font8x8 = "0.3"
@@ -15,5 +23,6 @@ png = "0.18"
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 ndarray = "0.17"
 rstest = "0.29"

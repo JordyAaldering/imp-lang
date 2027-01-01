@@ -3,6 +3,14 @@ name = "matmul"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "matmul"
+bench = false
+
+[[bench]]
+name = "matmul"
+harness = false
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 imp = { path = "../../imp" }
@@ -11,5 +19,6 @@ imp = { path = "../../imp" }
 imp_lang = { path = "../../imp_lang" }
 
 [dev-dependencies]
+gungraun = "0.20"
 ndarray = "0.17"
 rstest = "0.29"
