@@ -21,6 +21,7 @@
   - [Architecture](develop/architecture.md)
   - [Testing](develop/testing.md)
   - [Memory checking](develop/memory-checking.md)
+  - [Performance benchmarks](develop/performance.md)
   - [Code conventions](develop/conventions.md)
 - [Rules](rules/index.md)
 

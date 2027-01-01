@@ -1,0 +1,148 @@
+name: Performance
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# Cancel an older run for the same pull request when a new commit is pushed.
+concurrency:
+  group: performance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Where apt.llvm.org installs LLVM, which is not on the `PATH`.
+  LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
+
+jobs:
+  # Not `paths:` on the workflow: a required check of a workflow that is filtered out stays pending,
+  # where a skipped job counts as passed.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      # The checkout is the merge commit, whose first parent is the target branch.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Check whether a changed file can affect a count
+        id: diff
+        # In an assignment, so that a failing `git diff` fails the step instead of skipping the jobs.
+        run: |
+          files=$(git diff --name-only HEAD^1 HEAD -- '*.rs' '*.imp' '*.toml' '*.lock' \
+            .github/workflows/performance.yml)
+          if [ -n "$files" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  measure:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      # The tool overwrites this report, so it remains only if the job fails before that. It is
+      # outside the workspace, which the checkout empties.
+      - name: Write the report of a failed run
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/performance"
+          printf '%s\n' '<!-- imp-performance -->' '## Performance' '' \
+            "Measured for commit $HEAD_SHA." '' \
+            'Measuring failed. See the log of the job.' > "$RUNNER_TEMP/performance/report.md"
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM
+        run: |
+          curl -sSfL https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+
+      - name: Install Valgrind
+        run: sudo apt-get install -y libc6-dbg valgrind
+
+      # The runner must have exactly the version of the library.
+      - name: Install the Gungraun runner
+        run: |
+          id=$(cargo pkgid --locked gungraun)
+          cargo install --locked gungraun-runner --version "${id##*@}"
+
+      - name: Compare with the target branch
+        # On the step, not the job: a step that times out fails, so the report is still uploaded.
+        timeout-minutes: 20
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/base"
+          git archive HEAD^1 | tar -x -C "$RUNNER_TEMP/base"
+          cargo run --locked -p performance -- "$RUNNER_TEMP/base" . \
+            --out "$RUNNER_TEMP/performance" --commit "$HEAD_SHA"
+
+      - name: Add the report to the job summary
+        if: always()
+        run: cat "$RUNNER_TEMP/performance/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance
+          path: ${{ runner.temp }}/performance
+
+  post:
+    needs: measure
+    # Also after a failed `measure`, to replace an outdated table. The token of a fork cannot write.
+    if: >-
+      !cancelled() && needs.measure.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # No checkout: this job must not run code of the pull request, only post the text of its report.
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: performance
+          path: ${{ runner.temp }}/performance
+
+      # Anyone can write the marker, so the author is checked too.
+      - name: Create or update the comment with the report
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --jq '.[]
+            | select(.user.login == "github-actions[bot]")
+            | select(.body | startswith("<!-- imp-performance -->"))
+            | .id')
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" \
+              -F body=@"$RUNNER_TEMP/performance/report.md"
+          else
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+              -F body=@"$RUNNER_TEMP/performance/report.md"
+          fi
+
+      # A review comment belongs to a file. Its name comes from the pull request, so it is passed
+      # with `-f`, which does not read a file for a leading `@`.
+      - name: Open a review thread for a regression
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -f "$RUNNER_TEMP/performance/regression.md" ]; then
+            file=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=1" --jq '.[0].filename')
+            gh api --silent "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" \
+              -F body=@"$RUNNER_TEMP/performance/regression.md" \
+              -f commit_id="$HEAD_SHA" -f path="$file" -f subject_type=file
+          fi
