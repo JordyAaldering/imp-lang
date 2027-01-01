@@ -25,3 +25,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Gungraun reads the debug symbols of the benchmarks.
+[profile.bench]
+debug = true
+strip = false
