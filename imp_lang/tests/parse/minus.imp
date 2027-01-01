@@ -8,5 +8,7 @@ fn f(i32 x, u32 y) -> i32 {
     let e = y - 1u32;
     let g = -1.5f64;
     let h = -(1i32);
+    let k = -128i8;
+    let l = -32768i16;
     a
 }

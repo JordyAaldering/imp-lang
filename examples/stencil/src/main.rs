@@ -81,33 +81,8 @@ impl Operation {
     }
 }
 
-struct Image {
-    channels: Vec<ImpArray<f64>>,
-    color_type: png::ColorType,
-    width: usize,
-    height: usize,
-}
-
-fn pixels_to_channels(
-    pixels: &[u8],
-    samples: usize,
-    width: usize,
-    height: usize,
-) -> Vec<ImpArray<f64>> {
-    (0..samples)
-        .map(|channel| {
-            let data = pixels
-                .iter()
-                .skip(channel)
-                .step_by(samples)
-                .map(|&pixel| f64::from(pixel))
-                .collect();
-            ImpArray::new(vec![height, width], data)
-        })
-        .collect()
-}
-
-fn read_png(path: &Path) -> Result<Image, Box<dyn Error>> {
+/// The bytes of an image, of shape [height, width, channels].
+fn read_png(path: &Path) -> Result<ImpArray<u8>, Box<dyn Error>> {
     let file = File::open(path)?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -130,35 +105,8 @@ fn read_png(path: &Path) -> Result<Image, Box<dyn Error>> {
         return Err("decoded PNG size does not match its dimensions".into());
     }
 
-    Ok(Image {
-        channels: pixels_to_channels(&pixels[..info.buffer_size()], samples, width, height),
-        color_type: info.color_type,
-        width,
-        height,
-    })
-}
-
-/// Alpha of the original image, which every operation preserves
-fn alpha(image: &Image) -> ImpArray<f64> {
-    match image.color_type {
-        png::ColorType::GrayscaleAlpha => image.channels[1].clone(),
-        png::ColorType::Rgba => image.channels[3].clone(),
-        _ => ImpArray::new(
-            vec![image.height, image.width],
-            vec![255.0; image.height * image.width],
-        ),
-    }
-}
-
-/// The red, green and blue channels, or `None` if the image is grayscale
-fn rgb(image: &Image) -> Option<[ImpArray<f64>; 3]> {
-    match image.color_type {
-        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => None,
-        png::ColorType::Rgb | png::ColorType::Rgba => {
-            Some([0, 1, 2].map(|channel| image.channels[channel].clone()))
-        }
-        png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
-    }
+    pixels.truncate(info.buffer_size());
+    Ok(ImpArray::new(vec![height, width, samples], pixels))
 }
 
 fn kernel(values: &[&[f64]]) -> ImpArray<f64> {
@@ -190,30 +138,16 @@ fn operation_kernel(operation: Operation, radius: usize) -> Result<ImpArray<f64>
     }
 }
 
-fn process(image: &Image, operation: Operation, radius: usize) -> Result<ImpArray<u32>, ImpError> {
+fn process(
+    image: &ImpArray<u8>,
+    operation: Operation,
+    radius: usize,
+) -> Result<ImpArray<u32>, ImpError> {
+    let image = image.clone();
     match operation {
         Operation::Original => original(image),
         Operation::Outline => outline(image),
         _ => filter(image, operation_kernel(operation, radius)?),
-    }
-}
-
-fn original(image: &Image) -> Result<ImpArray<u32>, ImpError> {
-    let [r, g, b] = rgb(image).unwrap_or_else(|| [0; 3].map(|_| image.channels[0].clone()));
-    pack_argb(alpha(image), r, g, b)
-}
-
-fn filter(image: &Image, kernel: ImpArray<f64>) -> Result<ImpArray<u32>, ImpError> {
-    match rgb(image) {
-        Some([r, g, b]) => filter_rgb(alpha(image), r, g, b, kernel),
-        None => filter_gray(alpha(image), image.channels[0].clone(), kernel),
-    }
-}
-
-fn outline(image: &Image) -> Result<ImpArray<u32>, ImpError> {
-    match rgb(image) {
-        Some([r, g, b]) => outline_rgb(alpha(image), r, g, b),
-        None => outline_gray(alpha(image), image.channels[0].clone()),
     }
 }
 
@@ -366,9 +300,9 @@ fn draw_controls(
     }
 }
 
-fn run_window(image: Image) -> Result<(), Box<dyn Error>> {
-    let window_width = image.width.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
-    let window_height = (image.height + UI_HEIGHT).min(MAX_WINDOW_HEIGHT);
+fn run_window(image: ImpArray<u8>) -> Result<(), Box<dyn Error>> {
+    let window_width = image.extent(1).clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
+    let window_height = (image.extent(0) + UI_HEIGHT).min(MAX_WINDOW_HEIGHT);
     let options = WindowOptions {
         scale: Scale::X1,
         ..WindowOptions::default()
@@ -445,16 +379,18 @@ fn run_window(image: Image) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn record(image: Image, output: &Path) -> Result<(), Box<dyn Error>> {
-    let mut recorder = Recorder::new(output, image.width, image.height)?;
+fn record(image: ImpArray<u8>, output: &Path) -> Result<(), Box<dyn Error>> {
+    let (height, width) = (image.extent(0), image.extent(1));
+    let mut recorder = Recorder::new(output, width, height)?;
 
     for operation in Operation::ALL {
         let mut frame = process(&image, operation, DEFAULT_RADIUS)?.data().to_vec();
         let label_width = operation.name().len() * 8 + 8;
         let (background, text) = (0xFF00_0000 | BACKGROUND, 0xFF00_0000 | TEXT);
-        draw_rect(&mut frame, image.width, 0, 0, label_width, 16, background);
-        draw_text(&mut frame, image.width, 4, 4, operation.name(), text);
-        recorder.record_frame(&frame)?;
+        draw_rect(&mut frame, width, 0, 0, label_width, 16, background);
+        draw_text(&mut frame, width, 4, 4, operation.name(), text);
+        let rgba = unpack_rgba(ImpArray::new(vec![height, width], frame))?;
+        recorder.record_frame(rgba.data())?;
     }
 
     Ok(())

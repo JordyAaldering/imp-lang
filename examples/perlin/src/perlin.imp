@@ -49,6 +49,7 @@ fn / (f64[2:shp] a, f64 b) -> f64[2:shp] {
 fn sel(usize i, f64[n] arr) -> f64 { @selVxA([i], arr) }
 fn sel(usize i, u32[n] arr) -> u32 { @selVxA([i], arr) }
 fn sel(usize[2] iv, usize[2:shp] arr) -> usize { @selVxA(iv, arr) }
+fn sel(usize[2] iv, u8[2:shp] arr) -> u8 { @selVxA(iv, arr) }
 fn sel(usize[2] iv, f64[2:shp] arr) -> f64 { @selVxA(iv, arr) }
 
 fn sel(usize k, f64[n,h,w] arr) -> f64[h,w] {
@@ -219,7 +220,9 @@ intrinsic fn | (u32, u32) -> u32 = "or";
 intrinsic fn round(f64) -> f64 = "llvm.round";
 intrinsic fn tof64(u32) -> f64 = "uitofp";
 intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
-intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+intrinsic fn tousize(u8) -> usize = "zext";
+intrinsic fn tou8(f64) -> u8 = "llvm.fptoui.sat";
+intrinsic fn tou8(u32) -> u8 = "trunc";
 
 /// Limit x to the range from 0 through 1
 fn clamp01(f64 x) -> f64 {
@@ -259,22 +262,36 @@ fn terrain_palette(
     : [i] < [n]]
 }
 
-/// Colour every height, with the palette spread evenly from `lo` through `hi`. Heights outside of
-/// this range get the first or the last colour.
-fn colorize(f64[2:shp] heights, f64 lo, f64 hi, u32[n] palette) -> u32[2:shp] {
+/// The index of the colour of every height, out of n <= 256 colours that are spread evenly from `lo`
+/// through `hi`. Heights outside of this range get the first or the last colour.
+fn color_indices(f64[2:shp] heights, f64 lo, f64 hi, usize n) -> u8[2:shp] {
     [
         let ratio = clamp01((heights[iv] - lo) / (hi - lo));
-        palette[tousize(round(ratio * tof64(n - 1)))]
+        tou8(round(ratio * tof64(n - 1)))
     : iv < shp]
 }
 
-/// Render a map of w x h pixels. See `coordinates`, `fractal_map` and `colorize`.
+fn colorize(u8[2:shp] indices, u32[n] palette) -> u32[2:shp] {
+    [palette[tousize(indices[iv])] : iv < shp]
+}
+
+/// Render a map of w x h pixels, as colour indices and as colours. See `coordinates`, `fractal_map`
+/// and `color_indices`.
 fn render(
     usize w, usize h, f64 scale, f64 offset_x, f64 offset_y,
     usize octaves, f64 persistence, f64 lacunarity, usize seed,
     f64 lo, f64 hi, u32[n] palette
-) -> u32[h,w] {
+) -> (u8[h,w], u32[h,w]) {
     let coords = coordinates(w, h, scale, offset_x, offset_y);
     let noise = fractal_map(coords, octaves, persistence, lacunarity, seed);
-    colorize(noise, lo, hi, palette)
+    let indices = color_indices(noise, lo, hi, n);
+    (indices, colorize(indices, palette))
+}
+
+/// The red, green and blue bytes of every 0xRRGGBB colour
+fn unpack_rgb(u32[n] colors) -> u8[n,3] {
+    [
+        let c = @selVxA([i], colors);
+        [tou8(c >> 16u32), tou8(c >> 8u32), tou8(c)]
+    : [i] < [n]]
 }

@@ -93,17 +93,23 @@ fn is_signed_literal(token: Token) -> bool {
     use Token::*;
     matches!(
         token,
-        I32Value(_) | I64Value(_) | RealValue(_) | F32Value(_) | F64Value(_)
+        I8Value(_)
+            | I16Value(_)
+            | I32Value(_)
+            | I64Value(_)
+            | RealValue(_)
+            | F32Value(_)
+            | F64Value(_)
     )
 }
 
-/// An unsigned literal: `usize` (including a bare integer), `u32` or `u64`. `-` directly before
+/// An unsigned literal: `usize` (including a bare integer), `u8`, `u16`, `u32` or `u64`. `-` directly before
 /// one is a parse error.
 fn is_unsigned_literal(token: Token) -> bool {
     use Token::*;
     matches!(
         token,
-        NatValue(_) | UsizeValue(_) | U32Value(_) | U64Value(_)
+        NatValue(_) | UsizeValue(_) | U8Value(_) | U16Value(_) | U32Value(_) | U64Value(_)
     )
 }
 
@@ -112,8 +118,12 @@ fn base_type_keyword(token: Token) -> Option<BaseType> {
     use Token::*;
     let base = match token {
         BoolType => BaseType::Bool,
+        I8Type => BaseType::I8,
+        I16Type => BaseType::I16,
         I32Type => BaseType::I32,
         I64Type => BaseType::I64,
+        U8Type => BaseType::U8,
+        U16Type => BaseType::U16,
         U32Type => BaseType::U32,
         U64Type => BaseType::U64,
         UsizeType => BaseType::Usize,
@@ -749,6 +759,8 @@ impl<'src> Parser<'src> {
                 expr(ParseExprKind::Const(Const::Usize(v)), span_from)
             }
             Token::BoolValue(v) => expr(ParseExprKind::Const(Const::Bool(v)), span_from),
+            Token::U8Value(v) => expr(ParseExprKind::Const(Const::U8(v)), span_from),
+            Token::U16Value(v) => expr(ParseExprKind::Const(Const::U16(v)), span_from),
             Token::U32Value(v) => expr(ParseExprKind::Const(Const::U32(v)), span_from),
             Token::U64Value(v) => expr(ParseExprKind::Const(Const::U64(v)), span_from),
             Token::LParen => self.parse_paren(span_from)?,
@@ -792,6 +804,14 @@ impl<'src> Parser<'src> {
             ParseError::SignedOverflow(text).at(span)
         };
         let constant = match literal {
+            Token::I8Value(m) => {
+                let v = negate_if(negative, i16::from(m));
+                Const::I8(i8::try_from(v).map_err(|_| overflow())?)
+            }
+            Token::I16Value(m) => {
+                let v = negate_if(negative, i32::from(m));
+                Const::I16(i16::try_from(v).map_err(|_| overflow())?)
+            }
             Token::I32Value(m) => {
                 let v = negate_if(negative, i64::from(m));
                 Const::I32(i32::try_from(v).map_err(|_| overflow())?)

@@ -66,6 +66,14 @@ fn <= (usize a, usize b) -> bool {
     @leSxS(a, b)
 }
 
+fn < (usize a, usize b) -> bool {
+    @ltSxS(a, b)
+}
+
+fn < (u32 a, u32 b) -> bool {
+    @ltSxS(a, b)
+}
+
 fn sel(usize[n] idx, usize[n:_] arr) -> usize {
     @selVxA(idx, arr)
 }
@@ -190,13 +198,28 @@ intrinsic fn | (u32, u32) -> u32 = "or";
 
 intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
 intrinsic fn round(f64) -> f64 = "llvm.round";
-intrinsic fn tou32(f64) -> u32 = "llvm.fptoui.sat";
+intrinsic fn tof64(u8) -> f64 = "uitofp";
+intrinsic fn tou8(f64) -> u8 = "llvm.fptoui.sat";
+intrinsic fn tou8(u32) -> u8 = "trunc";
+intrinsic fn tou32(u8) -> u32 = "zext";
 intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
+
+// An image has shape [h,w,c]. Its c channels are gray, gray and alpha, RGB, or RGBA.
+
+/// Channel k of an image
+fn channel(u8[h,w,c] image, usize k) -> f64[h,w] {
+    [tof64(@selVxA([y,x,k], image)) : [y,x] < [h,w]]
+}
+
+/// The alpha channel of an image, which is opaque if it has none
+fn alpha(u8[h,w,c] image) -> f64[h,w] {
+    if c % 2 == 0 { channel(image, c - 1) } else { [255f64 : _ < [h,w]] }
+}
 
 /// Round to an 8-bit channel. Values outside of its range get the nearest value inside.
 fn tochannel(f64 x) -> u32 {
-    // The conversion turns negative values into 0
-    if 255f64 < x { 255u32 } else { tou32(round(x)) }
+    // The conversion turns negative values into 0, and values above 255 into 255
+    tou32(tou8(round(x)))
 }
 
 /// Pack four channels into 0xAARRGGBB pixels
@@ -207,6 +230,16 @@ fn pack_argb(f64[2:shp] a, f64[2:shp] r, f64[2:shp] g, f64[2:shp] b) -> u32[2:sh
             | (tochannel(g[iv]) << 8u32)
             | tochannel(b[iv])
     : iv < shp]
+}
+
+/// Unpack 0xAARRGGBB pixels into red, green, blue and alpha bytes. Every pixel becomes either fully
+/// transparent or fully opaque.
+fn unpack_rgba(u32[h,w] pixels) -> u8[h,w,4] {
+    [
+        let pixel = @selVxA([y,x], pixels);
+        let alpha = if pixel >> 24u32 < 128u32 { 0u8 } else { 255u8 };
+        [tou8(pixel >> 16u32), tou8(pixel >> 8u32), tou8(pixel), alpha]
+    : [y,x] < [h,w]]
 }
 
 /// Blend the 8-bit channel at bit `shift`
@@ -236,30 +269,38 @@ fn scale_image(u32[2:shp] pixels, usize h, usize w, f64 scale, u32 background) -
 //
 // Operations
 //
-// The alpha channel `a` is not filtered.
+// The alpha channel is not filtered.
 //
 
-/// Apply a kernel to a grayscale image
-fn filter_gray(f64[2:shp] a, f64[2:shp] gray, f64[n,n] w) -> u32[2:shp] {
-    let gray = stencil(gray, w);
-    pack_argb(a, gray, gray, gray)
+/// The image itself
+fn original(u8[h,w,c] image) -> u32[h,w] {
+    let first = channel(image, 0);
+    if c < 3 {
+        pack_argb(alpha(image), first, first, first)
+    } else {
+        pack_argb(alpha(image), first, channel(image, 1), channel(image, 2))
+    }
 }
 
 /// Apply a kernel to every colour of an image
-fn filter_rgb(
-    f64[2:shp] a, f64[2:shp] r, f64[2:shp] g, f64[2:shp] b, f64[n,n] w
-) -> u32[2:shp] {
-    pack_argb(a, stencil(r, w), stencil(g, w), stencil(b, w))
-}
-
-/// The outlines of a grayscale image
-fn outline_gray(f64[2:shp] a, f64[2:shp] gray) -> u32[2:shp] {
-    let magnitude = sobel(gray);
-    pack_argb(a, magnitude, magnitude, magnitude)
+fn filter(u8[h,w,c] image, f64[n,n] kernel) -> u32[h,w] {
+    let first = stencil(channel(image, 0), kernel);
+    if c < 3 {
+        pack_argb(alpha(image), first, first, first)
+    } else {
+        let g = stencil(channel(image, 1), kernel);
+        let b = stencil(channel(image, 2), kernel);
+        pack_argb(alpha(image), first, g, b)
+    }
 }
 
 /// The outlines of an image, in gray, from the colour with the strongest gradient
-fn outline_rgb(f64[2:shp] a, f64[2:shp] r, f64[2:shp] g, f64[2:shp] b) -> u32[2:shp] {
-    let magnitude = maximum(maximum(sobel(r), sobel(g)), sobel(b));
-    pack_argb(a, magnitude, magnitude, magnitude)
+fn outline(u8[h,w,c] image) -> u32[h,w] {
+    let first = sobel(channel(image, 0));
+    let magnitude = if c < 3 {
+        first
+    } else {
+        maximum(maximum(first, sobel(channel(image, 1))), sobel(channel(image, 2)))
+    };
+    pack_argb(alpha(image), magnitude, magnitude, magnitude)
 }

@@ -37,7 +37,15 @@ struct Args {
     frames: Option<NonZeroUsize>,
 }
 
-/// Run a number of Monte Carlo steps, and draw a frame.
+/// The colors of the kinds, followed by that of the borders.
+fn palette(config: &Config) -> ImpArray<u32> {
+    let display = &config.display;
+    (display.palette.iter().copied())
+        .chain([display.border])
+        .collect()
+}
+
+/// Run a number of Monte Carlo steps, and draw a frame, as color indices and as colors.
 fn monte_carlo_steps(
     cells: ImpArray<usize>,
     kinds: &ImpArray<usize>,
@@ -45,7 +53,7 @@ fn monte_carlo_steps(
     seed: u64,
     time: usize,
     steps: usize,
-) -> Result<(ImpArray<usize>, ImpArray<u32>), ImpError> {
+) -> Result<(ImpArray<usize>, ImpArray<u8>, ImpArray<u32>), ImpError> {
     simulate(
         cells,
         kinds.clone(),
@@ -59,8 +67,7 @@ fn monte_carlo_steps(
         seed,
         time,
         steps,
-        ImpArray::vec(config.display.palette.clone()),
-        config.display.border,
+        palette(config),
     )
 }
 
@@ -84,7 +91,7 @@ fn initial_state(
 fn run_window(seed: u64, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
     let steps = config.simulation.steps_per_frame;
     let (cells, kinds) = initial_state(seed, config)?;
-    let (mut cells, mut frame) = monte_carlo_steps(cells, &kinds, config, seed, 0, 0)?;
+    let (mut cells, _, mut frame) = monte_carlo_steps(cells, &kinds, config, seed, 0, 0)?;
     let mut time = 0;
     let options = WindowOptions {
         scale: config.scale(),
@@ -97,7 +104,7 @@ fn run_window(seed: u64, config: &Config) -> Result<(), Box<dyn std::error::Erro
     while window.is_open() && !window.is_key_down(Key::Escape) {
         window.update_with_buffer(frame.data(), size, size)?;
 
-        (cells, frame) = monte_carlo_steps(cells, &kinds, config, seed, time, steps)?;
+        (cells, _, frame) = monte_carlo_steps(cells, &kinds, config, seed, time, steps)?;
         time += steps;
     }
 
@@ -112,23 +119,16 @@ fn record(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let steps = config.simulation.steps_per_frame;
     let (cells, kinds) = initial_state(seed, config)?;
-    let (mut cells, mut frame) = monte_carlo_steps(cells, &kinds, config, seed, 0, 0)?;
+    let (mut cells, mut indices, _) = monte_carlo_steps(cells, &kinds, config, seed, 0, 0)?;
     let mut time = 0;
-    let colors: Vec<_> = config
-        .display
-        .palette
-        .iter()
-        .copied()
-        .chain([config.display.border])
-        .collect();
     let size = config.size();
-    let mut recorder = Recorder::new(path, size, size, colors)?;
+    let mut recorder = Recorder::new(path, size, size, unpack_rgb(palette(config))?.data())?;
 
     for frame_index in 0..frames {
-        recorder.record_frame(frame.data())?;
+        recorder.record_frame(indices.data())?;
 
         if frame_index + 1 < frames {
-            (cells, frame) = monte_carlo_steps(cells, &kinds, config, seed, time, steps)?;
+            (cells, indices, _) = monte_carlo_steps(cells, &kinds, config, seed, time, steps)?;
             time += steps;
         }
     }

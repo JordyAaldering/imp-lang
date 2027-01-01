@@ -64,6 +64,11 @@ fn sel(usize idx, f64[n,i:ishp] arr) -> f64[i:ishp] {
 }
 
 intrinsic fn tof64(usize) -> f64 = "uitofp";
+intrinsic fn tousize(u8) -> usize = "zext";
+intrinsic fn tou8(usize) -> u8 = "trunc";
+intrinsic fn tou8(u32) -> u8 = "trunc";
+
+intrinsic fn >> (u32, u32) -> u32 = "lshr";
 
 intrinsic fn sin(f64) -> f64 = "llvm.sin";
 intrinsic fn cos(f64) -> f64 = "llvm.cos";
@@ -152,12 +157,17 @@ fn voronoi_map(
     ]
 }
 
-/// Colour every pixel by the index of its closest site.
-fn colorize(usize[2:shp] indices, u32[n] palette) -> u32[2:shp] {
-    [@selVxA([@selVxA(iv, indices) % n], palette) : iv < shp]
+/// The index of the colour of every pixel, out of n <= 256 colours that the sites take in turn.
+fn color_indices(usize[2:shp] sites, usize n) -> u8[2:shp] {
+    [tou8(@selVxA(iv, sites) % n) : iv < shp]
 }
 
-/// Render the diagram of n moving sites, one for every colour in the palette.
+fn colorize(u8[2:shp] indices, u32[n] palette) -> u32[2:shp] {
+    [@selVxA([tousize(@selVxA(iv, indices))], palette) : iv < shp]
+}
+
+/// Render the diagram of n moving sites, one for every colour in the palette, as colour indices
+/// and as colours.
 fn render(
     usize width,
     usize height,
@@ -165,8 +175,17 @@ fn render(
     f64[2] maximum,
     f64 time,
     u32[n] palette
-) -> u32[height,width] {
+) -> (u8[height,width], u32[height,width]) {
     let coordinates = gen_coordinates(width, height, minimum, maximum);
     let sites = generate_sites(n, time);
-    colorize(voronoi_map(coordinates, sites), palette)
+    let indices = color_indices(voronoi_map(coordinates, sites), n);
+    (indices, colorize(indices, palette))
+}
+
+/// The red, green and blue bytes of every 0xRRGGBB colour
+fn unpack_rgb(u32[n] colors) -> u8[n,3] {
+    [
+        let c = @selVxA([i], colors);
+        [tou8(c >> 16u32), tou8(c >> 8u32), tou8(c)]
+    : [i] < [n]]
 }

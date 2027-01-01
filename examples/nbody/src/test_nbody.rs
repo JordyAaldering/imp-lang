@@ -257,3 +257,11 @@ fn test_advance_and_project() {
     assert_eq!(next_pixels.data(), pixels.data());
     assert_eq!(next_visible.data(), visible.data());
 }
+
+#[test]
+fn test_unpack_rgb() {
+    let actual = unpack_rgb(ImpArray::vec(vec![0x123456, 0xFF0001])).unwrap();
+
+    assert_eq!(vec![2, 3], actual.shape());
+    assert_eq!(&[0x12, 0x34, 0x56, 0xFF, 0x00, 0x01], actual.data());
+}

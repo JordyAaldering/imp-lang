@@ -1,13 +1,16 @@
 use std::{fs::File, path::Path};
 
 use gif::{Encoder, Frame, Repeat};
+use imp::*;
+
+use crate::delta_rgba;
 
 pub struct Recorder {
     encoder: Encoder<File>,
     width: usize,
     height: usize,
     frame_index: usize,
-    previous: Option<Vec<u32>>,
+    previous: Option<ImpArray<u8>>,
 }
 
 impl Recorder {
@@ -33,63 +36,59 @@ impl Recorder {
         })
     }
 
-    pub fn record_frame(&mut self, pixels: &[u32]) -> Result<(), Box<dyn std::error::Error>> {
-        if pixels.len() != self.width * self.height {
+    /// Adds a frame of red, green and blue bytes, of shape [height, width, 3].
+    pub fn record_frame(&mut self, colors: ImpArray<u8>) -> Result<(), Box<dyn std::error::Error>> {
+        if colors.shape() != [self.height, self.width, 3] {
             return Err("frame dimensions do not match the recorder dimensions".into());
         }
 
-        let mut frame = match self.previous.as_deref() {
-            None => rgb_frame(self.width, self.height, pixels),
-            Some(previous) => self.delta_frame(pixels, previous),
+        let mut frame = match &self.previous {
+            None => Frame::from_rgb(self.width as u16, self.height as u16, colors.data()),
+            Some(previous) => self.delta_frame(&colors, previous)?,
         };
 
         frame.delay = self.frame_delay();
         self.encoder.write_frame(&frame)?;
 
-        match self.previous.as_deref_mut() {
-            Some(previous) => previous.copy_from_slice(pixels),
-            None => self.previous = Some(pixels.to_vec()),
-        }
+        self.previous = Some(colors);
         self.frame_index += 1;
 
         Ok(())
     }
 
-    fn delta_frame(&self, pixels: &[u32], previous: &[u32]) -> Frame<'static> {
-        let Some((left, top, right, bottom)) = self.changed_bounds(pixels, previous) else {
-            return rgba_frame(1, 1, &[0]);
+    fn delta_frame(
+        &self,
+        colors: &ImpArray<u8>,
+        previous: &ImpArray<u8>,
+    ) -> Result<Frame<'static>, ImpError> {
+        let bounds = self.changed_bounds(colors.data(), previous.data());
+        let Some((left, top, right, bottom)) = bounds else {
+            return Ok(Frame::from_rgba(1, 1, &mut [0; 4]));
         };
 
         let width = right - left + 1;
         let height = bottom - top + 1;
-        let mut region = vec![0; width * height];
+        let region = delta_rgba(colors.clone(), previous.clone(), top, left, height, width)?;
 
-        for y in top..=bottom {
-            for x in left..=right {
-                let index = x + y * self.width;
-                if pixels[index] != previous[index] {
-                    region[(x - left) + (y - top) * width] = pixels[index] | 0xFF00_0000;
-                }
-            }
-        }
-
-        let mut frame = rgba_frame(width, height, &region);
+        let mut rgba = region.data().to_vec();
+        let mut frame = Frame::from_rgba(width as u16, height as u16, &mut rgba);
         frame.left = left as u16;
         frame.top = top as u16;
-        frame
+        Ok(frame)
     }
 
     fn changed_bounds(
         &self,
-        pixels: &[u32],
-        previous: &[u32],
+        colors: &[u8],
+        previous: &[u8],
     ) -> Option<(usize, usize, usize, usize)> {
         let mut left = self.width;
         let mut top = self.height;
         let mut right = 0;
         let mut bottom = 0;
 
-        for (index, (&current, &old)) in pixels.iter().zip(previous).enumerate() {
+        let pixels = colors.chunks_exact(3).zip(previous.chunks_exact(3));
+        for (index, (current, old)) in pixels.enumerate() {
             if current == old {
                 continue;
             }
@@ -108,27 +107,4 @@ impl Recorder {
     fn frame_delay(&self) -> u16 {
         (((self.frame_index + 1) * 10 / 3) - (self.frame_index * 10 / 3)) as u16
     }
-}
-
-fn rgb_frame(width: usize, height: usize, pixels: &[u32]) -> Frame<'static> {
-    let rgb = pixels
-        .iter()
-        .flat_map(|&color| [(color >> 16) as u8, (color >> 8) as u8, color as u8])
-        .collect::<Vec<_>>();
-    Frame::from_rgb(width as u16, height as u16, &rgb)
-}
-
-fn rgba_frame(width: usize, height: usize, pixels: &[u32]) -> Frame<'static> {
-    let mut rgba = pixels
-        .iter()
-        .flat_map(|&color| {
-            [
-                (color >> 16) as u8,
-                (color >> 8) as u8,
-                color as u8,
-                (color >> 24) as u8,
-            ]
-        })
-        .collect::<Vec<_>>();
-    Frame::from_rgba(width as u16, height as u16, &mut rgba)
 }

@@ -1,0 +1,2 @@
+integer literal `128i8` does not fit its type
+  at 3:5 `128i8`

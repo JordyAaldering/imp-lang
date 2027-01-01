@@ -31,8 +31,12 @@ use std::fmt::{Debug, Write as _};
 pub enum Elems<'a> {
     Bool(&'a [bool]),
     Usize(&'a [usize]),
+    U8(&'a [u8]),
+    U16(&'a [u16]),
     U32(&'a [u32]),
     U64(&'a [u64]),
+    I8(&'a [i8]),
+    I16(&'a [i16]),
     I32(&'a [i32]),
     I64(&'a [i64]),
     F32(&'a [f32]),
@@ -45,8 +49,12 @@ impl Elems<'_> {
         match self {
             Self::Bool(_) => "bool",
             Self::Usize(_) => "usize",
+            Self::U8(_) => "u8",
+            Self::U16(_) => "u16",
             Self::U32(_) => "u32",
             Self::U64(_) => "u64",
+            Self::I8(_) => "i8",
+            Self::I16(_) => "i16",
             Self::I32(_) => "i32",
             Self::I64(_) => "i64",
             Self::F32(_) => "f32",
@@ -63,8 +71,12 @@ impl Elems<'_> {
         match self {
             Self::Bool(s) => w(s, i, out),
             Self::Usize(s) => w(s, i, out),
+            Self::U8(s) => w(s, i, out),
+            Self::U16(s) => w(s, i, out),
             Self::U32(s) => w(s, i, out),
             Self::U64(s) => w(s, i, out),
+            Self::I8(s) => w(s, i, out),
+            Self::I16(s) => w(s, i, out),
             Self::I32(s) => w(s, i, out),
             Self::I64(s) => w(s, i, out),
             Self::F32(s) => w(s, i, out),
@@ -391,8 +403,12 @@ mod tests {
     fn every_base_type_name() {
         let cases = [
             (one(&[], Elems::Usize(&[1])), "a.imp:3 usize = 1\n"),
+            (one(&[], Elems::U8(&[1])), "a.imp:3 u8 = 1\n"),
+            (one(&[], Elems::U16(&[1])), "a.imp:3 u16 = 1\n"),
             (one(&[], Elems::U32(&[1])), "a.imp:3 u32 = 1\n"),
             (one(&[], Elems::U64(&[1])), "a.imp:3 u64 = 1\n"),
+            (one(&[], Elems::I8(&[-1])), "a.imp:3 i8 = -1\n"),
+            (one(&[], Elems::I16(&[-1])), "a.imp:3 i16 = -1\n"),
             (one(&[], Elems::I64(&[-1])), "a.imp:3 i64 = -1\n"),
         ];
         for (got, want) in cases {

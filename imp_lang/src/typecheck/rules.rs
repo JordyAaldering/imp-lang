@@ -359,8 +359,8 @@ fn prf_type<'a>(
             Type::scalar(a.base.clone())
         }
         ModSxS(_, _) => {
-            use BaseType::{I32, I64, U32, U64, Usize};
-            if !matches!(a.base, Usize | U32 | U64 | I32 | I64) {
+            use BaseType::*;
+            if matches!(a.base, Bool | F32 | F64) {
                 return Err(invalid("`@modSxS` expects integers"));
             }
             Type::scalar(a.base.clone())

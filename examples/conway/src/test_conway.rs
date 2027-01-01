@@ -113,3 +113,11 @@ fn test_step_and_render() {
     assert_eq!(expected_ages.data(), ages.data());
     assert_eq!(expected_frame.data(), frame.data());
 }
+
+#[test]
+fn test_unpack_rgb() {
+    let actual = unpack_rgb(ImpArray::vec(vec![0x123456, 0xFF0001])).unwrap();
+
+    assert_eq!(vec![2, 3], actual.shape());
+    assert_eq!(&[0x12, 0x34, 0x56, 0xFF, 0x00, 0x01], actual.data());
+}

@@ -113,11 +113,45 @@ fn test_mandelbrot(#[case] width: usize, #[case] height: usize, #[case] depth: u
 fn test_pack_rgb() {
     #[rustfmt::skip]
     let colors = ImpArray::new(vec![2, 2, 3], vec![
-        0, 0, 0,        255, 255, 255,
+        0u8, 0, 0,         255, 255, 255,
         0x12, 0x34, 0x56,  255, 0, 1,
     ]);
     let actual = pack_rgb(colors).unwrap();
 
     assert_eq!(vec![2, 2], actual.shape());
     assert_eq!(&[0x000000, 0xFFFFFF, 0x123456, 0xFF0001], actual.data());
+}
+
+/// Channels are 255 at most, and points in the set are black.
+#[test]
+fn test_gradient() {
+    let depth = 256;
+    let ts = ImpArray::new(vec![1, 4], vec![0, 64, 192, depth]);
+    let actual = gradient(ts, depth).unwrap();
+
+    let channel = |x: f64| (x * 255.0) as u8;
+    let color = |t: f64| {
+        let s = 1.0 - t;
+        [
+            channel(9.0 * s * t * t * t),
+            channel(15.0 * s * s * t * t),
+            channel(8.5 * s * s * s * t),
+        ]
+    };
+    let expected = [color(0.0), color(0.25), color(0.75), [0; 3]];
+    assert_eq!(vec![1, 4, 3], actual.shape());
+    assert_eq!(expected.as_flattened(), actual.data());
+}
+
+/// Only the last pixel of the region changed.
+#[test]
+fn test_delta_rgba() {
+    let previous = ImpArray::new(vec![2, 3, 3], (0..18).collect());
+    let mut colors = previous.data().to_vec();
+    colors[17] = 99;
+    let colors = ImpArray::new(vec![2, 3, 3], colors);
+    let actual = delta_rgba(colors, previous, 1, 1, 1, 2).unwrap();
+
+    assert_eq!(vec![1, 2, 4], actual.shape());
+    assert_eq!(&[0, 0, 0, 0, 15, 16, 99, 255], actual.data());
 }

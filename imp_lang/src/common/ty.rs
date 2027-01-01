@@ -31,8 +31,12 @@ pub enum BaseType {
     // that more closely matches the intended use:
     // use explitly sized types for data, and idx just for indexing
     Usize,
+    U8,
+    U16,
     U32,
     U64,
+    I8,
+    I16,
     I32,
     I64,
     F32,
@@ -312,8 +316,12 @@ impl BaseType {
         match self {
             Self::Bool => "bool",
             Self::Usize => "usize",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
             Self::U32 => "u32",
             Self::U64 => "u64",
+            Self::I8 => "i8",
+            Self::I16 => "i16",
             Self::I32 => "i32",
             Self::I64 => "i64",
             Self::F32 => "f32",

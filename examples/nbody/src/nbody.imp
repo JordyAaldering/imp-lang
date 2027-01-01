@@ -155,6 +155,7 @@ fn && (bool a, bool b) -> bool {
 
 intrinsic fn >> (u32, u32) -> u32 = "lshr";
 intrinsic fn & (u32, u32) -> u32 = "and";
+intrinsic fn tou8(u32) -> u8 = "trunc";
 
 intrinsic fn abs(f64) -> f64 = "llvm.fabs";
 intrinsic fn round(f64) -> f64 = "llvm.round";
@@ -191,4 +192,12 @@ fn advance_and_project(
 fn darken(u32[n] colors) -> u32[n] {
     // The mask removes the bits that were shifted out of the channel to the left
     [(@selVxA([i], colors) >> 2u32) & 4144959u32 : [i] < [n]] // 0x3F3F3F
+}
+
+/// The red, green and blue bytes of every 0xRRGGBB colour
+fn unpack_rgb(u32[n] colors) -> u8[n,3] {
+    [
+        let c = @selVxA([i], colors);
+        [tou8(c >> 16u32), tou8(c >> 8u32), tou8(c)]
+    : [i] < [n]]
 }

@@ -77,6 +77,10 @@ impl Config {
             return Err("the CPM must contain at least a medium and one cell kind".into());
         }
 
+        if kind_count > 255 {
+            return Err("the CPM must contain at most 255 kinds".into());
+        }
+
         if self.cpm.target.len() != kind_count
             || self.cpm.adhesion.len() != kind_count
             || self.cpm.adhesion.iter().any(|row| row.len() != kind_count)

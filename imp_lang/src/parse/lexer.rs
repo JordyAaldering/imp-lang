@@ -8,8 +8,12 @@ use crate::prelude::*;
 pub enum Token {
     // Type names
     BoolType,
+    I8Type,
+    I16Type,
     I32Type,
     I64Type,
+    U8Type,
+    U16Type,
     U32Type,
     U64Type,
     UsizeType,
@@ -62,12 +66,18 @@ pub enum Token {
     BoolValue(bool),
     NatValue(usize),
     UsizeValue(usize),
+    U8Value(u8),
+    U16Value(u16),
     U32Value(u32),
     U64Value(u64),
     /// The magnitude of a signed literal. The parser checks the range once it knows the sign,
-    /// so `-2147483648i32` fits.
+    /// so `-128i8` fits.
+    I8Value(u8),
+    /// The magnitude of a signed literal, like `I8Value`.
+    I16Value(u16),
+    /// The magnitude of a signed literal, like `I8Value`.
     I32Value(u32),
-    /// The magnitude of a signed literal, like `I32Value`.
+    /// The magnitude of a signed literal, like `I8Value`.
     I64Value(u64),
     RealValue(f32),
     F32Value(f32),
@@ -87,8 +97,12 @@ impl fmt::Display for Token {
 
         let symbol = match self {
             BoolType => "bool",
+            I8Type => "i8",
+            I16Type => "i16",
             I32Type => "i32",
             I64Type => "i64",
+            U8Type => "u8",
+            U16Type => "u16",
             U32Type => "u32",
             U64Type => "u64",
             UsizeType => "usize",
@@ -136,8 +150,12 @@ impl fmt::Display for Token {
             BoolValue(v) => return write!(f, "`{v}`"),
             NatValue(v) => return write!(f, "`{v}`"),
             UsizeValue(v) => return write!(f, "`{v}usize`"),
+            U8Value(v) => return write!(f, "`{v}u8`"),
+            U16Value(v) => return write!(f, "`{v}u16`"),
             U32Value(v) => return write!(f, "`{v}u32`"),
             U64Value(v) => return write!(f, "`{v}u64`"),
+            I8Value(v) => return write!(f, "`{v}i8`"),
+            I16Value(v) => return write!(f, "`{v}i16`"),
             I32Value(v) => return write!(f, "`{v}i32`"),
             I64Value(v) => return write!(f, "`{v}i64`"),
             RealValue(v) => return write!(f, "`{v}`"),
@@ -268,8 +286,12 @@ fn keyword_or_identifier(word: &str) -> Token {
         "false" => BoolValue(false),
         "bool" => BoolType,
         "usize" => UsizeType,
+        "u8" => U8Type,
+        "u16" => U16Type,
         "u32" => U32Type,
         "u64" => U64Type,
+        "i8" => I8Type,
+        "i16" => I16Type,
         "i32" => I32Type,
         "i64" => I64Type,
         "f32" => F32Type,
@@ -388,14 +410,20 @@ impl<'source> Iterator for Lexer<'source> {
 
                 let src = self.src;
                 let digits = &src[start_idx..self.current];
-                let suffix = ["usize", "u32", "u64", "i32", "i64", "f32", "f64"]
-                    .into_iter()
-                    .find(|suffix| self.match_str(suffix));
+                let suffix = [
+                    "usize", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64",
+                ]
+                .into_iter()
+                .find(|suffix| self.match_str(suffix));
                 let literal = &src[start_idx..self.current];
                 match suffix {
                     Some("usize") => natural(digits, is_real, literal, UsizeValue),
+                    Some("u8") => natural(digits, is_real, literal, U8Value),
+                    Some("u16") => natural(digits, is_real, literal, U16Value),
                     Some("u32") => natural(digits, is_real, literal, U32Value),
                     Some("u64") => natural(digits, is_real, literal, U64Value),
+                    Some("i8") => natural(digits, is_real, literal, I8Value),
+                    Some("i16") => natural(digits, is_real, literal, I16Value),
                     Some("i32") => natural(digits, is_real, literal, I32Value),
                     Some("i64") => natural(digits, is_real, literal, I64Value),
                     Some("f32") => real(digits, literal, F32Value),
@@ -441,6 +469,8 @@ mod tests {
     }
 
     #[rstest]
+    #[case("256u8", LexError::IntegerOverflow("256u8".to_string()))]
+    #[case("65536i16", LexError::IntegerOverflow("65536i16".to_string()))]
     #[case("42.0i32", LexError::NotANaturalNumber("42.0".to_string()))]
     #[case("1e5i32", LexError::NotANaturalNumber("1e5".to_string()))]
     #[case("99999999999i32", LexError::IntegerOverflow("99999999999i32".to_string()))]
@@ -464,6 +494,8 @@ mod tests {
     #[case(Token::Prf(Ustr::from("addSxS")), "`@addSxS`")]
     #[case(Token::Str(Ustr::from("add")), "`\"add\"`")]
     #[case(Token::I32Value(3), "`3i32`")]
+    #[case(Token::U8Value(3), "`3u8`")]
+    #[case(Token::I16Type, "`i16`")]
     fn tokens_display_as_source(#[case] token: Token, #[case] expected: &str) {
         assert_eq!(token.to_string(), expected);
     }

@@ -200,7 +200,7 @@ fn test_step(
 
     for time in 0..20 {
         expected = expected::step(n, n, expected, kinds.data(), &config.cpm, seed, time);
-        (actual, _) = monte_carlo_steps(actual, &kinds, &config, seed, time, 1).unwrap();
+        (actual, _, _) = monte_carlo_steps(actual, &kinds, &config, seed, time, 1).unwrap();
         assert_eq!(&[n, n], actual.shape());
         assert_eq!(expected.as_slice(), actual.data(), "at time {time}");
     }
@@ -253,7 +253,7 @@ fn test_sorting() {
     let before = mixed_fraction(size, cells.data(), kinds.data());
 
     for time in 0..500 {
-        (cells, _) = monte_carlo_steps(cells, &kinds, &config, seed, time, 1).unwrap();
+        (cells, _, _) = monte_carlo_steps(cells, &kinds, &config, seed, time, 1).unwrap();
     }
 
     let after = mixed_fraction(size, cells.data(), kinds.data());
@@ -277,12 +277,35 @@ fn test_simulate() {
 
     let mut expected = initial.clone();
     for time in 5..8 {
-        (expected, _) = monte_carlo_steps(expected, &kinds, &config, 1, time, 1).unwrap();
+        (expected, _, _) = monte_carlo_steps(expected, &kinds, &config, 1, time, 1).unwrap();
     }
-    let (actual, frame) = monte_carlo_steps(initial, &kinds, &config, 1, 5, 3).unwrap();
+    let (actual, indices, frame) = monte_carlo_steps(initial, &kinds, &config, 1, 5, 3).unwrap();
     assert_eq!(expected.data(), actual.data());
 
-    let palette = ImpArray::vec(config.display.palette.clone());
-    let expected_frame = render(actual, kinds, palette, config.display.border).unwrap();
+    let (expected_indices, expected_frame) = render(actual, kinds, palette(&config)).unwrap();
+    assert_eq!(expected_indices.data(), indices.data());
     assert_eq!(expected_frame.data(), frame.data());
+}
+
+/// A pixel has the color of its kind, or the last color if the cell to its right or below it is
+/// another.
+#[test]
+fn test_render() {
+    let cells = ImpArray::new(vec![2, 4], vec![0, 0, 1, 1, 0, 0, 1, 1]);
+    let kinds = ImpArray::vec(vec![0, 2]);
+    let palette = ImpArray::vec(vec![10, 20, 30, 40]);
+    let (indices, frame) = render(cells, kinds, palette).unwrap();
+
+    assert_eq!(&[2, 4], indices.shape());
+    assert_eq!(&[0, 3, 2, 3, 0, 3, 2, 3], indices.data());
+    assert_eq!(&[2, 4], frame.shape());
+    assert_eq!(&[10, 40, 30, 40, 10, 40, 30, 40], frame.data());
+}
+
+#[test]
+fn test_unpack_rgb() {
+    let actual = unpack_rgb(ImpArray::vec(vec![0x123456, 0xFF0001])).unwrap();
+
+    assert_eq!(vec![2, 3], actual.shape());
+    assert_eq!(&[0x12, 0x34, 0x56, 0xFF, 0x00, 0x01], actual.data());
 }

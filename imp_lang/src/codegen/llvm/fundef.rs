@@ -132,6 +132,8 @@ impl<'ctx> Cx<'_, 'ctx> {
         match base {
             BaseType::Bool => self.context.bool_type().into(),
             BaseType::Usize => self.usize_t.into(),
+            BaseType::U8 | BaseType::I8 => self.context.i8_type().into(),
+            BaseType::U16 | BaseType::I16 => self.context.i16_type().into(),
             BaseType::U32 | BaseType::I32 => self.context.i32_type().into(),
             BaseType::U64 | BaseType::I64 => self.context.i64_type().into(),
             BaseType::F32 => self.context.f32_type().into(),
@@ -151,7 +153,8 @@ impl<'ctx> Cx<'_, 'ctx> {
     /// The size in bytes of an array element in memory, as a `usize`.
     pub(super) fn elem_size(&self, base: &BaseType) -> IntValue<'ctx> {
         let bytes = match base {
-            BaseType::Bool => 1,
+            BaseType::Bool | BaseType::U8 | BaseType::I8 => 1,
+            BaseType::U16 | BaseType::I16 => 2,
             BaseType::U32 | BaseType::I32 | BaseType::F32 => 4,
             BaseType::U64 | BaseType::I64 | BaseType::F64 => 8,
             BaseType::Usize => self.usize_t.get_bit_width() / 8,
@@ -174,15 +177,28 @@ impl<'ctx> Cx<'_, 'ctx> {
         self.ptr_t().const_null()
     }
 
-    fn zeroext(&self) -> Attribute {
-        let kind = Attribute::get_named_enum_kind_id("zeroext");
-        self.context.create_enum_attribute(kind, 0)
+    /// How the host ABI extends a scalar narrower than 32 bits, or `None` for a wider one.
+    /// Rust's C ABI relies on it: a caller may use the whole register of such a result.
+    fn extension(&self, base: &BaseType) -> Option<Attribute> {
+        let name = match base {
+            BaseType::Bool | BaseType::U8 | BaseType::U16 => "zeroext",
+            BaseType::I8 | BaseType::I16 => "signext",
+            BaseType::Usize
+            | BaseType::U32
+            | BaseType::U64
+            | BaseType::I32
+            | BaseType::I64
+            | BaseType::F32
+            | BaseType::F64 => return None,
+        };
+        let kind = Attribute::get_named_enum_kind_id(name);
+        Some(self.context.create_enum_attribute(kind, 0))
     }
 }
 
 /// Adds the `.body` and the thunk of `f`, named after its link name `name`, without bodies.
-/// The thunk follows the host ABI: a scalar parameter or result by value (`bool` as
-/// `i1 zeroext`, like Rust's `bool` in C), an array parameter or result as a pointer to its
+/// The thunk follows the host ABI: a scalar parameter or result by value (one
+/// narrower than 32 bits extended, see `Cx::extension`), an array parameter or result as a pointer to its
 /// descriptor, and a tuple result through an out-pointer, the first parameter.
 pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Counted>, name: &str) -> Udf<'ctx> {
     let params: Vec<BasicMetadataTypeEnum> = f
@@ -220,13 +236,18 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Counted>, name: &s
     };
     let thunk = cx.module.add_function(name, thunk_t, None);
     for (i, p) in f.params.iter().enumerate() {
-        if p.ty.is_definitely_scalar() && p.ty.base == BaseType::Bool {
+        if p.ty.is_definitely_scalar()
+            && let Some(extension) = cx.extension(&p.ty.base)
+        {
             let i = i as u32 + tuple_ret as u32;
-            thunk.add_attribute(AttributeLoc::Param(i), cx.zeroext());
+            thunk.add_attribute(AttributeLoc::Param(i), extension);
         }
     }
-    if cx.is_scalar(&f.ret) && matches!(&f.ret, ValueType::Array(ty) if ty.base == BaseType::Bool) {
-        thunk.add_attribute(AttributeLoc::Return, cx.zeroext());
+    if let ValueType::Array(ty) = &f.ret
+        && ty.is_definitely_scalar()
+        && let Some(extension) = cx.extension(&ty.base)
+    {
+        thunk.add_attribute(AttributeLoc::Return, extension);
     }
     Udf { body, thunk }
 }
@@ -534,8 +555,12 @@ impl<'a, 'ctx> FunGen<'a, 'ctx> {
         match c {
             Const::Bool(b) => context.bool_type().const_int(b as u64, false).into(),
             Const::Usize(n) => self.cx.usize_t.const_int(n as u64, false).into(),
+            Const::U8(n) => context.i8_type().const_int(n as u64, false).into(),
+            Const::U16(n) => context.i16_type().const_int(n as u64, false).into(),
             Const::U32(n) => context.i32_type().const_int(n as u64, false).into(),
             Const::U64(n) => context.i64_type().const_int(n, false).into(),
+            Const::I8(n) => context.i8_type().const_int(n as u64, true).into(),
+            Const::I16(n) => context.i16_type().const_int(n as u64, true).into(),
             Const::I32(n) => context.i32_type().const_int(n as u64, true).into(),
             Const::I64(n) => context.i64_type().const_int(n as u64, true).into(),
             Const::F32(x) => context.f32_type().const_float(x as f64).into(),
@@ -1724,8 +1749,12 @@ fn base_code(base: &BaseType) -> BaseCode {
     match base {
         BaseType::Bool => BaseCode::Bool,
         BaseType::Usize => BaseCode::Usize,
+        BaseType::U8 => BaseCode::U8,
+        BaseType::U16 => BaseCode::U16,
         BaseType::U32 => BaseCode::U32,
         BaseType::U64 => BaseCode::U64,
+        BaseType::I8 => BaseCode::I8,
+        BaseType::I16 => BaseCode::I16,
         BaseType::I32 => BaseCode::I32,
         BaseType::I64 => BaseCode::I64,
         BaseType::F32 => BaseCode::F32,
@@ -1736,9 +1765,9 @@ fn base_code(base: &BaseType) -> BaseCode {
 /// How LLVM treats a scalar base type in arithmetic, comparisons and conversions.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// `bool`, `usize`, `u32`, `u64`.
+    /// `bool`, `usize`, `u8`, `u16`, `u32`, `u64`.
     Unsigned,
-    /// `i32`, `i64`.
+    /// `i8`, `i16`, `i32`, `i64`.
     Signed,
     /// `f32`, `f64`.
     Float,
@@ -1747,8 +1776,13 @@ enum Kind {
 impl Kind {
     fn of(base: &BaseType) -> Kind {
         match base {
-            BaseType::Bool | BaseType::Usize | BaseType::U32 | BaseType::U64 => Kind::Unsigned,
-            BaseType::I32 | BaseType::I64 => Kind::Signed,
+            BaseType::Bool
+            | BaseType::Usize
+            | BaseType::U8
+            | BaseType::U16
+            | BaseType::U32
+            | BaseType::U64 => Kind::Unsigned,
+            BaseType::I8 | BaseType::I16 | BaseType::I32 | BaseType::I64 => Kind::Signed,
             BaseType::F32 | BaseType::F64 => Kind::Float,
         }
     }
@@ -2062,6 +2096,73 @@ fn show(i32[d:shp] a) -> i32[d:shp] { debug_print(a); a }";
                 assert_eq!(l.call(x as f32), x as f32 as i64, "{x}");
             }
         }
+    }
+
+    /// A scalar narrower than 32 bits is extended by its signedness in the host ABI, in both
+    /// directions. The results wrap, so their upper bits would otherwise be garbage.
+    #[test]
+    fn small_integers_are_extended_in_the_host_abi() {
+        let src = "
+            fn u8_(u8 a, u8 b) -> u8 { @addSxS(a, b) }
+            fn i8_(i8 a, i8 b) -> i8 { @addSxS(a, b) }
+            fn u16_(u16 a, u16 b) -> u16 { @addSxS(a, b) }
+            fn i16_(i16 a, i16 b) -> i16 { @addSxS(a, b) }";
+        let ir = ir(src);
+        for thunk in [
+            "define zeroext i8 @IMP_u8___u8_0__u8_0(i8 zeroext %0, i8 zeroext %1)",
+            "define signext i8 @IMP_i8___i8_0__i8_0(i8 signext %0, i8 signext %1)",
+            "define zeroext i16 @IMP_u16___u16_0__u16_0(i16 zeroext %0, i16 zeroext %1)",
+            "define signext i16 @IMP_i16___i16_0__i16_0(i16 signext %0, i16 signext %1)",
+        ] {
+            assert!(ir.contains(thunk), "{thunk}\n{ir}");
+        }
+
+        let j = jit(src);
+        assert_eq!(
+            call!(j, "IMP_u8___u8_0__u8_0"(200u8, 100u8) -> u8) as u32,
+            44
+        );
+        assert_eq!(
+            call!(j, "IMP_i8___i8_0__i8_0"(100i8, 100i8) -> i8) as i32,
+            -56
+        );
+        assert_eq!(
+            call!(j, "IMP_u16___u16_0__u16_0"(65535u16, 2u16) -> u16) as u32,
+            1
+        );
+        assert_eq!(
+            call!(j, "IMP_i16___i16_0__i16_0"(-32768i16, -1i16) -> i16) as i32,
+            32767
+        );
+    }
+
+    /// Constants at the ends of the small integers' ranges, and arrays of them: an element takes
+    /// one or two bytes.
+    #[test]
+    fn small_integer_constants_and_arrays() {
+        let j = jit("
+            fn a() -> u8[2] { [0u8, 255u8] }
+            fn b() -> i8[2] { [-128i8, 127i8] }
+            fn c() -> u16[2] { [0u16, 65535u16] }
+            fn d() -> i16[2] { [-32768i16, 32767i16] }
+            fn halve(i8[n] x) -> i8[n] { [@divSxS(@selVxA([i], x), 2i8) : [i] < [n]] }
+            fn below(u16[n] x, u16 y) -> bool[n] { [@ltSxS(@selVxA([i], x), y) : [i] < [n]] }");
+        assert_eq!(call!(j, "IMP_a__void"() -> arr u8).data(), [0, u8::MAX]);
+        assert_eq!(
+            call!(j, "IMP_b__void"() -> arr i8).data(),
+            [i8::MIN, i8::MAX]
+        );
+        assert_eq!(call!(j, "IMP_c__void"() -> arr u16).data(), [0, u16::MAX]);
+        assert_eq!(
+            call!(j, "IMP_d__void"() -> arr i16).data(),
+            [i16::MIN, i16::MAX]
+        );
+        let x = ImpArray::vec(vec![-128i8, -3, 127]);
+        let halved = call!(j, "IMP_halve__i8_n"(arr x) -> arr i8);
+        assert_eq!(halved.data(), [-64, -1, 63]);
+        let x = ImpArray::vec(vec![1u16, 40000, 3]);
+        let below = call!(j, "IMP_below__u16_n__u16_0"(arr x, 32768u16) -> arr bool);
+        assert_eq!(below.data(), [true, false, true]);
     }
 
     /// Integers truncate or extend by the source's signedness; `bool` is 0 or 1.

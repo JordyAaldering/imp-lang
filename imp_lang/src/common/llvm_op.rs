@@ -114,6 +114,8 @@ pub enum LlvmOp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScalarTy {
     I1,
+    I8,
+    I16,
     I32,
     I64,
     F32,
@@ -294,6 +296,8 @@ impl fmt::Display for ScalarTy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             ScalarTy::I1 => "i1",
+            ScalarTy::I8 => "i8",
+            ScalarTy::I16 => "i16",
             ScalarTy::I32 => "i32",
             ScalarTy::I64 => "i64",
             ScalarTy::F32 => "f32",
@@ -313,6 +317,8 @@ impl ScalarTy {
             BaseType::Bool => ScalarTy::I1,
             BaseType::Usize if usize_bits == 32 => ScalarTy::I32,
             BaseType::Usize | BaseType::U64 | BaseType::I64 => ScalarTy::I64,
+            BaseType::U8 | BaseType::I8 => ScalarTy::I8,
+            BaseType::U16 | BaseType::I16 => ScalarTy::I16,
             BaseType::U32 | BaseType::I32 => ScalarTy::I32,
             BaseType::F32 => ScalarTy::F32,
             BaseType::F64 => ScalarTy::F64,
@@ -321,18 +327,20 @@ impl ScalarTy {
 
     /// Whether this is an integer type (`i1` included).
     pub fn is_int(self) -> bool {
-        matches!(self, ScalarTy::I1 | ScalarTy::I32 | ScalarTy::I64)
+        !self.is_float()
     }
 
     /// Whether this is a floating-point type.
     pub fn is_float(self) -> bool {
-        !self.is_int()
+        matches!(self, ScalarTy::F32 | ScalarTy::F64)
     }
 
     /// The width in bits.
     pub fn bits(self) -> u32 {
         match self {
             ScalarTy::I1 => 1,
+            ScalarTy::I8 => 8,
+            ScalarTy::I16 => 16,
             ScalarTy::I32 | ScalarTy::F32 => 32,
             ScalarTy::I64 | ScalarTy::F64 => 64,
         }
@@ -538,6 +546,8 @@ mod tests {
         assert!(bitcast.check(&[I32], F32).is_ok());
         assert!(Instr::Bin(BinOp::And).check(&[I1, I1], I1).is_ok());
         assert!(Instr::Cast(CastOp::ZExt).check(&[I1], I64).is_ok());
+        assert!(Instr::Cast(CastOp::SExt).check(&[I8], I16).is_ok());
+        assert!(Instr::Cast(CastOp::Trunc).check(&[I16], I8).is_ok());
         assert!(Instr::Select.check(&[I1, F64, F64], F64).is_ok());
         assert!(Instr::FNeg.check(&[F64], F64).is_ok());
         assert!(Instr::FCmp(FloatPred::Olt).check(&[F64, F64], I1).is_ok());
@@ -638,7 +648,7 @@ mod tests {
                 !reasons[i + 1..].contains(reason),
                 "shared reason: {reason}"
             );
-            for ty in ["i1", "i32", "i64", "f32", "f64", "double"] {
+            for ty in ["i1", "i8", "i16", "i32", "i64", "f32", "f64", "double"] {
                 assert!(!reason.contains(ty), "{reason}");
             }
         }

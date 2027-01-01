@@ -31,7 +31,7 @@
 //!   (`codegen::llvm_op::build_instr`), on its scalar parameters. `typecheck::validate_intrinsics`
 //!   has validated it, so `resolve` cannot fail here.
 //! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
-//!   body; arrays as pointers to `imp`'s descriptors, as parameter and as result (also a
+//!   body, and likewise `u8` and `u16` as `zeroext` and `i8` and `i16` as `signext`; arrays as pointers to `imp`'s descriptors, as parameter and as result (also a
 //!   result that may be a scalar, `T[d:s]`). A tuple result goes through an out-pointer, the
 //!   first parameter, to the family's `#[repr(C)]` tuple struct (`link_names`): a field is a
 //!   descriptor pointer unless every UDF of the family returns a scalar there, and a `bool`

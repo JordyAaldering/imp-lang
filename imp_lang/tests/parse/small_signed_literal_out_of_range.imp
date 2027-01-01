@@ -1,0 +1,4 @@
+//! A signed literal one past i8::MAX is out of range.
+fn f() -> i8 {
+    128i8
+}

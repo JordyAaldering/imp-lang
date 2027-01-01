@@ -42,12 +42,15 @@ struct Args {
     frames: usize,
 }
 
-/// Render one frame.
-fn render_frame(time: f64) -> Result<ImpArray<u32>, ImpError> {
+fn palette() -> ImpArray<u32> {
+    ImpArray::vec(COLORS.to_vec())
+}
+
+/// Render one frame, as color indices and as colors.
+fn render_frame(time: f64) -> Result<(ImpArray<u8>, ImpArray<u32>), ImpError> {
     let minimum = ImpArray::vec(MIN.to_vec());
     let maximum = ImpArray::vec(MAX.to_vec());
-    let palette = ImpArray::vec(COLORS.to_vec());
-    render(WIDTH, HEIGHT, minimum, maximum, time, palette)
+    render(WIDTH, HEIGHT, minimum, maximum, time, palette())
 }
 
 fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
@@ -57,7 +60,7 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     let mut time = 0.0;
 
     while window.is_open() && !window.is_key_down(minifb::Key::Escape) {
-        let framebuffer = render_frame(time)?;
+        let (_, framebuffer) = render_frame(time)?;
 
         window.update_with_buffer(framebuffer.data(), WIDTH, HEIGHT)?;
 
@@ -70,11 +73,11 @@ fn run_window(delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
 
 fn record(path: PathBuf, frames: usize, delta_time: f64) -> Result<(), Box<dyn std::error::Error>> {
     let mut time = 0.0;
-    let mut recorder = Recorder::new(path, WIDTH, HEIGHT, COLORS)?;
+    let mut recorder = Recorder::new(path, WIDTH, HEIGHT, unpack_rgb(palette())?.data())?;
 
     for frame_index in 0..frames {
-        let framebuffer = render_frame(time)?;
-        recorder.record_frame(framebuffer.data())?;
+        let (indices, _) = render_frame(time)?;
+        recorder.record_frame(indices.data())?;
 
         if frame_index + 1 < frames {
             time += delta_time;

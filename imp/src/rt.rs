@@ -87,20 +87,28 @@ impl FailKind {
 pub enum BaseCode {
     Bool = 0,
     Usize = 1,
-    U32 = 2,
-    U64 = 3,
-    I32 = 4,
-    I64 = 5,
-    F32 = 6,
-    F64 = 7,
+    U8 = 2,
+    U16 = 3,
+    U32 = 4,
+    U64 = 5,
+    I8 = 6,
+    I16 = 7,
+    I32 = 8,
+    I64 = 9,
+    F32 = 10,
+    F64 = 11,
 }
 
 impl BaseCode {
-    const ALL: [BaseCode; 8] = [
+    const ALL: [BaseCode; 12] = [
         Self::Bool,
         Self::Usize,
+        Self::U8,
+        Self::U16,
         Self::U32,
         Self::U64,
+        Self::I8,
+        Self::I16,
         Self::I32,
         Self::I64,
         Self::F32,
@@ -327,8 +335,12 @@ unsafe fn value(v: &ImpRtVal) -> Option<Value<'_>> {
         match BaseCode::from_u32(v.base)? {
             BaseCode::Bool => Elems::Bool(slice_or_empty(data.cast(), raw.len)),
             BaseCode::Usize => Elems::Usize(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::U8 => Elems::U8(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::U16 => Elems::U16(slice_or_empty(data.cast(), raw.len)),
             BaseCode::U32 => Elems::U32(slice_or_empty(data.cast(), raw.len)),
             BaseCode::U64 => Elems::U64(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::I8 => Elems::I8(slice_or_empty(data.cast(), raw.len)),
+            BaseCode::I16 => Elems::I16(slice_or_empty(data.cast(), raw.len)),
             BaseCode::I32 => Elems::I32(slice_or_empty(data.cast(), raw.len)),
             BaseCode::I64 => Elems::I64(slice_or_empty(data.cast(), raw.len)),
             BaseCode::F32 => Elems::F32(slice_or_empty(data.cast(), raw.len)),
