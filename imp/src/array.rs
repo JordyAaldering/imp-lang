@@ -141,6 +141,15 @@ where
     }
 }
 
+impl<T> From<Vec<T>> for ImpArray<T>
+where
+    T: Copy,
+{
+    fn from(value: Vec<T>) -> Self {
+        Self::vec(value)
+    }
+}
+
 impl<T> FromIterator<T> for ImpArray<T>
 where
     T: Copy,
