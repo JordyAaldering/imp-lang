@@ -65,7 +65,7 @@ fn parse_zoom_speed(value: &str) -> Result<f64, String> {
     Ok(speed)
 }
 
-fn render(
+fn render_view(
     width: usize,
     height: usize,
     depth: usize,
@@ -73,12 +73,7 @@ fn render(
 ) -> Result<ImpArray<u32>, ImpError> {
     let cmin = ImpArray::vec(vec![view.xmin, view.ymin]);
     let cmax = ImpArray::vec(vec![view.xmax, view.ymax]);
-
-    let arr = gen_complex_array(width, height, cmin, cmax)?;
-    let (ts, _vs) = escape_time_and_value(arr, depth)?;
-    // let vs = normalize_values(ts, vs)?;
-
-    pack_rgb(gradient(ts, depth)?)
+    render(width, height, cmin, cmax, depth)
 }
 
 fn selection_end(start: (f32, f32), cursor: (f32, f32)) -> (f32, f32) {
@@ -138,7 +133,7 @@ fn run_window(
     let mut view = INITIAL_VIEW;
     let mut history: Vec<View> = Vec::new();
 
-    let mut framebuffer = render(width, height, depth, &view)?;
+    let mut framebuffer = render_view(width, height, depth, &view)?;
     let mut display_buffer = vec![0u32; width * height];
 
     let mut dragging = false;
@@ -187,7 +182,7 @@ fn run_window(
                     history.push(view);
                     view = view.zoom_to_selection(width, height, drag_start, drag_end);
 
-                    framebuffer = render(width, height, depth, &view)?;
+                    framebuffer = render_view(width, height, depth, &view)?;
                 }
             }
 
@@ -195,7 +190,7 @@ fn run_window(
             if right_pressed {
                 if let Some(previous_view) = history.pop() {
                     view = previous_view;
-                    framebuffer = render(width, height, depth, &view)?;
+                    framebuffer = render_view(width, height, depth, &view)?;
                 }
             }
         } else if let Some(target) = zoom {
@@ -205,7 +200,7 @@ fn run_window(
                 last_zoom = now;
                 if let Some(next_view) = view.zoom_toward(target, scale) {
                     view = next_view;
-                    framebuffer = render(width, height, depth, &view)?;
+                    framebuffer = render_view(width, height, depth, &view)?;
                 } else {
                     eprintln!("Automatic zoom stopped: floating-point precision exhausted.");
                     zoom = None;
@@ -241,7 +236,7 @@ fn record(
     let scale = zoom_speed.powf(-1.0 / FPS);
 
     for frame_index in 0..frames {
-        let framebuffer = render(width, height, depth, &view)?;
+        let framebuffer = render_view(width, height, depth, &view)?;
         recorder.record_frame(framebuffer.data())?;
 
         if frame_index + 1 < frames {

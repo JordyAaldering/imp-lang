@@ -18,6 +18,10 @@ fn - (f64 a, f64 b) -> f64 {
     @subSxS(a, b)
 }
 
+fn * (usize a, usize b) -> usize {
+    @mulSxS(a, b)
+}
+
 fn * (f64 a, f64 b) -> f64 {
     @mulSxS(a, b)
 }
@@ -61,6 +65,11 @@ intrinsic fn tof64(usize) -> f64 = "uitofp";
 
 fn iota(usize n) -> f64[n] {
     [tof64(i) : [i] < [n]]
+}
+
+/// A matrix whose elements are their row-major index
+fn matrix(usize rows, usize cols) -> f64[rows,cols] {
+    reshape([rows, cols], iota(rows * cols))
 }
 
 fn sum(f64[d:shp] arr) -> f64 {

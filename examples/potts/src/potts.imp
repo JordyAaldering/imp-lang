@@ -236,3 +236,16 @@ fn render(usize[rows,cols] cells, usize[n] kinds, u32[k] palette, u32 border) ->
         if (c != right) || (c != below) { border } else { palette[kinds[c]] }
     : [i,j] < [rows,cols]]
 }
+
+/// Run `steps` Monte Carlo steps, and draw a frame. `time` is the number of steps before these.
+fn simulate(
+    usize[rows,cols] cells, usize[n] kinds,
+    f64[k,k] adhesion, f64[k] lambda, f64[k] target,
+    f64 temperature, u64 seed, usize time, usize steps,
+    u32[k] palette, u32 border
+) -> (usize[rows,cols], u32[rows,cols]) {
+    let (_, cells) = while((0, cells), |(s, _)| s < steps, |(s, cells)| {
+        (s + 1, step(cells, kinds, adhesion, lambda, target, temperature, seed, time + s))
+    });
+    (cells, render(cells, kinds, palette, border))
+}

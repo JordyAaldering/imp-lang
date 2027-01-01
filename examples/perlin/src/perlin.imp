@@ -267,3 +267,14 @@ fn colorize(f64[2:shp] heights, f64 lo, f64 hi, u32[n] palette) -> u32[2:shp] {
         palette[tousize(round(ratio * tof64(n - 1)))]
     : iv < shp]
 }
+
+/// Render a map of w x h pixels. See `coordinates`, `fractal_map` and `colorize`.
+fn render(
+    usize w, usize h, f64 scale, f64 offset_x, f64 offset_y,
+    usize octaves, f64 persistence, f64 lacunarity, usize seed,
+    f64 lo, f64 hi, u32[n] palette
+) -> u32[h,w] {
+    let coords = coordinates(w, h, scale, offset_x, offset_y);
+    let noise = fractal_map(coords, octaves, persistence, lacunarity, seed);
+    colorize(noise, lo, hi, palette)
+}

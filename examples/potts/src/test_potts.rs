@@ -200,7 +200,7 @@ fn test_step(
 
     for time in 0..20 {
         expected = expected::step(n, n, expected, kinds.data(), &config.cpm, seed, time);
-        actual = monte_carlo_step(actual, &kinds, &config, seed, time).unwrap();
+        (actual, _) = monte_carlo_steps(actual, &kinds, &config, seed, time, 1).unwrap();
         assert_eq!(&[n, n], actual.shape());
         assert_eq!(expected.as_slice(), actual.data(), "at time {time}");
     }
@@ -216,8 +216,16 @@ fn test_rectangular_step() {
     let data: Vec<usize> = (0..rows * cols).map(|p| p % cols / 4).collect();
     let kinds = ImpArray::vec(vec![0, 1, 2]);
     let expected = expected::step(rows, cols, data.clone(), kinds.data(), &config.cpm, 3, 0);
-    let actual =
-        monte_carlo_step(ImpArray::new(vec![rows, cols], data), &kinds, &config, 3, 0).unwrap();
+    let actual = monte_carlo_steps(
+        ImpArray::new(vec![rows, cols], data),
+        &kinds,
+        &config,
+        3,
+        0,
+        1,
+    )
+    .unwrap()
+    .0;
     assert_eq!(&[rows, cols], actual.shape());
     assert_eq!(expected.as_slice(), actual.data());
 }
@@ -245,7 +253,7 @@ fn test_sorting() {
     let before = mixed_fraction(size, cells.data(), kinds.data());
 
     for time in 0..500 {
-        cells = monte_carlo_step(cells, &kinds, &config, seed, time).unwrap();
+        (cells, _) = monte_carlo_steps(cells, &kinds, &config, seed, time, 1).unwrap();
     }
 
     let after = mixed_fraction(size, cells.data(), kinds.data());
@@ -258,4 +266,23 @@ fn test_sorting() {
     let mean =
         vols[1..].iter().sum::<usize>() as f64 / (config.grid.blocks * config.grid.blocks) as f64;
     assert!((mean - 40.0).abs() < 5.0, "mean volume {mean}");
+}
+
+/// Several steps in one call give the same cells as one step per call.
+#[test]
+fn test_simulate() {
+    let config = parse_config(include_str!("../assets/cell-sorting.toml"));
+    let kinds = init_kinds(10, config.cpm.lambda.len() - 1, 1).unwrap();
+    let initial = init_cells(3, 4, 4).unwrap();
+
+    let mut expected = initial.clone();
+    for time in 5..8 {
+        (expected, _) = monte_carlo_steps(expected, &kinds, &config, 1, time, 1).unwrap();
+    }
+    let (actual, frame) = monte_carlo_steps(initial, &kinds, &config, 1, 5, 3).unwrap();
+    assert_eq!(expected.data(), actual.data());
+
+    let palette = ImpArray::vec(config.display.palette.clone());
+    let expected_frame = render(actual, kinds, palette, config.display.border).unwrap();
+    assert_eq!(expected_frame.data(), frame.data());
 }

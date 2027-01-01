@@ -219,3 +219,10 @@ fn pack_rgb(usize[h,w,3] colors) -> u32[h,w] {
         (r << 16u32) | (g << 8u32) | b
     : [y,x] < [h,w]]
 }
+
+/// Render the part of the complex plane between two opposite corners as 0xRRGGBB pixels
+fn render(usize xres, usize yres, f64[2] cmin, f64[2] cmax, usize depth) -> u32[yres,xres] {
+    let arr = gen_complex_array(xres, yres, cmin, cmax);
+    let (ts, _) = escape_time_and_value(arr, depth);
+    pack_rgb(gradient(ts, depth))
+}

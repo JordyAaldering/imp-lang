@@ -150,22 +150,15 @@ fn alpha(image: &Image) -> ImpArray<f64> {
     }
 }
 
-/// Converts filtered color channels to ARGB pixels
-fn channels_to_pixels(
-    image: &Image,
-    channels: &[ImpArray<f64>],
-) -> Result<ImpArray<u32>, ImpError> {
-    let (r, g, b) = match image.color_type {
-        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => (0, 0, 0),
-        png::ColorType::Rgb | png::ColorType::Rgba => (0, 1, 2),
+/// The red, green and blue channels, or `None` if the image is grayscale
+fn rgb(image: &Image) -> Option<[ImpArray<f64>; 3]> {
+    match image.color_type {
+        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => None,
+        png::ColorType::Rgb | png::ColorType::Rgba => {
+            Some([0, 1, 2].map(|channel| image.channels[channel].clone()))
+        }
         png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
-    };
-    pack_argb(
-        alpha(image),
-        channels[r].clone(),
-        channels[g].clone(),
-        channels[b].clone(),
-    )
+    }
 }
 
 fn kernel(values: &[&[f64]]) -> ImpArray<f64> {
@@ -180,10 +173,7 @@ fn kernel(values: &[&[f64]]) -> ImpArray<f64> {
 fn operation_kernel(operation: Operation, radius: usize) -> Result<ImpArray<f64>, ImpError> {
     match operation {
         Operation::Original => unreachable!("the original image has no kernel"),
-        Operation::GaussianBlur => {
-            let weights = binomial_weights(radius * 2 + 1)?;
-            normalize(outer_product(weights)?)
-        }
+        Operation::GaussianBlur => gaussian_kernel(radius * 2 + 1),
         Operation::BoxBlur => box_kernel(radius * 2 + 1),
         Operation::MotionBlur => motion_kernel(radius * 2 + 1),
         Operation::Sharpen => Ok(kernel(&[
@@ -201,41 +191,30 @@ fn operation_kernel(operation: Operation, radius: usize) -> Result<ImpArray<f64>
 }
 
 fn process(image: &Image, operation: Operation, radius: usize) -> Result<ImpArray<u32>, ImpError> {
-    if operation == Operation::Original {
-        return channels_to_pixels(image, &image.channels);
+    match operation {
+        Operation::Original => original(image),
+        Operation::Outline => outline(image),
+        _ => filter(image, operation_kernel(operation, radius)?),
     }
-    if operation == Operation::Outline {
-        return outline(image);
-    }
+}
 
-    let kernel = operation_kernel(operation, radius)?;
-    let channels = image
-        .channels
-        .iter()
-        .cloned()
-        .map(|channel| stencil(channel, kernel.clone()))
-        .collect::<Result<Vec<_>, _>>()?;
-    channels_to_pixels(image, &channels)
+fn original(image: &Image) -> Result<ImpArray<u32>, ImpError> {
+    let [r, g, b] = rgb(image).unwrap_or_else(|| [0; 3].map(|_| image.channels[0].clone()));
+    pack_argb(alpha(image), r, g, b)
+}
+
+fn filter(image: &Image, kernel: ImpArray<f64>) -> Result<ImpArray<u32>, ImpError> {
+    match rgb(image) {
+        Some([r, g, b]) => filter_rgb(alpha(image), r, g, b, kernel),
+        None => filter_gray(alpha(image), image.channels[0].clone(), kernel),
+    }
 }
 
 fn outline(image: &Image) -> Result<ImpArray<u32>, ImpError> {
-    let color_channels = match image.color_type {
-        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => 1,
-        png::ColorType::Rgb | png::ColorType::Rgba => 3,
-        png::ColorType::Indexed => unreachable!("EXPAND converts indexed PNGs"),
-    };
-
-    let mut magnitudes = sobel(image.channels[0].clone())?;
-    for channel in &image.channels[1..color_channels] {
-        magnitudes = maximum(magnitudes, sobel(channel.clone())?)?;
+    match rgb(image) {
+        Some([r, g, b]) => outline_rgb(alpha(image), r, g, b),
+        None => outline_gray(alpha(image), image.channels[0].clone()),
     }
-
-    pack_argb(
-        alpha(image),
-        magnitudes.clone(),
-        magnitudes.clone(),
-        magnitudes,
-    )
 }
 
 fn draw_rect(buffer: &mut [u32], width: usize, x: usize, y: usize, w: usize, h: usize, color: u32) {

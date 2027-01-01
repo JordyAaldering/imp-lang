@@ -111,6 +111,20 @@ fn path(usize[rows,cols] dist, usize ei, usize ej) -> usize[n] {
     [path_cell(rows, cols, dist, ei, ej, k) : [k] < [n]]
 }
 
+fn length(usize[n] arr) -> usize {
+    n
+}
+
+/// The distances from cell [si,sj], which must not be a wall, and a shortest path to cell [ei,ej]
+fn solve(
+    bool[rows,cols] walls, usize si, usize sj, usize ei, usize ej
+) -> (usize[rows,cols], usize[n]) {
+    let dist = distances(walls, si, sj);
+    let cells = path(dist, ei, ej);
+    let n = length(cells);
+    (dist, cells)
+}
+
 //
 // Visualisation
 //

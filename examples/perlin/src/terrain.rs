@@ -33,8 +33,3 @@ pub fn palette() -> Result<ImpArray<u32>, ImpError> {
         ImpArray::vec(BANDS.iter().map(|band| band.2).collect()),
     )
 }
-
-/// Convert noise into the colors of a terrain.
-pub fn colorize(noise: ImpArray<f64>, palette: &ImpArray<u32>) -> Result<ImpArray<u32>, ImpError> {
-    crate::colorize(noise, MIN_HEIGHT, MAX_HEIGHT, palette.clone())
-}

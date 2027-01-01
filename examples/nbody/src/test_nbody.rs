@@ -233,12 +233,8 @@ fn test_project() {
         0.0, 5.1, 0.0,
     ]);
 
-    assert_eq!(
-        &[true, true, true, false],
-        visible(pos.clone(), 5.0).unwrap().data()
-    );
-
-    let pixels = project(pos, 5.0, 11).unwrap();
+    let (pixels, visible) = project(pos, 5.0, 11).unwrap();
+    assert_eq!(&[true, true, true, false], visible.data());
     assert_eq!(vec![4, 2], pixels.shape());
     assert_eq!(&[0, 0, 10, 10, 6, 5], &pixels.data()[..6]);
 }
@@ -247,4 +243,17 @@ fn test_project() {
 fn test_darken() {
     let colors = darken(ImpArray::vec(vec![0xFFFFFF, 0x0408FF, 0x030303])).unwrap();
     assert_eq!(&[0x3F3F3F, 0x01023F, 0x000000], colors.data());
+}
+
+#[test]
+fn test_advance_and_project() {
+    let (pos, vel, mass) = initial_state().unwrap();
+    let (next_pos, next_vel) = advance(pos.clone(), vel.clone(), mass.clone(), 0.05).unwrap();
+    let (next_pixels, next_visible) = project(next_pos.clone(), 35.0, 720).unwrap();
+    let (pos, vel, pixels, visible) = advance_and_project(pos, vel, mass, 0.05, 35.0, 720).unwrap();
+
+    assert_eq!(next_pos.data(), pos.data());
+    assert_eq!(next_vel.data(), vel.data());
+    assert_eq!(next_pixels.data(), pixels.data());
+    assert_eq!(next_visible.data(), visible.data());
 }

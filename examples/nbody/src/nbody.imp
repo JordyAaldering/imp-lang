@@ -161,21 +161,30 @@ intrinsic fn round(f64) -> f64 = "llvm.round";
 intrinsic fn tof64(usize) -> f64 = "uitofp";
 intrinsic fn tousize(f64) -> usize = "llvm.fptoui.sat";
 
-/// Whether every body is in view: at most `radius` from the origin along the x and y axes
-fn visible(f64[n,3] pos, f64 radius) -> bool[n] {
-    [(abs(pos[[i,0]]) <= radius) && (abs(pos[[i,1]]) <= radius) : [i] < [n]]
-}
-
-/// The column and row of the pixel at every visible body, in a view of size x size pixels. Row 0 is
-/// at the top.
-fn project(f64[n,3] pos, f64 radius, usize size) -> usize[n,2] {
+/// The column and row of the pixel at every body, in a view of size x size pixels, and whether the
+/// body is in view. The view reaches `radius` from the origin along the x and y axes. Row 0 is at
+/// the top. The pixel of a body that is not in view has no meaning.
+fn project(f64[n,3] pos, f64 radius, usize size) -> (usize[n,2], bool[n]) {
     let scale = tof64(size - 1) / (2f64 * radius);
-    [
+    let pixels = [
         [
             tousize(round((pos[[i,0]] + radius) * scale)),
             tousize(round((radius - pos[[i,1]]) * scale))
         ]
-    : [i] < [n]]
+    : [i] < [n]];
+    let visible = [
+        (abs(pos[[i,0]]) <= radius) && (abs(pos[[i,1]]) <= radius)
+    : [i] < [n]];
+    (pixels, visible)
+}
+
+/// Advance the bodies by one step, and project them
+fn advance_and_project(
+    f64[n,3] pos, f64[n,3] vel, f64[n] mass, f64 dt, f64 radius, usize size
+) -> (f64[n,3], f64[n,3], usize[n,2], bool[n]) {
+    let (pos, vel) = advance(pos, vel, mass, dt);
+    let (pixels, visible) = project(pos, radius, size);
+    (pos, vel, pixels, visible)
 }
 
 /// A quarter of the brightness of every 0xRRGGBB colour

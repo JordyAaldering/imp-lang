@@ -84,7 +84,7 @@ fn test_conway(#[case] filename: &str) {
 fn test_render() {
     let cells = ImpArray::new(vec![2, 2], vec![true, true, false, true]);
     let ages = ImpArray::new(vec![2, 2], vec![0, 3, 2, 4]);
-    let (ages, frame) = render(&cells, ages).unwrap();
+    let (ages, frame) = render(cells, ages, palette()).unwrap();
 
     assert_eq!(vec![2, 2], ages.shape());
     assert_eq!(&[1, 4, 0, 4], ages.data());
@@ -93,4 +93,23 @@ fn test_render() {
         &[PALETTE[1], PALETTE[4], PALETTE[0], PALETTE[4]],
         frame.data()
     );
+}
+
+#[test]
+fn test_step_and_render() {
+    // A blinker, which turns from horizontal to vertical
+    let mut cells = vec![false; 25];
+    cells[11..14].fill(true);
+    let cells = ImpArray::new(vec![5, 5], cells);
+    let ages = ImpArray::new(vec![5, 5], vec![1; 25]);
+
+    let expected_cells = step(cells.clone()).unwrap();
+    let (expected_ages, expected_frame) =
+        render(expected_cells.clone(), ages.clone(), palette()).unwrap();
+    let (cells, ages, frame) = step_and_render(cells, ages, palette()).unwrap();
+
+    assert!(cells.data()[7] && cells.data()[12] && cells.data()[17]);
+    assert_eq!(expected_cells.data(), cells.data());
+    assert_eq!(expected_ages.data(), ages.data());
+    assert_eq!(expected_frame.data(), frame.data());
 }
