@@ -122,3 +122,19 @@
       provably smaller because of wraparound.
 - [ ] With-loop folding: a fold over a comprehension builds the comprehension first and then
       folds it, so `fold(0i32, +, [arr[iv] : iv < shp])` copies `arr`. Fuse the two loops.
+
+## Base types
+
+- [ ] Add the base types `u8`, `i8`, `u16` and `i16`, including their literal suffixes, the host
+      wrapper, and the operators and `to<T>` conversions of the stdlib. `u8` matters most: colour
+      channels and GIF data are bytes, so the host converts them now. Once `u8` exists, adjust these
+      examples:
+      - `mandelbrot`: let `gradient` return `u8` channels instead of `usize`. Let IMP make the RGB
+        and RGBA bytes that `record.rs` unpacks from `u32` pixels.
+      - `stencil`: pass the bytes of the PNG to IMP as `u8[h,w,c]`, and split and convert the
+        channels there, instead of in `pixels_to_channels`. Let IMP make the RGBA bytes for
+        `record.rs`, including the alpha threshold.
+      - `conway`, `nbody`, `perlin`, `potts` and `voronoi`: unpack the palette to RGB bytes in IMP.
+        All but `nbody`, whose host draws the frame, can also return the `u8` palette index of every
+        pixel, so that `record.rs` does not have to look up every colour. In `conway` that index is
+        the age of the cell, which can then be a `u8` as well.
