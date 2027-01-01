@@ -346,7 +346,7 @@ Steps of `measure`:
    later step fails or times out. The tool overwrites it. It is in a directory below `$RUNNER_TEMP`,
    as the checkout empties the workspace; base is extracted there too.
 2. Checkout, Rust, LLVM and Valgrind, as in `build.yml`; then the runner, in the version
-   that `cargo pkgid` reads from `Cargo.lock`. The tests of the tool run in `build.yml`.
+   that `cargo pkgid` reads from `Cargo.lock`.
 3. Extract base, and run the tool with `--commit ${{ github.event.pull_request.head.sha }}`. The time
    limit, 20 minutes, is on this step.
 4. With `if: always()`: append `report.md` to the job summary, and upload `report.md` and
@@ -373,14 +373,8 @@ not for a fork. It has no checkout. Its steps:
 
 ### Test plan
 
-- **Tests of the tool,** `cargo test -p performance`. Those in `tests/cli.rs` run the whole program, with shell
-  scripts as `cargo`, `valgrind` and the runner:
-  - every row of the situation table in the Design that is about comparing, including exactly 1%,
-    1.004%, a decrease of 0.001%, and a base of 0 with a head of 0 and of 1;
-  - the example table of the Design, character for character, from its counts;
-  - the order, with `n/a`, `new`, `removed` and `base failed` rows;
-  - reading a `--list` line and a JSON line, and rejecting a malformed one, no line and two lines;
-  - the texts: marker first, the commit, and no `regression.md` without a regression.
+- **The tool has no automated tests.** The user removed them on purpose after the check of the feature.
+  Changes to it are checked by hand.
 - **By hand,** in copies of the repository outside the working tree, as listed under S3. Build output is about 1 GB per
   copy, so delete each copy's `target/` after its case: `/tmp` has a quota.
 - **The scripts of `post`,** locally, with a fake `gh` first on the `PATH` that records its arguments and
@@ -713,10 +707,12 @@ file that cannot be written gives 2. The workflow reads the version of the runne
 `signal-hook` is a new dependency; the others were in `Cargo.lock` already.
 
 ### Fixes after the check of the feature
-The five findings of the feature check, fixed directly as the user agreed. Files: `scripts/test-stdlib.sh`,
-`scripts/README.md`, `.github/workflows/performance.yml` (the step that tested the tool is removed, as
-`build.yml` runs those tests), `tools/performance/src/measure.rs`, `tools/performance/src/main.rs`,
-`CLAUDE.md` and this document.
+The findings of the feature check, fixed directly as the user agreed. Files:
+`.github/workflows/performance.yml` (the step that tested the tool is removed),
+`tools/performance/src/measure.rs`, `tools/performance/src/main.rs`, `CLAUDE.md` and this document.
+The user then removed all tests of the tool on purpose, so `scripts/test-stdlib.sh` and
+`scripts/README.md` need no change for finding 1. The numbers of tests in the logs and reports are from
+before that.
 
 ## Check report
 
