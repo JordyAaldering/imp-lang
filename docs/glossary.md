@@ -16,9 +16,14 @@ When you work on IMP, use these terms exactly. When a term changes, update it he
   IMP functions, built on `imp::ImpArray`. It checks the match conditions of each UDF on
   the arguments and returns `Err` if none match. Otherwise it calls the matching UDF's UDF
   wrapper.
-- **Export**: a function that the host can call. A module's `export` statement lists them by name,
-  and a name stands for all its families; without a statement every function is exported. See [The
-  host interface](tutorial/host-interface.md#exports).
+- **Module** *(proposed)*: one `.imp` file, compiled under a name by `build_module`.
+- **Export**: a function that the host can call, and that other modules can import *(proposed)*. A
+  module's `export` statement lists them by name, and a name stands for all its families; without a
+  statement every function that the module defines is exported. See [The host
+  interface](tutorial/host-interface.md#exports).
+- **Import** *(proposed)*: a function that a module takes from a module in another crate with an
+  `import` statement. It keeps the meaning it has there. A name stands for all the families that the
+  other module exports under it.
 - **Array**: every value is an array. A scalar is an array of rank 0. The one exception is a
   tuple result (below).
 - **Tuple**: a flat tuple of arrays, built by `(x, y)`

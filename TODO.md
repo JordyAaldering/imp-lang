@@ -100,6 +100,9 @@
 
 ## Code generation
 
+- [ ] A run-time error, `debug_print` or compile error in the stdlib names a line of the rendered
+      `OUT_DIR/stdlib.imp`, not of the template `stdlib/src/stdlib.imp`. With imports
+      ([modules](docs/design/modules.md)), users of the stdlib see this too.
 - [ ] A dry run can execute undefined behaviour in a correct program: it evaluates the body on
       placeholder values, and integer division by zero is undefined in the generated code. With
       `fn g(usize x) -> usize[o] { let r = mk(x); let o = @divSxS(12, x); r }`, the comprehension

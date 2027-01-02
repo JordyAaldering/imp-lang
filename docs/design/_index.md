@@ -19,6 +19,7 @@ Summary and Design are kept up to date.
 | [fold-array](fold-array.md) | `fold` over any array, split into a frame and cells |
 | [intrinsics](intrinsics.md) | `intrinsic fn` declarations for LLVM operations |
 | [llvm-codegen](llvm-codegen.md) | The LLVM backend: arithmetic, run-time errors, `debug_print`, non-scalar cells |
+| [modules](modules.md) | Importing functions from a module in another crate |
 | [reference-counting](reference-counting.md) | Freeing arrays and updating them in place |
 | [tensor-brackets](tensor-brackets.md) | The notation `[e : lb <= iv < ub]` |
 | [tensor-partitions](tensor-partitions.md) | Comprehensions with several, prioritised partitions |
