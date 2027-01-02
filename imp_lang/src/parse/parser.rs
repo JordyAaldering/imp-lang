@@ -1,12 +1,11 @@
 use std::iter::Peekable;
 
-use super::{error::ParseError, lexer::*, operator::*};
-
-use crate::prelude::*;
+use super::{error::ParseError, lexer::*, operator::*, token::Token};
 use crate::{
     ast::*,
     common::{llvm_op::LlvmOp, operator::is_operator},
     phase::PassId,
+    prelude::*,
 };
 
 pub struct Parser<'src> {

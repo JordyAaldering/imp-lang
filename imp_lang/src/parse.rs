@@ -36,6 +36,7 @@ mod error;
 mod lexer;
 mod operator;
 mod parser;
+mod token;
 
 use crate::prelude::*;
 

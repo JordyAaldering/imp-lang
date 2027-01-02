@@ -1,8 +1,10 @@
 use thiserror::Error;
 
-use super::lexer::{LexError, Token};
-use crate::common::{llvm_op::LlvmOpParseError, operator::is_operator};
-use crate::prelude::*;
+use super::{lexer::LexError, token::Token};
+use crate::{
+    common::{llvm_op::LlvmOpParseError, operator::is_operator},
+    prelude::*,
+};
 
 /// Why the source does not parse. `scanparse` turns it into a diagnostic at its span.
 #[derive(Clone, Debug, Error, PartialEq)]

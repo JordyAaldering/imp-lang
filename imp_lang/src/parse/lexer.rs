@@ -1,175 +1,10 @@
-use std::{fmt, str::FromStr};
+use std::str::FromStr;
 
 use thiserror::Error;
 
+use super::token::Token;
+
 use crate::prelude::*;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Token {
-    // Type names
-    BoolType,
-    I8Type,
-    I16Type,
-    I32Type,
-    I64Type,
-    U8Type,
-    U16Type,
-    U32Type,
-    U64Type,
-    UsizeType,
-    F32Type,
-    F64Type,
-    // Symbols
-    Arrow,
-    Assign,
-    LBrace,
-    RBrace,
-    LParen,
-    RParen,
-    LSquare,
-    RSquare,
-    Dot,
-    Comma,
-    Colon,
-    Semicolon,
-    /// A single `|`: bitwise or, which also opens and closes a closure's parameters. `||` is `Or`.
-    Bar,
-    // Keywords
-    Export,
-    Fn,
-    Intrinsic,
-    Fold,
-    While,
-    If,
-    Else,
-    Let,
-    DebugPrint,
-    // Operators
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    And,
-    Or,
-    BitAnd,
-    BitXor,
-    Shl,
-    Shr,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-    Not,
-    // Literals
-    BoolValue(bool),
-    NatValue(usize),
-    UsizeValue(usize),
-    U8Value(u8),
-    U16Value(u16),
-    U32Value(u32),
-    U64Value(u64),
-    /// The magnitude of a signed literal. The parser checks the range once it knows the sign,
-    /// so `-128i8` fits.
-    I8Value(u8),
-    /// The magnitude of a signed literal, like `I8Value`.
-    I16Value(u16),
-    /// The magnitude of a signed literal, like `I8Value`.
-    I32Value(u32),
-    /// The magnitude of a signed literal, like `I8Value`.
-    I64Value(u64),
-    RealValue(f32),
-    F32Value(f32),
-    F64Value(f64),
-    /// A string literal, without the quotes: `"` to `"`, no escapes, no newline.
-    Str(Ustr),
-    /// `@` is used as a prefix for primitive function calls
-    Prf(Ustr),
-    Identifier(Ustr),
-}
-
-/// Prints a token as it is written in the source, in backticks. A real literal prints its
-/// value, so `1.0` prints as `` `1` ``.
-impl fmt::Display for Token {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use Token::*;
-
-        let symbol = match self {
-            BoolType => "bool",
-            I8Type => "i8",
-            I16Type => "i16",
-            I32Type => "i32",
-            I64Type => "i64",
-            U8Type => "u8",
-            U16Type => "u16",
-            U32Type => "u32",
-            U64Type => "u64",
-            UsizeType => "usize",
-            F32Type => "f32",
-            F64Type => "f64",
-            Arrow => "->",
-            Assign => "=",
-            LBrace => "{",
-            RBrace => "}",
-            LParen => "(",
-            RParen => ")",
-            LSquare => "[",
-            RSquare => "]",
-            Dot => ".",
-            Comma => ",",
-            Colon => ":",
-            Semicolon => ";",
-            Bar => "|",
-            Export => "export",
-            Fn => "fn",
-            Intrinsic => "intrinsic",
-            Fold => "fold",
-            While => "while",
-            If => "if",
-            Else => "else",
-            Let => "let",
-            DebugPrint => "debug_print",
-            Add => "+",
-            Sub => "-",
-            Mul => "*",
-            Div => "/",
-            Mod => "%",
-            And => "&&",
-            Or => "||",
-            BitAnd => "&",
-            BitXor => "^",
-            Shl => "<<",
-            Shr => ">>",
-            Lt => "<",
-            Le => "<=",
-            Gt => ">",
-            Ge => ">=",
-            Eq => "==",
-            Ne => "!=",
-            Not => "!",
-            BoolValue(v) => return write!(f, "`{v}`"),
-            NatValue(v) => return write!(f, "`{v}`"),
-            UsizeValue(v) => return write!(f, "`{v}usize`"),
-            U8Value(v) => return write!(f, "`{v}u8`"),
-            U16Value(v) => return write!(f, "`{v}u16`"),
-            U32Value(v) => return write!(f, "`{v}u32`"),
-            U64Value(v) => return write!(f, "`{v}u64`"),
-            I8Value(v) => return write!(f, "`{v}i8`"),
-            I16Value(v) => return write!(f, "`{v}i16`"),
-            I32Value(v) => return write!(f, "`{v}i32`"),
-            I64Value(v) => return write!(f, "`{v}i64`"),
-            RealValue(v) => return write!(f, "`{v}`"),
-            F32Value(v) => return write!(f, "`{v}f32`"),
-            F64Value(v) => return write!(f, "`{v}f64`"),
-            Str(s) => return write!(f, "`\"{s}\"`"),
-            Prf(name) => return write!(f, "`@{name}`"),
-            Identifier(name) => return write!(f, "`{name}`"),
-        };
-        write!(f, "`{symbol}`")
-    }
-}
 
 /// A malformed token. Lexing does not continue past one.
 #[derive(Clone, Debug, Error, PartialEq)]
@@ -353,7 +188,7 @@ impl<'source> Iterator for Lexer<'source> {
 
         let start_idx = self.current;
 
-        let token: Result<Token, LexError> = match self.next_char()? {
+        let token = match self.next_char()? {
             // Symbols
             '→' | '-' if self.match_char('>') => Ok(Arrow),
             '{' => Ok(LBrace),

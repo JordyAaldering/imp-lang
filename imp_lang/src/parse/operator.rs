@@ -1,4 +1,4 @@
-use super::lexer::Token;
+use super::token::Token;
 
 /// Two comparisons in a row, such as `a < b < c`.
 pub(super) struct NonAssociative;
