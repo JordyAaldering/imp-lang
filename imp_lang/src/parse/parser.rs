@@ -165,13 +165,15 @@ impl<'src> Parser<'src> {
     /// The next token, without consuming it. `None` at the end of the input and before a lex
     /// error, which the next `next` reports.
     fn peek(&mut self) -> Option<(Token, Span)> {
-        self.lexer.peek().and_then(|t| t.as_ref().ok()).copied()
+        self.lexer
+            .peek()
+            .and_then(|(t, s)| t.as_ref().ok().map(|t| (*t, *s)))
     }
 
     fn matches(&mut self, expected: Token) -> Option<Span> {
         self.lexer
-            .next_if(|t| matches!(t, Ok((token, _)) if *token == expected))
-            .map(|t| t.unwrap().1)
+            .next_if(|t| matches!(t, (Ok(token), _) if *token == expected))
+            .map(|t| t.1)
     }
 
     fn expect(&mut self, expected: Token) -> ParseResult<Span> {
@@ -186,16 +188,13 @@ impl<'src> Parser<'src> {
     /// Consumes the next token, or reports a lex error or the end of the input.
     fn next(&mut self) -> ParseResult<(Token, Span)> {
         let eof = self.eof;
-        self.next_or_eof()?
-            .ok_or_else(|| ParseError::UnexpectedEof.at(eof))
-    }
-
-    /// Consumes the next token, `None` at the end of the input, or reports a lex error.
-    fn next_or_eof(&mut self) -> ParseResult<Option<(Token, Span)>> {
-        self.lexer
+        let (token, span) = self
+            .lexer
             .next()
-            .transpose()
-            .map_err(|(e, span)| ParseError::Lex(e).at(span))
+            .ok_or_else(|| ParseError::UnexpectedEof.at(eof))?;
+        token
+            .map(|token| (token, span))
+            .map_err(|e| ParseError::Lex(e).at(span))
     }
 
     /// ```bnf
@@ -1123,10 +1122,9 @@ impl<'src> Parser<'src> {
     /// Exactly three arguments.
     fn parse_while(&mut self, span_from: Span) -> ParseResult<ParseExpr> {
         // A token other than `expected` there means a wrong number of arguments.
-        let arity = |p: &mut Self, expected: Token| match p.next_or_eof()? {
-            Some((token, span)) if token == expected => Ok(span),
-            Some((_, span)) => Err(ParseError::WhileArity.at(span)),
-            None => Err(ParseError::WhileArity.at(p.eof)),
+        let arity = |p: &mut Self, expected: Token| match p.next()? {
+            (token, span) if token == expected => Ok(span),
+            (_, span) => Err(ParseError::WhileArity.at(span)),
         };
         self.expect(Token::LParen)?;
         let init = self.parse_expr(Floor::NONE)?;

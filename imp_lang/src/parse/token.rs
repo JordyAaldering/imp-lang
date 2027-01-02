@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::prelude::*;
+use ustr::Ustr;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Token {

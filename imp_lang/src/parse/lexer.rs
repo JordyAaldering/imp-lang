@@ -134,13 +134,13 @@ fn keyword_or_identifier(word: &str) -> Token {
         "f32" => F32Type,
         "f64" => F64Type,
         "export" => Export,
-        "fn" => Fn,
         "intrinsic" => Intrinsic,
+        "fn" => Fn,
+        "let" => Let,
         "fold" => Fold,
         "while" => While,
         "if" => If,
         "else" => Else,
-        "let" => Let,
         "debug_print" => DebugPrint,
         _ => Identifier(Ustr::from(word)),
     }
@@ -179,7 +179,7 @@ fn natural<T: FromStr>(
 }
 
 impl<'source> Iterator for Lexer<'source> {
-    type Item = Result<(Token, Span), (LexError, Span)>;
+    type Item = (Result<Token, LexError>, Span);
 
     fn next(&mut self) -> Option<Self::Item> {
         use Token::*;
@@ -283,7 +283,7 @@ impl<'source> Iterator for Lexer<'source> {
         if token.is_err() {
             self.current = self.src.len();
         }
-        Some(token.map(|t| (t, span)).map_err(|e| (e, span)))
+        Some((token, span))
     }
 }
 
@@ -298,10 +298,10 @@ mod tests {
         assert_eq!(
             tokens,
             vec![
-                Ok((Token::Identifier(Ustr::from("x")), Span::new(0, 1))),
-                Ok((Token::Prf(Ustr::from("addSxS")), Span::new(9, 16))),
-                Ok((Token::I32Value(3), Span::new(17, 21))),
-                Err((LexError::UnexpectedCharacter('é'), Span::new(22, 24))),
+                (Ok(Token::Identifier(Ustr::from("x"))), Span::new(0, 1),),
+                (Ok(Token::Prf(Ustr::from("addSxS"))), Span::new(9, 16),),
+                (Ok(Token::I32Value(3)), Span::new(17, 21),),
+                (Err(LexError::UnexpectedCharacter('é')), Span::new(22, 24),),
             ]
         );
     }
@@ -320,7 +320,7 @@ mod tests {
     fn malformed_tokens_are_errors(#[case] src: &str, #[case] expected: LexError) {
         let tokens: Vec<_> = Lexer::new(src).collect();
         assert!(
-            matches!(&tokens[..], [Err((e, _))] if *e == expected),
+            matches!(&tokens[..], [(Err(e), _)] if *e == expected),
             "{tokens:?}"
         );
     }
@@ -351,7 +351,7 @@ mod tests {
     #[case("whilst", Token::Identifier(Ustr::from("whilst")))]
     #[case("bool", Token::BoolType)]
     fn keywords_are_whole_words(#[case] src: &str, #[case] expected: Token) {
-        let tokens: Vec<_> = Lexer::new(src).map(|t| t.unwrap().0).collect();
+        let tokens: Vec<_> = Lexer::new(src).map(|(t, _)| t.unwrap()).collect();
         assert_eq!(tokens, [expected]);
     }
 
@@ -364,7 +364,7 @@ mod tests {
     #[case("1e+", vec![Token::NatValue(1), Token::Identifier(Ustr::from("e")), Token::Add])]
     #[case("1else", vec![Token::NatValue(1), Token::Else])]
     fn exponents_make_real_literals(#[case] src: &str, #[case] expected: Vec<Token>) {
-        let tokens: Vec<_> = Lexer::new(src).map(|t| t.unwrap().0).collect();
+        let tokens: Vec<_> = Lexer::new(src).map(|(t, _)| t.unwrap()).collect();
         assert_eq!(tokens, expected);
     }
 }
