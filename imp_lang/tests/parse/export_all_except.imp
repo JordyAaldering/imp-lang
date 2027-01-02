@@ -1,0 +1,4 @@
+//! `all` and `except` are keywords only in an export statement.
+export all except { except };
+fn all(i32 except) -> i32 { except }
+fn except(i32 all) -> i32 { all }

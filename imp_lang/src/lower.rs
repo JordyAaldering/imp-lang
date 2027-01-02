@@ -3,7 +3,8 @@
 //! Translates the parse form into the flat form: resolves names to `VarId`s, flattens nested
 //! expressions so every operand is a variable, and gives every definition its own variable (SSA).
 //! In IMP these are one walk, because there are no loops, only nested regions. Also builds the
-//! overload families, and records the body annotations for `typecheck::type_infer` to prove.
+//! overload families, resolves the export statement to the exported names, and records the body
+//! annotations for `typecheck::type_infer` to prove.
 //!
 //! **Runs:** after `parse`, before `typepattern::validate`. **Input:** `ast::ParseProgram`.
 //! **Output:** `ast::Program<Untyped>`, with every type `Unknown` and every call unresolved.
@@ -40,6 +41,8 @@
 //!   variable only while it still resolves to that pattern variable, so a shadowing local or
 //!   a copy (`let m = n;`) gets the "local" message. An unbound name gets the usual
 //!   "not defined" message.
+//! - An export statement may come before the functions it names. An unknown or repeated name in
+//!   it is an error, also after `except`, and so is an `export all except` of every function.
 //! - A copy `let y = x` binds the name, so a variable may have several source names; it keeps the
 //!   first.
 //! - A name in a type pattern of the signature has one definition: a top-level `let` that binds
@@ -74,7 +77,7 @@
 
 use std::collections::HashSet;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use thiserror::Error;
 
 use crate::prelude::*;
@@ -105,6 +108,14 @@ enum LowerError {
     WildcardUse,
     #[error("`{0}` is not defined")]
     Undefined(Ustr),
+    /// A name in the export statement that no function has.
+    #[error("function `{0}` is not defined")]
+    UndefinedExport(Ustr),
+    #[error("duplicate name `{0}` in the `export` list")]
+    DuplicateExport(Ustr),
+    /// An `export all except` that lists every function.
+    #[error("nothing is exported: `export all except` lists every function")]
+    NothingExported,
 }
 
 /// Lowers every fundef, in source order, and groups them into families by name and base
@@ -148,11 +159,52 @@ fn lower_program(
         fundefs.push(lower.fundef(fundef));
     }
 
+    let defined = families.keys().map(|(name, _)| *name).collect();
+    let (exports, export_errors) = resolve_export(&program.export, defined);
+    if let Some((_, first)) = export_errors.first() {
+        // The statement is not inside a fundef, so this keeps the source order.
+        let at = errors.partition_point(|(_, span)| span.lo < first.lo);
+        errors.splice(at..at, export_errors);
+    }
+
     if errors.is_empty() {
-        Ok(Program { fundefs, families })
+        Ok(Program {
+            fundefs,
+            families,
+            exports,
+        })
     } else {
         Err(errors)
     }
+}
+
+/// The names of `defined`, the functions of the module, that `export` exports, and the errors
+/// in its list.
+fn resolve_export(
+    export: &ast::ParseExport,
+    mut defined: IndexSet<Ustr>,
+) -> (IndexSet<Ustr>, Vec<(LowerError, Span)>) {
+    let (names, listed_are_exported) = match export {
+        ast::ParseExport::All => return (defined, Vec::new()),
+        ast::ParseExport::Only(names) => (names, true),
+        ast::ParseExport::AllExcept(names) => (names, false),
+    };
+    let mut listed = HashSet::new();
+    let mut errors = Vec::new();
+    for &(name, span) in names {
+        if !listed.insert(name) {
+            errors.push((LowerError::DuplicateExport(name), span));
+        } else if !defined.contains(&name) {
+            errors.push((LowerError::UndefinedExport(name), span));
+        }
+    }
+    defined.retain(|name| listed.contains(name) == listed_are_exported);
+    if errors.is_empty() && defined.is_empty() {
+        // The parser rejects an empty list.
+        let span = names[0].1.to(names[names.len() - 1].1);
+        errors.push((LowerError::NothingExported, span));
+    }
+    (defined, errors)
 }
 
 /// The state of lowering one fundef.

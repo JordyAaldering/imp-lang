@@ -1,0 +1,3 @@
+//! Without an export statement everything is exported, which `show` does not print.
+fn f(i32 x) -> i32 { x }
+fn g(i32 x) -> i32 { x }

@@ -1,4 +1,4 @@
-//! UDFs in `codegen::llvm`: every UDF's internal `.body` and its exported thunk, and the
+//! UDFs in `codegen::llvm`: every UDF's internal `.body`, the thunk of an exported one, and the
 //! statements and expressions of a body, including the scalar primitives, the array
 //! primitives, array literals, tuples and projections, and an intrinsic declaration's body (an
 //! LLVM call or instruction on scalars).
@@ -73,13 +73,14 @@ pub(super) struct Cx<'a, 'ctx> {
     pub array_t: StructType<'ctx>,
 }
 
-/// The two functions of one UDF.
+/// The functions of one UDF.
 #[derive(Clone, Copy)]
 pub(super) struct Udf<'ctx> {
     /// `<link name>.body`: internal, `fastcc`, natural LLVM types.
     pub body: FunctionValue<'ctx>,
-    /// `<link name>`: exported, C calling convention, the host ABI.
-    pub thunk: FunctionValue<'ctx>,
+    /// `<link name>`: external, C calling convention, the host ABI. `None` if the module does not
+    /// export the UDF.
+    pub thunk: Option<FunctionValue<'ctx>>,
 }
 
 impl<'ctx> Cx<'_, 'ctx> {
@@ -196,24 +197,32 @@ impl<'ctx> Cx<'_, 'ctx> {
     }
 }
 
-/// Adds the `.body` and the thunk of `f`, named after its link name `name`, without bodies.
-/// The thunk follows the host ABI: a scalar parameter or result by value (one
-/// narrower than 32 bits extended, see `Cx::extension`), an array parameter or result as a pointer to its
-/// descriptor, and a tuple result through an out-pointer, the first parameter.
+/// Adds the `.body` of `f` and, if it is exported, its thunk, named after its link name `name`,
+/// without bodies.
 pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Counted>, name: &str) -> Udf<'ctx> {
     let params: Vec<BasicMetadataTypeEnum> = f
         .params
         .iter()
         .map(|p| cx.array_type(&p.ty).into())
         .collect();
-    let ret = cx.value_type(&f.ret);
     let body = cx.module.add_function(
         &format!("{name}.body"),
-        ret.fn_type(&params, false),
+        cx.value_type(&f.ret).fn_type(&params, false),
         Some(Linkage::Internal),
     );
     body.set_call_conventions(FASTCC);
+    let exported = cx.program.exports.contains(&f.name);
+    Udf {
+        body,
+        thunk: exported.then(|| declare_thunk(cx, f, name)),
+    }
+}
 
+/// Adds the thunk `name` of `f`, without a body. It follows the host ABI: a scalar parameter
+/// or result by value (one narrower than 32 bits extended, see `Cx::extension`), an array
+/// parameter or result as a pointer to its descriptor, and a tuple result through an
+/// out-pointer, the first parameter.
+fn declare_thunk<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Counted>, name: &str) -> FunctionValue<'ctx> {
     let ptr_t = cx.ptr_t();
     let tuple_ret = matches!(f.ret, ValueType::Tuple(_));
     let mut thunk_params: Vec<BasicMetadataTypeEnum> = Vec::new();
@@ -230,7 +239,7 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Counted>, name: &s
     let thunk_t = if tuple_ret {
         cx.context.void_type().fn_type(&thunk_params, false)
     } else if cx.is_scalar(&f.ret) {
-        ret.fn_type(&thunk_params, false)
+        cx.value_type(&f.ret).fn_type(&thunk_params, false)
     } else {
         ptr_t.fn_type(&thunk_params, false)
     };
@@ -249,13 +258,13 @@ pub(super) fn declare_udf<'ctx>(cx: &Cx<'_, 'ctx>, f: &Fundef<Counted>, name: &s
     {
         thunk.add_attribute(AttributeLoc::Return, extension);
     }
-    Udf { body, thunk }
+    thunk
 }
 
-/// Emits the `.body` of `f` and its thunk, which loads its array arguments from their
-/// descriptors, passes its arguments on, and returns the result, an array as its descriptor.
-/// A tuple result is stored into `tuple`, the struct of `f`'s family, each element boxed where
-/// the family's field is an array but `f`'s element is surely a scalar.
+/// Emits the `.body` of `f` and its thunk, if it has one. The thunk loads its array arguments
+/// from their descriptors, passes its arguments on, and returns the result, an array
+/// as its descriptor. A tuple result is stored into `tuple`, the struct of `f`'s family, each
+/// element boxed where the family's field is an array but `f`'s element is surely a scalar.
 pub(super) fn emit_udf<'ctx>(
     cx: &Cx<'_, 'ctx>,
     callees: &Callees<'ctx>,
@@ -264,11 +273,14 @@ pub(super) fn emit_udf<'ctx>(
     tuple: Option<&TupleStruct>,
 ) {
     emit_body(cx, callees, f, udf.body, false);
+    let Some(thunk) = udf.thunk else {
+        return;
+    };
     // The thunk has no variables.
     let vars = Vars::new(f.vars.owner());
-    let g = FunGen::new(cx, callees, &vars, udf.thunk);
+    let g = FunGen::new(cx, callees, &vars, thunk);
     let builder = &g.builder;
-    let params = udf.thunk.get_params();
+    let params = thunk.get_params();
     let (out, params) = match f.ret {
         ValueType::Array(_) => (None, &params[..]),
         ValueType::Tuple(_) => (Some(params[0].into_pointer_value()), &params[1..]),

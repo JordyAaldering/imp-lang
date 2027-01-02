@@ -73,9 +73,10 @@ When the implementer gets stuck, `/implement` calls a `fixer` subagent (also ava
 choice is genuinely open.
 
 **Short track:** `/quick <task>` handles small changes such as bug fixes, doc fixes, small
-refactors, and TODO.md items. It has no design doc: plan in chat, implement, then a `checker`
-review. It switches to the full track when a change needs a language-level decision, touches
-the AST or traversal, or grows beyond about three files.
+refactors, small language features, and TODO.md items. It has no design doc: plan in chat,
+implement, then a `checker` review. It switches to the full track when a change leaves
+language-level decisions open that one round of questions cannot settle, changes an invariant or
+a traversal trait, restructures the AST, or is too large to review in one sitting.
 
 ## Conventions
 

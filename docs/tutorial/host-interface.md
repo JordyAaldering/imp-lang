@@ -1,10 +1,11 @@
 # The host interface
 
 `build_module(file, name)` compiles `file` into `OUT_DIR` and links it into the host crate.
-The host includes `<name>.rs`, which has one Rust function per family:
+The host includes `<name>.rs`, which has one Rust function per exported family:
 
-- The function is named after the IMP function. When the name has several families, the base types
-  of the arguments are appended: `foo_i32` next to `foo_f64`. An operator is named by a word:
+- The function is named after the IMP function. When the name has several exported families,
+  the base types of the arguments are appended: `foo_i32` next to `foo_f64`. An operator is named by
+  a word:
   `add`, `sub`, `mul`, `div`, `mod`, `and`, `or`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `lt`,
   `le`, `gt`, `ge`, `eq`, `ne`, and `neg` and `not` for the unary ones. Both `+` functions in [A
   first module](first-module.md) take two `i32`s, so they are one family and the Rust function is
@@ -22,6 +23,25 @@ The host includes `<name>.rs`, which has one Rust function per family:
 
 A debug build of the host also enables `debug_print` and IMP's debug checks, like
 `debug_assertions` in Rust.
+
+## Exports
+
+A module chooses which functions the host can call with one `export` statement, anywhere between
+its functions. It has three forms:
+
+```imp
+export all;
+export { blur, + };
+export all except { clamp, weights };
+```
+
+Without an `export`, everything is exported, as with `export all;`. Functions, intrinsics and
+operators can be listed. A name stands for all its overloads, so that Rust and IMP dispatch over the
+same instances. A list cannot be empty, and an unknown or repeated name is a compile error. So is
+an `export all except` that lists every function, since nothing would be exported.
+
+Functions that are not exported can still be called inside the module. They get no Rust function,
+so their names cannot clash in Rust, and LLVM can inline or drop them.
 
 ## Sharing arrays with IMP
 

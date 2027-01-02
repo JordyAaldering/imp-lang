@@ -10,7 +10,8 @@
 //! header names the fundef with its id (`fn add@3(..)`) and lists `pattern_vars` as
 //! `name=variable` (`n=n#2`), and marks a parameter that the fundef owns (`own i32[n] a`) once
 //! `refcount` has run; the body annotations follow the fundef, one `// annotation:` line
-//! each. Blocks are laid out as in `show_parse`.
+//! each. Blocks are laid out as in `show_parse`. If some function is not exported, the text starts
+//! with the exported names (`export { f, g };`).
 //!
 //! `show` never panics on a malformed program, so `-b` can show what the validator rejects.
 //! An out-of-range id prints as a placeholder: `?v12`, `?fundef7`, `?family3`. In debug builds, a
@@ -174,6 +175,10 @@ impl Names {
 
 pub fn show<I: ShowInv>(p: &Program<I>) -> String {
     let mut out = String::new();
+    if p.fundefs.iter().any(|f| !p.exports.contains(&f.name)) {
+        let names: Vec<&str> = p.exports.iter().map(|name| name.as_str()).collect();
+        out.push_str(&format!("export {{ {} }};\n\n", names.join(", ")));
+    }
     for (id, fundef) in p.fundefs.iter_enumerated() {
         if id.index() > 0 {
             out.push('\n');
@@ -283,7 +288,7 @@ impl<I: ShowInv> Printer<'_, I> {
 
 #[cfg(test)]
 pub mod tests {
-    use indexmap::IndexMap;
+    use indexmap::{IndexMap, IndexSet};
     use ustr::Ustr;
 
     use super::*;
@@ -513,7 +518,11 @@ pub mod tests {
                 vec![add_id],
             ),
         ]);
-        Program { fundefs, families }
+        Program {
+            fundefs,
+            families,
+            exports: IndexSet::from([sym("f"), sym("sum"), sym("add")]),
+        }
     }
 
     /// A program with the one fundef `f@0` of type `i32 -> i32`, from `b`.
@@ -550,6 +559,7 @@ pub mod tests {
         Program {
             fundefs,
             families: IndexMap::new(),
+            exports: IndexSet::from([sym("f")]),
         }
     }
 
@@ -596,6 +606,7 @@ fn f@0(i32 x) -> i32 {{
 
 pub fn show_parse(program: &ParseProgram) -> String {
     let mut p = ParsePrinter::default();
+    program.export.show(&mut p);
     for (i, fundef) in program.fundefs.iter().enumerate() {
         if i > 0 {
             p.out.push('\n');
@@ -835,6 +846,7 @@ mod parse_tests {
             span: Span::default(),
         };
         ParseProgram {
+            export: ParseExport::All,
             fundefs: vec![f, g],
         }
     }

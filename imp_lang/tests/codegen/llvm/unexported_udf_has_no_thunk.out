@@ -1,0 +1,5 @@
+define internal fastcc %ImpArray @IMP_g__i32_0.body(i32 %0)
+
+define ptr @IMP_f__usize_0(
+
+{{!}}@IMP_g__i32_0(

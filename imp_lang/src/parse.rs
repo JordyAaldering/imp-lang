@@ -13,7 +13,8 @@
 //! tuple pattern, which `lower` expands. Every partition has one
 //! index variable: an index vector `[i, j] < ub` is expanded. An intrinsic declaration becomes
 //! a fundef with parameters `arg0`, `arg1`, ... whose body is a single `Intrinsic`, with a
-//! rank-0 scalar type on every parameter and on the result.
+//! rank-0 scalar type on every parameter and on the result. There is at most one export statement,
+//! whose list is not empty; without one, the program has `ParseExport::All`.
 //!
 //! ## Implementation
 //!

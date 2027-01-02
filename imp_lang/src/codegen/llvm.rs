@@ -1,7 +1,7 @@
 //! # LLVM code generation (`codegen::llvm`)
 //!
-//! Emits the LLVM IR of a module: an exported thunk and an internal body per UDF, an
-//! internal dispatch wrapper per family that some call reaches through `Callee::Wrapper`, and
+//! Emits the LLVM IR of a module: an internal body per UDF, an external thunk per exported UDF,
+//! an internal dispatch wrapper per family that some call reaches through `Callee::Wrapper`, and
 //! the internal `.dry` clones that dry runs need. The module carries the target's
 //! triple and data layout and declares the runtime it calls: `imp_rt_fail`,
 //! `imp_rt_debug_print`, `imp_rt_free_vec` and, with `ctx.stats`, `imp_rt_count` (all in
@@ -30,6 +30,8 @@
 //!   the resolved LLVM intrinsic (`call double @llvm.sqrt.f64`) or one instruction
 //!   (`codegen::llvm_op::build_instr`), on its scalar parameters. `typecheck::validate_intrinsics`
 //!   has validated it, so `resolve` cannot fail here.
+//! - A UDF that the module does not export has only a `.body`, so LLVM drops it when nothing
+//!   calls it, or inlines it into its only caller.
 //! - Host ABI: scalars by value, `bool` as `i1 zeroext` in the thunk and a plain `i1` in the
 //!   body, and likewise `u8` and `u16` as `zeroext` and `i8` and `i16` as `signext`; arrays as pointers to `imp`'s descriptors, as parameter and as result (also a
 //!   result that may be a scalar, `T[d:s]`). A tuple result goes through an out-pointer, the

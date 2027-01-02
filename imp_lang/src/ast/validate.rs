@@ -27,6 +27,7 @@
 //! - **annotation variable defined** (`Untyped`): every `Annotation::var` is defined.
 //! - **callee exists**: a callee's family exists, and a `Udf` is a UDF of it. In `Program<Untyped>`
 //!   only for a `CallTarget` that `typecheck::type_infer` has resolved.
+//! - **exported function exists**: every name in `Program::exports` is the name of a fundef.
 //! - **ownership** (`Counted`): a fundef has one `Ownership` per parameter, and a surely-scalar
 //!   parameter is borrowed.
 //! - **counted place** (`Counted`): the place of a `retain` or `release` is an array variable or
@@ -68,6 +69,7 @@ use crate::prelude::*;
 
 // TODO: might be nicer to use the `thiserror` crate instead.
 const RANGE: &str = "VarId in range";
+const EXPORT: &str = "exported function exists";
 const OWNER: &str = "VarId owned by its fundef";
 const SINGLE: &str = "defined at most once";
 const SCOPE: &str = "use in scope";
@@ -204,6 +206,12 @@ impl<I: ValidateInv> Repr for Program<I> {
 
 /// Panics, naming the broken rule, if `p` breaks one of the rules in the module header.
 pub fn validate<I: ValidateInv>(p: &Program<I>) {
+    for export in &p.exports {
+        assert!(
+            p.fundefs.iter().any(|f| f.name == *export),
+            "{EXPORT}: no fundef is named `{export}`"
+        );
+    }
     for (id, f) in p.fundefs.iter_enumerated() {
         Validator {
             p,
@@ -511,6 +519,14 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "exported function exists")]
+    fn export_of_an_unknown_function() {
+        let mut p = sample();
+        p.exports.insert(Ustr::from("unknown"));
+        validate(&p);
+    }
+
+    #[test]
     #[should_panic(expected = "rule `VarId in range` broken in fn f@0: v99")]
     fn out_of_range_var() {
         let mut p = sample();
@@ -629,7 +645,11 @@ mod tests {
             span: Span::default(),
         });
         let families = IndexMap::from([((Ustr::from("f"), vec![BaseType::Usize]), vec![id])]);
-        validate(&Program { fundefs, families });
+        validate(&Program {
+            fundefs,
+            families,
+            exports: Default::default(),
+        });
     }
 
     /// Adds a `PatternVar` `m` to `f@0` in `p`, as an entry of `pattern_vars`.
@@ -839,7 +859,11 @@ mod tests {
             span: Span::default(),
         });
         let families = IndexMap::from([((Ustr::from("g"), vec![BaseType::I32]), vec![id])]);
-        Program { fundefs, families }
+        Program {
+            fundefs,
+            families,
+            exports: Default::default(),
+        }
     }
 
     /// `g@0(i32 x) -> i32` whose body is `r = intrinsic "fneg"(x) -> i32`.

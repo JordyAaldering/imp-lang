@@ -442,7 +442,11 @@ mod tests {
                 vec![FundefId::new(FIRST)],
             ),
         ]);
-        check_balance(&Program { fundefs, families });
+        check_balance(&Program {
+            fundefs,
+            families,
+            exports: Default::default(),
+        });
     }
 
     fn block(stmts: Vec<Stmt<Counted>>, ret: VarId) -> Block<Counted> {

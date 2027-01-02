@@ -1,0 +1,5 @@
+//! `export all except` exports every function that it does not name.
+export all except { g };
+fn f(i32 x) -> i32 { x }
+fn g(i32 x) -> i32 { x }
+fn h(i32 x) -> i32 { x }

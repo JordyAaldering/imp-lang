@@ -236,16 +236,25 @@ impl<'src> Parser<'src> {
     }
 
     /// ```bnf
-    /// <program> = (<fundef> | <intrinsic>)*
+    /// <program> = (<fundef> | <intrinsic> | <export>)*
     /// ```
+    ///
+    /// With at most one `<export>`. Without one, everything is exported.
     pub fn parse_program(&mut self) -> ParseResult<ParseProgram> {
         let mut fundefs = Vec::new();
+        let mut export = None;
 
         // Not `self.peek()`, which would take a lex error for the end of the input.
         while self.lexer.peek().is_some() {
             match self.peek() {
                 Some((Token::Fn, _)) => fundefs.push(self.parse_fundef()?),
                 Some((Token::Intrinsic, _)) => fundefs.push(self.parse_intrinsic()?),
+                Some((Token::Export, _)) => {
+                    let (parsed, span) = self.parse_export()?;
+                    if export.replace(parsed).is_some() {
+                        return Err(ParseError::SecondExport.at(span));
+                    }
+                }
                 // A lex error is reported by `next`.
                 _ => {
                     let (token, span) = self.next()?;
@@ -254,7 +263,51 @@ impl<'src> Parser<'src> {
             }
         }
 
-        Ok(ParseProgram { fundefs })
+        Ok(ParseProgram {
+            export: export.unwrap_or_default(),
+            fundefs,
+        })
+    }
+
+    /// ```bnf
+    /// <export> = "export" ("all" ("except" <export_names>)? | <export_names>) ";"
+    /// ```
+    ///
+    /// `all` and `except` are keywords only here; elsewhere they are ordinary names.
+    fn parse_export(&mut self) -> ParseResult<(ParseExport, Span)> {
+        let span_from = self.expect(Token::Export)?;
+        let export = if matches!(self.peek(), Some((Token::LBrace, _))) {
+            ParseExport::Only(self.parse_export_names()?)
+        } else {
+            let (token, span) = self.next()?;
+            if token != Token::Identifier(Ustr::from("all")) {
+                return Err(unexpected("`all` or `{`", token, span));
+            }
+            let except = Token::Identifier(Ustr::from("except"));
+            if self.matches(except).is_some() {
+                ParseExport::AllExcept(self.parse_export_names()?)
+            } else {
+                ParseExport::All
+            }
+        };
+        let span_to = self.expect(Token::Semicolon)?;
+        Ok((export, span_from.to(span_to)))
+    }
+
+    /// ```bnf
+    /// <export_names> = "{" <funname> ("," <funname>)* "}"
+    /// ```
+    fn parse_export_names(&mut self) -> ParseResult<Vec<(Ustr, Span)>> {
+        let (names, span) = self.parse_items_enclosed(
+            Token::LBrace,
+            Token::RBrace,
+            Token::Comma,
+            Self::parse_fun_name,
+        )?;
+        if names.is_empty() {
+            return Err(ParseError::EmptyExport.at(span));
+        }
+        Ok(names)
     }
 
     /// ```bnf
@@ -295,8 +348,8 @@ impl<'src> Parser<'src> {
     /// <funname> = <id> | <binop> | <unop>
     /// ```
     ///
-    /// The name of a function definition. An operator is named by its symbol, so `fn + (..)`
-    /// overloads `a + b`.
+    /// The name of a function, where it is defined or exported. An operator is named by its
+    /// symbol, so `fn + (..)` overloads `a + b`.
     fn parse_fun_name(&mut self) -> ParseResult<(Ustr, Span)> {
         let (token, span) = self.next()?;
         if let Token::Identifier(id) = token {

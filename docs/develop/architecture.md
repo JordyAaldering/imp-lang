@@ -101,7 +101,8 @@ start at a `Block`. `ast/` holds what spans all nodes:
 ## The parse form
 
 ```
-ParseProgram { fundefs: Vec<ParseFundef> }
+ParseProgram { export: ParseExport, fundefs: Vec<ParseFundef> }
+ParseExport = All | Only(names) | AllExcept(names)    (`All` without an export statement)
 ParseFundef { name, params: Vec<ParseParam>, ret: ValueType<Ustr>, body: ParseBlock, span, .. }
 ParseBlock  { stmts: Vec<ParseStmt>, ret: Box<ParseExpr> }
 ParseStmt   = Let(ParseLet { pat: ParsePattern, rhs: ParseExpr, span }) | DebugPrint(ParseDebugPrint)
@@ -117,7 +118,8 @@ it has no traversal traits.
 
 ```
 Program<I> { fundefs: IndexVec<FundefId, Fundef<I>>,
-             families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>> }  // FamilyId = index
+             families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>>,  // FamilyId = index
+             exports: IndexSet<Ustr> }    // the functions the host can call
 Fundef<I> { name, params: Vec<Param>, ret: ValueType, vars: Vars<I>,
             pattern_vars: IndexMap<Ustr, VarId>, annotations: I::Annotations,
             ownership: I::Ownership, body: Block<I>, .. }

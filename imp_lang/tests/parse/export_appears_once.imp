@@ -1,0 +1,4 @@
+//! A module has at most one export statement.
+export all;
+fn f(i32 x) -> i32 { x }
+export { f };

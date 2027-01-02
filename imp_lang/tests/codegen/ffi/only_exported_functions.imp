@@ -1,0 +1,7 @@
+//! An exported name exports all its families and UDFs; the others have no declaration, function
+//! or tuple struct.
+export { f };
+fn f(i32[5] x) -> i32 { g(1i32).0 }
+fn f(i32[n] x) -> i32 { 2i32 }
+fn f(u32 x) -> u32 { x }
+fn g(i32 x) -> (i32, i32) { (x, x) }

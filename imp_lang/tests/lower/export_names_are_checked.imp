@@ -1,0 +1,4 @@
+//! An unknown or repeated name in an export list is an error, reported in source order.
+fn f(i32 x) -> i32 { a }
+export { f, h, f };
+fn g(i32 x) -> i32 { b }

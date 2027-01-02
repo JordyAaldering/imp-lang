@@ -1,6 +1,6 @@
 ---
 name: quick
-description: Short track for small, well-understood changes (bug fixes, doc fixes, small refactors, TODO.md items) with no design doc. Plan in chat, implement, then an independent checker review. Use when the user runs /quick <task>.
+description: Short track for small, well-understood changes (bug fixes, doc fixes, small refactors, small language features, TODO.md items) with no design doc. Plan in chat, implement, then an independent checker review. Use when the user runs /quick <task>.
 argument-hint: <task description or TODO.md item>
 disable-model-invocation: true
 ---
@@ -17,12 +17,16 @@ Find the cause or the place to change with as little reading as possible: `scrip
 
 **Switch to the full track** (`/design` or `/refine`) and stop here if any of these hold:
 
-- the change needs a language-level decision (syntax, semantics, typing, overloading rules);
-- it changes an AST node (either form), an invariant (`Inv`), or a traversal trait (`Visit`,
-  `VisitMut`, `Rebuild`);
-- it touches more than about three files or 150 lines.
+- the change leaves language-level decisions (syntax, semantics, typing, overloading rules) open
+  that one round of questions in chat cannot settle;
+- it changes an invariant (`Inv`) or a traversal trait (`Visit`, `VisitMut`, `Rebuild`), or
+  restructures existing AST nodes;
+- it is too large to review in one sitting: more than about 400 changed lines of compiler code,
+  not counting tests and docs.
 
-Say which one applies and why.
+Say which one applies and why. These are fine on the short track: a small language feature whose
+syntax and semantics the user has given, a new AST node or field, and a change that touches many
+files with a few lines each.
 
 ## 2. Plan in chat
 

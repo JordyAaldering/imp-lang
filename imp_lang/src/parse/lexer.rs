@@ -35,6 +35,7 @@ pub enum Token {
     /// A single `|`: bitwise or, which also opens and closes a closure's parameters. `||` is `Or`.
     Bar,
     // Keywords
+    Export,
     Fn,
     Intrinsic,
     Fold,
@@ -121,6 +122,7 @@ impl fmt::Display for Token {
             Colon => ":",
             Semicolon => ";",
             Bar => "|",
+            Export => "export",
             Fn => "fn",
             Intrinsic => "intrinsic",
             Fold => "fold",
@@ -296,6 +298,7 @@ fn keyword_or_identifier(word: &str) -> Token {
         "i64" => I64Type,
         "f32" => F32Type,
         "f64" => F64Type,
+        "export" => Export,
         "fn" => Fn,
         "intrinsic" => Intrinsic,
         "fold" => Fold,

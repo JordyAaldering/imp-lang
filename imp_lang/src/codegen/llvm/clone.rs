@@ -79,12 +79,9 @@ impl<'ctx> FunGen<'_, 'ctx> {
         if let Some(&clone) = clones.declared.borrow().get(&original) {
             return clone;
         }
-        let name = match original {
-            // `.body`'s name is the link name, the thunk's, plus `.body`.
-            Original::Udf(udf) => self.callees.udfs[udf].thunk.get_name(),
-            Original::Wrapper(_) => function.get_name(),
-        };
-        let name = name.to_str().expect("link names are ASCII");
+        // A UDF's `.body` is named after its link name, a wrapper is its link name.
+        let name = function.get_name().to_str().expect("link names are ASCII");
+        let name = name.strip_suffix(".body").unwrap_or(name);
         let clone = (self.cx.module).add_function(
             &format!("{name}.dry"),
             function.get_type(),

@@ -1,0 +1,3 @@
+//! An export list names at least one function.
+export all except {};
+fn f(i32 x) -> i32 { x }

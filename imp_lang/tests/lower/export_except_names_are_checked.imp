@@ -1,0 +1,3 @@
+//! The names after `except` are checked too.
+export all except { f, f, h };
+fn f(i32 x) -> i32 { x }

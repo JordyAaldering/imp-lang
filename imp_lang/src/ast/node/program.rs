@@ -1,13 +1,14 @@
-//! A whole module: its fundefs and, in the flat form, its overload families.
+//! A whole module: its fundefs, what it exports and, in the flat form, its overload families.
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use super::prelude::*;
-use super::{Fundef, ParseFundef};
+use super::{Fundef, ParseExport, ParseFundef};
 use crate::ast::{Callee, Ownership};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParseProgram {
+    pub export: ParseExport,
     pub fundefs: Vec<ParseFundef>,
 }
 
@@ -28,6 +29,9 @@ pub struct Program<I: Inv> {
     /// The overload families and their UDFs, in source order until `typecheck::sort_overloads`
     /// sorts them. A `FamilyId` is an index into this map.
     pub families: IndexMap<(Ustr, BaseSignature), Vec<FundefId>>,
+    /// The names of the functions that the host can call, in source order of their first
+    /// definition. A name exports every family of that name.
+    pub exports: IndexSet<Ustr>,
 }
 
 impl<I: Inv> Program<I> {
@@ -73,13 +77,18 @@ impl<I: Inv> Program<I> {
 impl<F: Inv, T: Inv> RebuildNode<F, T> for Program<F> {
     type Out = Program<T>;
 
-    /// Each fundef through `rebuild_fundef`, in `FundefId` order. The families do not depend on
-    /// the invariant.
+    /// Each fundef through `rebuild_fundef`, in `FundefId` order. The families and the
+    /// exports do not depend on the invariant.
     fn rebuild<R: Rebuild<F, T> + ?Sized>(self, r: &mut R) -> Program<T> {
-        let Program { fundefs, families } = self;
+        let Program {
+            fundefs,
+            families,
+            exports,
+        } = self;
         Program {
             fundefs: fundefs.into_iter().map(|f| r.rebuild_fundef(f)).collect(),
             families,
+            exports,
         }
     }
 }

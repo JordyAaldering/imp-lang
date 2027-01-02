@@ -25,6 +25,10 @@ pub enum ParseError {
     /// The index of a partition is neither a name nor a vector of names.
     #[error("expected an index variable or a vector of index variables")]
     NotAnIndex,
+    #[error("a module has at most one `export`")]
+    SecondExport,
+    #[error("an `export` list names at least one function")]
+    EmptyExport,
     #[error("an intrinsic's parameters and result are scalars of a base type")]
     IntrinsicNotScalar,
     /// A definition of the operator `symbol` with `found` parameters.

@@ -64,7 +64,9 @@ use std::cmp::Ordering;
 use crate::prelude::*;
 
 pub fn sort_overloads<I: Inv>(p: &mut Program<I>, _: &Ctx) -> Result<(), Vec<Diagnostic>> {
-    let Program { fundefs, families } = p;
+    let Program {
+        fundefs, families, ..
+    } = p;
     let mut diags = Vec::new();
     for ((name, signature), udfs) in families.iter_mut() {
         if udfs.len() <= 1 {

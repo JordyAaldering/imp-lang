@@ -1,0 +1,5 @@
+duplicate name `f` in the `export` list
+  at 2:24 `f`
+
+function `h` is not defined
+  at 2:27 `h`

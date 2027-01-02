@@ -1,0 +1,6 @@
+//! An intrinsic can be exported, and `-` exports both the unary and the binary operator.
+export { -, sqrt };
+intrinsic fn sqrt(f64) -> f64 = "llvm.sqrt";
+fn - (i32 a, i32 b) -> i32 { @subSxS(a, b) }
+fn - (i32 a) -> i32 { @negS(a) }
+fn hidden(i32 a) -> i32 { a }

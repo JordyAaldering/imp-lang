@@ -1,0 +1,4 @@
+//! An unexported `add` does not clash with an exported `+`, nor does it change its Rust name.
+export { + };
+fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
+fn add(i32 a, i32 b) -> i32 { a }

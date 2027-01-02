@@ -1,0 +1,3 @@
+//! After `export` comes `all` or a list.
+export f;
+fn f(i32 x) -> i32 { x }

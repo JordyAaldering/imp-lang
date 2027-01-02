@@ -1,8 +1,8 @@
 //! # Rust FFI generation (`codegen::ffi`)
 //!
 //! Emits the Rust side of the host interface: the tuple structs, `extern "C"` declarations of
-//! every UDF, and one safe `pub fn` per family. That function evaluates the family's
-//! `dispatch_plan` on the argument shapes and calls the exported symbol of the first UDF whose
+//! every exported UDF, and one safe `pub fn` per exported family. That function evaluates the
+//! family's `dispatch_plan` on the argument shapes and calls the thunk of the first UDF whose
 //! tests pass; if none passes, it returns `Err(ImpError::NoMatchingUdf)`. The calls follow
 //! `codegen::llvm`'s thunk ABI.
 //!
@@ -31,15 +31,17 @@
 //! - An operator is named by its word (`common::operator`): `+` is `add`, unary `-` is `neg`.
 //!   `NoMatchingUdf` reports the symbol. A UDF `add` next to `+` counts as another family of
 //!   the same name, and clashes with it only when their base signatures are equal.
+//! - A family that the module does not export has no item here: no function, no declarations,
+//!   no tuple struct. It does not count for the names of the others either.
 //! - The function is named `<name>`, or `<name>_<base sig>` (`void` for no parameters) when
-//!   the name has several families. A Rust keyword (`RUST_KEYWORDS`, such as `mod`) is a raw
-//!   identifier (`r#mod`), except those Rust does not allow raw (`NOT_RAW`: `self`, `Self`,
+//!   the name has several exported families. A Rust keyword (`RUST_KEYWORDS`, such as `mod`) is
+//!   a raw identifier (`r#mod`), except those Rust does not allow raw (`NOT_RAW`: `self`, `Self`,
 //!   `super`, `crate`, `_`), which get a `_` suffix (`self_`); `NoMatchingUdf` still reports
 //!   the IMP name.
 //! - A function name that is already taken is an error, not renamed, so that the name the
 //!   host calls does not depend on other functions: by an earlier family's function (`foo_i32`
 //!   for `foo(i32)` next to `foo(u32)`, and a UDF named `foo_i32`; `self_` and `self`), by a
-//!   UDF's link name (a UDF named `IMP_foo__i32`), or by a `RESERVED` name that the file
+//!   exported UDF's link name (a UDF named `IMP_foo__i32`), or by a `RESERVED` name that the file
 //!   defines or calls unqualified (`IMP_RT`, `Ok`, `Err`, `Some`).
 //! - A parameter position that is surely a scalar in every UDF of the family
 //!   (`scalar_positions`) is exposed as `T`, any other as `ImpArray<T>`; a scalar UDF
@@ -74,10 +76,11 @@
 //! printed with `prettyplease`. Every emitted name is a valid identifier, and a keyword only
 //! as a raw identifier, so the parse cannot fail.
 //!
-//! Families in family order. The `extern "C"` block declares the UDFs in `FundefId` order; a family
-//! function tests them in `dispatch_plan` order. Each argument's shape that some test of the plan
-//! reads is bound once as `shp<i>` (`&[]` for a scalar position), and likewise its data as
-//! `data<i>`; an unread shape or data is not bound, so the generated Rust has no unused variable.
+//! Families in family order. The `extern "C"` block declares the exported UDFs in `FundefId`
+//! order; a family function tests them in `dispatch_plan` order. Each argument's shape that
+//! some test of the plan reads is bound once as `shp<i>` (`&[]` for a scalar position), and
+//! likewise its data as `data<i>`; an unread shape or data is not bound, so the generated Rust
+//! has no unused variable.
 //! Tests that always hold are dropped: `RankGe(_, 0)`, and `RankEq(i, 0)` for a scalar position
 //! `i`, so a scalar position's shape is usually not bound at all. The tests become a short-circuit
 //! `&&` chain on these slices, in a closure when some `Len` is a sum (`Cond::sums`); every branch
@@ -123,12 +126,14 @@ pub fn codegen(p: &Program<Counted>, ctx: &Ctx) -> Result<String, Vec<Diagnostic
     let fn_names = rust_names(p, &names)?;
 
     let mut seen = HashSet::new();
-    let tuples: Vec<TokenStream> = (names.tuples.iter().flatten())
+    let tuples: Vec<TokenStream> = (fn_names.iter())
+        .filter_map(|&(fam, _)| names.tuples[fam].as_ref())
         .filter(|t| seen.insert(&t.name))
         .map(tuple_struct)
         .collect();
 
-    let decls = p.fundefs.iter_enumerated().map(|(id, f)| {
+    let exported = (p.fundefs.iter_enumerated()).filter(|(_, f)| p.exports.contains(&f.name));
+    let decls = exported.map(|(id, f)| {
         let mut params: Vec<TokenStream> = (f.params.iter().enumerate())
             .map(|(i, param)| {
                 let arg = format_ident!("arg{i}");
@@ -160,8 +165,7 @@ pub fn codegen(p: &Program<Counted>, ctx: &Ctx) -> Result<String, Vec<Diagnostic
         }
     });
 
-    let fns = (fn_names.iter().enumerate())
-        .map(|(fam, fn_name)| family_fn(p, &names, FamilyId::new(fam), fn_name));
+    let fns = (fn_names.iter()).map(|(fam, fn_name)| family_fn(p, &names, *fam, fn_name));
 
     // `IMP_RT` keeps the `imp::rt` symbols that `codegen::llvm`'s object calls in the link. A
     // `static mut`, because a plain `static` of raw pointers is not `Sync`.
@@ -198,23 +202,33 @@ fn ident(s: &str) -> Ident {
     Ident::new(s, Span::call_site())
 }
 
-/// The Rust function of every family, in family order: `<name>`, or `<name>_<base sig>`
-/// (`void` for no parameters) when the name has several families. A keyword becomes a raw
+/// The Rust function of every exported family, in family order: `<name>`, or `<name>_<base sig>`
+/// (`void` for no parameters) when the name has several exported families. A keyword becomes a raw
 /// identifier (`r#mod`), or gets a `_` suffix if Rust does not allow that (`self_`).
 ///
-/// A name that an earlier family's function, a UDF's link name or a `RESERVED` name already
-/// takes is an error rather than renamed, so that the name the host calls never depends on
+/// A name that an earlier family's function, an exported UDF's link name or a `RESERVED` name
+/// already takes is an error rather than renamed, so that the name the host calls never depends on
 /// other functions.
-fn rust_names(p: &Program<Counted>, names: &LinkNames) -> Result<Vec<Ident>, Vec<Diagnostic>> {
+fn rust_names(
+    p: &Program<Counted>,
+    names: &LinkNames,
+) -> Result<Vec<(FamilyId, Ident)>, Vec<Diagnostic>> {
+    let exported: Vec<(usize, &(Ustr, BaseSignature))> = (p.families.keys().enumerate())
+        .filter(|(_, (name, _))| p.exports.contains(name))
+        .collect();
     let mut families_named: HashMap<&str, usize> = HashMap::new();
-    for (name, sig) in p.families.keys() {
+    for (_, (name, sig)) in &exported {
         *families_named
             .entry(identifier(name, sig.len()))
             .or_default() += 1;
     }
     // Every taken name, with the family whose function took it (`None`: not a family's).
     let mut taken: HashMap<String, Option<usize>> = (RESERVED.iter().map(|s| s.to_string()))
-        .chain(names.udfs.iter().cloned())
+        .chain(
+            (p.fundefs.iter_enumerated())
+                .filter(|(_, f)| p.exports.contains(&f.name))
+                .map(|(id, _)| names.udfs[id].clone()),
+        )
         .map(|s| (s, None))
         .collect();
     let show = |fam: usize| {
@@ -227,7 +241,7 @@ fn rust_names(p: &Program<Counted>, names: &LinkNames) -> Result<Vec<Ident>, Vec
 
     let mut diags = Vec::new();
     let mut idents = Vec::new();
-    for (fam, (name, sig)) in p.families.keys().enumerate() {
+    for (fam, (name, sig)) in exported {
         let name = identifier(name, sig.len());
         let name = if families_named[name] > 1 {
             let bases: Vec<&str> = sig.iter().map(BaseType::rs_str).collect();
@@ -271,7 +285,7 @@ fn rust_names(p: &Program<Counted>, names: &LinkNames) -> Result<Vec<Ident>, Vec
                 diags.push(d);
             }
         }
-        idents.push(id);
+        idents.push((FamilyId::new(fam), id));
     }
     if diags.is_empty() {
         Ok(idents)

@@ -1,0 +1,11 @@
+`a` is not defined
+  at 2:22 `a`
+
+function `h` is not defined
+  at 3:13 `h`
+
+duplicate name `f` in the `export` list
+  at 3:16 `f`
+
+`b` is not defined
+  at 4:22 `b`

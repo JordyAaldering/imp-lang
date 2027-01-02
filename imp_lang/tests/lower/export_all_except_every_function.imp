@@ -1,0 +1,4 @@
+//! `export all except` may not list every function.
+export all except { f, g };
+fn f(i32 x) -> i32 { x }
+fn g(i32 x) -> i32 { x }

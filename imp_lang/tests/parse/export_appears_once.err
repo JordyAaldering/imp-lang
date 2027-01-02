@@ -1,0 +1,2 @@
+a module has at most one `export`
+  at 4:1 `export { f };`

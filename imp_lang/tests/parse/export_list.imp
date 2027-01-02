@@ -1,0 +1,4 @@
+//! An export list holds function names and operators. The statement may come after the functions.
+fn f(i32 x) -> i32 { x }
+fn + (i32 a, i32 b) -> i32 { @addSxS(a, b) }
+export { f, + };

@@ -215,6 +215,7 @@ mod tests {
         Program {
             fundefs,
             families: IndexMap::new(),
+            exports: Default::default(),
         }
     }
 
