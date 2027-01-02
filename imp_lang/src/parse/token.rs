@@ -1,6 +1,6 @@
 use std::fmt;
 
-use ustr::Ustr;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Token {
@@ -109,6 +109,55 @@ pub enum Token {
     Prf(Ustr),
     /// A named variable, function, or type. Keywords are not identifiers.
     Identifier(Ustr),
+}
+
+impl Token {
+    /// The base type of a base-type keyword.
+    pub fn base_type(self) -> Option<BaseType> {
+        use Token::*;
+        let base = match self {
+            BoolType => BaseType::Bool,
+            UsizeType => BaseType::Usize,
+            U8Type => BaseType::U8,
+            U16Type => BaseType::U16,
+            U32Type => BaseType::U32,
+            U64Type => BaseType::U64,
+            I8Type => BaseType::I8,
+            I16Type => BaseType::I16,
+            I32Type => BaseType::I32,
+            I64Type => BaseType::I64,
+            F32Type => BaseType::F32,
+            F64Type => BaseType::F64,
+            _ => return None,
+        };
+        Some(base)
+    }
+
+    /// A literal that may be negative: a signed integer or a real number.
+    /// `-` directly before one is part of the constant, not a negation call.
+    pub fn is_signed_literal(self) -> bool {
+        use Token::*;
+        matches!(
+            self,
+            I8Value(_)
+                | I16Value(_)
+                | I32Value(_)
+                | I64Value(_)
+                | RealValue(_)
+                | F32Value(_)
+                | F64Value(_)
+        )
+    }
+
+    /// An unsigned literal: `usize`, `u8`, `u16`, `u32` or `u64`, or a bare integer.
+    /// `-` directly before one is a parse error.
+    pub fn is_unsigned_literal(self) -> bool {
+        use Token::*;
+        matches!(
+            self,
+            NatValue(_) | UsizeValue(_) | U8Value(_) | U16Value(_) | U32Value(_) | U64Value(_)
+        )
+    }
 }
 
 /// Prints a token as it is written in the source, in backticks. A real literal prints its

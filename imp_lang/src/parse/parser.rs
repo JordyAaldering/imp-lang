@@ -35,11 +35,6 @@ fn block(stmts: Vec<ParseStmt>, ret: ParseExpr) -> ParseBlock {
     }
 }
 
-/// `v`, negated if `negative`.
-fn negate_if<T: std::ops::Neg<Output = T>>(negative: bool, v: T) -> T {
-    if negative { -v } else { v }
-}
-
 /// For the index vector `[i, j, ..]` of a partition with index variable `iv`, the statements
 /// `let usize[k] _ = iv; let i = @selVxA([0], iv); let j = @selVxA([1], iv); ..`. The first has
 /// the number of names `k` and the span of the whole index vector, the others that of their name.
@@ -84,53 +79,6 @@ fn index_lets(iv: Ustr, names: Vec<ParseExpr>, span: Span) -> ParseResult<Vec<Pa
         }));
     }
     Ok(stmts)
-}
-
-/// A literal that may be negative: a signed integer or a real number. `-` directly before one
-/// is part of the constant, not a negation call.
-fn is_signed_literal(token: Token) -> bool {
-    use Token::*;
-    matches!(
-        token,
-        I8Value(_)
-            | I16Value(_)
-            | I32Value(_)
-            | I64Value(_)
-            | RealValue(_)
-            | F32Value(_)
-            | F64Value(_)
-    )
-}
-
-/// An unsigned literal: `usize` (including a bare integer), `u8`, `u16`, `u32` or `u64`. `-` directly before
-/// one is a parse error.
-fn is_unsigned_literal(token: Token) -> bool {
-    use Token::*;
-    matches!(
-        token,
-        NatValue(_) | UsizeValue(_) | U8Value(_) | U16Value(_) | U32Value(_) | U64Value(_)
-    )
-}
-
-/// The base type of a base-type keyword.
-fn base_type_keyword(token: Token) -> Option<BaseType> {
-    use Token::*;
-    let base = match token {
-        BoolType => BaseType::Bool,
-        I8Type => BaseType::I8,
-        I16Type => BaseType::I16,
-        I32Type => BaseType::I32,
-        I64Type => BaseType::I64,
-        U8Type => BaseType::U8,
-        U16Type => BaseType::U16,
-        U32Type => BaseType::U32,
-        U64Type => BaseType::U64,
-        UsizeType => BaseType::Usize,
-        F32Type => BaseType::F32,
-        F64Type => BaseType::F64,
-        _ => return None,
-    };
-    Some(base)
 }
 
 /// Checks that a function that overloads an operator has as many parameters as the operator has
@@ -609,7 +557,7 @@ impl<'src> Parser<'src> {
     /// `lower` treats as binding nothing. The span covers the type and the name.
     fn parse_binder(&mut self) -> ParseResult<ParseBinder> {
         let ty = match self.peek() {
-            Some((token, _)) if base_type_keyword(token).is_some() => Some(self.parse_type()?),
+            Some((token, _)) if token.base_type().is_some() => Some(self.parse_type()?),
             _ => None,
         };
         let (name, name_span) = self.parse_id()?;
@@ -783,7 +731,7 @@ impl<'src> Parser<'src> {
             Token::Sub
                 if self
                     .peek()
-                    .is_some_and(|(token, _)| is_signed_literal(token)) =>
+                    .is_some_and(|(token, _)| token.is_signed_literal()) =>
             {
                 let (literal, span_to) = self.next()?;
                 let span = span_from.to(span_to);
@@ -795,14 +743,14 @@ impl<'src> Parser<'src> {
             Token::Sub
                 if self
                     .peek()
-                    .is_some_and(|(token, _)| is_unsigned_literal(token)) =>
+                    .is_some_and(|(token, _)| token.is_unsigned_literal()) =>
             {
                 let (_, span_to) = self.next()?;
                 let span = span_from.to(span_to);
                 let text = self.src[span.range()].to_string();
                 return Err(ParseError::NegativeUnsigned(text).at(span));
             }
-            token if is_signed_literal(token) => expr(
+            token if token.is_signed_literal() => expr(
                 ParseExprKind::Const(self.signed_const(token, false, span_from)?),
                 span_from,
             ),
@@ -854,27 +802,51 @@ impl<'src> Parser<'src> {
             let text = self.src[span.range()].to_string();
             ParseError::SignedOverflow(text).at(span)
         };
+
         let constant = match literal {
             Token::I8Value(m) => {
-                let v = negate_if(negative, i16::from(m));
+                let v = if negative {
+                    -i16::from(m)
+                } else {
+                    i16::from(m)
+                };
                 Const::I8(i8::try_from(v).map_err(|_| overflow())?)
             }
             Token::I16Value(m) => {
-                let v = negate_if(negative, i32::from(m));
+                let v = if negative {
+                    -i32::from(m)
+                } else {
+                    i32::from(m)
+                };
                 Const::I16(i16::try_from(v).map_err(|_| overflow())?)
             }
             Token::I32Value(m) => {
-                let v = negate_if(negative, i64::from(m));
+                let v = if negative {
+                    -i64::from(m)
+                } else {
+                    i64::from(m)
+                };
                 Const::I32(i32::try_from(v).map_err(|_| overflow())?)
             }
             Token::I64Value(m) => {
-                let v = negate_if(negative, i128::from(m));
+                let v = if negative {
+                    -i128::from(m)
+                } else {
+                    i128::from(m)
+                };
                 Const::I64(i64::try_from(v).map_err(|_| overflow())?)
             }
-            Token::RealValue(v) | Token::F32Value(v) => Const::F32(negate_if(negative, v)),
-            Token::F64Value(v) => Const::F64(negate_if(negative, v)),
+            Token::RealValue(v) | Token::F32Value(v) => {
+                let v = if negative { -v } else { v };
+                Const::F32(v)
+            }
+            Token::F64Value(v) => {
+                let v = if negative { -v } else { v };
+                Const::F64(v)
+            }
             token => unreachable!("not a signed literal: {token:?}"),
         };
+
         Ok(constant)
     }
 
@@ -1197,9 +1169,9 @@ impl<'src> Parser<'src> {
 
     fn parse_basetype(&mut self) -> ParseResult<(BaseType, Span)> {
         let (token, span) = self.next()?;
-        let base =
-            base_type_keyword(token).ok_or_else(|| unexpected("a base type", token, span))?;
-
+        let base = token
+            .base_type()
+            .ok_or_else(|| unexpected("a base type", token, span))?;
         Ok((base, span))
     }
 
